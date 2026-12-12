@@ -168,9 +168,14 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                   >
                     <div>
                       <div className={`px-3 py-2 border-b border-black/5 flex items-center justify-between gap-2 ${cardTheme.headerBg}`}>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide truncate ${cardTheme.badge}`}>
-                          {ad.promo_badge || (sav.hasDiscount ? `${sav.discountPct}% OFF` : tier.label)}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9.5px] font-bold uppercase tracking-wider shrink-0">
+                            Sponsored
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide truncate ${cardTheme.badge}`}>
+                            {ad.promo_badge || (sav.hasDiscount ? `${sav.discountPct}% OFF` : tier.label)}
+                          </span>
+                        </div>
                         <span className="text-[11px] font-medium text-[#4B5563] truncate">
                           {locationText || 'Kenya Storefront'}
                         </span>
@@ -298,9 +303,14 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                 >
                   <div>
                     <div className={`px-3 py-2 border-b border-black/5 flex items-center justify-between gap-2 ${cardTheme.headerBg}`}>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide truncate ${cardTheme.badge}`}>
-                        {listing.promo_label?.trim() || (discountPct > 0 ? `${discountPct}% OFF DEAL` : 'Hot Promo')}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9.5px] font-bold uppercase tracking-wider shrink-0">
+                          Sponsored
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide truncate ${cardTheme.badge}`}>
+                          {listing.promo_label?.trim() || (discountPct > 0 ? `${discountPct}% OFF DEAL` : 'Hot Promo')}
+                        </span>
+                      </div>
                       <span className="text-[11px] font-medium text-[#4B5563] truncate">
                         {[listing.town, listing.county].filter(Boolean).join(', ')}
                       </span>
@@ -439,7 +449,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#64748B]">
                       <span className={`font-semibold ${tierClass}`}>
-                        {tier.id === 'starter' ? 'Sponsored' : tier.label}
+                        {tier.id === 'starter' ? 'Sponsored' : `Sponsored · ${tier.label}`}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-semibold text-[#0F172A] truncate">

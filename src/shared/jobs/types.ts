@@ -13,6 +13,8 @@ export const JOB_TYPES = [
   'real_estate_rent_invoicing',
   'analytics_aggregate',
   'model_backtest_monthly',
+  'price_alert_eval',
+  'price_alert_dispatch',
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];

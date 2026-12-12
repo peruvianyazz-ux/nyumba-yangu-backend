@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
   Bus,
   Calculator,
   Check,
@@ -40,10 +41,16 @@ import {
   getStockAvailabilityBadge,
   isAdLive,
   mergeVerifiedCatalogItem,
-  optimizeConsumerBasket,
   sortLiveAds,
   todayIsoDate,
 } from '../shared/summaryCore.ts';
+import { kesToMinor, minorToKes } from '../shared/priceIntelligence/engine.ts';
+import type {
+  BasketDemandItemV2,
+  BasketOptimizeResponseV2,
+  BasketPlanOptionV2,
+} from '../shared/priceIntelligence/types.ts';
+import { fetchPriceAlerts, runBasketOptimizeV2 } from '../lib/priceIntelligenceApi.ts';
 import { UNITS } from '../shared/syncCore.ts';
 import { api, clearCatalogCache } from '../lib/api.ts';
 import {
@@ -60,8 +67,6 @@ import {
 } from '../shared/kenyaLocations.ts';
 import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../shared/kenyaTransportRoutes.ts';
 import type {
-  BasketOptimizeResponse,
-  BasketStoreOption,
   BasketTripDemandItem,
   CatalogSearchResponse,
   LocalEvent,
@@ -97,6 +102,9 @@ import {
 } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
+import { BasketOptimizerV2Panel } from './priceIntelligence/BasketOptimizerV2Panel.tsx';
+import { PriceAlertsPanel } from './priceIntelligence/PriceAlertsPanel.tsx';
+import { PriceHistoryAndFreshnessCard } from './priceIntelligence/PriceHistoryAndFreshnessCard.tsx';
 
 type MarketSubTab = 'market' | 'share' | 'vendors' | 'promotions';
 const CATALOG_PAGE_SIZE = 40;
@@ -329,8 +337,17 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [basketOptimizerOpen, setBasketOptimizerOpen] = useState(false);
   const [basketOptimizing, setBasketOptimizing] = useState(false);
   const [basketCustomItemsText, setBasketCustomItemsText] = useState('');
-  const [basketResult, setBasketResult] = useState<BasketOptimizeResponse | null>(null);
+  const [basketTransportMode, setBasketTransportMode] = useState<TransportMode>('matatu');
+  const [basketResult, setBasketResult] = useState<BasketOptimizeResponseV2 | null>(null);
   const [basketError, setBasketError] = useState('');
+  const [priceAlertsOpen, setPriceAlertsOpen] = useState(false);
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
+
+  useEffect(() => {
+    void fetchPriceAlerts(token)
+      .then((res) => setUnreadAlertsCount(res.unread_count || 0))
+      .catch(() => undefined);
+  }, [token]);
 
   const effectiveCatalogCounty =
     countyFilter !== 'All'
@@ -474,7 +491,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     const demand = buildDemandItemsForOptimizer(customOverrideText);
     setBasketError('');
     if (demand.length === 0) {
-      setBasketResult({ ok: true, total_requested: 0, options: [] });
+      setBasketResult(null);
       setBasketError(
         'Your active shopping list has no pending items yet. Enter items below (one per line) to compare single-store vs 2-store splits.'
       );
@@ -483,22 +500,25 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     setBasketOptimizing(true);
     try {
       const maxDist = gpsRadiusKm > 0 ? gpsRadiusKm : 100;
-      const res = await api
-        .optimizeConsumerBasket(token, {
-          trip_items: demand,
-          consumer_location: consumerLocation,
-          max_distance_km: maxDist,
-          limit: 6,
-        })
-        .catch(() =>
-          optimizeConsumerBasket({
-            tripItems: demand,
-            vendorListings,
-            consumerLocation,
-            maxDistanceKm: maxDist,
-            limit: 6,
-          })
-        );
+      const itemsV2: BasketDemandItemV2[] = demand.map((d, idx) => ({
+        id: d.id || `item_${idx + 1}`,
+        product: d.product,
+        brand: d.brand,
+        unit: d.unit,
+        qty: d.qty,
+        baseline_unit_price_minor: d.est_price ? kesToMinor(d.est_price) : null,
+        allow_substitutes: true,
+      }));
+      const res = await runBasketOptimizeV2({
+        token,
+        items: itemsV2,
+        origin: consumerLocation
+          ? { county: consumerLocation.county, town: consumerLocation.town }
+          : { county: 'Nairobi', town: 'Nairobi CBD' },
+        transport_mode: basketTransportMode,
+        max_distance_km: maxDist,
+        fallbackContext: { vendorListings, ads },
+      });
       setBasketResult(res);
     } catch (err) {
       setBasketError(err instanceof Error ? err.message : 'Unable to optimize basket right now');
@@ -507,7 +527,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     }
   };
 
-  const handleApplyBasketOptionToTrip = (option: BasketStoreOption) => {
+  const handleApplyBasketOptionToTrip = (option: BasketPlanOptionV2) => {
     if (!onAddToTrip) return;
     option.lines.forEach((line, idx) => {
       const matchedListing = vendorListings.find((v) => v.id === line.matched_listing_id);
@@ -515,12 +535,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         product: line.matched_product || line.demand_product,
         brand: matchedListing?.brand,
         unit: line.unit || 'unit(s)',
-        est_price: line.unit_price,
+        est_price: minorToKes(line.unit_price_minor),
         qty: line.qty,
-        preferred_shop: matchedListing?.shop_name || option.primary_shop_name,
+        preferred_shop: matchedListing?.shop_name || line.shop_name || option.primary_shop_name,
         vendor_listing_id: line.matched_listing_id,
-        destination_county: matchedListing?.county || option.primary_county,
-        destination_town: matchedListing?.town || option.primary_town,
+        destination_county: matchedListing?.county || line.county || option.primary_county,
+        destination_town: matchedListing?.town || line.town || option.primary_town,
         image_url: matchedListing?.image_url,
       });
       if (idx === 0) {
@@ -1952,6 +1972,19 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 >
                   <Calculator className="w-3 h-3" />
                   Optimize
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPriceAlertsOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 hover:bg-amber-600 hover:text-white font-semibold whitespace-nowrap transition-colors"
+                >
+                  <Bell className="w-3 h-3" />
+                  Alerts
+                  {unreadAlertsCount > 0 && (
+                    <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums">
+                      {unreadAlertsCount}
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
@@ -4360,168 +4393,36 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         }}
       />
 
-      {/* Multi-Store Consumer Basket Optimizer Modal */}
-      {basketOptimizerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#111827]/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Multi-Store Basket Optimizer"
-        >
-          <div className="w-full max-w-2xl bg-[#FFFFFF] rounded-[8px] border border-[#E5E7EB] flex flex-col max-h-[90vh] overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between gap-3 shrink-0">
-              <div>
-                <h3 className="text-base font-semibold text-[#111827] flex items-center gap-2">
-                  <ShoppingCart className="w-4 h-4 text-[#0F5132]" />
-                  Multi-Store Basket Optimizer
-                </h3>
-                <p className="text-xs text-[#6B7280]">
-                  Compares single-store baskets vs smart 2-store splits across verified nearby shops.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBasketOptimizerOpen(false)}
-                aria-label="Close basket optimizer"
-                className="p-1.5 rounded-[6px] text-[#6B7280] hover:text-[#111827] hover:bg-[#F6F6F4]"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Basket Optimiser v2 & Price Alerts Modals */}
+      <BasketOptimizerV2Panel
+        open={basketOptimizerOpen}
+        onClose={() => setBasketOptimizerOpen(false)}
+        itemsCount={buildDemandItemsForOptimizer().length}
+        customItemsText={basketCustomItemsText}
+        onChangeCustomItemsText={setBasketCustomItemsText}
+        originLabel={
+          consumerLocation
+            ? `${consumerLocation.town}, ${consumerLocation.county}`
+            : 'Nairobi CBD, Nairobi'
+        }
+        transportMode={basketTransportMode}
+        onChangeTransportMode={(mode) => setBasketTransportMode(mode)}
+        loading={basketOptimizing}
+        error={basketError}
+        result={basketResult}
+        onRunOptimize={() => void handleRunBasketOptimizer()}
+        onApplyOption={onAddToTrip ? handleApplyBasketOptionToTrip : undefined}
+      />
 
-            <div className="p-5 overflow-y-auto space-y-4 text-xs flex-1 min-h-0">
-              <div className="rounded-[8px] border border-[#E5E7EB] bg-[#F6F6F4] p-3 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="font-semibold text-[#111827]">
-                    Shopping List Items ({buildDemandItemsForOptimizer().length} item(s))
-                  </label>
-                  <span className="text-[11px] text-[#6B7280]">
-                    Leave blank to use active Trip / Planner items, or type custom items (e.g. Sugar x2)
-                  </span>
-                </div>
-                <textarea
-                  rows={2}
-                  value={basketCustomItemsText}
-                  onChange={(e) => setBasketCustomItemsText(e.target.value)}
-                  placeholder="Optional override: e.g. Cooking Oil 2L, Sugar 2kg x 2, Fresh Milk 500ml"
-                  className="w-full rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 py-2 text-xs"
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#6B7280]">
-                    Area: {consumerLocation ? `${consumerLocation.town}, ${consumerLocation.county}` : 'All Kenya'}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={basketOptimizing}
-                    onClick={() => void handleRunBasketOptimizer()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-semibold disabled:opacity-50"
-                  >
-                    <Calculator className="w-3.5 h-3.5" />
-                    {basketOptimizing ? 'Optimizing...' : 'Find Cheapest Store Route'}
-                  </button>
-                </div>
-              </div>
-
-              {basketError && (
-                <p className="rounded-[6px] border border-[#FED7AA] bg-[#FFF7ED] px-3 py-2 text-[#C2410C] font-medium">
-                  {basketError}
-                </p>
-              )}
-
-              {basketResult && basketResult.options.length === 0 && !basketError && (
-                <div className="rounded-[8px] border border-dashed border-[#E5E7EB] p-6 text-center text-[#6B7280]">
-                  No verified nearby vendor stocks matched those items right now. Try broadening your location scope to All Kenya.
-                </div>
-              )}
-
-              {basketResult && basketResult.options.length > 0 && (
-                <div className="space-y-3">
-                  {basketResult.options.map((opt) => (
-                    <div
-                      key={`${opt.mode}_${opt.rank}_${opt.primary_vendor_uid}`}
-                      className={`rounded-[8px] border p-3.5 space-y-2.5 ${
-                        opt.rank === 1
-                          ? 'border-[#0F5132] bg-[#ECFDF5]'
-                          : 'border-[#E5E7EB] bg-[#FFFFFF]'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="px-2 py-0.5 rounded-[4px] bg-[#111827] text-white font-mono text-[10px] font-bold">
-                              #{opt.rank}
-                            </span>
-                            <span className="text-xs font-semibold text-[#111827]">
-                              {opt.mode === 'two_store_split' && opt.secondary_shop_name
-                                ? `${opt.primary_shop_name} + ${opt.secondary_shop_name}`
-                                : opt.primary_shop_name}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-[4px] bg-[#F6F6F4] border border-[#E5E7EB] text-[#111827] text-[10px] font-semibold">
-                              {opt.mode === 'two_store_split' ? '2-Store Split' : 'Single Stop'}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-[#6B7280] mt-0.5 font-mono tabular-nums">
-                            {opt.primary_town}, {opt.primary_county}
-                            {opt.distance_km != null ? ` · ~${opt.distance_km.toFixed(1)} km` : ''} ·{' '}
-                            {opt.matched_count}/{opt.total_requested} items ({opt.coverage_pct}% match)
-                          </p>
-                        </div>
-                        <div className="text-right font-mono tabular-nums">
-                          <p className="text-sm font-bold text-[#111827]">
-                            {formatMoney(opt.estimated_total_kes)}
-                          </p>
-                          {opt.baseline_savings_kes > 0 && (
-                            <p className="text-[11px] font-bold text-[#0F5132]">
-                              Save {formatMoney(opt.baseline_savings_kes)}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="divide-y divide-[#E5E7EB] rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF]">
-                        {opt.lines.map((line, idx) => (
-                          <div
-                            key={`${line.matched_listing_id}_${idx}`}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]"
-                          >
-                            <span className="text-[#111827] truncate">
-                              <strong className="font-mono text-[#111827]">{line.qty}×</strong>{' '}
-                              {line.matched_product}{' '}
-                              <span className="text-[#6B7280]">({line.stock_badge})</span>
-                            </span>
-                            <span className="font-mono font-semibold text-[#111827] tabular-nums shrink-0">
-                              {formatMoney(line.line_total)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-
-                      {opt.missing_items.length > 0 && (
-                        <p className="text-[11px] text-[#C2410C]">
-                          Not stocked here: {opt.missing_items.join(', ')}
-                        </p>
-                      )}
-
-                      {onAddToTrip && (
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleApplyBasketOptionToTrip(opt)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[6px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-xs font-semibold"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            Apply Option #{opt.rank} to Trip
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <PriceAlertsPanel
+        open={priceAlertsOpen}
+        onClose={() => setPriceAlertsOpen(false)}
+        token={token}
+        vendorListings={vendorListings}
+        county={consumerLocation?.county || (countyFilter !== 'All' ? countyFilter : null)}
+        town={consumerLocation?.town || null}
+        onUnreadCountChange={(cnt) => setUnreadAlertsCount(cnt)}
+      />
 
       {/* Admin Moderation Modal */}
       {modModal.entry && (
@@ -5465,6 +5366,26 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       </button>
                     )}
                   </div>
+                </div>
+
+                {/* Full-width Price Intelligence v2 Card inside Quick View */}
+                <div className="sm:col-span-2 pt-2 border-t border-[#E5E7EB]">
+                  <PriceHistoryAndFreshnessCard
+                    canonicalId={qv.canonical_id || qv.canonical_key || null}
+                    productName={qv.product}
+                    county={qv.county}
+                    town={qv.town}
+                    currentPriceKes={effectivePrice}
+                    token={token}
+                    vendorListings={vendorListings}
+                    marketPrices={prices}
+                    ads={ads}
+                    onAlertCreated={() => {
+                      void fetchPriceAlerts(token)
+                        .then((r) => setUnreadAlertsCount(r.unread_count || 0))
+                        .catch(() => undefined);
+                    }}
+                  />
                 </div>
               </div>
             </div>

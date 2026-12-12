@@ -32,11 +32,22 @@ export const NetworkOffersComparisonCard: React.FC<NetworkOffersComparisonCardPr
   const partnerOffers = offers.filter((o) => o.listing_type === 'partner');
   const affiliateOffers = offers.filter((o) => o.listing_type === 'affiliate');
 
-  const renderOfferRow = (offer: PresentedNetworkOffer) => {
+  const renderOfferRow = (
+    offer: PresentedNetworkOffer & { is_sponsored?: boolean; last_price_verified_at?: string | null }
+  ) => {
     const effectiveMinor =
       offer.promo_price_minor !== null && offer.promo_price_minor < offer.price_minor
         ? offer.promo_price_minor
         : offer.price_minor;
+    const stampIso = offer.last_price_verified_at || offer.updated_at;
+    const stampText = stampIso
+      ? new Date(stampIso).toLocaleString('en-KE', {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : 'Unknown';
 
     return (
       <div
@@ -56,6 +67,11 @@ export const NetworkOffersComparisonCard: React.FC<NetworkOffersComparisonCardPr
                   ? 'Partner Merchant'
                   : 'Affiliate Referral'}
             </span>
+            {offer.is_sponsored && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold">
+                Sponsored
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-600 truncate">
             Seller listing: {offer.seller_description}
@@ -64,6 +80,8 @@ export const NetworkOffersComparisonCard: React.FC<NetworkOffersComparisonCardPr
             {[offer.county, offer.town].filter(Boolean).join(', ') || 'Kenya'}
             {' · '}
             {offer.stock_disclosure_label}
+            {' · '}
+            Updated {stampText}
           </p>
         </div>
 

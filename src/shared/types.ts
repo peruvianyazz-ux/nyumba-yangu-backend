@@ -840,6 +840,8 @@ export interface VendorListing {
   safety_buffer?: number;
   lat?: number;
   lng?: number;
+  is_sponsored?: boolean;
+  last_price_verified_at?: string;
   updated: string;
 }
 

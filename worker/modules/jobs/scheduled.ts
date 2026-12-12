@@ -5,6 +5,7 @@ import { createDefaultJobHandlers, executeJobIdempotently } from './handlers.ts'
 import { escalateDueWorkflowsD1 } from '../workflows/service.ts';
 import { ensureV2Schema } from '../_shared/v2SchemaBootstrap.ts';
 import { enqueueMonthlyModelBacktestJobs } from '../modelGovernance/monthlyBacktestJob.ts';
+import { enqueuePeriodicPriceAlertEvalJobs } from '../priceIntelligence/alertJob.ts';
 
 export interface ScheduledJobsRunSummary {
   claimed: number;
@@ -242,6 +243,9 @@ async function enqueueNightlyAccountingJobs(
       forceNightly
     );
     stmts.push(...monthlyBacktestStmts);
+
+    const priceAlertStmts = await enqueuePeriodicPriceAlertEvalJobs(env.DB, nowIso);
+    stmts.push(...priceAlertStmts);
 
     if (stmts.length > 0) {
       if (typeof env.DB.batch === 'function') {

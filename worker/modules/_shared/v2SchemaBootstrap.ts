@@ -13,7 +13,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v18';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v19';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = [
@@ -46,7 +46,9 @@ const CORE_BASE_DDL_STATEMENTS: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS vendor_subscription_overrides (uid TEXT PRIMARY KEY, username TEXT, shop_name TEXT, business_type TEXT, comp_free_tier TEXT, expires_at TEXT, lifetime_founding INTEGER NOT NULL DEFAULT 0, discount_pct INTEGER NOT NULL DEFAULT 0, reason TEXT, granted_by TEXT, granted_at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS business_licenses (uid TEXT PRIMARY KEY, tier_id TEXT NOT NULL, billing TEXT NOT NULL, issued_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, grace_days INTEGER NOT NULL DEFAULT 3, license_token TEXT NOT NULL, updated_at TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS vendor_etims_billing (uid TEXT PRIMARY KEY, etims_enabled INTEGER NOT NULL DEFAULT 0, etims_expires_at TEXT, etims_source TEXT NOT NULL DEFAULT 'disabled', etims_override_reason TEXT, updated_at TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS sync_idempotency (business_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, table_name TEXT NOT NULL, row_key TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (business_id, idempotency_key))"
+  "CREATE TABLE IF NOT EXISTS sync_idempotency (business_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, table_name TEXT NOT NULL, row_key TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (business_id, idempotency_key))",
+  "CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL, specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT '')",
+  "CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)"
 ];
 
 const JOBS_FINAL_CREATE_SQL = `CREATE TABLE IF NOT EXISTS jobs (
@@ -68,7 +70,9 @@ const JOBS_FINAL_CREATE_SQL = `CREATE TABLE IF NOT EXISTS jobs (
       'fixed_asset_depreciation',
       'real_estate_rent_invoicing',
       'analytics_aggregate',
-      'model_backtest_monthly'
+      'model_backtest_monthly',
+      'price_alert_eval',
+      'price_alert_dispatch'
     )
   ),
   payload TEXT NOT NULL,
@@ -108,7 +112,9 @@ const JOBS_V4_CREATE_SQL = `CREATE TABLE IF NOT EXISTS jobs_v4 (
       'fixed_asset_depreciation',
       'real_estate_rent_invoicing',
       'analytics_aggregate',
-      'model_backtest_monthly'
+      'model_backtest_monthly',
+      'price_alert_eval',
+      'price_alert_dispatch'
     )
   ),
   payload TEXT NOT NULL,
@@ -2884,7 +2890,232 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE TABLE IF NOT EXISTS analytic_figure_overrides ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT '__consolidated__', figure_id TEXT, figure_key TEXT NOT NULL, domain TEXT NOT NULL CHECK ( domain IN ( 'forecast', 'risk', 'business_health', 'cash_flow', 'inventory_science', 'fraud', 'pricing', 'simulation', 'erp' ) ), figure_label TEXT NOT NULL, original_value_text TEXT NOT NULL, override_value_text TEXT NOT NULL, override_value_minor INTEGER, reason TEXT NOT NULL, model_id TEXT, model_version TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'REVERTED')), overridden_by TEXT NOT NULL, overridden_at TEXT NOT NULL, reverted_by TEXT, reverted_at TEXT, revert_reason TEXT, idempotency_key TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (business_id, idempotency_key) )",
       "CREATE INDEX IF NOT EXISTS idx_analytic_fig_ovr_lookup ON analytic_figure_overrides (business_id, figure_key, status, overridden_at DESC)",
       "CREATE TABLE IF NOT EXISTS model_backtest_runs ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT '__consolidated__', domain TEXT NOT NULL, model_id TEXT NOT NULL, model_version TEXT NOT NULL, baseline_model_id TEXT NOT NULL, eval_period_ym TEXT NOT NULL, window_start TEXT NOT NULL, window_end TEXT NOT NULL, sample_count INTEGER NOT NULL DEFAULT 0, live_wape_bps INTEGER, live_mape_bps INTEGER, baseline_wape_bps INTEGER, baseline_mape_bps INTEGER, coverage80_bps INTEGER, degradation_bps INTEGER, status TEXT NOT NULL CHECK ( status IN ('HEALTHY', 'DEGRADING', 'FALLEN_BACK', 'INSUFFICIENT_DATA') ), auto_fallback_triggered INTEGER NOT NULL DEFAULT 0 CHECK (auto_fallback_triggered IN (0, 1)), fallback_reason TEXT, metrics_detail_json TEXT NOT NULL, triggered_by TEXT NOT NULL, idempotency_key TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (business_id, idempotency_key) )",
-      "CREATE INDEX IF NOT EXISTS idx_model_backtest_runs_lookup ON model_backtest_runs (business_id, eval_period_ym DESC, created_at DESC)"
+      "CREATE INDEX IF NOT EXISTS idx_model_backtest_runs_lookup ON model_backtest_runs (business_id, eval_period_ym DESC, created_at DESC)",
+      "CREATE TABLE IF NOT EXISTS doc_intel_quota_rules ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL DEFAULT '*', tier_id TEXT NOT NULL CHECK (tier_id IN ('free', 'starter', 'growth', 'business', 'enterprise', '*')), daily_scan_limit INTEGER NOT NULL DEFAULT 10 CHECK (daily_scan_limit >= 0), daily_cache_hit_limit INTEGER NOT NULL DEFAULT 250 CHECK (daily_cache_hit_limit >= 0), max_file_bytes INTEGER NOT NULL DEFAULT 4194304 CHECK (max_file_bytes > 0), cache_ttl_days INTEGER NOT NULL DEFAULT 30 CHECK (cache_ttl_days >= 1), effective_from TEXT NOT NULL, effective_to TEXT, verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION' CHECK (verification_status IN ('VERIFIED', 'NEEDS_VERIFICATION')), active INTEGER NOT NULL DEFAULT 1, note TEXT, updated_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_doc_intel_quota_lookup ON doc_intel_quota_rules (business_id, tier_id, active, effective_from DESC)",
+      "INSERT OR IGNORE INTO doc_intel_quota_rules ( id, business_id, tier_id, daily_scan_limit, daily_cache_hit_limit, max_file_bytes, cache_ttl_days, effective_from, effective_to, verification_status, active, note, updated_by, created_at, updated_at ) VALUES ( 'di_quota_free_2026', '*', 'free', 5, 100, 2097152, 30, '2026-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Editable baseline: Free tier 5 external vision extractions/day, 2 MiB max upload; verify commercial limits.', 'system', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z' ), ( 'di_quota_starter_2026', '*', 'starter', 25, 250, 4194304, 30, '2026-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Editable baseline: Starter tier 25 external vision extractions/day, 4 MiB max upload; verify commercial limits.', 'system', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z' ), ( 'di_quota_growth_2026', '*', 'growth', 100, 500, 5242880, 60, '2026-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Editable baseline: Growth tier 100 external vision extractions/day, 5 MiB max upload; verify commercial limits.', 'system', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z' ), ( 'di_quota_business_2026', '*', 'business', 300, 1000, 8388608, 90, '2026-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Editable baseline: Business tier 300 external vision extractions/day, 8 MiB max upload; verify commercial limits.', 'system', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z' ), ( 'di_quota_enterprise_2026', '*', 'enterprise', 1000, 2500, 10485760, 180, '2026-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Editable baseline: Enterprise tier 1000 external vision extractions/day, 10 MiB max upload; verify commercial limits.', 'system', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z' )",
+      "CREATE TABLE IF NOT EXISTS doc_intel_usage_daily ( business_id TEXT NOT NULL, usage_date TEXT NOT NULL, scans_used INTEGER NOT NULL DEFAULT 0, provider_calls INTEGER NOT NULL DEFAULT 0, cache_hits INTEGER NOT NULL DEFAULT 0, total_bytes INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, usage_date) )",
+      "CREATE TABLE IF NOT EXISTS doc_intel_extractions ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', document_id TEXT NOT NULL, file_hash TEXT NOT NULL, filename TEXT, mime_type TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0, document_type TEXT NOT NULL CHECK ( document_type IN ('supplier_invoice', 'receipt', 'delivery_note', 'bank_statement') ), vision_provider TEXT NOT NULL, vision_model TEXT NOT NULL, cache_hit INTEGER NOT NULL DEFAULT 0, cached_from_extraction_id TEXT, status TEXT NOT NULL DEFAULT 'EXTRACTED' CHECK ( status IN ('EXTRACTED', 'APPROVED', 'REJECTED', 'POSTED') ), raw_extraction_json TEXT NOT NULL, edited_draft_json TEXT NOT NULL, confidence_summary_json TEXT NOT NULL, approval_target_type TEXT CHECK ( approval_target_type IN ('SUPPLIER_INVOICE_DRAFT', 'BUSINESS_EXPENSE_DRAFT') ), approved_target_id TEXT, proposed_journal_json TEXT, posted_journal_id TEXT, posted_ap_bill_id TEXT, idempotency_key TEXT, cache_expires_at TEXT, created_by TEXT NOT NULL, approved_by TEXT, approved_at TEXT, rejected_by TEXT, rejected_at TEXT, rejection_reason TEXT, posted_by TEXT, posted_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_doc_intel_extractions_cache ON doc_intel_extractions (business_id, file_hash, document_type, vision_model, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_doc_intel_extractions_biz_status ON doc_intel_extractions (business_id, status, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_doc_intel_extractions_hash_any ON doc_intel_extractions (business_id, file_hash, document_type, created_at DESC)",
+      "CREATE TABLE IF NOT EXISTS doc_intel_field_feedback ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', extraction_id TEXT NOT NULL, document_type TEXT NOT NULL CHECK ( document_type IN ('supplier_invoice', 'receipt', 'delivery_note', 'bank_statement') ), vision_provider TEXT NOT NULL, vision_model TEXT NOT NULL, field_name TEXT NOT NULL, extracted_value TEXT NOT NULL, approved_value TEXT NOT NULL, was_corrected INTEGER NOT NULL DEFAULT 0 CHECK (was_corrected IN (0, 1)), raw_confidence_bps INTEGER NOT NULL DEFAULT 5000, calibrated_confidence_bps INTEGER NOT NULL DEFAULT 5000, reviewed_by TEXT NOT NULL, created_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_doc_intel_feedback_biz_model ON doc_intel_field_feedback (business_id, document_type, vision_model, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_doc_intel_feedback_extraction ON doc_intel_field_feedback (business_id, extraction_id)",
+      "CREATE TABLE IF NOT EXISTS doc_intel_confidence_stats ( business_id TEXT NOT NULL, document_type TEXT NOT NULL CHECK ( document_type IN ('supplier_invoice', 'receipt', 'delivery_note', 'bank_statement') ), vision_model TEXT NOT NULL, field_name TEXT NOT NULL, sample_count INTEGER NOT NULL DEFAULT 0, exact_match_count INTEGER NOT NULL DEFAULT 0, correction_count INTEGER NOT NULL DEFAULT 0, sum_raw_confidence_bps INTEGER NOT NULL DEFAULT 0, last_accuracy_bps INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, document_type, vision_model, field_name) )"
+    ]
+  },
+  {
+    "kind": "alter",
+    "alters": [
+      {
+        "table": "canonical_catalog",
+        "column": "gtin",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN gtin TEXT"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "manufacturer",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN manufacturer TEXT"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "standard_name",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN standard_name TEXT"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "attributes_json",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN attributes_json TEXT NOT NULL DEFAULT '{}'"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "packaging_hierarchy_json",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN packaging_hierarchy_json TEXT NOT NULL DEFAULT '[]'"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "unit_of_measure",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN unit_of_measure TEXT"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "regulatory_class_code",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN regulatory_class_code TEXT NOT NULL DEFAULT 'UNCLASSIFIED'"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "images_json",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "source_provenance_json",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN source_provenance_json TEXT NOT NULL DEFAULT '{}'"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "ref_price_minor",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN ref_price_minor INTEGER NOT NULL DEFAULT 0"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "verification_status",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION'"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "status",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "created_at",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN created_at TEXT"
+      },
+      {
+        "table": "canonical_catalog",
+        "column": "updated_at",
+        "sql": "ALTER TABLE canonical_catalog ADD COLUMN updated_at TEXT"
+      }
+    ]
+  },
+  {
+    "kind": "batch",
+    "statements": [
+      "CREATE INDEX IF NOT EXISTS idx_canonical_catalog_gtin ON canonical_catalog (gtin)",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_catalog_std_name ON canonical_catalog (standard_name)",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_catalog_reg_class ON canonical_catalog (regulatory_class_code, status)",
+      "CREATE TABLE IF NOT EXISTS canonical_regulatory_classes ( id TEXT PRIMARY KEY, class_code TEXT NOT NULL, authority_code TEXT NOT NULL, name TEXT NOT NULL, requires_license INTEGER NOT NULL DEFAULT 0 CHECK (requires_license IN (0, 1)), requires_batch_expiry INTEGER NOT NULL DEFAULT 0 CHECK (requires_batch_expiry IN (0, 1)), restricted_channel_only INTEGER NOT NULL DEFAULT 0 CHECK (restricted_channel_only IN (0, 1)), effective_from TEXT NOT NULL, effective_to TEXT, verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION' CHECK (verification_status IN ('VERIFIED', 'NEEDS_VERIFICATION')), active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), notes TEXT, updated_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (class_code, effective_from) )",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_reg_classes_lookup ON canonical_regulatory_classes (class_code, active, effective_from DESC)",
+      "INSERT OR IGNORE INTO canonical_regulatory_classes ( id, class_code, authority_code, name, requires_license, requires_batch_expiry, restricted_channel_only, effective_from, effective_to, verification_status, active, notes, updated_by, created_at, updated_at ) VALUES ( 'reg_unclassified_2025', 'UNCLASSIFIED', 'MAZE_CATALOG', 'Unclassified General Merchandise (Verify Class)', 0, 0, 0, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Default placeholder regulatory class until product class is verified.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'reg_food_kebs_2025', 'GENERAL_FOOD_BEVERAGE', 'KEBS', 'Packaged Food & Agricultural Produce (Verify Standard)', 0, 1, 0, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Placeholder class for food/pantry staples requiring batch/expiry awareness; verify KEBS mark rules.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'reg_pharma_ppb_2025', 'PHARMA_CONTROLLED', 'PPB', 'Pharmacy & Healthcare Regulated Class (Verify Schedule)', 1, 1, 1, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Placeholder class for regulated healthcare products; verify PPB schedule and licensing.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'reg_agro_pcpb_2025', 'AGROVET_INPUT', 'PCPB', 'Agrovet & Crop Input Class (Verify Registration)', 1, 1, 1, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Placeholder class for agrovet inputs; verify PCPB registration requirements.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'reg_energy_epra_2025', 'LPG_PETROLEUM', 'EPRA', 'LPG & Petroleum Energy Class (Verify Permit)', 1, 0, 0, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Placeholder class for LPG/petroleum goods; verify EPRA permit requirements.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' )",
+      "CREATE TABLE IF NOT EXISTS canonical_token_synonyms ( id TEXT PRIMARY KEY, synonym_type TEXT NOT NULL DEFAULT 'TOKEN' CHECK (synonym_type IN ('TOKEN', 'PHRASE')), source_term TEXT NOT NULL, target_term TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en-KE', effective_from TEXT NOT NULL DEFAULT '2025-01-01', effective_to TEXT, verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION' CHECK (verification_status IN ('VERIFIED', 'NEEDS_VERIFICATION')), active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), notes TEXT, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (synonym_type, source_term, effective_from) )",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_synonyms_active ON canonical_token_synonyms (active, synonym_type, source_term)",
+      "INSERT OR IGNORE INTO canonical_token_synonyms ( id, synonym_type, source_term, target_term, locale, effective_from, effective_to, verification_status, active, notes, created_by, created_at, updated_at ) VALUES ('syn_mchele_rice', 'TOKEN', 'mchele', 'rice', 'sw-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Swahili term for rice', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('syn_basmat_basmati', 'TOKEN', 'basmat', 'basmati', 'en-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Common spelling variant for basmati', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('syn_sukari_sugar', 'TOKEN', 'sukari', 'sugar', 'sw-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Swahili term for sugar', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('syn_maziwa_milk', 'TOKEN', 'maziwa', 'milk', 'sw-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Swahili term for milk', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('syn_chumvi_salt', 'TOKEN', 'chumvi', 'salt', 'sw-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Swahili term for salt', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('syn_maharagwe_bean', 'TOKEN', 'maharagwe', 'bean', 'sw-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Swahili term for beans', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('syn_green_grams_ndengu', 'PHRASE', 'green grams', 'ndengu', 'en-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Kenyan English to Swahili legume variant', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('syn_unga_ugali_maize', 'PHRASE', 'unga wa ugali', 'maize flour', 'sw-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Swahili phrase for maize meal', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('syn_cooking_gas_lpg', 'PHRASE', 'cooking gas', 'lpg gas', 'en-KE', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Common term for LPG cylinder refills', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+      "CREATE TABLE IF NOT EXISTS canonical_product_aliases ( id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL, alias_text TEXT NOT NULL, normalized_alias_text TEXT NOT NULL, normalized_token_key TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en-KE', source_kind TEXT NOT NULL DEFAULT 'CURATED' CHECK (source_kind IN ('CURATED', 'MODERATION_APPROVED', 'VENDOR_IMPORT', 'PARTNER_FEED')), active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION' CHECK (verification_status IN ('VERIFIED', 'NEEDS_VERIFICATION')), created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (canonical_id, normalized_alias_text) )",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_aliases_token_key ON canonical_product_aliases (normalized_token_key, active)",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_aliases_norm_text ON canonical_product_aliases (normalized_alias_text, active)",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_aliases_canonical ON canonical_product_aliases (canonical_id, active)",
+      "CREATE TABLE IF NOT EXISTS canonical_seller_mappings ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', listing_type TEXT NOT NULL DEFAULT 'direct_vendor' CHECK (listing_type IN ('direct_vendor', 'partner', 'affiliate')), partner_code TEXT, seller_identifier_type TEXT NOT NULL DEFAULT 'SKU_CODE' CHECK (seller_identifier_type IN ('SKU_CODE', 'SKU_ID', 'BARCODE_GTIN', 'PARTNER_ITEM_ID', 'AFFILIATE_OFFER_ID')), seller_identifier TEXT NOT NULL, canonical_id TEXT NOT NULL, original_description TEXT NOT NULL, original_brand TEXT, original_unit TEXT, original_gtin TEXT, original_specs TEXT, normalized_token_key TEXT, mapping_status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (mapping_status IN ('ACTIVE', 'PENDING_REVIEW', 'SUPERSEDED', 'REJECTED')), match_method TEXT NOT NULL DEFAULT 'MANUAL' CHECK (match_method IN ('EXACT_GTIN', 'EXACT_ALIAS', 'SYNONYM_TOKEN', 'MODERATOR_APPROVED', 'PROMOTED_NEW', 'MANUAL')), confidence_bps INTEGER NOT NULL DEFAULT 10000 CHECK (confidence_bps >= 0 AND confidence_bps <= 10000), source_provenance_json TEXT NOT NULL DEFAULT '{}', idempotency_key TEXT, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_seller_map_unique ON canonical_seller_mappings (business_id, listing_type, seller_identifier_type, seller_identifier)",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_seller_map_biz ON canonical_seller_mappings (business_id, branch_id, mapping_status, updated_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_seller_map_canon ON canonical_seller_mappings (canonical_id, mapping_status)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_seller_map_idem ON canonical_seller_mappings (business_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+      "CREATE TABLE IF NOT EXISTS canonical_moderation_queue ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', listing_type TEXT NOT NULL DEFAULT 'direct_vendor' CHECK (listing_type IN ('direct_vendor', 'partner', 'affiliate')), partner_code TEXT, seller_identifier_type TEXT NOT NULL DEFAULT 'SKU_CODE' CHECK (seller_identifier_type IN ('SKU_CODE', 'SKU_ID', 'BARCODE_GTIN', 'PARTNER_ITEM_ID', 'AFFILIATE_OFFER_ID')), seller_identifier TEXT NOT NULL, original_description TEXT NOT NULL, original_brand TEXT, original_unit TEXT, extracted_gtin TEXT, category_hint TEXT, unit_price_minor INTEGER NOT NULL DEFAULT 0 CHECK (unit_price_minor >= 0), normalized_token_key TEXT, suggested_matches_json TEXT NOT NULL DEFAULT '[]', top_candidate_canonical_id TEXT, top_candidate_score_bps INTEGER NOT NULL DEFAULT 0 CHECK (top_candidate_score_bps >= 0 AND top_candidate_score_bps <= 10000), status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED_LINKED', 'PROMOTED_NEW', 'REJECTED')), resolved_canonical_id TEXT, resolution_note TEXT, create_alias_on_approve INTEGER NOT NULL DEFAULT 1 CHECK (create_alias_on_approve IN (0, 1)), submitted_by TEXT, reviewed_by TEXT, reviewed_at TEXT, idempotency_key TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_mod_queue_status ON canonical_moderation_queue (status, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_canonical_mod_queue_biz ON canonical_moderation_queue (business_id, status, created_at DESC)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_mod_queue_idem ON canonical_moderation_queue (business_id, idempotency_key) WHERE idempotency_key IS NOT NULL"
+    ]
+  },
+  {
+    "kind": "alter",
+    "alters": [
+      {
+        "table": "vendor_listings",
+        "column": "listing_type",
+        "sql": "ALTER TABLE vendor_listings ADD COLUMN listing_type TEXT NOT NULL DEFAULT 'direct_vendor'"
+      },
+      {
+        "table": "vendor_listings",
+        "column": "canonical_id",
+        "sql": "ALTER TABLE vendor_listings ADD COLUMN canonical_id TEXT"
+      },
+      {
+        "table": "vendor_listings",
+        "column": "partner_code",
+        "sql": "ALTER TABLE vendor_listings ADD COLUMN partner_code TEXT"
+      },
+      {
+        "table": "vendor_listings",
+        "column": "affiliate_url",
+        "sql": "ALTER TABLE vendor_listings ADD COLUMN affiliate_url TEXT"
+      },
+      {
+        "table": "vendor_listings",
+        "column": "platform_controlled_stock",
+        "sql": "ALTER TABLE vendor_listings ADD COLUMN platform_controlled_stock INTEGER NOT NULL DEFAULT 1"
+      }
+    ]
+  },
+  {
+    "kind": "batch",
+    "statements": [
+      "CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_type ON vendor_listings (canonical_id, listing_type, price ASC)",
+      "CREATE TABLE IF NOT EXISTS commerce_network_listings ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', canonical_id TEXT NOT NULL, seller_mapping_id TEXT, listing_type TEXT NOT NULL CHECK (listing_type IN ('direct_vendor', 'partner', 'affiliate')), partner_code TEXT, seller_identifier TEXT NOT NULL, seller_description TEXT NOT NULL, shop_name TEXT NOT NULL, county TEXT, town TEXT, currency TEXT NOT NULL DEFAULT 'KES', price_minor INTEGER NOT NULL DEFAULT 0 CHECK (price_minor >= 0), promo_price_minor INTEGER CHECK (promo_price_minor IS NULL OR promo_price_minor >= 0), platform_controlled_stock INTEGER NOT NULL DEFAULT 0 CHECK (platform_controlled_stock IN (0, 1)), stock_control_mode TEXT NOT NULL CHECK ( (listing_type = 'direct_vendor' AND stock_control_mode = 'SELLER_POS_CONTROLLED') OR (listing_type = 'partner' AND platform_controlled_stock = 0 AND stock_control_mode = 'PARTNER_EXTERNAL_UNCONTROLLED') OR (listing_type = 'affiliate' AND platform_controlled_stock = 0 AND stock_control_mode = 'AFFILIATE_REFERRAL_NO_INVENTORY') ), reported_available_qty REAL, external_offer_url TEXT, disclosure_text TEXT NOT NULL, attributes_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'PAUSED', 'ARCHIVED')), idempotency_key TEXT, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_network_listings_canonical ON commerce_network_listings (canonical_id, status, listing_type, price_minor ASC)",
+      "CREATE INDEX IF NOT EXISTS idx_network_listings_biz ON commerce_network_listings (business_id, branch_id, status, updated_at DESC)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_network_listings_idem ON commerce_network_listings (business_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+      "CREATE TABLE IF NOT EXISTS pf_households ( id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_uid TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'KES', coa_business_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_households_owner ON pf_households (owner_uid, updated_at DESC)",
+      "CREATE TABLE IF NOT EXISTS pf_household_members ( household_id TEXT NOT NULL, member_uid TEXT NOT NULL, username TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'contributor' CHECK (role IN ('owner', 'admin', 'editor', 'contributor', 'viewer')), invited_by TEXT, active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (household_id, member_uid) )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_members_user ON pf_household_members (member_uid, active, household_id)",
+      "CREATE TABLE IF NOT EXISTS pf_wallets ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, owner_uid TEXT NOT NULL, name TEXT NOT NULL, wallet_type TEXT NOT NULL CHECK (wallet_type IN ('cash', 'mpesa', 'bank', 'sacco')), provider_name TEXT, account_ref TEXT, currency TEXT NOT NULL DEFAULT 'KES', coa_account_code TEXT NOT NULL DEFAULT '1010', opening_balance_minor INTEGER NOT NULL DEFAULT 0, current_balance_minor INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_wallets_household ON pf_wallets (household_id, active, wallet_type)",
+      "CREATE TABLE IF NOT EXISTS pf_transactions ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, created_by_uid TEXT NOT NULL, created_by_username TEXT, kind TEXT NOT NULL CHECK ( kind IN ( 'income', 'expense', 'transfer', 'bill_payment', 'goal_contribution', 'goal_withdrawal', 'debt_payment' ) ), wallet_id TEXT NOT NULL, counterparty_wallet_id TEXT, amount_minor INTEGER NOT NULL CHECK (amount_minor > 0), tx_date TEXT NOT NULL, period_ym TEXT NOT NULL, category TEXT NOT NULL, merchant_or_source TEXT NOT NULL, item_name TEXT, quantity REAL NOT NULL DEFAULT 1, unit_of_measure TEXT, unit_price_minor INTEGER, notes TEXT, categorization_source TEXT NOT NULL DEFAULT 'manual' CHECK (categorization_source IN ('manual', 'learned_rule', 'keyword', 'import')), rule_id TEXT, journal_id TEXT, source_purchase_id TEXT, idempotency_key TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_pf_transactions_idem ON pf_transactions (household_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_pf_transactions_purchase_bridge ON pf_transactions (household_id, source_purchase_id) WHERE source_purchase_id IS NOT NULL",
+      "CREATE INDEX IF NOT EXISTS idx_pf_transactions_household_date ON pf_transactions (household_id, tx_date DESC, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_pf_transactions_period_cat ON pf_transactions (household_id, period_ym, kind, category)",
+      "CREATE TABLE IF NOT EXISTS pf_category_rules ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, owner_uid TEXT NOT NULL, pattern TEXT NOT NULL, match_type TEXT NOT NULL DEFAULT 'contains' CHECK (match_type IN ('exact', 'contains', 'starts_with')), tx_kind TEXT NOT NULL DEFAULT 'expense' CHECK (tx_kind IN ('expense', 'income', 'any')), category TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 100, confidence_hits INTEGER NOT NULL DEFAULT 1, learned_from_corrections INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), last_used_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_rules_household ON pf_category_rules (household_id, active, priority DESC, confidence_hits DESC)",
+      "CREATE TABLE IF NOT EXISTS pf_recurring_bills ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, owner_uid TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'bill' CHECK (kind IN ('bill', 'subscription', 'income')), category TEXT NOT NULL, merchant_or_source TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK (amount_minor > 0), cadence TEXT NOT NULL DEFAULT 'MONTHLY' CHECK (cadence IN ('WEEKLY', 'BIWEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY')), next_due_date TEXT NOT NULL, reminder_days_before INTEGER NOT NULL DEFAULT 3, wallet_id TEXT, last_paid_date TEXT, detected_from_history INTEGER NOT NULL DEFAULT 0 CHECK (detected_from_history IN (0, 1)), status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'PAUSED', 'ARCHIVED')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_bills_household_due ON pf_recurring_bills (household_id, status, next_due_date ASC)",
+      "CREATE TABLE IF NOT EXISTS pf_savings_goals ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, owner_uid TEXT NOT NULL, title TEXT NOT NULL, target_minor INTEGER NOT NULL CHECK (target_minor > 0), current_minor INTEGER NOT NULL DEFAULT 0, target_date TEXT, monthly_target_minor INTEGER NOT NULL DEFAULT 0, linked_wallet_id TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'COMPLETED', 'PAUSED')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_goals_household ON pf_savings_goals (household_id, status, updated_at DESC)",
+      "CREATE TABLE IF NOT EXISTS pf_goal_contributions ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, goal_id TEXT NOT NULL, wallet_id TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK (amount_minor > 0), tx_date TEXT NOT NULL, direction TEXT NOT NULL DEFAULT 'CONTRIBUTE' CHECK (direction IN ('CONTRIBUTE', 'WITHDRAW')), notes TEXT, journal_id TEXT, idempotency_key TEXT, created_by_uid TEXT NOT NULL, created_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_goal_contrib_goal ON pf_goal_contributions (household_id, goal_id, tx_date DESC)",
+      "CREATE TABLE IF NOT EXISTS pf_debts ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, owner_uid TEXT NOT NULL, lender TEXT NOT NULL, title TEXT NOT NULL, debt_type TEXT NOT NULL DEFAULT 'loan' CHECK (debt_type IN ('loan', 'sacco', 'mobile_loan', 'credit_card', 'chama', 'informal')), principal_minor INTEGER NOT NULL CHECK (principal_minor > 0), balance_minor INTEGER NOT NULL CHECK (balance_minor >= 0), apr_bps INTEGER NOT NULL DEFAULT 0 CHECK (apr_bps >= 0), min_payment_minor INTEGER NOT NULL DEFAULT 0 CHECK (min_payment_minor >= 0), due_day_of_month INTEGER NOT NULL DEFAULT 5 CHECK (due_day_of_month BETWEEN 1 AND 31), linked_wallet_id TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'PAID_OFF', 'PAUSED')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_debts_household ON pf_debts (household_id, status, balance_minor DESC)",
+      "CREATE TABLE IF NOT EXISTS pf_debt_payments ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, debt_id TEXT NOT NULL, wallet_id TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK (amount_minor > 0), principal_minor INTEGER NOT NULL DEFAULT 0, interest_minor INTEGER NOT NULL DEFAULT 0, tx_date TEXT NOT NULL, notes TEXT, journal_id TEXT, idempotency_key TEXT, created_by_uid TEXT NOT NULL, created_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_debt_payments_debt ON pf_debt_payments (household_id, debt_id, tx_date DESC)",
+      "CREATE TABLE IF NOT EXISTS pf_shared_budgets ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, owner_uid TEXT NOT NULL, category TEXT NOT NULL, period_ym TEXT NOT NULL, limit_minor INTEGER NOT NULL CHECK (limit_minor >= 0), alert_threshold_bps INTEGER NOT NULL DEFAULT 8000, rollover_enabled INTEGER NOT NULL DEFAULT 0 CHECK (rollover_enabled IN (0, 1)), notes TEXT, created_by_uid TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (household_id, category, period_ym) )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_budgets_household_period ON pf_shared_budgets (household_id, period_ym, category)",
+      "CREATE TABLE IF NOT EXISTS pf_effective_rules ( id TEXT PRIMARY KEY, household_id TEXT NOT NULL, rule_key TEXT NOT NULL, value_int INTEGER NOT NULL, unit TEXT NOT NULL, effective_from TEXT NOT NULL, effective_to TEXT, verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION' CHECK (verification_status IN ('VERIFIED', 'NEEDS_VERIFICATION')), notes TEXT, updated_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (household_id, rule_key, effective_from) )",
+      "CREATE INDEX IF NOT EXISTS idx_pf_effective_rules_lookup ON pf_effective_rules (household_id, rule_key, effective_from DESC)",
+      "INSERT OR IGNORE INTO pf_effective_rules ( id, household_id, rule_key, value_int, unit, effective_from, effective_to, verification_status, notes, updated_by, created_at, updated_at ) VALUES ( 'pf_rule_anom_z_default', '__default__', 'ANOMALY_Z_THRESHOLD_BPS', 20000, 'bps', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 'Default spending anomaly sensitivity threshold (2.00x = 20000 bps above baseline MAD/sigma). Review per household.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'pf_rule_anom_min_hist_default', '__default__', 'ANOMALY_MIN_HISTORY_COUNT', 3, 'count', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 'Minimum historical samples before raising a category/merchant spending anomaly alert.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'pf_rule_rec_tol_default', '__default__', 'RECURRING_AMOUNT_TOLERANCE_BPS', 1500, 'bps', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 'Tolerance band (15.00% = 1500 bps) for detecting recurring periodic charges across history.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'pf_rule_forecast_days_default', '__default__', 'FORECAST_LOOKBACK_DAYS', 90, 'days', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 'Historical lookback window (days) used for monthly spending forecast and budget overrun Monte Carlo.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'pf_rule_budget_warn_default', '__default__', 'BUDGET_ALERT_DEFAULT_BPS', 8000, 'bps', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 'Default household budget warning threshold (80.00% = 8000 bps).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' ), ( 'pf_rule_inflation_span_default', '__default__', 'INFLATION_MIN_SPAN_DAYS', 14, 'days', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 'Minimum day span between baseline and latest unit price observations for personal inflation basket.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z' )",
+      "CREATE TABLE IF NOT EXISTS price_intelligence_rules ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL DEFAULT '*', branch_id TEXT NOT NULL DEFAULT '*', rule_key TEXT NOT NULL CHECK ( rule_key IN ( 'FRESHNESS_LIVE_MAX_HOURS', 'FRESHNESS_FRESH_MAX_HOURS', 'FRESHNESS_AGING_MAX_HOURS', 'FRESHNESS_STALE_CUTOFF_HOURS', 'FRESHNESS_AGING_PENALTY_BPS', 'FRESHNESS_STALE_PENALTY_BPS', 'FRESHNESS_EXPIRED_PENALTY_BPS', 'MIN_SPLIT_NET_SAVINGS_MINOR', 'EXTRA_STOP_TIME_OVERHEAD_MINOR', 'ALERT_COOLDOWN_MINUTES', 'ALERT_MIN_DROP_BPS' ) ), value_int INTEGER NOT NULL CHECK (value_int >= 0), unit TEXT NOT NULL CHECK (unit IN ('hours', 'minutes', 'bps', 'minor')), effective_from TEXT NOT NULL, effective_to TEXT, verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION' CHECK (verification_status IN ('VERIFIED', 'NEEDS_VERIFICATION')), active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), notes TEXT, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (business_id, branch_id, rule_key, effective_from) )",
+      "CREATE INDEX IF NOT EXISTS idx_price_intel_rules_lookup ON price_intelligence_rules (business_id, branch_id, rule_key, effective_from DESC)",
+      "INSERT OR IGNORE INTO price_intelligence_rules ( id, business_id, branch_id, rule_key, value_int, unit, effective_from, effective_to, verification_status, active, notes, created_by, created_at, updated_at ) VALUES ('pir_glob_live_hrs', '*', '*', 'FRESHNESS_LIVE_MAX_HOURS', 24, 'hours', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Maximum age in hours for LIVE price freshness tier (10000 bps).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_fresh_hrs', '*', '*', 'FRESHNESS_FRESH_MAX_HOURS', 72, 'hours', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Maximum age in hours for FRESH price tier (8500 bps).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_aging_hrs', '*', '*', 'FRESHNESS_AGING_MAX_HOURS', 168, 'hours', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Maximum age in hours for AGING price tier (7 days).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_stale_hrs', '*', '*', 'FRESHNESS_STALE_CUTOFF_HOURS', 720, 'hours', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Age in hours after which prices become EXPIRED (30 days).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_aging_pen', '*', '*', 'FRESHNESS_AGING_PENALTY_BPS', 400, 'bps', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Freshness uncertainty penalty added to effective comparison cost for AGING quotes (400 bps = +4%).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_stale_pen', '*', '*', 'FRESHNESS_STALE_PENALTY_BPS', 1200, 'bps', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Freshness uncertainty penalty added to effective comparison cost for STALE quotes (1200 bps = +12%).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_exp_pen', '*', '*', 'FRESHNESS_EXPIRED_PENALTY_BPS', 2500, 'bps', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Freshness uncertainty penalty added to effective comparison cost for EXPIRED quotes (2500 bps = +25%).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_min_split_sav', '*', '*', 'MIN_SPLIT_NET_SAVINGS_MINOR', 5000, 'minor', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Minimum net saving in minor units (5000 = KES 50.00) required after transport fare to recommend splitting shops.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_stop_oh', '*', '*', 'EXTRA_STOP_TIME_OVERHEAD_MINOR', 3000, 'minor', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Optional convenience hurdle per extra shop stop (3000 = KES 30.00) when weighing split convenience.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_alert_cool', '*', '*', 'ALERT_COOLDOWN_MINUTES', 360, 'minutes', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Minimum cooldown in minutes before re-triggering the same price alert (6 hours).', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z'), ('pir_glob_alert_drop', '*', '*', 'ALERT_MIN_DROP_BPS', 300, 'bps', '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, 'Default minimum price drop (300 bps = 3%) to fire PRICE_DROP alerts.', 'system', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+      "CREATE TABLE IF NOT EXISTS canonical_price_history ( id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', listing_id TEXT, listing_type TEXT NOT NULL DEFAULT 'direct_vendor' CHECK (listing_type IN ('direct_vendor', 'partner', 'affiliate', 'crowd_verified', 'catalog_ref')), shop_name TEXT NOT NULL, county TEXT, town TEXT, currency TEXT NOT NULL DEFAULT 'KES', price_minor INTEGER NOT NULL CHECK (price_minor >= 0), promo_price_minor INTEGER CHECK (promo_price_minor IS NULL OR promo_price_minor >= 0), effective_price_minor INTEGER NOT NULL CHECK (effective_price_minor >= 0), availability_status TEXT NOT NULL DEFAULT 'IN_STOCK' CHECK (availability_status IN ('IN_STOCK', 'LOW_STOCK', 'OUT_OF_STOCK', 'PARTNER_REPORTED', 'EXTERNAL_UNCONTROLLED')), reported_available_qty REAL, is_sponsored INTEGER NOT NULL DEFAULT 0 CHECK (is_sponsored IN (0, 1)), source_kind TEXT NOT NULL DEFAULT 'LISTING_UPDATE' CHECK (source_kind IN ('POS_SYNC', 'LISTING_UPDATE', 'PARTNER_FEED', 'AFFILIATE_SYNC', 'CROWD_VERIFIED', 'ADMIN_SEED')), observed_at TEXT NOT NULL, idempotency_key TEXT, created_by TEXT, created_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_canon_price_hist_canon_time ON canonical_price_history (canonical_id, observed_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_canon_price_hist_biz ON canonical_price_history (business_id, branch_id, observed_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_canon_price_hist_listing ON canonical_price_history (listing_id, observed_at DESC)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_canon_price_hist_idem ON canonical_price_history (business_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
+      "CREATE TABLE IF NOT EXISTS canonical_product_substitutes ( id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL, substitute_canonical_id TEXT NOT NULL, relation_type TEXT NOT NULL DEFAULT 'ALTERNATIVE_BRAND' CHECK (relation_type IN ('ALTERNATIVE_BRAND', 'PACK_SIZE_EQUIVALENT', 'CATEGORY_EQUIVALENT', 'GENERIC_EQUIVALENT')), unit_conversion_factor_milli INTEGER NOT NULL DEFAULT 1000 CHECK (unit_conversion_factor_milli > 0), similarity_bps INTEGER NOT NULL DEFAULT 8500 CHECK (similarity_bps >= 0 AND similarity_bps <= 10000), bidirectional INTEGER NOT NULL DEFAULT 1 CHECK (bidirectional IN (0, 1)), reason TEXT, effective_from TEXT NOT NULL DEFAULT '2025-01-01', effective_to TEXT, verification_status TEXT NOT NULL DEFAULT 'NEEDS_VERIFICATION' CHECK (verification_status IN ('VERIFIED', 'NEEDS_VERIFICATION')), active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, CHECK (canonical_id != substitute_canonical_id), UNIQUE (canonical_id, substitute_canonical_id, effective_from) )",
+      "CREATE INDEX IF NOT EXISTS idx_canon_substitutes_lookup ON canonical_product_substitutes (canonical_id, active, similarity_bps DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_canon_substitutes_reverse ON canonical_product_substitutes (substitute_canonical_id, active, bidirectional)",
+      "CREATE TABLE IF NOT EXISTS price_alerts ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL DEFAULT '__consumer__', branch_id TEXT NOT NULL DEFAULT 'main', owner_uid TEXT NOT NULL, canonical_id TEXT NOT NULL, product_name_snapshot TEXT NOT NULL, alert_type TEXT NOT NULL DEFAULT 'TARGET_PRICE' CHECK (alert_type IN ('TARGET_PRICE', 'PRICE_DROP', 'BACK_IN_STOCK')), target_price_minor INTEGER CHECK (target_price_minor IS NULL OR target_price_minor >= 0), min_drop_bps INTEGER CHECK (min_drop_bps IS NULL OR (min_drop_bps >= 0 AND min_drop_bps <= 10000)), county TEXT, town TEXT, channel TEXT NOT NULL DEFAULT 'in_app' CHECK (channel IN ('in_app', 'email', 'sms')), recipient_contact TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'PAUSED', 'TRIGGERED_ONCE', 'ARCHIVED')), baseline_price_minor INTEGER CHECK (baseline_price_minor IS NULL OR baseline_price_minor >= 0), last_notified_price_minor INTEGER CHECK (last_notified_price_minor IS NULL OR last_notified_price_minor >= 0), last_triggered_at TEXT, idempotency_key TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_price_alerts_owner ON price_alerts (owner_uid, status, updated_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_price_alerts_canon_active ON price_alerts (canonical_id, status, alert_type)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_price_alerts_idem ON price_alerts (owner_uid, idempotency_key) WHERE idempotency_key IS NOT NULL",
+      "CREATE TABLE IF NOT EXISTS price_alert_deliveries ( id TEXT PRIMARY KEY, alert_id TEXT NOT NULL, business_id TEXT NOT NULL DEFAULT '__consumer__', branch_id TEXT NOT NULL DEFAULT 'main', owner_uid TEXT NOT NULL, canonical_id TEXT NOT NULL, listing_id TEXT, shop_name TEXT NOT NULL, county TEXT, town TEXT, triggered_price_minor INTEGER NOT NULL CHECK (triggered_price_minor >= 0), previous_price_minor INTEGER CHECK (previous_price_minor IS NULL OR previous_price_minor >= 0), freshness_score_bps INTEGER NOT NULL DEFAULT 10000 CHECK (freshness_score_bps >= 0 AND freshness_score_bps <= 10000), freshness_tier TEXT NOT NULL DEFAULT 'LIVE', job_id TEXT, channel TEXT NOT NULL DEFAULT 'in_app' CHECK (channel IN ('in_app', 'email', 'sms')), delivery_status TEXT NOT NULL DEFAULT 'DELIVERED' CHECK (delivery_status IN ('QUEUED', 'DELIVERED', 'FAILED')), message TEXT NOT NULL, read_at TEXT, idempotency_key TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (alert_id, idempotency_key) )",
+      "CREATE INDEX IF NOT EXISTS idx_price_alert_deliv_owner ON price_alert_deliveries (owner_uid, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_price_alert_deliv_unread ON price_alert_deliveries (owner_uid, read_at, created_at DESC)"
+    ]
+  },
+  {
+    "kind": "alter",
+    "alters": [
+      {
+        "table": "commerce_network_listings",
+        "column": "is_sponsored",
+        "sql": "ALTER TABLE commerce_network_listings ADD COLUMN is_sponsored INTEGER NOT NULL DEFAULT 0"
+      },
+      {
+        "table": "commerce_network_listings",
+        "column": "last_price_verified_at",
+        "sql": "ALTER TABLE commerce_network_listings ADD COLUMN last_price_verified_at TEXT"
+      },
+      {
+        "table": "vendor_listings",
+        "column": "is_sponsored",
+        "sql": "ALTER TABLE vendor_listings ADD COLUMN is_sponsored INTEGER NOT NULL DEFAULT 0"
+      },
+      {
+        "table": "vendor_listings",
+        "column": "last_price_verified_at",
+        "sql": "ALTER TABLE vendor_listings ADD COLUMN last_price_verified_at TEXT"
+      }
     ]
   }
 ];
@@ -2939,7 +3170,7 @@ async function ensureJobsFinalTable(db: Env['DB']): Promise<void> {
     return;
   }
 
-  if (existing.sql && existing.sql.includes('model_backtest_monthly')) {
+  if (existing.sql && existing.sql.includes('price_alert_dispatch')) {
     await executeD1Batch(db, JOBS_INDEX_SQLS);
     return;
   }
@@ -2981,7 +3212,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
     const [tablesRow, jobsRow, approvalCols, expenseCols] = await Promise.all([
       db
         .prepare(
-          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs')"
+          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs', 'price_intelligence_rules', 'canonical_price_history', 'canonical_product_substitutes', 'price_alerts', 'price_alert_deliveries')"
         )
         .first<{ cnt: number }>()
         .catch(() => null),
@@ -3005,8 +3236,8 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
       (c) => String(c.name).toLowerCase() === 'expense_stage'
     );
     if (
-      Number(tablesRow?.cnt || 0) === 42 &&
-      Boolean(jobsRow?.sql && jobsRow.sql.includes('model_backtest_monthly')) &&
+      Number(tablesRow?.cnt || 0) === 47 &&
+      Boolean(jobsRow?.sql && jobsRow.sql.includes('price_alert_dispatch')) &&
       hasApprovalWf &&
       hasExpenseStage
     ) {

@@ -24,6 +24,10 @@ import {
   processAnalyticsAggregateJob,
 } from '../analytics/aggregateJob.ts';
 import { processMonthlyModelBacktestJob } from '../modelGovernance/monthlyBacktestJob.ts';
+import {
+  processPriceAlertDispatchJob,
+  processPriceAlertEvalJob,
+} from '../priceIntelligence/alertJob.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -577,6 +581,18 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
       'model_backtest_monthly',
       async ({ env, job, payload, nowIso }) => {
         return processMonthlyModelBacktestJob(env, job, payload, nowIso);
+      },
+    ],
+    [
+      'price_alert_eval',
+      async ({ env, job, payload, nowIso }) => {
+        return processPriceAlertEvalJob(env, job, payload, nowIso);
+      },
+    ],
+    [
+      'price_alert_dispatch',
+      async ({ env, job, payload, nowIso }) => {
+        return processPriceAlertDispatchJob(env, job, payload, nowIso);
       },
     ],
   ]);

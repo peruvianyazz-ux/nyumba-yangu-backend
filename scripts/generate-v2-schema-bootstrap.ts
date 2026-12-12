@@ -57,10 +57,10 @@ function splitSqlStatements(sql: string): string[] {
 }
 
 function isJobsEvolutionStatement(stmt: string): boolean {
-  if (/^CREATE TABLE IF NOT EXISTS jobs(?:_v[234567])?\b/i.test(stmt)) return true;
-  if (/^INSERT OR IGNORE INTO jobs_v[234567]\b/i.test(stmt)) return true;
+  if (/^CREATE TABLE IF NOT EXISTS jobs(?:_v[23456789])?\b/i.test(stmt)) return true;
+  if (/^INSERT OR IGNORE INTO jobs_v[23456789]\b/i.test(stmt)) return true;
   if (/^DROP TABLE jobs\b/i.test(stmt)) return true;
-  if (/^ALTER TABLE jobs_v[234567] RENAME TO jobs\b/i.test(stmt)) return true;
+  if (/^ALTER TABLE jobs_v[23456789] RENAME TO jobs\b/i.test(stmt)) return true;
   if (/^CREATE INDEX IF NOT EXISTS idx_jobs_/i.test(stmt)) return true;
   return false;
 }
@@ -96,6 +96,8 @@ const CORE_BASE_DDL_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS business_licenses (uid TEXT PRIMARY KEY, tier_id TEXT NOT NULL, billing TEXT NOT NULL, issued_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, grace_days INTEGER NOT NULL DEFAULT 3, license_token TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS vendor_etims_billing (uid TEXT PRIMARY KEY, etims_enabled INTEGER NOT NULL DEFAULT 0, etims_expires_at TEXT, etims_source TEXT NOT NULL DEFAULT 'disabled', etims_override_reason TEXT, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sync_idempotency (business_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, table_name TEXT NOT NULL, row_key TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (business_id, idempotency_key))`,
+  `CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL, specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT '')`,
+  `CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)`,
 ];
 
 const migDir = path.resolve(process.cwd(), 'migrations');
@@ -171,7 +173,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v18';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v19';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = ${JSON.stringify(CORE_BASE_DDL_STATEMENTS, null, 2)};
@@ -195,7 +197,9 @@ const JOBS_FINAL_CREATE_SQL = \`CREATE TABLE IF NOT EXISTS jobs (
       'fixed_asset_depreciation',
       'real_estate_rent_invoicing',
       'analytics_aggregate',
-      'model_backtest_monthly'
+      'model_backtest_monthly',
+      'price_alert_eval',
+      'price_alert_dispatch'
     )
   ),
   payload TEXT NOT NULL,
@@ -235,7 +239,9 @@ const JOBS_V4_CREATE_SQL = \`CREATE TABLE IF NOT EXISTS jobs_v4 (
       'fixed_asset_depreciation',
       'real_estate_rent_invoicing',
       'analytics_aggregate',
-      'model_backtest_monthly'
+      'model_backtest_monthly',
+      'price_alert_eval',
+      'price_alert_dispatch'
     )
   ),
   payload TEXT NOT NULL,
@@ -314,7 +320,7 @@ async function ensureJobsFinalTable(db: Env['DB']): Promise<void> {
     return;
   }
 
-  if (existing.sql && existing.sql.includes('model_backtest_monthly')) {
+  if (existing.sql && existing.sql.includes('price_alert_dispatch')) {
     await executeD1Batch(db, JOBS_INDEX_SQLS);
     return;
   }
@@ -356,7 +362,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
     const [tablesRow, jobsRow, approvalCols, expenseCols] = await Promise.all([
       db
         .prepare(
-          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs')"
+          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs', 'price_intelligence_rules', 'canonical_price_history', 'canonical_product_substitutes', 'price_alerts', 'price_alert_deliveries')"
         )
         .first<{ cnt: number }>()
         .catch(() => null),
@@ -380,8 +386,8 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
       (c) => String(c.name).toLowerCase() === 'expense_stage'
     );
     if (
-      Number(tablesRow?.cnt || 0) === 42 &&
-      Boolean(jobsRow?.sql && jobsRow.sql.includes('model_backtest_monthly')) &&
+      Number(tablesRow?.cnt || 0) === 47 &&
+      Boolean(jobsRow?.sql && jobsRow.sql.includes('price_alert_dispatch')) &&
       hasApprovalWf &&
       hasExpenseStage
     ) {
