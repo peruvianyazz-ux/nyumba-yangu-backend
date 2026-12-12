@@ -826,6 +826,11 @@ export interface VendorListing {
   promo_ends_at?: string;
   store_slug?: string;
   affiliate_opt_in?: boolean;
+  listing_type?: 'direct_vendor' | 'partner' | 'affiliate';
+  canonical_id?: string;
+  partner_code?: string;
+  affiliate_url?: string;
+  platform_controlled_stock?: boolean;
   units_remaining: number;
   initial_stock?: number;
   stock_display_mode?: StockDisplayMode;

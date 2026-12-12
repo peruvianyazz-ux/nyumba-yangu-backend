@@ -37,6 +37,7 @@ import { AdminEtimsRejectionsPanel } from './etims/AdminEtimsRejectionsPanel.tsx
 import { ComplianceDashboardConsole } from './compliance/ComplianceDashboardConsole.tsx';
 import { AnalyticsConsole } from './analytics/AnalyticsConsole.tsx';
 import { TenantStoragePanel } from './storage/TenantStoragePanel.tsx';
+import { CanonicalCatalogModerationPanel } from './canonicalCatalog/CanonicalCatalogModerationPanel.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
   SUBSCRIPTION_TIER_ORDER,
@@ -223,7 +224,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
 
   // Moderation & Ads
-  const [modSection, setModSection] = useState<'ads' | 'listings' | 'prices' | 'events'>('ads');
+  const [modSection, setModSection] = useState<'ads' | 'listings' | 'prices' | 'events' | 'canonical_catalog'>('ads');
   const [modReason, setModReason] = useState('');
   const [modBusyId, setModBusyId] = useState<string | null>(null);
   const [newAdTitle, setNewAdTitle] = useState('');
@@ -3667,6 +3668,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     { id: 'listings' as const, label: `Vendor Listings (${adminOverview?.recent_vendor_listings.length ?? 0})` },
                     { id: 'prices' as const, label: `Market Prices (${adminOverview?.recent_market_prices.length ?? 0})` },
                     { id: 'events' as const, label: `Local Events (${adminOverview?.recent_events.length ?? 0})` },
+                    { id: 'canonical_catalog' as const, label: 'Canonical Catalogue & Queue' },
                   ].map((sec) => (
                     <button
                       key={sec.id}
@@ -3863,6 +3865,10 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     </div>
                   ))}
                 </div>
+              )}
+
+              {modSection === 'canonical_catalog' && (
+                <CanonicalCatalogModerationPanel />
               )}
             </div>
           )}

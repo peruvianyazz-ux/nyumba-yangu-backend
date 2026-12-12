@@ -311,6 +311,18 @@ function getStockPillBadge(listing: VendorListing): {
   label: string;
   className: string;
 } {
+  if (listing.listing_type === 'affiliate') {
+    return {
+      label: 'External Affiliate',
+      className: 'bg-[#F1F5F9] text-[#334155]',
+    };
+  }
+  if (listing.listing_type === 'partner' || listing.platform_controlled_stock === false) {
+    return {
+      label: 'Partner Availability',
+      className: 'bg-[#FEF3C7] text-[#92400E]',
+    };
+  }
   if (Number(listing.units_remaining ?? 0) <= 0) {
     return {
       label: 'Out of Stock',

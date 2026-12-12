@@ -1,0 +1,452 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import workerApp from '../worker/index.ts';
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const wrapStmt = (sql: string, bound: unknown[] = []) => ({
+    sql,
+    bound,
+    bind(...values: unknown[]) {
+      return wrapStmt(sql, values);
+    },
+    async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      const row = sqlite.prepare(sql).get(...(bound as never[])) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      if (colName) return (row[colName] ?? null) as T;
+      return { ...row } as T;
+    },
+    async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      const rows = sqlite.prepare(sql).all(...(bound as never[])) as Array<Record<string, unknown>>;
+      return { results: rows.map((r) => ({ ...r }) as T) };
+    },
+    async run(): Promise<{ success: boolean; meta?: { changes?: number } }> {
+      const info = sqlite.prepare(sql).run(...(bound as never[])) as { changes?: number };
+      return { success: true, meta: { changes: Number(info?.changes ?? 0) } };
+    },
+  });
+
+  return {
+    prepare(sql: string) {
+      return wrapStmt(sql, []);
+    },
+    async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
+      const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      sqlite.exec('BEGIN');
+      try {
+        for (const st of statements) {
+          const isSelect = /^\s*(SELECT|WITH|PRAGMA)\b/i.test(st.sql);
+          const hasReturning = /\bRETURNING\b/i.test(st.sql);
+          if (isSelect || hasReturning) {
+            const rows = sqlite.prepare(st.sql).all(...(st.bound as never[])) as Array<
+              Record<string, unknown>
+            >;
+            results.push({ success: true, results: rows.map((r) => ({ ...r })) });
+          } else {
+            const info = sqlite.prepare(st.sql).run(...(st.bound as never[])) as {
+              changes?: number;
+            };
+            results.push({ success: true, meta: { changes: Number(info?.changes ?? 0) } });
+          }
+        }
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+}
+
+function createMigratedTestEnv() {
+  const sqlite = new DatabaseSync(':memory:');
+  const migDir = path.join(process.cwd(), 'migrations');
+  const files = fs.readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort();
+  for (const file of files) {
+    sqlite.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
+  }
+  const db = createSqliteD1Adapter(sqlite);
+  const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
+  return { sqlite, env };
+}
+
+function seedAccount(
+  sqlite: DatabaseSync,
+  opts: { uid: string; username: string; token: string; isAdmin?: boolean }
+) {
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const vendorProfile = JSON.stringify({
+    shop_name: `${opts.username} Mart`,
+    county: 'Nairobi',
+    town: 'Westlands',
+    business_type: 'Retail & Wholesale',
+    branch_ids: ['main'],
+  });
+  sqlite
+    .prepare(
+      `INSERT INTO users (
+        uid, username, salt, iterations, hash, admin, role, msg_visible,
+        vendor_profile, approved, email, email_verified, pending, created, created_ts
+      ) VALUES (?, ?, 'salt', 100000, 'hash', ?, ?, 1, ?, 1, ?, 1, 0, ?, ?)`
+    )
+    .run(
+      opts.uid,
+      opts.username,
+      opts.isAdmin ? 1 : 0,
+      opts.isAdmin ? 'admin' : 'vendor',
+      vendorProfile,
+      `${opts.uid}@example.com`,
+      nowIso,
+      nowSec
+    );
+  sqlite
+    .prepare(
+      `INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+       VALUES (?, ?, ?, ?, 'test-suite', ?, ?)`
+    )
+    .run(sha256Hex(opts.token), `sess_${opts.uid}`, opts.uid, nowSec + 86_400, nowIso, nowIso);
+  sqlite
+    .prepare(
+      `INSERT INTO organisations (id, owner_uid, name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(`org_${opts.uid}`, opts.uid, `${opts.username} Org`, nowIso, nowIso);
+  sqlite
+    .prepare(
+      `INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
+    )
+    .run(`ent_${opts.uid}`, `org_${opts.uid}`, opts.uid, `${opts.username} Ltd`, nowIso, nowIso);
+  sqlite
+    .prepare(
+      `INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'Retail & Wholesale', ?, ?, ?)`
+    )
+    .run(opts.uid, opts.uid, `org_${opts.uid}`, `ent_${opts.uid}`, `${opts.username} Mart`, nowIso, nowIso);
+  sqlite
+    .prepare(
+      `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+       VALUES (?, 'main', ?, 'MAIN', 'Main Branch', 1, 1, ?, ?)`
+    )
+    .run(opts.uid, `ent_${opts.uid}`, nowIso, nowIso);
+}
+
+async function callApi(
+  env: Parameters<typeof workerApp.fetch>[1],
+  opts: {
+    method: 'GET' | 'POST';
+    path: string;
+    token?: string;
+    body?: Record<string, unknown>;
+    idempotencyKey?: string;
+  }
+) {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-Requested-With': 'maze-web',
+  };
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
+  if (opts.method === 'POST') headers['Content-Type'] = 'application/json';
+  const req = new Request(`https://worker.test${opts.path}`, {
+    method: opts.method,
+    headers,
+    body: opts.method === 'GET' ? undefined : JSON.stringify(opts.body ?? {}),
+  });
+  const res = await workerApp.fetch(req, env);
+  const text = await res.text();
+  return {
+    status: res.status,
+    json: text ? (JSON.parse(text) as Record<string, unknown>) : {},
+  };
+}
+
+test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapping, moderation queue & 3 listing types', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedAccount(sqlite, { uid: 'admin_1', username: 'platform_admin', token: 'tok_admin', isAdmin: true });
+  seedAccount(sqlite, { uid: 'biz_seller_1', username: 'mwea_mart', token: 'tok_seller_1' });
+  seedAccount(sqlite, { uid: 'biz_partner_2', username: 'partner_dist', token: 'tok_partner_2' });
+
+  // 1) Seeded regulatory classes are effective-dated & NEEDS_VERIFICATION
+  const regRes = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/regulatory-classes',
+  });
+  assert.equal(regRes.status, 200);
+  const regClasses = regRes.json.regulatory_classes as Array<Record<string, unknown>>;
+  assert.ok(regClasses.some((r) => r.class_code === 'GENERAL_FOOD_BEVERAGE'));
+  assert.ok(regClasses.every((r) => r.verification_status === 'NEEDS_VERIFICATION'));
+
+  // 2) Non-admin vendor cannot curate global canonical catalog (403)
+  const forbiddenCurate = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/items',
+    token: 'tok_seller_1',
+    idempotencyKey: 'idem_forb_1',
+    body: { standard_name: 'Unauthorized Item' },
+  });
+  assert.equal(forbiddenCurate.status, 403);
+
+  // 3) Admin creates formal canonical item with GTIN, manufacturer, packaging hierarchy, images, provenance
+  const createCanon = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/items',
+    token: 'tok_admin',
+    idempotencyKey: 'idem_canon_pishori',
+    body: {
+      standard_name: 'Pishori Rice',
+      gtin: '6161100140011',
+      brand: 'Mwea Millers',
+      manufacturer: 'Mwea Cooperative Millers',
+      department: 'Pantry & Kitchen',
+      category: 'Grains & Cereals',
+      unit_of_measure: 'kg',
+      regulatory_class_code: 'GENERAL_FOOD_BEVERAGE',
+      ref_price_minor: 24000,
+      attributes: { variety: 'Pishori', origin: 'Kirinyaga' },
+      packaging_hierarchy: [
+        { level_name: '1kg Retail Bag', uom: 'kg', qty_in_base: 1, gtin: '6161100140011' },
+        { level_name: '25kg Sack', uom: 'sack', qty_in_base: 25 },
+      ],
+      images: [{ url: '/assets/event-backdrop.webp', alt: 'Pishori Rice', role: 'primary' }],
+      source_provenance: { source_system: 'ke_gs1_import', source_ref: 'BATCH-2026-01' },
+    },
+  });
+  assert.equal(createCanon.status, 201);
+  const canonItem = createCanon.json.item as Record<string, unknown>;
+  const canonId = String(canonItem.id);
+  assert.equal(canonItem.gtin, '6161100140011');
+  assert.equal(canonItem.manufacturer, 'Mwea Cooperative Millers');
+  assert.equal(canonItem.regulatory_class_code, 'GENERAL_FOOD_BEVERAGE');
+  assert.equal(canonItem.ref_price_minor, 24000);
+
+  // 4) Both "rice pishori" and "pishori rice" and "mchele pishori" resolve to the same canonical product
+  const resOrderA = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/resolve?q=rice+pishori',
+  });
+  const resOrderB = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/resolve?q=pishori+rice',
+  });
+  const resSwahili = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/resolve?q=mchele+pishori',
+  });
+  assert.equal(resOrderA.status, 200);
+  assert.equal((resOrderA.json.canonical_item as Record<string, unknown>).id, canonId);
+  assert.equal((resOrderB.json.canonical_item as Record<string, unknown>).id, canonId);
+  assert.equal((resSwahili.json.canonical_item as Record<string, unknown>).id, canonId);
+
+  // 5) Seller submits item with own SKU & original description -> auto-maps & preserves original_description
+  const sellerMapRes = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/seller-mappings',
+    token: 'tok_seller_1',
+    idempotencyKey: 'idem_map_1',
+    body: {
+      listing_type: 'direct_vendor',
+      seller_identifier_type: 'SKU_CODE',
+      seller_identifier: 'MWEA-RICE-001',
+      original_description: 'Rice Pishori Kirinyaga Special Pack',
+      original_brand: 'Mwea Millers',
+      original_unit: 'kg',
+      gtin: '6161100140011',
+      unit_price_minor: 23500,
+    },
+  });
+  assert.equal(sellerMapRes.status, 201);
+  assert.equal(sellerMapRes.json.status, 'MAPPED');
+  const savedMapping = sellerMapRes.json.mapping as Record<string, unknown>;
+  assert.equal(savedMapping.canonical_id, canonId);
+  assert.equal(savedMapping.original_description, 'Rice Pishori Kirinyaga Special Pack');
+
+  // Idempotency replay returns same mapping
+  const sellerMapReplay = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/seller-mappings',
+    token: 'tok_seller_1',
+    idempotencyKey: 'idem_map_1',
+    body: {
+      listing_type: 'direct_vendor',
+      seller_identifier_type: 'SKU_CODE',
+      seller_identifier: 'MWEA-RICE-001',
+      original_description: 'Changed text ignored on replay',
+    },
+  });
+  assert.equal(
+    (sellerMapReplay.json.mapping as Record<string, unknown>).original_description,
+    'Rice Pishori Kirinyaga Special Pack'
+  );
+
+  // 6) Partner submits unmatched item -> enters moderation queue with suggested matches & preserved original_description
+  const partnerQueueRes = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/seller-mappings',
+    token: 'tok_partner_2',
+    idempotencyKey: 'idem_map_partner_unmatched',
+    body: {
+      listing_type: 'partner',
+      partner_code: 'partner_dist_ke',
+      seller_identifier_type: 'PARTNER_ITEM_ID',
+      seller_identifier: 'PRT-RICE-882',
+      original_description: 'Kirinyaga Golden Pishori Long Grain Select',
+      original_unit: 'kg',
+      unit_price_minor: 25500,
+    },
+  });
+  assert.equal(partnerQueueRes.status, 202);
+  assert.equal(partnerQueueRes.json.status, 'QUEUED_FOR_MODERATION');
+  const queueItem = partnerQueueRes.json.queue_item as Record<string, unknown>;
+  const queueId = String(queueItem.id);
+  assert.equal(queueItem.original_description, 'Kirinyaga Golden Pishori Long Grain Select');
+  const suggestions = queueItem.suggested_matches as Array<Record<string, unknown>>;
+  assert.ok(suggestions.length >= 1);
+  assert.equal(suggestions[0].canonical_id, canonId);
+
+  // Cross-tenant isolation: seller_1 cannot read partner_2's moderation queue
+  const crossTenantQueue = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/moderation-queue?business_id=biz_partner_2',
+    token: 'tok_seller_1',
+  });
+  assert.equal(crossTenantQueue.status, 403);
+
+  // Non-admin cannot resolve moderation queue (403)
+  const forbiddenResolve = await callApi(env, {
+    method: 'POST',
+    path: `/api/v2/canonical-catalog/moderation-queue/${queueId}/resolve`,
+    token: 'tok_partner_2',
+    idempotencyKey: 'idem_res_forb',
+    body: { action: 'APPROVE_LINK', canonical_id: canonId },
+  });
+  assert.equal(forbiddenResolve.status, 403);
+
+  // Admin approves & links queued item, preserving partner original description & creating alias
+  const approveRes = await callApi(env, {
+    method: 'POST',
+    path: `/api/v2/canonical-catalog/moderation-queue/${queueId}/resolve`,
+    token: 'tok_admin',
+    idempotencyKey: 'idem_res_approve',
+    body: {
+      action: 'APPROVE_LINK',
+      canonical_id: canonId,
+      create_alias: true,
+      resolution_note: 'Verified Kirinyaga Pishori match',
+    },
+  });
+  assert.equal(approveRes.status, 200);
+  assert.equal(approveRes.json.status, 'APPROVED_LINKED');
+  assert.equal(approveRes.json.preserved_original_description, 'Kirinyaga Golden Pishori Long Grain Select');
+
+  // Verify the newly approved alias resolves automatically now
+  const resolvedByApprovedAlias = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/resolve?q=Kirinyaga+Golden+Pishori+Long+Grain+Select',
+  });
+  assert.equal(
+    (resolvedByApprovedAlias.json.canonical_item as Record<string, unknown>).id,
+    canonId
+  );
+
+  // 7) Three listing types: direct_vendor, partner, affiliate — partner & affiliate NEVER present platform-controlled inventory
+  const directListing = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/listings',
+    token: 'tok_seller_1',
+    idempotencyKey: 'idem_lst_direct',
+    body: {
+      canonical_id: canonId,
+      seller_mapping_id: savedMapping.id,
+      listing_type: 'direct_vendor',
+      seller_identifier: 'MWEA-RICE-001',
+      seller_description: 'Rice Pishori Kirinyaga Special Pack',
+      shop_name: 'Mwea Direct Store',
+      price_minor: 23500,
+      reported_available_qty: 30,
+    },
+  });
+  assert.equal(directListing.status, 201);
+  assert.equal((directListing.json.listing as Record<string, unknown>).platform_controlled_stock, true);
+
+  const partnerListing = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/listings',
+    token: 'tok_partner_2',
+    idempotencyKey: 'idem_lst_partner',
+    body: {
+      canonical_id: canonId,
+      listing_type: 'partner',
+      partner_code: 'partner_dist_ke',
+      seller_identifier: 'PRT-RICE-882',
+      seller_description: 'Kirinyaga Golden Pishori Long Grain Select',
+      shop_name: 'Partner Wholesale Network',
+      price_minor: 22900,
+      reported_available_qty: 100,
+      external_offer_url: 'https://partner.example.co.ke/offers/prt-rice-882',
+    },
+  });
+  assert.equal(partnerListing.status, 201);
+  const pOffer = partnerListing.json.listing as Record<string, unknown>;
+  assert.equal(pOffer.platform_controlled_stock, false);
+  assert.equal(pOffer.can_reserve_platform_stock, false);
+  assert.equal(pOffer.stock_control_mode, 'PARTNER_EXTERNAL_UNCONTROLLED');
+
+  const affiliateListing = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/listings',
+    token: 'tok_partner_2',
+    idempotencyKey: 'idem_lst_aff',
+    body: {
+      canonical_id: canonId,
+      listing_type: 'affiliate',
+      partner_code: 'aff_supermarket',
+      seller_identifier: 'AFF-991',
+      seller_description: 'Supermarket Pishori 1kg Deal',
+      shop_name: 'National Retail Partner',
+      price_minor: 24500,
+      reported_available_qty: 500,
+      external_offer_url: 'https://affiliate.example.co.ke/pishori-deal',
+    },
+  });
+  assert.equal(affiliateListing.status, 201);
+  const aOffer = affiliateListing.json.listing as Record<string, unknown>;
+  assert.equal(aOffer.platform_controlled_stock, false);
+  assert.equal(aOffer.can_reserve_platform_stock, false);
+  assert.equal(aOffer.reported_available_qty, null);
+  assert.equal(aOffer.stock_control_mode, 'AFFILIATE_REFERRAL_NO_INVENTORY');
+
+  // Fetch grouped consumer offers and assert platform_controlled_offers_count === 1 (only direct_vendor)
+  const offersRes = await callApi(env, {
+    method: 'GET',
+    path: `/api/v2/canonical-catalog/offers?canonical_id=${encodeURIComponent(canonId)}`,
+  });
+  assert.equal(offersRes.status, 200);
+  const summary = offersRes.json.summary as Record<string, number>;
+  assert.equal(summary.total_offers, 3);
+  assert.equal(summary.direct_vendor_count, 1);
+  assert.equal(summary.partner_count, 1);
+  assert.equal(summary.affiliate_count, 1);
+  assert.equal(summary.platform_controlled_offers_count, 1);
+
+  // Verify SQLite CHECK constraint forbids inserting a partner or affiliate row with platform_controlled_stock = 1
+  assert.throws(() => {
+    sqlite
+      .prepare(
+        `INSERT INTO commerce_network_listings (
+          id, business_id, branch_id, canonical_id, listing_type, seller_identifier, seller_description,
+          shop_name, price_minor, platform_controlled_stock, stock_control_mode, disclosure_text, created_at, updated_at
+        ) VALUES ('bad_1', 'biz_partner_2', 'main', ?, 'affiliate', 'X', 'X', 'X', 1000, 1, 'AFFILIATE_REFERRAL_NO_INVENTORY', 'X', '2026-01-01', '2026-01-01')`
+      )
+      .run(canonId);
+  });
+});
