@@ -62,6 +62,7 @@ import type {
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
 import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
+import { DocumentIntelligenceConsole } from './documentIntelligence/DocumentIntelligenceConsole.tsx';
 import { WorkflowDesignerPanel } from './workflows/WorkflowDesignerPanel.tsx';
 import { ProduceGroceriesConsole } from './produce/ProduceGroceriesConsole.tsx';
 import { FoodCafeConsole } from './food/FoodCafeConsole.tsx';
@@ -208,6 +209,7 @@ type ErpWorkspaceTab =
   | 'cost_accounting'
   | 'franchise'
   | 'document_vault'
+  | 'document_intelligence'
   | 'workflows'
   | 'produce'
   | 'food'
@@ -310,6 +312,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Bank Recon',
     category: 'ledgers',
     description: 'Match Till, Paybill & bank statement lines',
+  },
+  {
+    id: 'document_intelligence',
+    label: 'Document Intelligence (OCR)',
+    shortLabel: 'Doc AI Scan',
+    category: 'ledgers',
+    description: 'Scan invoices, receipts, delivery notes & bank statements into editable drafts',
   },
   {
     id: 'close',
@@ -2301,6 +2310,17 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           sessionToken={sessionToken}
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
+        />
+      )}
+
+      {workspaceTab === 'document_intelligence' && (
+        <DocumentIntelligenceConsole
+          sessionToken={sessionToken}
+          coa={erp?.coa || []}
+          staffHeaders={staffHeaders}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
+          onRefreshErp={() => void loadErp(true)}
         />
       )}
 

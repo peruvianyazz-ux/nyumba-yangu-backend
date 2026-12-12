@@ -63,6 +63,7 @@ import { fraudDetectionModule } from './fraud/routes.ts';
 import { pricingAnalyticsModule } from './pricingAnalytics/routes.ts';
 import { businessHealthModule } from './businessHealth/routes.ts';
 import { modelGovernanceModule } from './modelGovernance/routes.ts';
+import { documentIntelligenceModule } from './documentIntelligence/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -269,3 +270,5 @@ registerModule(fraudDetectionModule);
 registerModule(pricingAnalyticsModule);
 registerModule(businessHealthModule);
 registerModule(modelGovernanceModule);
+registerModule(documentIntelligenceModule);
+
