@@ -28,6 +28,10 @@ import {
   processPriceAlertDispatchJob,
   processPriceAlertEvalJob,
 } from '../priceIntelligence/alertJob.ts';
+import {
+  processPartnerFeedSyncJob,
+  processPartnerImageSyncJob,
+} from '../partnerAffiliate/jobs.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -593,6 +597,18 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
       'price_alert_dispatch',
       async ({ env, job, payload, nowIso }) => {
         return processPriceAlertDispatchJob(env, job, payload, nowIso);
+      },
+    ],
+    [
+      'partner_feed_sync',
+      async ({ env, job, payload, nowIso }) => {
+        return processPartnerFeedSyncJob(env, job, payload, nowIso);
+      },
+    ],
+    [
+      'partner_image_sync',
+      async ({ env, job, payload, nowIso }) => {
+        return processPartnerImageSyncJob(env, job, payload, nowIso);
       },
     ],
   ]);

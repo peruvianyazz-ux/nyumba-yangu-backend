@@ -6,6 +6,7 @@ import { escalateDueWorkflowsD1 } from '../workflows/service.ts';
 import { ensureV2Schema } from '../_shared/v2SchemaBootstrap.ts';
 import { enqueueMonthlyModelBacktestJobs } from '../modelGovernance/monthlyBacktestJob.ts';
 import { enqueuePeriodicPriceAlertEvalJobs } from '../priceIntelligence/alertJob.ts';
+import { enqueueDuePartnerFeedSyncJobs } from '../partnerAffiliate/jobs.ts';
 
 export interface ScheduledJobsRunSummary {
   claimed: number;
@@ -246,6 +247,9 @@ async function enqueueNightlyAccountingJobs(
 
     const priceAlertStmts = await enqueuePeriodicPriceAlertEvalJobs(env.DB, nowIso);
     stmts.push(...priceAlertStmts);
+
+    const partnerFeedStmts = await enqueueDuePartnerFeedSyncJobs(env.DB, nowIso);
+    stmts.push(...partnerFeedStmts);
 
     if (stmts.length > 0) {
       if (typeof env.DB.batch === 'function') {

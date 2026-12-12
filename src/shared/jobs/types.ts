@@ -15,6 +15,8 @@ export const JOB_TYPES = [
   'model_backtest_monthly',
   'price_alert_eval',
   'price_alert_dispatch',
+  'partner_feed_sync',
+  'partner_image_sync',
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];

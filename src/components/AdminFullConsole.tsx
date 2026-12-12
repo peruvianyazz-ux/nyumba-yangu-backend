@@ -13,6 +13,7 @@ import {
   KeyRound,
   Landmark,
   Layers,
+  Link2,
   Megaphone,
   Plus,
   RefreshCw,
@@ -38,6 +39,7 @@ import { ComplianceDashboardConsole } from './compliance/ComplianceDashboardCons
 import { AnalyticsConsole } from './analytics/AnalyticsConsole.tsx';
 import { TenantStoragePanel } from './storage/TenantStoragePanel.tsx';
 import { CanonicalCatalogModerationPanel } from './canonicalCatalog/CanonicalCatalogModerationPanel.tsx';
+import { PartnerAffiliateConsole } from './partnerAffiliate/PartnerAffiliateConsole.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
 import {
   SUBSCRIPTION_TIER_ORDER,
@@ -78,6 +80,7 @@ export type AdminConsoleSection =
   | 'etims_rejections'
   | 'compliance_rules'
   | 'analytics'
+  | 'partners'
   | 'policies';
 
 interface AdminFullConsoleProps {
@@ -140,6 +143,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   const [testAccountsStatus, setTestAccountsStatus] = useState<TestAccountsStatusResponse | null>(null);
   const [complianceTargetUid, setComplianceTargetUid] = useState<string>(session.uid);
   const [analyticsTargetUid, setAnalyticsTargetUid] = useState<string>('*');
+  const [partnerTargetUid, setPartnerTargetUid] = useState<string>(session.uid);
 
   // Payments & cash approval filters / direct recording
   const [payStatusFilter, setPayStatusFilter] = useState<'pending' | 'paid' | 'failed' | 'cancelled' | 'all'>('pending');
@@ -1147,6 +1151,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     { id: 'etims_rejections', label: 'eTIMS Rejections', icon: AlertTriangle },
     { id: 'compliance_rules', label: 'Compliance & Rules', icon: Shield },
     { id: 'analytics', label: 'Analytics & ML', icon: BarChart3 },
+    { id: 'partners', label: 'Partners & Affiliates', icon: Link2 },
     { id: 'policies', label: 'Policies & Test Lab', icon: Scale },
   ];
 
@@ -1406,6 +1411,48 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     }
                     actorRole="admin"
                     isAdmin
+                    onNotify={(msg, tone) =>
+                      setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
+                    }
+                  />
+                );
+              })()}
+            </div>
+          )}
+
+          {section === 'partners' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <h3 className="font-bold text-slate-900">
+                    Partner Integration &amp; Affiliate Billing Platform
+                  </h3>
+                  <p className="text-slate-500">
+                    Manage partner onboarding, CSV/JSON/XML catalogue feeds, R2 image sync, signed click tracking, postbacks, monthly statement reconciliation, and ERP commission accruals/receipts.
+                  </p>
+                </div>
+                <select
+                  value={partnerTargetUid}
+                  onChange={(e) => setPartnerTargetUid(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
+                >
+                  <option value={session.uid}>Platform Admin Account ({session.username})</option>
+                  {(deepSummary?.vendors || []).map((v) => (
+                    <option key={v.uid} value={v.uid}>
+                      {v.shop_name} (@{v.username} · {v.business_type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {(() => {
+                const targetVendor = (deepSummary?.vendors || []).find(
+                  (v) => v.uid === partnerTargetUid
+                );
+                return (
+                  <PartnerAffiliateConsole
+                    sessionToken={session.token}
+                    businessUid={partnerTargetUid}
+                    shopName={targetVendor?.shop_name || session.username}
                     onNotify={(msg, tone) =>
                       setFeedback({ type: tone === 'err' ? 'err' : 'ok', text: msg })
                     }

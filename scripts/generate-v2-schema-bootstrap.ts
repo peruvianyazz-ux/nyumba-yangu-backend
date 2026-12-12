@@ -173,7 +173,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v20';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v21';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = ${JSON.stringify(CORE_BASE_DDL_STATEMENTS, null, 2)};
@@ -199,7 +199,9 @@ const JOBS_FINAL_CREATE_SQL = \`CREATE TABLE IF NOT EXISTS jobs (
       'analytics_aggregate',
       'model_backtest_monthly',
       'price_alert_eval',
-      'price_alert_dispatch'
+      'price_alert_dispatch',
+      'partner_feed_sync',
+      'partner_image_sync'
     )
   ),
   payload TEXT NOT NULL,
@@ -241,7 +243,9 @@ const JOBS_V4_CREATE_SQL = \`CREATE TABLE IF NOT EXISTS jobs_v4 (
       'analytics_aggregate',
       'model_backtest_monthly',
       'price_alert_eval',
-      'price_alert_dispatch'
+      'price_alert_dispatch',
+      'partner_feed_sync',
+      'partner_image_sync'
     )
   ),
   payload TEXT NOT NULL,
@@ -320,7 +324,7 @@ async function ensureJobsFinalTable(db: Env['DB']): Promise<void> {
     return;
   }
 
-  if (existing.sql && existing.sql.includes('price_alert_dispatch')) {
+  if (existing.sql && existing.sql.includes('partner_image_sync')) {
     await executeD1Batch(db, JOBS_INDEX_SQLS);
     return;
   }
@@ -362,7 +366,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
     const [tablesRow, jobsRow, approvalCols, expenseCols, pfTxCols] = await Promise.all([
       db
         .prepare(
-          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs', 'price_intelligence_rules', 'canonical_price_history', 'canonical_product_substitutes', 'price_alerts', 'price_alert_deliveries', 'pf_project_plans', 'pf_project_plan_items', 'pf_project_plan_rules')"
+          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs', 'price_intelligence_rules', 'canonical_price_history', 'canonical_product_substitutes', 'price_alerts', 'price_alert_deliveries', 'pf_project_plans', 'pf_project_plan_items', 'pf_project_plan_rules', 'partners', 'partner_rules', 'partner_commission_schedules', 'partner_feed_runs', 'partner_catalog_items', 'partner_clicks', 'partner_conversions', 'partner_reconciliations', 'partner_reconciliation_lines')"
         )
         .first<{ cnt: number }>()
         .catch(() => null),
@@ -393,8 +397,8 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
       (c) => String(c.name).toLowerCase() === 'project_plan_id'
     );
     if (
-      Number(tablesRow?.cnt || 0) === 50 &&
-      Boolean(jobsRow?.sql && jobsRow.sql.includes('price_alert_dispatch')) &&
+      Number(tablesRow?.cnt || 0) === 59 &&
+      Boolean(jobsRow?.sql && jobsRow.sql.includes('partner_image_sync')) &&
       hasApprovalWf &&
       hasExpenseStage &&
       hasPfPlanLink
