@@ -1850,6 +1850,7 @@ export default function App() {
                 onEventsUpdated={setEvents}
                 onMessageUser={handleOpenDirectChat}
                 onUpdateData={handleUpdateData}
+                onNotify={(msg) => notify(msg)}
                 onShareMarketPrice={handleShareMarketPrice}
               />
             )}

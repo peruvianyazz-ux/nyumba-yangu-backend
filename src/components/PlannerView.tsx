@@ -7,6 +7,7 @@ import {
   Check,
   CheckSquare,
   CreditCard,
+  FolderKanban,
   MapPin,
   Navigation,
   Pencil,
@@ -55,11 +56,12 @@ import type {
 import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { EventsSection } from './EventsSection.tsx';
+import { HouseholdProjectPlansWorkspace } from './planner/HouseholdProjectPlansWorkspace.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 
-type PlannerTab = 'all' | 'items' | 'trips' | 'suggestions' | 'plans' | 'events';
+type PlannerTab = 'projects' | 'all' | 'items' | 'trips' | 'suggestions' | 'plans' | 'events';
 type ShareChoice = 'private' | 'username' | 'anonymous';
 
 interface PlannerViewProps {
@@ -76,6 +78,7 @@ interface PlannerViewProps {
   onEventsUpdated?: (next: LocalEvent[]) => void;
   onMessageUser?: (targetUid: string, targetUsername: string, topic?: string) => void;
   onUpdateData: (updater: (prev: HouseholdData) => HouseholdData) => void;
+  onNotify?: (msg: string) => void;
   onShareMarketPrice?: (payload: {
     product: string;
     brand?: string;
@@ -104,9 +107,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onEventsUpdated,
   onMessageUser,
   onUpdateData,
+  onNotify,
   onShareMarketPrice,
 }) => {
-  const [tab, setTab] = useState<PlannerTab>('all');
+  const [tab, setTab] = useState<PlannerTab>('projects');
   const [selectedTripId, setSelectedTripId] = useState<string | 'all'>('all');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [radarState, setRadarState] = useState<{ open: boolean; barcode?: string }>({ open: false });
@@ -826,7 +830,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             {(
               [
-                { id: 'all' as const, label: 'All Planner' },
+                { id: 'projects' as const, label: 'Project Plans' },
+                { id: 'all' as const, label: 'Lists & Trips' },
                 { id: 'items' as const, label: 'Items' },
                 { id: 'trips' as const, label: 'Trips' },
                 { id: 'suggestions' as const, label: 'Suggestions' },
@@ -844,6 +849,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     : 'bg-white/15 border-white/25 text-white hover:bg-white/25'
                 }`}
               >
+                {btn.id === 'projects' && <FolderKanban className="w-3.5 h-3.5" />}
                 {btn.id === 'events' && <CalendarDays className="w-3.5 h-3.5" />}
                 {btn.label}
                 {btn.id === 'suggestions' && overdueSubs.length > 0 && (
@@ -862,7 +868,18 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
       </div>
 
-      {showEventsTab ? (
+      {tab === 'projects' ? (
+        <HouseholdProjectPlansWorkspace
+          uid={userUid || username}
+          username={username}
+          token={token}
+          readOnly={readOnly}
+          vendorListings={vendorListings}
+          consumerLocation={consumerLocation}
+          onUpdateData={onUpdateData}
+          onNotify={onNotify}
+        />
+      ) : showEventsTab ? (
         <EventsSection
           events={events}
           token={token}

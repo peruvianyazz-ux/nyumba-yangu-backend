@@ -66,6 +66,7 @@ import { modelGovernanceModule } from './modelGovernance/routes.ts';
 import { documentIntelligenceModule } from './documentIntelligence/routes.ts';
 import { canonicalCatalogModule } from './canonicalCatalog/routes.ts';
 import { personalFinanceModule } from './personalFinance/routes.ts';
+import { plannerModule } from './planner/routes.ts';
 import { priceIntelligenceModule } from './priceIntelligence/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
@@ -276,6 +277,7 @@ registerModule(modelGovernanceModule);
 registerModule(documentIntelligenceModule);
 registerModule(canonicalCatalogModule);
 registerModule(personalFinanceModule);
+registerModule(plannerModule);
 registerModule(priceIntelligenceModule);
 
 
