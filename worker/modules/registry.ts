@@ -70,6 +70,7 @@ import { plannerModule } from './planner/routes.ts';
 import { priceIntelligenceModule } from './priceIntelligence/routes.ts';
 import { partnerAffiliateModule } from './partnerAffiliate/routes.ts';
 import { adMarketplaceModule } from './adMarketplace/routes.ts';
+import { entitlementsModule } from './entitlements/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -283,5 +284,6 @@ registerModule(plannerModule);
 registerModule(priceIntelligenceModule);
 registerModule(partnerAffiliateModule);
 registerModule(adMarketplaceModule);
+registerModule(entitlementsModule);
 
 

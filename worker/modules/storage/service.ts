@@ -30,6 +30,7 @@ import { normalizeSubscriptionTierId } from '../../../src/shared/syncCore.ts';
 import type { SubscriptionTierId } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
 import { GuardError } from '../_shared/guards.ts';
+import { evaluateBusinessEntitlementsFromWorker } from '../entitlements/service.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -142,7 +143,25 @@ export async function resolveTenantStorageTier(
   db: Env['DB'],
   businessId: string,
   nowMs = Date.now()
-): Promise<{ tierId: SubscriptionTierId; exempt: boolean }> {
+): Promise<{
+  tierId: SubscriptionTierId;
+  exempt: boolean;
+  storageBytesLimit?: number | null;
+  maxFileBytes?: number | null;
+  suspended?: boolean;
+}> {
+  try {
+    const ent = await evaluateBusinessEntitlementsFromWorker(db, businessId, { nowMs });
+    return {
+      tierId: ent.effective_tier,
+      exempt: ent.exempt,
+      storageBytesLimit: ent.storage_bytes_limit,
+      maxFileBytes: ent.max_file_bytes,
+      suspended: ent.is_suspended,
+    };
+  } catch {
+    // Fall back to legacy lookup only on partial-schema unit fixtures lacking 0084 tables
+  }
   const [userRow, licenseRow, overrideRow] = await Promise.all([
     db
       .prepare('SELECT uid, username, admin, vendor_profile FROM users WHERE uid = ? LIMIT 1')
@@ -265,7 +284,7 @@ export class WorkerStorageService {
 
   async getQuotaSummary(businessId: string, nowIso = new Date().toISOString()): Promise<TenantStorageQuotaSummary> {
     const asOfDate = nowIso.slice(0, 10);
-    const [{ tierId, exempt }, usageRow] = await Promise.all([
+    const [resolvedTier, usageRow] = await Promise.all([
       resolveTenantStorageTier(this.env.DB, businessId),
       this.env.DB.prepare(
         'SELECT business_id, used_bytes, document_count, updated_at FROM tenant_storage_usage WHERE business_id = ? LIMIT 1'
@@ -273,11 +292,25 @@ export class WorkerStorageService {
         .bind(businessId)
         .first<UsageRow>(),
     ]);
+    const { tierId, exempt, storageBytesLimit, maxFileBytes: entMaxFileBytes } = resolvedTier;
     const rule = await loadActiveStorageQuotaRule(this.env.DB, tierId, asOfDate);
     const usedBytes = Math.max(0, Number(usageRow?.used_bytes || 0));
     const docCount = Math.max(0, Number(usageRow?.document_count || 0));
-    const quotaBytes = exempt ? null : rule ? Number(rule.quota_bytes) : 0;
-    const maxFileBytes = exempt ? null : rule ? Number(rule.max_file_bytes) : 0;
+    const ruleQuotaBytes = rule ? Number(rule.quota_bytes) : 0;
+    const quotaBytes = exempt
+      ? null
+      : storageBytesLimit !== undefined
+        ? storageBytesLimit
+        : rule
+          ? ruleQuotaBytes
+          : 0;
+    const maxFileBytes = exempt
+      ? null
+      : entMaxFileBytes !== undefined
+        ? entMaxFileBytes
+        : rule
+          ? Number(rule.max_file_bytes)
+          : 0;
     const remainingBytes =
       quotaBytes === null ? null : Math.max(0, quotaBytes - usedBytes);
     const utilizationBps =
@@ -373,7 +406,7 @@ export class WorkerStorageService {
     const billableBytes = existing ? 0 : bytes.byteLength;
 
     if (!opts.skipQuotaCheck) {
-      const [{ tierId, exempt }, usageRow] = await Promise.all([
+      const [resolvedTier, usageRow] = await Promise.all([
         resolveTenantStorageTier(this.env.DB, opts.businessId),
         this.env.DB.prepare(
           'SELECT used_bytes FROM tenant_storage_usage WHERE business_id = ? LIMIT 1'
@@ -381,13 +414,39 @@ export class WorkerStorageService {
           .bind(opts.businessId)
           .first<{ used_bytes: number }>(),
       ]);
+      const { tierId, exempt, storageBytesLimit, maxFileBytes, suspended } = resolvedTier;
+      if (suspended) {
+        throw new GuardError(402, 'SUBSCRIPTION_SUSPENDED', 'Subscription suspended; file uploads are disabled.');
+      }
       const quotaRule = await loadActiveStorageQuotaRule(this.env.DB, tierId, asOfDate);
+      const effectiveQuotaRule =
+        storageBytesLimit === null
+          ? quotaRule
+          : storageBytesLimit !== undefined || maxFileBytes !== undefined
+            ? {
+                id: quotaRule?.id || `plan_ent_${tierId}`,
+                tier_id: tierId,
+                quota_bytes:
+                  storageBytesLimit !== undefined
+                    ? Number(storageBytesLimit)
+                    : Number(quotaRule?.quota_bytes || 0),
+                max_file_bytes:
+                  maxFileBytes !== undefined && maxFileBytes !== null
+                    ? Number(maxFileBytes)
+                    : Number(quotaRule?.max_file_bytes || 0),
+                effective_from: quotaRule?.effective_from || asOfDate,
+                effective_to: quotaRule?.effective_to ?? null,
+                verification_status: quotaRule?.verification_status || 'NEEDS_VERIFICATION',
+                note: quotaRule?.note ?? null,
+              }
+            : quotaRule;
+      const unlimitedPlan = storageBytesLimit === null;
       try {
         assertWithinStorageQuota({
           currentUsedBytes: Number(usageRow?.used_bytes || 0),
           incomingBytes: billableBytes > 0 ? billableBytes : bytes.byteLength,
-          quotaRule,
-          exempt,
+          quotaRule: effectiveQuotaRule,
+          exempt: exempt || unlimitedPlan,
           tierId,
         });
       } catch (err) {

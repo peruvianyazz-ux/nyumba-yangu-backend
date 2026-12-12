@@ -216,6 +216,9 @@ import {
   type ItemModelBundle,
 } from '../shared/inventory/itemModel.ts';
 import { ItemModelModal } from './inventory/ItemModelModal.tsx';
+import { getMyEntitlements } from '../lib/entitlementsApi.ts';
+import type { EvaluatedBusinessEntitlements } from '../shared/entitlements/types.ts';
+import { EntitlementsConsole } from './entitlements/EntitlementsConsole.tsx';
 
 const ALL_VENDOR_CATEGORIES = Array.from(
   new Set([
@@ -1479,6 +1482,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [session.uid]
   );
 
+  useEffect(() => {
+    if (!isOnline || !session.token) return;
+    let active = true;
+    getMyEntitlements({ token: session.token })
+      .then((res) => {
+        if (active && res.ok && res.entitlements) {
+          setServerEntitlements(res.entitlements);
+          setSubscriptionTier(res.entitlements.effective_tier);
+          setSubscriptionBilling(res.entitlements.billing_cycle);
+          setSubscriptionPaidUntil(res.entitlements.paid_until ?? null);
+        }
+      })
+      .catch(() => {
+        // Keep existing bundle/offline fallback when offline or unauthenticated
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOnline, session.token, session.uid]);
+
   const refreshB2bDirectory = useCallback(async () => {
     if (!isOnline || !session.token) return;
     try {
@@ -1840,6 +1863,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [showRowBarcodes, setShowRowBarcodes] = useState(vertical.fields.showBarcode);
 
   const effectiveEntitlements = useMemo<BusinessEntitlementSummary>(() => {
+    if (
+      serverEntitlements &&
+      'evaluated_by' in serverEntitlements &&
+      (serverEntitlements as EvaluatedBusinessEntitlements).evaluated_by === 'cloudflare_worker'
+    ) {
+      const worker = serverEntitlements as EvaluatedBusinessEntitlements;
+      const skuCount = Math.max(worker.sku_count, skus.length);
+      const nearSku =
+        worker.max_skus !== null &&
+        worker.max_skus > 0 &&
+        skuCount / worker.max_skus >= 0.85 &&
+        skuCount < worker.max_skus;
+      const atSku = worker.max_skus !== null && skuCount >= worker.max_skus;
+      return {
+        ...worker,
+        sku_count: skuCount,
+        near_sku_cap: nearSku,
+        at_sku_cap: atSku,
+      };
+    }
     return resolveEffectiveBusinessEntitlements({
       uid: session.uid,
       username: session.username,
@@ -18266,7 +18309,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
 
                         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
-                          {!effectiveEntitlements.exempt && (
+                          {(!effectiveEntitlements.exempt || Boolean(session.admin)) && (
                             <button
                               type="button"
                               onClick={() => setPlansExpanded((v) => !v)}
@@ -18321,7 +18364,37 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       )}
 
-                      {plansExpanded && !effectiveEntitlements.exempt && (
+                      {plansExpanded && (!effectiveEntitlements.exempt || Boolean(session.admin)) && (
+                        <EntitlementsConsole
+                          token={session.token}
+                          businessId={session.uid}
+                          businessType={activeVerticalId}
+                          isAdmin={Boolean(session.admin)}
+                          isOnline={isOnline}
+                          isStoreApp={isStoreApp}
+                          entitlements={effectiveEntitlements}
+                          offlineLicense={offlineLicense}
+                          skuCount={skus.length}
+                          staffHeaders={
+                            activeCashier
+                              ? { staffId: activeCashier.id, staffRole: activeCashier.role }
+                              : undefined
+                          }
+                          onEntitlementsUpdated={(nextEnt, nextLic) => {
+                            setServerEntitlements(nextEnt);
+                            setSubscriptionTier(nextEnt.effective_tier);
+                            setSubscriptionBilling(nextEnt.billing_cycle);
+                            setSubscriptionPaidUntil(nextEnt.paid_until ?? null);
+                            if (nextLic !== undefined) {
+                              setOfflineLicense(nextLic);
+                              if (nextLic) saveOfflineLicenseCache(session.uid, nextLic);
+                            }
+                          }}
+                          onNotify={onNotify}
+                        />
+                      )}
+
+                      {false && plansExpanded && !effectiveEntitlements.exempt && (
                         <div className="pt-3 border-t border-[#E2E8F0] space-y-3.5">
                           {isStoreApp && (
                             <div className="rounded-[6px] border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">

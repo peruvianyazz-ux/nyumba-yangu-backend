@@ -270,6 +270,12 @@ import { getModuleRouter } from './modules/registry.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
 import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
+import {
+  evaluateBusinessEntitlementsFromWorker,
+  issueSignedOfflineLicenseFromEntitlements,
+  loadEntitlementsCatalog,
+} from './modules/entitlements/service.ts';
+import type { EvaluatedBusinessEntitlements } from '../src/shared/entitlements/types.ts';
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -3312,11 +3318,24 @@ async function computeVendorEntitlementsEdge(
   pricing?: PlatformPricingConfig,
   staffRows?: VendorStaffMember[]
 ): Promise<BusinessEntitlementSummary> {
-  const [st, pr, ov, staff, etimsBilling] = await Promise.all([
+  const [catalog, st, staff] = await Promise.all([
+    loadEntitlementsCatalog(db),
     state ? Promise.resolve(state) : loadVendorState(db, user.uid),
+    staffRows ? Promise.resolve(staffRows) : listShopStaffEdge(db, user.uid),
+  ]);
+  if (catalog.plans.length > 0 && !pricing) {
+    return evaluateBusinessEntitlementsFromWorker(db, user.uid, {
+      username: user.username,
+      admin: Boolean(user.admin),
+      vendorProfileRaw: user.vendor_profile,
+      legacyState: st,
+      staffRows: staff,
+      catalog,
+    });
+  }
+  const [pr, ov, etimsBilling] = await Promise.all([
     pricing ? Promise.resolve(pricing) : getPolicies(db).then((p) => normalizePlatformPricing(p.pricing, p.updated)),
     loadVendorOverrideEdge(db, user.uid),
-    staffRows ? Promise.resolve(staffRows) : listShopStaffEdge(db, user.uid),
     db
       .prepare('SELECT etims_enabled, etims_expires_at, etims_source, etims_override_reason FROM vendor_etims_billing WHERE uid = ?')
       .bind(user.uid)
@@ -11451,13 +11470,29 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);
         const curState = await loadVendorState(env.DB, user.uid);
-        const policies = await getPolicies(env.DB);
-        const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
-        const entitlements = await computeVendorEntitlementsEdge(env.DB, user, curState, pricing);
+        const entitlements = await computeVendorEntitlementsEdge(env.DB, user, curState);
+        const evalEnt = entitlements as Partial<EvaluatedBusinessEntitlements>;
+        if (evalEnt.is_suspended) {
+          return json({ error: 'Subscription suspended. Reactivate your plan to refresh offline license.' }, 402);
+        }
         const tier: SubscriptionTierId = entitlements.effective_tier;
         const billing: 'monthly' | 'annual' =
-          body.billing === 'annual' ? 'annual' : curState.subscription_billing || 'monthly';
-        const license = await issueWorkerSignedLicense(env, user.uid, tier, billing, pricing);
+          body.billing === 'annual' ? 'annual' : entitlements.billing || curState.subscription_billing || 'monthly';
+        const license =
+          evalEnt.evaluated_by === 'cloudflare_worker'
+            ? await issueSignedOfflineLicenseFromEntitlements(
+                env,
+                user.uid,
+                evalEnt as EvaluatedBusinessEntitlements,
+                { recordHistory: true, actorUid: user.uid }
+              )
+            : await issueWorkerSignedLicense(
+                env,
+                user.uid,
+                tier,
+                billing,
+                normalizePlatformPricing((await getPolicies(env.DB)).pricing)
+              );
         await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           s.license = license;
           s.subscription_billing = billing;
