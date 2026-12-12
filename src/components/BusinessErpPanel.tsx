@@ -48,6 +48,7 @@ import { CashRunwayExtensionPanel } from './cashFlow/CashRunwayExtensionPanel.ts
 import { RiskEngineConsole } from './risk/RiskEngineConsole.tsx';
 import { SimulationLabConsole } from './simulationLab/SimulationLabConsole.tsx';
 import { FraudAnomalyConsole } from './fraud/FraudAnomalyConsole.tsx';
+import { BusinessHealthConsole } from './businessHealth/BusinessHealthConsole.tsx';
 import { WarehouseOperationsConsole } from './warehouse/WarehouseOperationsConsole.tsx';
 import { FranchiseConsole } from './franchise/FranchiseConsole.tsx';
 import { DocumentVaultConsole } from './vault/DocumentVaultConsole.tsx';
@@ -186,6 +187,7 @@ type ErpWorkspaceTab =
   | 'payroll'
   | 'treasury_fx'
   | 'reporting_ratios'
+  | 'business_health'
   | 'budgets_capital'
   | 'analytics'
   | 'risk_engine'
@@ -255,6 +257,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Ratios',
     category: 'overview',
     description: 'Accounting policies, liquidity & profitability ratios',
+  },
+  {
+    id: 'business_health',
+    label: 'Health Score & Benchmarks',
+    shortLabel: 'Health Index',
+    category: 'overview',
+    description: '8-pillar business health score, commentary & anonymised peer benchmarks',
   },
   {
     id: 'receivables',
@@ -1998,6 +2007,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           isReadOnlyRole={isReadOnlyRole}
           onNotify={onNotify}
           onRefreshErp={() => void loadErp(true)}
+        />
+      )}
+
+      {workspaceTab === 'business_health' && (
+        <BusinessHealthConsole
+          sessionToken={sessionToken}
+          shopName={shopName}
+          periodYm={periodYm}
+          businessType={businessType}
+          county={county}
+          isReadOnlyRole={isReadOnlyRole}
+          onNotify={onNotify}
         />
       )}
 
