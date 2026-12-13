@@ -15,7 +15,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.12.0'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
 
       - uses: actions/setup-java@v4
         with:
@@ -24,11 +28,7 @@ jobs:
 
       - name: Install Dependencies & Capacitor CLI
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps --no-audit --no-fund || npm install --legacy-peer-deps --no-audit --no-fund
-          else
-            npm install --legacy-peer-deps --no-audit --no-fund
-          fi
+          bun install --frozen-lockfile
           npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android @capacitor/geolocation
 
       - name: Install Image Optimizer (Pillow)
@@ -38,6 +38,8 @@ jobs:
 
       - name: Build & Sign Dual Android APKs (<15 MB each)
         env:
+          VITE_APP_ENV: production
+          MAZE_APP_ENV: production
           VITE_API_BASE_URL: https://nyumba-yangu-backend.peruvianyazz.workers.dev
         run: |
           BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
@@ -200,13 +202,16 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.12.0'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
 
       - name: Install Dependencies & Electron Builder
         shell: bash
         run: |
-          rm -f package-lock.json
-          npm install --include=optional --legacy-peer-deps --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000
+          bun install --frozen-lockfile
           NATIVE_PKGS=$(node -e "
             const fs = require('fs');
             const specs = [
@@ -237,6 +242,8 @@ jobs:
       - name: Build Dual Windows Installers (Consumer & Business)
         shell: bash
         env:
+          VITE_APP_ENV: production
+          MAZE_APP_ENV: production
           VITE_API_BASE_URL: https://nyumba-yangu-backend.peruvianyazz.workers.dev
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |

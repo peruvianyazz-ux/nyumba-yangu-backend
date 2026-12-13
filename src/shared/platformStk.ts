@@ -86,6 +86,7 @@ export function normalizeStkPurposeKey(raw?: unknown): string {
 export function listPublicPlatformStkProfiles(opts: {
   storedMap: Record<string, StoredPlatformStkProfile> | null | undefined;
   kekSecret?: string;
+  requireExplicitKek?: boolean;
   envFallback?: PlatformStkEnvFallback;
   baseUrl?: string;
 }): PlatformStkProfile[] {
@@ -107,7 +108,11 @@ export function listPublicPlatformStkProfiles(opts: {
   for (const purpose of orderedPurposes) {
     const coreMeta = CORE_PLATFORM_STK_PURPOSES.find((c) => c.purpose === purpose);
     const rec = stored[purpose];
-    const secrets = rec ? decryptDarajaSecrets(rec.secrets_enc, opts.kekSecret) : null;
+    const secrets = rec
+      ? decryptDarajaSecrets(rec.secrets_enc, opts.kekSecret, {
+          requireExplicitKek: opts.requireExplicitKek,
+        })
+      : null;
     const hasCustomSecrets = Boolean(
       secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey && rec?.shortcode
     );
@@ -165,6 +170,7 @@ export function upsertStoredPlatformStkProfile(opts: {
   storedMap: Record<string, StoredPlatformStkProfile> | null | undefined;
   payload: Record<string, unknown>;
   kekSecret?: string;
+  requireExplicitKek?: boolean;
   nowIso: string;
 }): Record<string, StoredPlatformStkProfile> {
   const nextMap: Record<string, StoredPlatformStkProfile> = {
@@ -176,7 +182,9 @@ export function upsertStoredPlatformStkProfile(opts: {
   const clearCreds = opts.payload.clear_credentials === true;
   const existingSecrets = clearCreds
     ? null
-    : decryptDarajaSecrets(existing?.secrets_enc, opts.kekSecret);
+    : decryptDarajaSecrets(existing?.secrets_enc, opts.kekSecret, {
+        requireExplicitKek: opts.requireExplicitKek,
+      });
 
   const nextSecrets: MerchantDarajaSecrets = {
     consumer_key: clearCreds
@@ -237,7 +245,11 @@ export function upsertStoredPlatformStkProfile(opts: {
     ...(storeShortcode ? { store_shortcode: storeShortcode } : {}),
     account_reference_prefix: acctPrefix,
     ...(rawCallback ? { callback_url: rawCallback } : {}),
-    secrets_enc: hasAnySecret ? encryptDarajaSecrets(nextSecrets, opts.kekSecret) : null,
+    secrets_enc: hasAnySecret
+      ? encryptDarajaSecrets(nextSecrets, opts.kekSecret, {
+          requireExplicitKek: opts.requireExplicitKek,
+        })
+      : null,
     updated: opts.nowIso,
   };
 
@@ -248,6 +260,7 @@ export function resolveExecutablePlatformStkConfig(opts: {
   purpose: PlatformStkPurpose;
   storedMap: Record<string, StoredPlatformStkProfile> | null | undefined;
   kekSecret?: string;
+  requireExplicitKek?: boolean;
   envFallback?: PlatformStkEnvFallback;
   baseUrl?: string;
 }): {
@@ -275,7 +288,9 @@ export function resolveExecutablePlatformStkConfig(opts: {
     : '';
 
   if (candidate && candidate.enabled !== false) {
-    const secrets = decryptDarajaSecrets(candidate.secrets_enc, opts.kekSecret);
+    const secrets = decryptDarajaSecrets(candidate.secrets_enc, opts.kekSecret, {
+      requireExplicitKek: opts.requireExplicitKek,
+    });
     const consumerKey = String(secrets?.consumer_key || envFb.MPESA_CONSUMER_KEY || '').trim();
     const consumerSecret = String(secrets?.consumer_secret || envFb.MPESA_CONSUMER_SECRET || '').trim();
     const passkey = String(secrets?.passkey || envFb.MPESA_PASSKEY || '').trim();
@@ -333,6 +348,7 @@ export async function triggerPlatformStkPush(opts: {
   purpose: PlatformStkPurpose;
   storedMap: Record<string, StoredPlatformStkProfile> | null | undefined;
   kekSecret?: string;
+  requireExplicitKek?: boolean;
   envFallback?: PlatformStkEnvFallback;
   baseUrl?: string;
   phone: string;
@@ -349,6 +365,7 @@ export async function triggerPlatformStkPush(opts: {
     purpose: opts.purpose,
     storedMap: opts.storedMap,
     kekSecret: opts.kekSecret,
+    requireExplicitKek: opts.requireExplicitKek,
     envFallback: opts.envFallback,
     baseUrl: opts.baseUrl,
   });
@@ -387,6 +404,7 @@ export async function queryPlatformStkStatus(opts: {
   purpose: PlatformStkPurpose;
   storedMap: Record<string, StoredPlatformStkProfile> | null | undefined;
   kekSecret?: string;
+  requireExplicitKek?: boolean;
   envFallback?: PlatformStkEnvFallback;
   baseUrl?: string;
   checkoutRequestId: string;
@@ -399,6 +417,7 @@ export async function queryPlatformStkStatus(opts: {
     purpose: opts.purpose,
     storedMap: opts.storedMap,
     kekSecret: opts.kekSecret,
+    requireExplicitKek: opts.requireExplicitKek,
     envFallback: opts.envFallback,
     baseUrl: opts.baseUrl,
   });

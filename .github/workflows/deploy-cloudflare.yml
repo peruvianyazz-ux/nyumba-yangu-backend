@@ -2,27 +2,106 @@ name: Deploy Maze to Cloudflare Workers
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Deployment target environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - staging
+          - preview
   push:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
-  deploy-worker:
+  validate:
     runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.resolve_target.outputs.target }}
+      mode: ${{ steps.resolve_target.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve target and invocation mode
+        id: resolve_target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET="$INPUT_TARGET"
+            MODE="manual"
+          else
+            TARGET="production"
+            MODE="push"
+          fi
+          case "$TARGET" in
+            production|staging|preview) ;;
+            *)
+              echo "Unsupported deployment target: $TARGET" >&2
+              exit 1
+              ;;
+          esac
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - name: Install & Build Frontend Assets
+          node-version: '22.12.0'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Environment, Wrangler, and frontend configuration check
+        env:
+          ENVIRONMENT: test
+          NODE_ENV: test
+          VITE_APP_ENV: ${{ steps.resolve_target.outputs.target }}
+        run: bun scripts/check-env.ts --require-frontend-env
+
+      - name: Repository secret scan
+        run: bun scripts/scan-secrets.ts
+
+      - name: Dependency audit
+        run: bun scripts/audit-deps.ts
+
+      - name: Migration & Firestore rules verification
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps --no-audit --no-fund || npm install --legacy-peer-deps --no-audit --no-fund
-          else
-            npm install --legacy-peer-deps --no-audit --no-fund
-          fi
+          npm run check:migrations
+          npx eslint firestore.rules
+
+      - name: Typecheck & automated tests
+        run: |
           npm run lint
-          npm run build
+          npm test
+
+      - name: Python analytics tests
+        working-directory: analytics
+        run: |
+          python -m pip install --quiet pytest
+          python -m pytest
+
+      - name: Build frontend bundle for target environment
+        env:
+          VITE_APP_ENV: ${{ steps.resolve_target.outputs.target }}
+        run: npm run build
+
+      - name: Clean unreferenced media assets from dist
+        run: |
           rm -rf dist/src/assets
           node -e "
             const fs = require('fs');
@@ -45,25 +124,105 @@ jobs:
               }
             }
           "
-          npx --yes wrangler@4 deploy --dry-run
-      - name: Check Cloudflare Credentials
-        id: cf_check
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Cloudflare Worker dry run (production config check)
+        if: steps.resolve_target.outputs.target == 'production'
         run: |
-          if [ -n "$CF_TOKEN" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "CLOUDFLARE_API_TOKEN secret is not set; skipping Wrangler deploy step (use Cloudflare Dashboard Git Integration or add CLOUDFLARE_API_TOKEN to GitHub Secrets)."
-          fi
-      - name: Deploy to Cloudflare Workers
-        if: steps.cf_check.outputs.configured == 'true'
+          npx --yes wrangler@4 deploy --dry-run --env="" --outdir /tmp/wp03-wrangler-check
+          rm -rf /tmp/wp03-wrangler-check
+
+  readiness:
+    needs: validate
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_mode: ${{ steps.gate.outputs.deploy_mode }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Evaluate deployment readiness gate
+        id: gate
         env:
+          TARGET: ${{ needs.validate.outputs.target }}
+          MODE: ${{ needs.validate.outputs.mode }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -n "$CF_ACCOUNT_ID" ]; then
-            export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID"
+          set +e
+          REPORT_JSON=$(bun scripts/check-deploy-readiness.ts --target "$TARGET" --mode "$MODE" --json)
+          STATUS=$?
+          set -e
+          echo "$REPORT_JSON"
+
+          if [ "$STATUS" -eq 0 ]; then
+            echo "deploy_mode=wrangler_cli" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          npx --yes wrangler@4 deploy
+
+          DASHBOARD_ELIGIBLE=$(node -e "const r = JSON.parse(process.argv[1]); console.log(Boolean(r.dashboardGitFallbackEligible));" "$REPORT_JSON")
+          if [ "$MODE" = "push" ] && [ "$TARGET" = "production" ] && [ "$DASHBOARD_ELIGIBLE" = "true" ]; then
+            echo "CLOUDFLARE_API_TOKEN is not set on push:main; deferring production Worker deployment to Cloudflare Dashboard Git Integration."
+            echo "deploy_mode=dashboard_git" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Deployment readiness gate failed closed for target=$TARGET (mode=$MODE)." >&2
+          echo "deploy_mode=blocked" >> "$GITHUB_OUTPUT"
+          exit 1
+
+  deploy:
+    needs: [validate, readiness]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report Dashboard Git Integration handoff
+        if: needs.readiness.outputs.deploy_mode == 'dashboard_git'
+        run: |
+          echo "Wrangler CLI deploy skipped on push to main because CLOUDFLARE_API_TOKEN is not configured; Cloudflare Dashboard Git Integration owns deployment."
+
+      - name: Check out repository for verified CLI deploy
+        if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+
+      - name: Set up Bun (pinned 1.4.5)
+        if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install & Build target bundle
+        if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'
+        env:
+          VITE_APP_ENV: ${{ needs.validate.outputs.target }}
+        run: |
+          bun install --frozen-lockfile
+          npm run build
+          rm -rf dist/src/assets
+
+      - name: Deploy Worker via Wrangler
+        if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'
+        env:
+          TARGET: ${{ needs.validate.outputs.target }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "$TARGET" = "production" ]; then
+            npx --yes wrangler@4 deploy --env=""
+          else
+            npx --yes wrangler@4 deploy --env "$TARGET"
+          fi

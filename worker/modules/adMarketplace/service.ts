@@ -1,4 +1,5 @@
 import type { CoaAccountPostable, PostingJournalInput } from '../../../src/shared/accounting/posting.ts';
+import { isSecuritySecretError, resolveExplicitSecretFromChain } from '../../../src/shared/runtimeEnv.ts';
 import {
   buildAdSpendJournalData,
   buildAdWalletRefundJournalData,
@@ -209,13 +210,16 @@ export async function getOrCreateAdWallet(
 }
 
 export async function resolveAdSigningSecret(env: Env): Promise<string> {
-  const configured = String(
-    env.R2_SIGNING_SECRET ||
-      env.MAZE_LICENSE_SECRET ||
-      env.DARAJA_KEK_SECRET ||
-      env.ETIMS_KEK_SECRET ||
-      ''
-  ).trim();
+  const configured = resolveExplicitSecretFromChain(
+    [
+      { name: 'R2_SIGNING_SECRET', value: env.R2_SIGNING_SECRET },
+      { name: 'MAZE_LICENSE_SECRET', value: env.MAZE_LICENSE_SECRET },
+      { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
+      { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
+    ],
+    'R2_SIGNING_SECRET',
+    env
+  );
   if (configured) return configured;
 
   const kvKey = 'sys:ad_click_hmac_key';
@@ -261,13 +265,22 @@ async function loadPlatformStkRuntime(env: Env): Promise<{
       storedMap = {};
     }
   }
-  const kvKek = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
-    .bind('sys:daraja_kek')
-    .first<{ v: string }>()
-    .catch(() => null);
-  const kekSecret = String(
-    env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET || kvKek?.v || ''
-  ).trim();
+  const explicitKek = resolveExplicitSecretFromChain(
+    [
+      { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
+      { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
+    ],
+    'DARAJA_KEK_SECRET',
+    env
+  );
+  let kekSecret = explicitKek || '';
+  if (!kekSecret) {
+    const kvKek = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
+      .bind('sys:daraja_kek')
+      .first<{ v: string }>()
+      .catch(() => null);
+    kekSecret = String(kvKek?.v || '').trim();
+  }
 
   const envFallback: PlatformStkEnvFallback = {
     MPESA_ENV: env.MPESA_ENV,
@@ -451,6 +464,7 @@ export async function initiateAdWalletTopupStk(opts: {
       transactionDesc: `Maze Ad Wallet`.slice(0, 20),
     });
   } catch (err) {
+    if (isSecuritySecretError(err)) throw err;
     const code = (err as { code?: string })?.code || 'MPESA_STK_FAILED';
     const status = (err as { status?: number })?.status || 502;
     const msg = err instanceof Error ? err.message : 'M-Pesa STK push failed.';
@@ -1565,6 +1579,7 @@ export async function createPaidEventPromoOrder(opts: {
       transactionDesc: `Maze Event Boost`.slice(0, 20),
     });
   } catch (err) {
+    if (isSecuritySecretError(err)) throw err;
     const code = (err as { code?: string })?.code || 'MPESA_STK_FAILED';
     const status = (err as { status?: number })?.status || 502;
     throw new GuardError(status, code, err instanceof Error ? err.message : 'M-Pesa STK push failed.');

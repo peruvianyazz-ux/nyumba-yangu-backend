@@ -113,3 +113,25 @@
   2. Commit deterministic lockfile support for CI (`package-lock.json` for `npm ci` or standardized `bun install --frozen-lockfile`), pin `@capacitor/*`, `wrangler`, and GitHub Actions to commit SHAs, and add `bun audit` / `npm audit` gating in CI.
   3. Replace ephemeral `/tmp/maze-ci.keystore` (`maze123456`) generation in `build-apps.yml:44-47, 165-177` with encrypted CI release-signing keystore secrets for Google Play / public APK continuity, and enable Authenticode code signing on Windows EXEs (`electron-builder`).
   4. Restrict `shell.openExternal` in `desktop/electron-main.cjs:89-94` to validated `https:` URLs (host allowlist or explicit user confirmation) and replace blind `deviceList[0]`/`portList[0]` auto-selection (`95-121`) with an explicit device-picker UI or persisted user-approved hardware ID.
+
+---
+
+## WP03 Implementation Controls & Narrow Audit Exceptions
+
+### WP03-ENV — Fail-Closed Environment Classification & Wrangler Isolation
+- Runtime `ENVIRONMENT` (`local`, `test`, `staging`, `preview`, `production`) is classified independently of `NODE_ENV` in `src/shared/runtimeEnv.ts` (rejecting unknown values and conflicting pairs with HTTP `500 INVALID_ENVIRONMENT_CONFIG`).
+- `wrangler.toml` preserves top-level production bindings (`ENVIRONMENT="production"`, `MPESA_ENV="production"`, `KRA_ETIMS_ENV="production"`) and isolates `[env.staging]` and `[env.preview]` with sandbox payment/eTIMS flags, empty cron triggers, and zero production D1/R2/Firebase bindings. Staging and preview remain un-deployable until dedicated resources and independent Worker secrets are provisioned.
+- Frontend builds enforce explicit `VITE_APP_ENV` and `VITE_API_BASE_URL` via `src/shared/frontendEnv.ts` (`local`/`test`/`staging`/`preview` never silently fall back to the production Worker URL or `maze-nyumba-yangu`), and disallow secret-bearing `VITE_*` variables.
+
+### WP03-SEC — Fail-Closed Cryptographic Secrets & Test-Account Protection
+- In `production`, `staging`, and `preview`, all Worker/Express KEK and HMAC resolvers reject ephemeral memory or D1 `kv_store` (`sys:*`) secret generation and return controlled `503 MISSING_SECURITY_SECRET` errors without exposing secret values or swallowing errors in catch blocks.
+- `worker/modules/etims/routes.ts` (`loadEtimsConfigForBusiness`) preserves reading only `ETIMS_KEK_SECRET`: missing secret returns `503 MISSING_SECURITY_SECRET` only when `cmc_key_encrypted` exists in strict environments.
+- `assertTestAccountsAllowed()` returns HTTP `403 TEST_ACCOUNTS_DISABLED_IN_PRODUCTION` across Worker `/api/admin/test-accounts`, `getTestAccountsStatusEdge`, Express `/api/admin/test-accounts`, and `HouseholdStore` admin test-account methods; `TEST_ACCOUNT_DEFAULT_PASSWORD` provisioning is rejected in production.
+
+### WP03-DEP — Frozen Bun Lockfile & Narrow Documented `xlsx@0.18.5` Exception
+- CI workflows pin `bun@1.4.5` and install via `bun install --frozen-lockfile` using the committed `bun.lock`.
+- `scripts/audit-deps.ts` runs `bun audit --json`, prints the full raw JSON audit output without suppression, and permits **only** the two known SheetJS advisories on `xlsx@0.18.5` during WP03 stabilization:
+  - `GHSA-4r6h-8v6p-xvw6` (Prototype Pollution in SheetJS `<0.19.3`)
+  - `GHSA-5pgg-2g8v-p4x9` (Regular Expression Denial of Service in SheetJS `<0.20.2`)
+- Any other advisory on `xlsx` or any other package fails CI immediately. Planned replacement of `xlsx@0.18.5` remains tracked under `SR-11`.
+

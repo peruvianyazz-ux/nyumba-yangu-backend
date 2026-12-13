@@ -42,7 +42,7 @@ import type {
   VendorSale,
   VendorSku,
 } from '../shared/types.ts';
-import { ApiHttpError, api, getStoredToken, resolveApiUrl } from './api.ts';
+import { ApiHttpError, api, assertFrontendApiReady, getStoredToken, resolveApiUrl } from './api.ts';
 import { gzipDecompressJsonBase64 } from './compress.ts';
 
 type BusinessStateResponse = Awaited<ReturnType<typeof api.getBusinessState>>;
@@ -506,6 +506,7 @@ async function requestV2<T>(
       : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
+  assertFrontendApiReady();
   let response: Response;
   try {
     response = await fetch(resolveApiUrl(path), {

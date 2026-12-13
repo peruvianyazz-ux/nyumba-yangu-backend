@@ -101,8 +101,15 @@ import type { summarizeBusiness } from '../shared/summaryCore.ts';
 import type { TestAccountsStatusResponse } from '../shared/testAccounts.ts';
 import { decodeZ, encodeZ } from './compress.ts';
 import { stripStaticProducts, withStaticProducts } from '../shared/syncCore.ts';
+import {
+  PRODUCTION_WORKER_URL,
+  isProductionWorkerUrl,
+  normalizeAllowedApiBaseUrl,
+  resolveFrontendRuntimeConfig,
+  type FrontendRuntimeConfig,
+} from '../shared/frontendEnv.ts';
 
-export const DEFAULT_CLOUDFLARE_API_URL = 'https://nyumba-yangu-backend.peruvianyazz.workers.dev';
+export const DEFAULT_CLOUDFLARE_API_URL = PRODUCTION_WORKER_URL;
 const NATIVE_TOKEN_KEY = 'maze_native_token_v1';
 const SERVER_OVERRIDE_KEY = 'maze_server_url';
 
@@ -127,43 +134,70 @@ export function isNativeShell(): boolean {
   );
 }
 
-function normalizeAllowedApiBaseUrl(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim().replace(/\/+$/, '');
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    const isLocalHttp =
-      parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
-    if (parsed.protocol !== 'https:' && !isLocalHttp) {
-      return null;
+function readImportMetaEnv(): {
+  VITE_APP_ENV?: string;
+  VITE_API_BASE_URL?: string;
+  DEV?: boolean;
+  MODE?: string;
+} {
+  return (
+    (
+      import.meta as unknown as {
+        env?: {
+          VITE_APP_ENV?: string;
+          VITE_API_BASE_URL?: string;
+          DEV?: boolean;
+          MODE?: string;
+        };
+      }
+    ).env || {}
+  );
+}
+
+export function getFrontendRuntimeConfig(): FrontendRuntimeConfig {
+  const env = readImportMetaEnv();
+  let customOverrideUrl: string | undefined;
+  if (typeof window !== 'undefined') {
+    try {
+      customOverrideUrl = localStorage.getItem(SERVER_OVERRIDE_KEY) || undefined;
+    } catch {
+      customOverrideUrl = undefined;
     }
-    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
-  } catch {
-    return null;
   }
+  const currentOrigin =
+    typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : undefined;
+  const isTestEnv =
+    env.MODE === 'test' ||
+    (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test');
+
+  return resolveFrontendRuntimeConfig({
+    viteAppEnv: env.VITE_APP_ENV,
+    viteApiBaseUrl: env.VITE_API_BASE_URL,
+    customOverrideUrl,
+    isDev: Boolean(env.DEV),
+    isTest: Boolean(isTestEnv),
+    isNativeShell: isNativeShell(),
+    currentOrigin,
+  });
+}
+
+export function assertFrontendApiReady(): FrontendRuntimeConfig {
+  const cfg = getFrontendRuntimeConfig();
+  if (!cfg.isConfigured) {
+    throw new ApiHttpError(
+      0,
+      cfg.errorMessage || 'Frontend API environment is not configured.',
+      cfg.errorCode || 'FRONTEND_CONFIG_ERROR'
+    );
+  }
+  return cfg;
 }
 
 export function getApiBaseUrl(): string {
   if (typeof window === 'undefined') return '';
-  try {
-    const custom = localStorage.getItem(SERVER_OVERRIDE_KEY);
-    const validCustom = custom ? normalizeAllowedApiBaseUrl(custom) : null;
-    if (validCustom) {
-      return validCustom;
-    }
-  } catch {
-    // ignore storage access issues
-  }
-  const envBase = (import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL;
-  const validEnvBase = envBase ? normalizeAllowedApiBaseUrl(envBase) : null;
-  if (validEnvBase) {
-    return validEnvBase;
-  }
-  if (isNativeShell()) {
-    return DEFAULT_CLOUDFLARE_API_URL;
-  }
-  return '';
+  return getFrontendRuntimeConfig().apiBaseUrl;
 }
 
 export function setApiBaseUrl(url: string): void {
@@ -177,9 +211,17 @@ export function setApiBaseUrl(url: string): void {
     if (!valid) {
       throw new Error('Custom server URL must use https:// (or http://localhost for local testing).');
     }
+    const cfg = getFrontendRuntimeConfig();
+    if (cfg.appEnv !== 'production' && isProductionWorkerUrl(valid)) {
+      throw new Error('Non-production builds cannot target the production Worker URL.');
+    }
     localStorage.setItem(SERVER_OVERRIDE_KEY, valid);
   } catch (err) {
-    if (err instanceof Error && err.message.includes('Custom server URL')) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Custom server URL') ||
+        err.message.includes('Non-production builds'))
+    ) {
       throw err;
     }
   }
@@ -280,6 +322,7 @@ async function requestJson<T>(
     headers.Authorization = `Bearer ${effectiveToken}`;
   }
 
+  assertFrontendApiReady();
   let response: Response;
   const controller =
     typeof timeoutMs === 'number' && timeoutMs > 0 && typeof AbortController !== 'undefined'
@@ -340,6 +383,7 @@ async function requestText(
   if (effectiveToken) {
     headers.Authorization = `Bearer ${effectiveToken}`;
   }
+  assertFrontendApiReady();
   let response: Response;
   try {
     response = await fetch(resolveApiUrl(path), {
@@ -575,6 +619,7 @@ export const api = {
       'Content-Type': 'application/json',
       'X-Requested-With': 'maze-web',
     };
+    assertFrontendApiReady();
     const effectiveToken = token || getStoredToken();
     if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
     const response = await fetch(resolveApiUrl('/api/vault/push'), {
@@ -623,6 +668,7 @@ export const api = {
       'X-File-Mime': mimeType,
       'X-Requested-With': 'maze-web',
     };
+    assertFrontendApiReady();
     const effectiveToken = token || getStoredToken();
     if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
     const bodyCopy = new Uint8Array(encryptedBytes.byteLength);
@@ -641,6 +687,7 @@ export const api = {
   },
 
   downloadEncryptedFile: async (token: string | null, fileId: string): Promise<Uint8Array> => {
+    assertFrontendApiReady();
     const headers: Record<string, string> = {
       'X-Requested-With': 'maze-web',
     };

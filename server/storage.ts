@@ -23,6 +23,15 @@ import {
   type TestAccountsStatusResponse,
 } from '../src/shared/testAccounts.ts';
 import {
+  assertTestAccountProvisioningAllowed,
+  assertTestAccountsAllowed,
+  classifyRuntimeEnvironment,
+  isEnvironmentConfigError,
+  isSecuritySecretError,
+  isStrictSecretsEnvironment,
+  resolveExplicitSecretFromChain,
+} from '../src/shared/runtimeEnv.ts';
+import {
   dummyPasswordCheck,
   hashPasswordArgon2id,
   verifyPasswordHash,
@@ -2341,7 +2350,9 @@ export class HouseholdStore {
       throw new ApiError(400, 'Missing Firebase ID token');
     }
     const expectedProjectId = (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined;
-    const claims = await verifyFirebaseIdToken(idToken, expectedProjectId).catch((err) => {
+    const claims = await verifyFirebaseIdToken(idToken, expectedProjectId, {
+      allowDefaultProjectFallback: classifyRuntimeEnvironment().isProduction,
+    }).catch((err) => {
       throw new ApiError(
         401,
         err instanceof Error ? err.message : 'Invalid Firebase authentication token'
@@ -2998,7 +3009,8 @@ export class HouseholdStore {
       if (!hasConfirm && opts?.firebaseIdToken) {
         const claims = await verifyFirebaseIdToken(
           opts.firebaseIdToken,
-          (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined
+          (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined,
+          { allowDefaultProjectFallback: classifyRuntimeEnvironment().isProduction }
         ).catch(() => null);
         if (claims && existing.firebase_uid && claims.uid === existing.firebase_uid) {
           hasValidToken = true;
@@ -3115,7 +3127,8 @@ export class HouseholdStore {
       if (!hasConfirm && opts.firebaseIdToken) {
         const claims = await verifyFirebaseIdToken(
           opts.firebaseIdToken,
-          (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined
+          (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined,
+          { allowDefaultProjectFallback: classifyRuntimeEnvironment().isProduction }
         ).catch(() => null);
         if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
           hasValidToken = true;
@@ -3821,6 +3834,7 @@ export class HouseholdStore {
         purpose: 'ads',
         storedMap: stkMap,
         kekSecret: await this.platformDarajaKekSecretAsync(),
+        requireExplicitKek: isStrictSecretsEnvironment(),
         envFallback: this.platformStkEnvFallback(),
         baseUrl,
         phone,
@@ -3828,6 +3842,7 @@ export class HouseholdStore {
         transactionDesc: `Maze Ad ${ad.id}`.slice(0, 20),
       });
     } catch (err) {
+      if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
       const code = (err as { code?: string })?.code;
       const status = (err as { status?: number })?.status;
       if (code === 'mpesa_not_configured' || status === 503) {
@@ -3984,13 +3999,19 @@ export class HouseholdStore {
         await this.activateEtimsAddonForUid(
           matchedSubPayment.uid,
           matchedSubPayment.billing
-        ).catch(() => undefined);
+        ).catch((err) => {
+          if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+          return undefined;
+        });
       } else {
         await this.activatePaidSubscriptionForUid(
           matchedSubPayment.uid,
           matchedSubPayment.tier,
           matchedSubPayment.billing
-        ).catch(() => undefined);
+        ).catch((err) => {
+          if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+          return undefined;
+        });
       }
     } else if (matchedSubPayment && matchedSubPayment.status === 'failed') {
       await this.appendFailedStkLog({
@@ -4284,6 +4305,7 @@ export class HouseholdStore {
         purpose: 'events',
         storedMap: stkMap,
         kekSecret: await this.platformDarajaKekSecretAsync(),
+        requireExplicitKek: isStrictSecretsEnvironment(),
         envFallback: this.platformStkEnvFallback(),
         baseUrl,
         phone,
@@ -4291,6 +4313,7 @@ export class HouseholdStore {
         transactionDesc: `Maze Event ${event.id}`.slice(0, 20),
       });
     } catch (err) {
+      if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
       const code = (err as { code?: string })?.code;
       const status = (err as { status?: number })?.status;
       if (code === 'mpesa_not_configured' || status === 503) {
@@ -5289,9 +5312,11 @@ export class HouseholdStore {
         top_viewed_skus: [],
       })
     );
+    const strictSecrets = isStrictSecretsEnvironment();
     const daraja_secrets = decryptDarajaSecrets(
       state.daraja_secrets_enc,
-      await this.darajaKekSecret()
+      await this.darajaKekSecret(),
+      { requireExplicitKek: strictSecrets }
     );
     const daraja_config = sanitizePublicDarajaConfig(
       state.daraja_config ||
@@ -5302,7 +5327,8 @@ export class HouseholdStore {
     );
     const card_secrets = decryptCardSecrets(
       state.card_secrets_enc,
-      await this.cardEcrKekSecret()
+      await this.cardEcrKekSecret(),
+      { requireExplicitKek: strictSecrets }
     );
     const card_ecr_config = sanitizePublicCardEcrConfig(
       state.card_ecr_config || { terminals: defaultCardTerminals() },
@@ -5352,7 +5378,8 @@ export class HouseholdStore {
           doc.subscription_billing = subBilling;
           return { changed: true, result: null };
         });
-      } catch {
+      } catch (err) {
+        if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
         offlineLicense = null;
       }
     }
@@ -6456,7 +6483,9 @@ export class HouseholdStore {
 
     if (commit.pendingQueueItem && commit.pendingQueueItem.mode === 'oscu') {
       const cfg = commit.etims_config;
-      const cmcKey = decryptEtimsCmcKey(commit.etimsCmcEnc, await this.etimsKekSecret());
+      const cmcKey = decryptEtimsCmcKey(commit.etimsCmcEnc, await this.etimsKekSecret(), {
+        requireExplicitKek: isStrictSecretsEnvironment(),
+      });
       const txResult = await transmitOscuSalesReceipt({
         baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
         env: cfg.env,
@@ -7401,6 +7430,7 @@ export class HouseholdStore {
   }
 
   async adminGetTestAccounts(user: StoredUserRecord): Promise<TestAccountsStatusResponse> {
+    assertTestAccountsAllowed();
     this.requireAdmin(user);
     const specs = buildTestAccountSpecs();
     const userMap = await this.usersByUids(specs.map((s) => s.uid));
@@ -7507,6 +7537,7 @@ export class HouseholdStore {
     user: StoredUserRecord,
     actionRaw: string
   ): Promise<TestAccountsStatusResponse> {
+    assertTestAccountsAllowed();
     this.requireAdmin(user);
     const action = actionRaw === 'delete' || actionRaw === 'purge_legacy' ? actionRaw : 'launch';
 
@@ -7700,6 +7731,7 @@ export class HouseholdStore {
     }
 
     // action === 'launch' -> authorize or relaunch dev1..dev20
+    assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD);
     await this.ensureShardedAuth();
     await this.purgeLegacyPitchData(true);
     await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
@@ -8744,7 +8776,9 @@ export class HouseholdStore {
         doc.etims_cmc_enc = null;
         doc.etims_cmc_masked = null;
       } else if (plainCmcKey) {
-        doc.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek);
+        doc.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek, {
+          requireExplicitKek: isStrictSecretsEnvironment(),
+        });
         doc.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
       }
       const nextCfg = sanitizePublicEtimsConfig(
@@ -8842,7 +8876,9 @@ export class HouseholdStore {
     }
 
     const etimsKek = await this.etimsKekSecret();
-    const encCmc = encryptEtimsCmcKey(initRes.cmcKey, etimsKek);
+    const encCmc = encryptEtimsCmcKey(initRes.cmcKey, etimsKek, {
+      requireExplicitKek: isStrictSecretsEnvironment(),
+    });
     const maskedCmc = maskEtimsCmcKey(initRes.cmcKey) || '••••••••';
     const stamp = nowUtcIso();
     const saved = await this.mutateVendorState(user.uid, (doc) => {
@@ -8910,7 +8946,9 @@ export class HouseholdStore {
       };
     }
 
-    const cmcKey = decryptEtimsCmcKey(state.etims_cmc_enc, await this.etimsKekSecret());
+    const cmcKey = decryptEtimsCmcKey(state.etims_cmc_enc, await this.etimsKekSecret(), {
+      requireExplicitKek: isStrictSecretsEnvironment(),
+    });
     const res = await testOscuConnection({
       baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
       env,
@@ -9090,7 +9128,9 @@ export class HouseholdStore {
     }
 
     if (prep.etims_config.mode === 'oscu') {
-      const cmcKey = decryptEtimsCmcKey(prep.cmcEnc, await this.etimsKekSecret());
+      const cmcKey = decryptEtimsCmcKey(prep.cmcEnc, await this.etimsKekSecret(), {
+        requireExplicitKek: isStrictSecretsEnvironment(),
+      });
       const txResult = await transmitOscuSalesReceipt({
         baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
         env: prep.etims_config.env,
@@ -9424,7 +9464,9 @@ export class HouseholdStore {
 
     if (commit.pendingQueueItem && commit.pendingQueueItem.mode === 'oscu') {
       const cfg = commit.etims_config;
-      const cmcKey = decryptEtimsCmcKey(commit.cmcEnc, await this.etimsKekSecret());
+      const cmcKey = decryptEtimsCmcKey(commit.cmcEnc, await this.etimsKekSecret(), {
+        requireExplicitKek: isStrictSecretsEnvironment(),
+      });
       const txResult = await transmitOscuSalesReceipt({
         baseUrlOverride: process.env.KRA_ETIMS_OSCU_BASE_URL,
         env: cfg.env,
@@ -9601,7 +9643,9 @@ export class HouseholdStore {
     let synced = vscuAcks.length;
     let failed = 0;
     if (pendingOscu.length > 0 && cfg.mode === 'oscu' && isValidKraPin(cfg.tin)) {
-      const cmcKey = decryptEtimsCmcKey(snapshot.etims_cmc_enc, await this.etimsKekSecret());
+      const cmcKey = decryptEtimsCmcKey(snapshot.etims_cmc_enc, await this.etimsKekSecret(), {
+        requireExplicitKek: isStrictSecretsEnvironment(),
+      });
       const results: Array<{ q: EtimsQueueItem; fiscalized: boolean; metadata: EtimsReceiptMetadata; err?: string }> = [];
       for (const q of pendingOscu.slice(0, 25)) {
         const tx = await transmitOscuSalesReceipt({
@@ -10394,7 +10438,13 @@ export class HouseholdStore {
 
   // ---------- Multi-Tenant Per-Shop Daraja STK Push & M-Pesa QR ----------
   private async darajaKekSecret(): Promise<string> {
-    const envSecret = (process.env.DARAJA_KEK_SECRET || process.env.ETIMS_KEK_SECRET || '').trim();
+    const envSecret = resolveExplicitSecretFromChain(
+      [
+        { name: 'DARAJA_KEK_SECRET', value: process.env.DARAJA_KEK_SECRET },
+        { name: 'ETIMS_KEK_SECRET', value: process.env.ETIMS_KEK_SECRET },
+      ],
+      'DARAJA_KEK_SECRET'
+    );
     if (envSecret) return envSecret;
     const kvKey = `${KEY_PREFIX}sys:daraja_kek`;
     const existing = await this.kv.get(kvKey);
@@ -10412,7 +10462,9 @@ export class HouseholdStore {
       throw new ApiError(403, 'Vendor account required');
     }
     const state = await this.loadVendorState(user.uid);
-    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret());
+    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret(), {
+      requireExplicitKek: isStrictSecretsEnvironment(),
+    });
     return sanitizePublicDarajaConfig(
       state.daraja_config ||
         (user.vendor_profile?.mpesa_till_or_paybill
@@ -10445,10 +10497,13 @@ export class HouseholdStore {
     const stamp = nowUtcIso();
     const kek = await this.darajaKekSecret();
 
+    const strictSecrets = isStrictSecretsEnvironment();
     const saved = await this.mutateVendorState(user.uid, (doc) => {
       const existingSecrets = clearCreds
         ? null
-        : decryptDarajaSecrets(doc.daraja_secrets_enc, kek);
+        : decryptDarajaSecrets(doc.daraja_secrets_enc, kek, {
+            requireExplicitKek: strictSecrets,
+          });
       const nextConsumerKey = clearCreds
         ? ''
         : typeof payload.consumer_key === 'string' && payload.consumer_key.trim()
@@ -10470,7 +10525,9 @@ export class HouseholdStore {
         consumer_secret: nextConsumerSecret,
         passkey: nextPasskey,
       };
-      const enc = encryptDarajaSecrets(mergedSecrets, kek);
+      const enc = encryptDarajaSecrets(mergedSecrets, kek, {
+        requireExplicitKek: strictSecrets,
+      });
       const webhookToken =
         doc.daraja_config?.webhook_token || crypto.randomBytes(16).toString('hex');
       const staticQrImg =
@@ -10552,7 +10609,9 @@ export class HouseholdStore {
       null,
       baseUrl
     );
-    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret());
+    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret(), {
+      requireExplicitKek: isStrictSecretsEnvironment(),
+    });
     if (
       !cfg.shortcode ||
       !secrets?.consumer_key ||
@@ -10658,7 +10717,9 @@ export class HouseholdStore {
     if (!attempt) throw new ApiError(404, 'Checkout request not found for this shop');
 
     if (attempt.status === 'pending') {
-      const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret());
+      const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret(), {
+        requireExplicitKek: isStrictSecretsEnvironment(),
+      });
       if (state.daraja_config?.shortcode && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey) {
         const queried = await queryTenantStkStatus({
           uid: user.uid,
@@ -10866,7 +10927,9 @@ export class HouseholdStore {
       ? sanitizeShortcodeType(payload.shortcode_type)
       : state.daraja_config?.shortcode_type || 'till';
     const env: DarajaEnv = state.daraja_config?.env || 'sandbox';
-    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret());
+    const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret(), {
+      requireExplicitKek: isStrictSecretsEnvironment(),
+    });
     const shopName = user.vendor_profile?.shop_name || user.username;
     const amount = Math.max(0, Math.round(Number(payload.amount || 0)));
     const reference =
@@ -10889,12 +10952,14 @@ export class HouseholdStore {
   }
 
   private async cardEcrKekSecret(): Promise<string> {
-    const envSecret = (
-      process.env.CARD_ECR_KEK_SECRET ||
-      process.env.DARAJA_KEK_SECRET ||
-      process.env.ETIMS_KEK_SECRET ||
-      ''
-    ).trim();
+    const envSecret = resolveExplicitSecretFromChain(
+      [
+        { name: 'CARD_ECR_KEK_SECRET', value: process.env.CARD_ECR_KEK_SECRET },
+        { name: 'DARAJA_KEK_SECRET', value: process.env.DARAJA_KEK_SECRET },
+        { name: 'ETIMS_KEK_SECRET', value: process.env.ETIMS_KEK_SECRET },
+      ],
+      'CARD_ECR_KEK_SECRET'
+    );
     if (envSecret) return envSecret;
     const kvKey = `${KEY_PREFIX}sys:card_ecr_kek`;
     const existing = await this.kv.get(kvKey);
@@ -10912,7 +10977,9 @@ export class HouseholdStore {
       throw new ApiError(403, 'Vendor account required');
     }
     const state = await this.loadVendorState(user.uid);
-    const secrets = decryptCardSecrets(state.card_secrets_enc, await this.cardEcrKekSecret());
+    const secrets = decryptCardSecrets(state.card_secrets_enc, await this.cardEcrKekSecret(), {
+      requireExplicitKek: isStrictSecretsEnvironment(),
+    });
     return sanitizePublicCardEcrConfig(
       state.card_ecr_config || { terminals: defaultCardTerminals() },
       secrets,
@@ -10955,10 +11022,13 @@ export class HouseholdStore {
     const stamp = nowUtcIso();
     const kek = await this.cardEcrKekSecret();
 
+    const strictSecrets = isStrictSecretsEnvironment();
     const saved = await this.mutateVendorState(user.uid, (doc) => {
       const existingSecrets = clearCreds
         ? null
-        : decryptCardSecrets(doc.card_secrets_enc, kek);
+        : decryptCardSecrets(doc.card_secrets_enc, kek, {
+            requireExplicitKek: strictSecrets,
+          });
       const nextApiKey = clearCreds
         ? ''
         : typeof payload.api_key === 'string' && payload.api_key.trim()
@@ -10970,7 +11040,9 @@ export class HouseholdStore {
           ? payload.api_secret.trim()
           : existingSecrets?.api_secret || '';
       const mergedSecrets = { api_key: nextApiKey, api_secret: nextApiSecret };
-      const enc = encryptCardSecrets(mergedSecrets, kek);
+      const enc = encryptCardSecrets(mergedSecrets, kek, {
+        requireExplicitKek: strictSecrets,
+      });
       const webhookToken =
         doc.card_ecr_config?.webhook_token || crypto.randomBytes(16).toString('hex');
 
@@ -11034,7 +11106,9 @@ export class HouseholdStore {
     }
 
     const state = await this.loadVendorState(user.uid);
-    const secrets = decryptCardSecrets(state.card_secrets_enc, await this.cardEcrKekSecret());
+    const secrets = decryptCardSecrets(state.card_secrets_enc, await this.cardEcrKekSecret(), {
+      requireExplicitKek: isStrictSecretsEnvironment(),
+    });
     const cfg = sanitizePublicCardEcrConfig(
       state.card_ecr_config || { terminals: defaultCardTerminals() },
       secrets,
@@ -11164,12 +11238,14 @@ export class HouseholdStore {
 
   // ---------- Dynamic Admin Pricing, Signed Offline License, Compact Batch Sync & Basket Optimizer ----------
   private async licenseHmacSecret(): Promise<string> {
-    const envSecret = (
-      process.env.MAZE_LICENSE_SECRET ||
-      process.env.DARAJA_KEK_SECRET ||
-      process.env.ETIMS_KEK_SECRET ||
-      ''
-    ).trim();
+    const envSecret = resolveExplicitSecretFromChain(
+      [
+        { name: 'MAZE_LICENSE_SECRET', value: process.env.MAZE_LICENSE_SECRET },
+        { name: 'DARAJA_KEK_SECRET', value: process.env.DARAJA_KEK_SECRET },
+        { name: 'ETIMS_KEK_SECRET', value: process.env.ETIMS_KEK_SECRET },
+      ],
+      'MAZE_LICENSE_SECRET'
+    );
     if (envSecret) return envSecret;
     const kvKey = `${KEY_PREFIX}sys:license_hmac_key`;
     const existing = await this.kv.get(kvKey);
@@ -11180,7 +11256,13 @@ export class HouseholdStore {
   }
 
   private async etimsKekSecret(): Promise<string> {
-    const envSecret = (process.env.ETIMS_KEK_SECRET || process.env.DARAJA_KEK_SECRET || '').trim();
+    const envSecret = resolveExplicitSecretFromChain(
+      [
+        { name: 'ETIMS_KEK_SECRET', value: process.env.ETIMS_KEK_SECRET },
+        { name: 'DARAJA_KEK_SECRET', value: process.env.DARAJA_KEK_SECRET },
+      ],
+      'ETIMS_KEK_SECRET'
+    );
     if (envSecret) return envSecret;
     const kvKey = `${KEY_PREFIX}sys:etims_kek`;
     const existing = await this.kv.get(kvKey);
@@ -11628,6 +11710,7 @@ export class HouseholdStore {
           purpose: 'subscriptions',
           storedMap: stkMap,
           kekSecret: await this.platformDarajaKekSecretAsync(),
+          requireExplicitKek: isStrictSecretsEnvironment(),
           envFallback: this.platformStkEnvFallback(),
           baseUrl,
           checkoutRequestId: payment.checkout_request_id,
@@ -11683,7 +11766,8 @@ export class HouseholdStore {
             }).catch(() => undefined);
           }
         }
-      } catch {
+      } catch (err) {
+        if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
         // Non-fatal: keep polling cleanly
       }
     }
@@ -11782,6 +11866,7 @@ export class HouseholdStore {
           purpose: 'subscriptions',
           storedMap: stkMap,
           kekSecret: await this.platformDarajaKekSecretAsync(),
+          requireExplicitKek: isStrictSecretsEnvironment(),
           envFallback: this.platformStkEnvFallback(),
           baseUrl,
           phone,
@@ -11793,6 +11878,7 @@ export class HouseholdStore {
         customerMessage =
           stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.';
       } catch (err) {
+        if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
         const code = (err as { code?: string })?.code;
         const status = (err as { status?: number })?.status;
         if (code === 'mpesa_not_configured' || status === 503) {
@@ -11956,6 +12042,7 @@ export class HouseholdStore {
           purpose: 'etims_addon',
           storedMap: stkMap,
           kekSecret: await this.platformDarajaKekSecretAsync(),
+          requireExplicitKek: isStrictSecretsEnvironment(),
           envFallback: this.platformStkEnvFallback(),
           baseUrl,
           phone,
@@ -11966,6 +12053,7 @@ export class HouseholdStore {
         merchantRequestId = stkRes.merchantRequestId;
         customerMessage = stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.';
       } catch (err) {
+        if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
         const code = (err as { code?: string })?.code;
         const status = (err as { status?: number })?.status;
         if (code === 'mpesa_not_configured' || status === 503) {
@@ -12057,9 +12145,11 @@ export class HouseholdStore {
   ): Promise<PlatformStkProfile[]> {
     this.requireAdmin(admin);
     const map = await this.loadPlatformStkProfilesMap();
+    const strictSecrets = isStrictSecretsEnvironment();
     return listPublicPlatformStkProfiles({
       storedMap: map,
       kekSecret: await this.platformDarajaKekSecretAsync(),
+      requireExplicitKek: strictSecrets,
       envFallback: this.platformStkEnvFallback(),
       baseUrl,
     });
@@ -12073,6 +12163,7 @@ export class HouseholdStore {
     this.requireAdmin(admin);
     const stamp = nowUtcIso();
     const darajaKek = await this.platformDarajaKekSecretAsync();
+    const strictSecrets = isStrictSecretsEnvironment();
     let updatedMap: Record<string, StoredPlatformStkProfile> = {};
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const raw = await this.kv.get(PLATFORM_STK_PROFILES_KEY);
@@ -12081,6 +12172,7 @@ export class HouseholdStore {
         storedMap: cur,
         payload,
         kekSecret: darajaKek,
+        requireExplicitKek: strictSecrets,
         nowIso: stamp,
       });
       try {
@@ -12107,6 +12199,7 @@ export class HouseholdStore {
     return listPublicPlatformStkProfiles({
       storedMap: updatedMap,
       kekSecret: darajaKek,
+      requireExplicitKek: strictSecrets,
       envFallback: this.platformStkEnvFallback(),
       baseUrl,
     });
@@ -12149,6 +12242,7 @@ export class HouseholdStore {
     return listPublicPlatformStkProfiles({
       storedMap: updatedMap,
       kekSecret: await this.platformDarajaKekSecretAsync(),
+      requireExplicitKek: isStrictSecretsEnvironment(),
       envFallback: this.platformStkEnvFallback(),
       baseUrl,
     });
@@ -13691,7 +13785,9 @@ export class HouseholdStore {
         vState.daraja_secrets_enc &&
         baseUrl
       ) {
-        const secrets = decryptDarajaSecrets(vState.daraja_secrets_enc, darajaKek);
+        const secrets = decryptDarajaSecrets(vState.daraja_secrets_enc, darajaKek, {
+          requireExplicitKek: isStrictSecretsEnvironment(),
+        });
         const stkPhone = normalizeKenyaPhone(shopperPhone);
         if (stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey) {
           const stk = await initiateTenantStkPush({

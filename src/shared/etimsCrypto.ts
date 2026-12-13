@@ -17,14 +17,22 @@ import type {
   ScheduledTaxRule,
   VendorSale,
 } from './types.ts';
+import { SecuritySecretError } from './runtimeEnv.ts';
+
+export interface EtimsCryptoOptions {
+  requireExplicitKek?: boolean;
+}
 
 const CIPHER = managedNonce(xchacha20poly1305);
 let ephemeralProcessKek: Uint8Array | null = null;
 
-function resolveKekBytes(secret?: string): Uint8Array {
+function resolveKekBytes(secret?: string, opts?: EtimsCryptoOptions): Uint8Array {
   const clean = String(secret || '').trim();
   if (clean.length > 0) {
     return sha256(utf8ToBytes(`maze_etims_kek_v1:${clean}`));
+  }
+  if (opts?.requireExplicitKek) {
+    throw new SecuritySecretError('ETIMS_KEK_SECRET');
   }
   if (!ephemeralProcessKek) {
     ephemeralProcessKek = randomBytes(32);
@@ -56,19 +64,27 @@ function b64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-export function encryptEtimsCmcKey(plainCmcKey: string, kekSecret?: string): string {
+export function encryptEtimsCmcKey(
+  plainCmcKey: string,
+  kekSecret?: string,
+  opts?: EtimsCryptoOptions
+): string {
   const clean = String(plainCmcKey || '').trim();
   if (!clean) return '';
-  const kek = resolveKekBytes(kekSecret);
+  const kek = resolveKekBytes(kekSecret, opts);
   const sealed = CIPHER(kek).encrypt(utf8ToBytes(clean));
   return `etims_v1:${bytesToB64(sealed)}`;
 }
 
-export function decryptEtimsCmcKey(storedCiphertext?: string | null, kekSecret?: string): string | null {
+export function decryptEtimsCmcKey(
+  storedCiphertext?: string | null,
+  kekSecret?: string,
+  opts?: EtimsCryptoOptions
+): string | null {
   const raw = String(storedCiphertext || '').trim();
   if (!raw || !raw.startsWith('etims_v1:')) return null;
+  const kek = resolveKekBytes(kekSecret, opts);
   try {
-    const kek = resolveKekBytes(kekSecret);
     const bytes = b64ToBytes(raw.slice('etims_v1:'.length));
     const plain = CIPHER(kek).decrypt(bytes);
     return bytesToUtf8(plain);

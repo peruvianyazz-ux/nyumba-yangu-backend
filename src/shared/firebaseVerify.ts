@@ -61,9 +61,14 @@ async function fetchGoogleFirebaseJwks(): Promise<JwkRsaKey[]> {
   return keys;
 }
 
+export interface VerifyFirebaseOptions {
+  allowDefaultProjectFallback?: boolean;
+}
+
 export async function verifyFirebaseIdToken(
   idToken: string,
-  expectedProjectId = DEFAULT_FIREBASE_PROJECT_ID
+  expectedProjectId?: string,
+  opts?: VerifyFirebaseOptions
 ): Promise<VerifiedFirebaseClaims> {
   const parts = String(idToken || '').trim().split('.');
   if (parts.length !== 3) {
@@ -90,7 +95,13 @@ export async function verifyFirebaseIdToken(
   }>(payloadPart);
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const projectId = (expectedProjectId || DEFAULT_FIREBASE_PROJECT_ID).trim();
+  const explicitProjectId = String(expectedProjectId || '').trim();
+  const projectId =
+    explicitProjectId ||
+    (opts?.allowDefaultProjectFallback === false ? '' : DEFAULT_FIREBASE_PROJECT_ID);
+  if (!projectId) {
+    throw new Error('Firebase project ID is not configured for this environment');
+  }
   const expectedIssuer = `https://securetoken.google.com/${projectId}`;
 
   if (payload.aud !== projectId) {

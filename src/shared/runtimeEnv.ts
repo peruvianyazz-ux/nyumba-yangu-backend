@@ -1,0 +1,245 @@
+export const SUPPORTED_ENVIRONMENTS = [
+  'local',
+  'test',
+  'staging',
+  'preview',
+  'production',
+] as const;
+
+export type RuntimeEnvironment = (typeof SUPPORTED_ENVIRONMENTS)[number];
+export type ClassifiedEnvironment = RuntimeEnvironment | 'unset';
+
+export const SUPPORTED_NODE_ENVS = ['development', 'test', 'production'] as const;
+export type NodeEnvValue = (typeof SUPPORTED_NODE_ENVS)[number];
+
+export interface RuntimeEnvironmentInput {
+  environment?: string | null;
+  nodeEnv?: string | null;
+  ENVIRONMENT?: string | null;
+  NODE_ENV?: string | null;
+}
+
+export interface RuntimeEnvironmentClassification {
+  environment: ClassifiedEnvironment;
+  explicitEnvironment: RuntimeEnvironment | null;
+  nodeEnv: NodeEnvValue | null;
+  isProduction: boolean;
+  isStagingOrPreview: boolean;
+  isStrictSecrets: boolean;
+  isLocalOrTest: boolean;
+}
+
+export class EnvironmentConfigError extends Error {
+  readonly status = 500;
+  readonly code = 'INVALID_ENVIRONMENT_CONFIG';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'EnvironmentConfigError';
+  }
+}
+
+export class SecuritySecretError extends Error {
+  readonly status = 503;
+  readonly code = 'MISSING_SECURITY_SECRET';
+  readonly missingSecret: string;
+
+  constructor(missingSecret: string, message?: string) {
+    super(
+      message ||
+        `Required security secret (${missingSecret}) is missing in this environment.`
+    );
+    this.name = 'SecuritySecretError';
+    this.missingSecret = missingSecret;
+  }
+}
+
+export class TestAccountsDisabledError extends Error {
+  readonly status = 403;
+  readonly code = 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION';
+
+  constructor(message = 'Development test accounts are disabled in production.') {
+    super(message);
+    this.name = 'TestAccountsDisabledError';
+  }
+}
+
+export function isEnvironmentConfigError(err: unknown): err is EnvironmentConfigError {
+  return (
+    err instanceof EnvironmentConfigError ||
+    (typeof err === 'object' &&
+      err !== null &&
+      (err as { code?: unknown }).code === 'INVALID_ENVIRONMENT_CONFIG')
+  );
+}
+
+export function isSecuritySecretError(err: unknown): err is SecuritySecretError {
+  return (
+    err instanceof SecuritySecretError ||
+    (typeof err === 'object' &&
+      err !== null &&
+      (err as { code?: unknown }).code === 'MISSING_SECURITY_SECRET')
+  );
+}
+
+export function isTestAccountsDisabledError(err: unknown): err is TestAccountsDisabledError {
+  return (
+    err instanceof TestAccountsDisabledError ||
+    (typeof err === 'object' &&
+      err !== null &&
+      (err as { code?: unknown }).code === 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION')
+  );
+}
+
+function readProcessRuntimeInput(): RuntimeEnvironmentInput {
+  if (typeof process === 'undefined' || !process.env) {
+    return {};
+  }
+  return {
+    environment: process.env.ENVIRONMENT,
+    nodeEnv: process.env.NODE_ENV,
+  };
+}
+
+export function classifyRuntimeEnvironment(
+  input?: RuntimeEnvironmentInput
+): RuntimeEnvironmentClassification {
+  const source = input ?? readProcessRuntimeInput();
+  const rawEnvironment = String(source.ENVIRONMENT ?? source.environment ?? '').trim();
+  const rawNodeEnv = String(source.NODE_ENV ?? source.nodeEnv ?? '').trim();
+
+  let nodeEnv: NodeEnvValue | null = null;
+  if (rawNodeEnv) {
+    if (!(SUPPORTED_NODE_ENVS as readonly string[]).includes(rawNodeEnv)) {
+      throw new EnvironmentConfigError(
+        `Invalid NODE_ENV "${rawNodeEnv}". Allowed values: development, test, production.`
+      );
+    }
+    nodeEnv = rawNodeEnv as NodeEnvValue;
+  }
+
+  let explicitEnvironment: RuntimeEnvironment | null = null;
+  if (rawEnvironment) {
+    if (!(SUPPORTED_ENVIRONMENTS as readonly string[]).includes(rawEnvironment)) {
+      throw new EnvironmentConfigError(
+        `Invalid ENVIRONMENT "${rawEnvironment}". Allowed values: local, test, staging, preview, production.`
+      );
+    }
+    explicitEnvironment = rawEnvironment as RuntimeEnvironment;
+  }
+
+  let environment: ClassifiedEnvironment;
+  if (explicitEnvironment) {
+    switch (explicitEnvironment) {
+      case 'staging':
+      case 'preview':
+        if (nodeEnv !== null && nodeEnv !== 'development' && nodeEnv !== 'production') {
+          throw new EnvironmentConfigError(
+            `Conflicting ENVIRONMENT="${explicitEnvironment}" and NODE_ENV="${nodeEnv}".`
+          );
+        }
+        break;
+      case 'production':
+        if (nodeEnv !== null && nodeEnv !== 'production') {
+          throw new EnvironmentConfigError(
+            `Conflicting ENVIRONMENT="production" and NODE_ENV="${nodeEnv}".`
+          );
+        }
+        break;
+      case 'local':
+        if (nodeEnv !== null && nodeEnv !== 'development') {
+          throw new EnvironmentConfigError(
+            `Conflicting ENVIRONMENT="local" and NODE_ENV="${nodeEnv}".`
+          );
+        }
+        break;
+      case 'test':
+        if (nodeEnv !== null && nodeEnv !== 'test') {
+          throw new EnvironmentConfigError(
+            `Conflicting ENVIRONMENT="test" and NODE_ENV="${nodeEnv}".`
+          );
+        }
+        break;
+    }
+    environment = explicitEnvironment;
+  } else if (nodeEnv === 'production') {
+    environment = 'production';
+  } else if (nodeEnv === 'test') {
+    environment = 'test';
+  } else if (nodeEnv === 'development') {
+    environment = 'local';
+  } else {
+    environment = 'unset';
+  }
+
+  const isProduction = environment === 'production';
+  const isStagingOrPreview = environment === 'staging' || environment === 'preview';
+  const isStrictSecrets = isProduction || isStagingOrPreview;
+  const isLocalOrTest = !isStrictSecrets;
+
+  return {
+    environment,
+    explicitEnvironment,
+    nodeEnv,
+    isProduction,
+    isStagingOrPreview,
+    isStrictSecrets,
+    isLocalOrTest,
+  };
+}
+
+export function isStrictSecretsEnvironment(input?: RuntimeEnvironmentInput): boolean {
+  return classifyRuntimeEnvironment(input).isStrictSecrets;
+}
+
+export function assertTestAccountsAllowed(
+  input?: RuntimeEnvironmentInput
+): RuntimeEnvironmentClassification {
+  const classified = classifyRuntimeEnvironment(input);
+  if (classified.isProduction) {
+    throw new TestAccountsDisabledError(
+      'Development test accounts are disabled in production.'
+    );
+  }
+  return classified;
+}
+
+export function assertTestAccountProvisioningAllowed(
+  password: string,
+  input?: RuntimeEnvironmentInput
+): RuntimeEnvironmentClassification {
+  const classified = assertTestAccountsAllowed(input);
+  if (classified.isProduction || (classified.nodeEnv === 'production' && !classified.isStagingOrPreview)) {
+    throw new TestAccountsDisabledError(
+      'Development test-account provisioning is disabled in production.'
+    );
+  }
+  if (classified.isProduction && password === 'development') {
+    throw new TestAccountsDisabledError(
+      'Default development password cannot be provisioned in production.'
+    );
+  }
+  return classified;
+}
+
+export function resolveExplicitSecretFromChain(
+  chain: ReadonlyArray<{ name: string; value?: string | null }>,
+  missingLabel: string,
+  input?: RuntimeEnvironmentInput
+): string | null {
+  for (const entry of chain) {
+    const clean = String(entry.value || '').trim();
+    if (clean) return clean;
+  }
+  if (isStrictSecretsEnvironment(input)) {
+    throw new SecuritySecretError(missingLabel);
+  }
+  return null;
+}
+
+export function redactSecretValue(value: string): string {
+  const clean = String(value || '').trim();
+  if (!clean) return '[EMPTY]';
+  if (clean.length <= 8) return '[REDACTED]';
+  return `${clean.slice(0, 3)}...[REDACTED:${clean.length}]...${clean.slice(-2)}`;
+}

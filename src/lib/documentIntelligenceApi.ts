@@ -1,4 +1,4 @@
-import { getStoredToken, resolveApiUrl } from './api.ts';
+import { getStoredToken, resolveApiUrl, assertFrontendApiReady } from './api.ts';
 import { v2Request, type StaffActorHeadersInput } from './v2Fetch.ts';
 import type {
   DocIntelApprovalTargetChoice,
@@ -272,6 +272,7 @@ export const documentIntelligenceApi = {
     if (staffHeaders?.staffId) headers['x-staff-id'] = staffHeaders.staffId;
     if (staffHeaders?.staffRole) headers['x-staff-role'] = staffHeaders.staffRole;
 
+    assertFrontendApiReady();
     const url = resolveApiUrl(
       `/api/v2/document-intelligence/extractions/${encodeURIComponent(extractionId)}/image`
     );

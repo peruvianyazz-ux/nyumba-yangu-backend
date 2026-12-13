@@ -3,6 +3,7 @@ import {
   resolveEffectiveStorageQuotaRule,
   StorageQuotaError,
 } from '../../../src/shared/storage/quotas.ts';
+import { resolveExplicitSecretFromChain } from '../../../src/shared/runtimeEnv.ts';
 import {
   base64ToBytes,
   buildContentHashR2Key,
@@ -111,13 +112,16 @@ export function hasR2Binding(env: Env): boolean {
 }
 
 export async function resolveStorageSigningSecret(env: Env): Promise<string> {
-  const configured = String(
-    env.R2_SIGNING_SECRET ||
-      env.MAZE_LICENSE_SECRET ||
-      env.DARAJA_KEK_SECRET ||
-      env.ETIMS_KEK_SECRET ||
-      ''
-  ).trim();
+  const configured = resolveExplicitSecretFromChain(
+    [
+      { name: 'R2_SIGNING_SECRET', value: env.R2_SIGNING_SECRET },
+      { name: 'MAZE_LICENSE_SECRET', value: env.MAZE_LICENSE_SECRET },
+      { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
+      { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
+    ],
+    'R2_SIGNING_SECRET',
+    env
+  );
   if (configured) return configured;
 
   const kvKey = 'sys:r2_signing_hmac_key';

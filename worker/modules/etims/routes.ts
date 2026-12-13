@@ -1,6 +1,7 @@
 import { periodYmFromDate } from '../../../src/shared/erpAccounting.ts';
 import { buildKraItemCode, mapUnitToKraPkgUnitCd, mapUnitToKraQtyUnitCd } from '../../../src/shared/etims.ts';
 import { decryptEtimsCmcKey, transmitOscuSalesReceipt } from '../../../src/shared/etimsCrypto.ts';
+import { isStrictSecretsEnvironment, SecuritySecretError } from '../../../src/shared/runtimeEnv.ts';
 import {
   assertValidSubmissionTransition,
   buildBuyerInitiatedTrnsPurchasePayload,
@@ -442,22 +443,31 @@ async function loadEtimsConfigForBusiness(
   cmcKey: string | null;
 }> {
   const vsRow = await db
-    .prepare('SELECT data_json FROM vendor_states WHERE uid = ? LIMIT 1')
+    .prepare('SELECT payload FROM vendor_states WHERE uid = ? LIMIT 1')
     .bind(businessId)
-    .first<{ data_json: string }>()
+    .first<{ payload: string }>()
     .catch(() => null);
   let rawCfg: Record<string, unknown> = {};
-  if (vsRow?.data_json) {
+  if (vsRow?.payload) {
     try {
-      const parsed = JSON.parse(vsRow.data_json) as { etims_config?: Record<string, unknown> };
+      const parsed = JSON.parse(vsRow.payload) as { etims_config?: Record<string, unknown> };
       rawCfg = parsed.etims_config || {};
     } catch {
       rawCfg = {};
     }
   }
   const kekSecret = String(env.ETIMS_KEK_SECRET || '').trim();
-  const cmcEncrypted = typeof rawCfg.cmc_key_encrypted === 'string' ? rawCfg.cmc_key_encrypted : null;
-  const cmcKey = cmcEncrypted ? decryptEtimsCmcKey(cmcEncrypted, kekSecret) : null;
+  const cmcEncrypted =
+    typeof rawCfg.cmc_key_encrypted === 'string' && rawCfg.cmc_key_encrypted.trim()
+      ? rawCfg.cmc_key_encrypted.trim()
+      : null;
+  const strictSecrets = isStrictSecretsEnvironment(env);
+  if (cmcEncrypted && !kekSecret && strictSecrets) {
+    throw new SecuritySecretError('ETIMS_KEK_SECRET');
+  }
+  const cmcKey = cmcEncrypted
+    ? decryptEtimsCmcKey(cmcEncrypted, kekSecret, { requireExplicitKek: strictSecrets })
+    : null;
   const mode = rawCfg.mode === 'oscu' || rawCfg.mode === 'vscu' ? rawCfg.mode : 'disabled';
   return {
     mode,

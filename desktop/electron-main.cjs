@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url');
 
 const LIVE_URL = process.env.MAZE_APP_URL || '';
 const DIST_ROOT = path.resolve(__dirname, '..', 'dist');
+const PRODUCTION_WORKER_ORIGIN = 'https://nyumba-yangu-backend.peruvianyazz.workers.dev';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -40,30 +41,74 @@ function registerDistProtocol() {
   });
 }
 
-function detectPackagedFlavor() {
+function readPackagedMeta() {
   try {
     const flavorFile = path.join(DIST_ROOT, 'maze-flavor.json');
     if (fs.existsSync(flavorFile)) {
-      const parsed = JSON.parse(fs.readFileSync(flavorFile, 'utf8'));
-      if (parsed && parsed.flavor === 'business') return 'business';
-      if (parsed && parsed.flavor === 'consumer') return 'consumer';
+      return JSON.parse(fs.readFileSync(flavorFile, 'utf8')) || {};
     }
   } catch {
-    // Ignore parse error and fall back to executable name
+    // Ignore parse error and fall back to defaults
   }
+  return {};
+}
+
+function detectPackagedFlavor() {
+  const parsed = readPackagedMeta();
+  if (parsed && parsed.flavor === 'business') return 'business';
+  if (parsed && parsed.flavor === 'consumer') return 'consumer';
   return String(app.getName() || '').toLowerCase().includes('business')
     ? 'business'
     : 'consumer';
 }
 
+function detectPackagedAppEnv() {
+  const fromEnv = String(process.env.MAZE_APP_ENV || process.env.VITE_APP_ENV || '')
+    .trim()
+    .toLowerCase();
+  if (fromEnv) return fromEnv;
+  const parsed = readPackagedMeta();
+  if (parsed && typeof parsed.appEnv === 'string' && parsed.appEnv.trim()) {
+    return parsed.appEnv.trim().toLowerCase();
+  }
+  return 'unset';
+}
+
+function assertDesktopLiveUrlAllowed(liveUrl, appEnv) {
+  if (!liveUrl) return;
+  try {
+    const origin = new URL(liveUrl).origin;
+    if (appEnv !== 'production' && origin === PRODUCTION_WORKER_ORIGIN) {
+      throw new Error(
+        `Non-production desktop environment ("${appEnv}") cannot load production URL (${PRODUCTION_WORKER_ORIGIN}).`
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('cannot load production URL')) {
+      throw err;
+    }
+    throw new Error(`Invalid MAZE_APP_URL: ${liveUrl}`);
+  }
+}
+
 function createWindow() {
   const isBusiness = detectPackagedFlavor() === 'business';
+  const appEnv = detectPackagedAppEnv();
+  assertDesktopLiveUrlAllowed(LIVE_URL, appEnv);
+  const envSuffix =
+    appEnv === 'staging'
+      ? ' [Staging]'
+      : appEnv === 'preview'
+        ? ' [Preview]'
+        : appEnv === 'local'
+          ? ' [Local]'
+          : '';
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 390,
     minHeight: 640,
-    title: isBusiness ? 'Maze® Business — Vendor & POS' : 'Maze® — Nyumba Yangu',
+    title: `${isBusiness ? 'Maze® Business — Vendor & POS' : 'Maze® — Nyumba Yangu'}${envSuffix}`,
     backgroundColor: isBusiness ? '#ECFDF5' : '#F5F7FA',
     icon: path.join(
       __dirname,

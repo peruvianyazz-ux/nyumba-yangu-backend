@@ -11,6 +11,13 @@ import {
   Argon2BusyError,
 } from './src/shared/passwordHash.ts';
 import {
+  assertTestAccountsAllowed,
+  classifyRuntimeEnvironment,
+  isEnvironmentConfigError,
+  isSecuritySecretError,
+  isTestAccountsDisabledError,
+} from './src/shared/runtimeEnv.ts';
+import {
   ApiError,
   decodePayload,
   encodePayload,
@@ -230,32 +237,49 @@ function wrap(
 ): (req: Request, res: Response, next: NextFunction) => void {
   return (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
-    Promise.resolve(fn(req, res)).catch((err) => {
-      if (err instanceof ApiError) {
-        if (err.retry_after) {
-          res.setHeader('Retry-After', String(err.retry_after));
+    Promise.resolve()
+      .then(() => {
+        classifyRuntimeEnvironment();
+        return fn(req, res);
+      })
+      .catch((err) => {
+        if (isSecuritySecretError(err)) {
+          res.status(err.status).json({ error: err.message, code: err.code });
+          return;
         }
-        const payload: Record<string, unknown> = { error: err.message };
-        if (err.code) payload.code = err.code;
-        if (err.retry_after) payload.retry_after = err.retry_after;
-        res.status(err.status).json(payload);
-        return;
-      }
-      if (err instanceof Argon2BusyError) {
-        res.setHeader('Retry-After', String(err.retryAfter));
-        res.status(err.status).json({ error: err.message, retry_after: err.retryAfter });
-        return;
-      }
-      if (err instanceof StorageError) {
-        console.warn('[storage]', err.message);
-        res.status(503).json({ error: 'Online storage is unavailable. Please try again.' });
-        return;
-      }
-      console.error('[api]', err);
-      if (res.headersSent) {
-        next(err);
-        return;
-      }
+        if (isTestAccountsDisabledError(err)) {
+          res.status(err.status).json({ error: err.message, code: err.code });
+          return;
+        }
+        if (isEnvironmentConfigError(err)) {
+          res.status(err.status).json({ error: err.message, code: err.code });
+          return;
+        }
+        if (err instanceof ApiError) {
+          if (err.retry_after) {
+            res.setHeader('Retry-After', String(err.retry_after));
+          }
+          const payload: Record<string, unknown> = { error: err.message };
+          if (err.code) payload.code = err.code;
+          if (err.retry_after) payload.retry_after = err.retry_after;
+          res.status(err.status).json(payload);
+          return;
+        }
+        if (err instanceof Argon2BusyError) {
+          res.setHeader('Retry-After', String(err.retryAfter));
+          res.status(err.status).json({ error: err.message, retry_after: err.retryAfter });
+          return;
+        }
+        if (err instanceof StorageError) {
+          console.warn('[storage]', err.message);
+          res.status(503).json({ error: 'Online storage is unavailable. Please try again.' });
+          return;
+        }
+        console.error('[api]', err);
+        if (res.headersSent) {
+          next(err);
+          return;
+        }
       res.status(500).json({ error: 'Something went wrong. Please try again.' });
     });
   };
@@ -391,6 +415,7 @@ app.get(
 app.get(
   '/api/firebase-config',
   wrap(async (_req, res) => {
+    const runtimeEnv = classifyRuntimeEnvironment();
     let fallback: {
       apiKey?: string;
       authDomain?: string;
@@ -400,17 +425,26 @@ app.get(
       messagingSenderId?: string;
       firestoreDatabaseId?: string;
     } = {};
-    try {
-      const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-      if (fs.existsSync(cfgPath)) {
-        fallback = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (runtimeEnv.isProduction) {
+      try {
+        const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+        if (fs.existsSync(cfgPath)) {
+          fallback = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        }
+      } catch {
+        // ignore missing fallback file
       }
-    } catch {
-      // ignore missing fallback file
     }
     const apiKey = (process.env.FIREBASE_API_KEY || fallback.apiKey || '').trim();
     const authDomain = (process.env.FIREBASE_AUTH_DOMAIN || fallback.authDomain || '').trim();
     const projectId = (process.env.FIREBASE_PROJECT_ID || fallback.projectId || '').trim();
+    if (runtimeEnv.isStagingOrPreview && projectId === 'maze-nyumba-yangu') {
+      res.status(500).json({
+        error: 'Production Firebase configuration cannot be served in staging or preview.',
+        code: 'INVALID_ENVIRONMENT_CONFIG',
+      });
+      return;
+    }
     const matchesFallbackProject = Boolean(projectId && fallback.projectId && projectId === fallback.projectId);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -1867,6 +1901,7 @@ app.post(
 app.get(
   '/api/admin/test-accounts',
   wrap(async (req, res) => {
+    assertTestAccountsAllowed();
     const { store, user } = await requireSession(req);
     res.json(await store.adminGetTestAccounts(user));
   })
@@ -1875,6 +1910,7 @@ app.get(
 app.post(
   '/api/admin/test-accounts',
   wrap(async (req, res) => {
+    assertTestAccountsAllowed();
     const { store, user, body } = await requireSession(req);
     res.json(await store.adminManageTestAccounts(user, String(body.action || 'launch')));
   })
@@ -2360,6 +2396,7 @@ function isTransientSocketError(err: unknown): boolean {
 }
 
 async function bootstrapLocalServer(): Promise<void> {
+  const runtimeEnv = classifyRuntimeEnvironment();
   const httpServer = http.createServer(app);
   httpServer.on('clientError', (err, socket) => {
     if (isTransientSocketError(err) || !socket.writable) {
@@ -2372,7 +2409,7 @@ async function bootstrapLocalServer(): Promise<void> {
     console.error('[server] HTTP server error:', err);
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (runtimeEnv.nodeEnv !== 'production' && !runtimeEnv.isProduction) {
     try {
       const viteCacheDir = path.resolve(process.cwd(), 'node_modules/.vite');
       if (fs.existsSync(viteCacheDir)) {
@@ -2423,7 +2460,7 @@ async function bootstrapLocalServer(): Promise<void> {
 
   if (process.env.MAZE_NO_LISTEN !== '1') {
     const port =
-      process.env.NODE_ENV === 'production'
+      runtimeEnv.nodeEnv === 'production' || runtimeEnv.isProduction
         ? Number.parseInt(process.env.PORT || '3000', 10) || 3000
         : 3000;
     httpServer.listen(port, '0.0.0.0', () => {

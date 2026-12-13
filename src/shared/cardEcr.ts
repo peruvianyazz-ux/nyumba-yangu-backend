@@ -9,6 +9,11 @@ import type {
   MerchantCardEcrConfig,
   UnifiedCardPaymentResult,
 } from './types.ts';
+import { SecuritySecretError } from './runtimeEnv.ts';
+
+export interface CardCryptoOptions {
+  requireExplicitKek?: boolean;
+}
 
 export interface MerchantCardEcrSecrets {
   api_key: string;
@@ -40,10 +45,13 @@ export const CARD_SCHEMES = [
 const CIPHER = managedNonce(xchacha20poly1305);
 let ephemeralCardKek: Uint8Array | null = null;
 
-function resolveCardKekBytes(secret?: string): Uint8Array {
+function resolveCardKekBytes(secret?: string, opts?: CardCryptoOptions): Uint8Array {
   const clean = String(secret || '').trim();
   if (clean.length > 0) {
     return sha256(utf8ToBytes(`maze_card_ecr_kek_v1:${clean}`));
+  }
+  if (opts?.requireExplicitKek) {
+    throw new SecuritySecretError('CARD_ECR_KEK_SECRET');
   }
   if (!ephemeralCardKek) {
     ephemeralCardKek = randomBytes(32);
@@ -77,7 +85,8 @@ function b64ToBytes(b64: string): Uint8Array {
 
 export function encryptCardSecrets(
   secrets: MerchantCardEcrSecrets,
-  kekSecret?: string
+  kekSecret?: string,
+  opts?: CardCryptoOptions
 ): string {
   const payload: MerchantCardEcrSecrets = {
     api_key: String(secrets.api_key || '').trim(),
@@ -86,19 +95,20 @@ export function encryptCardSecrets(
   if (!payload.api_key && !payload.api_secret) {
     return '';
   }
-  const kek = resolveCardKekBytes(kekSecret);
+  const kek = resolveCardKekBytes(kekSecret, opts);
   const sealed = CIPHER(kek).encrypt(utf8ToBytes(JSON.stringify(payload)));
   return `card_v1:${bytesToB64(sealed)}`;
 }
 
 export function decryptCardSecrets(
   storedCiphertext?: string | null,
-  kekSecret?: string
+  kekSecret?: string,
+  opts?: CardCryptoOptions
 ): MerchantCardEcrSecrets | null {
   const raw = String(storedCiphertext || '').trim();
   if (!raw || !raw.startsWith('card_v1:')) return null;
+  const kek = resolveCardKekBytes(kekSecret, opts);
   try {
-    const kek = resolveCardKekBytes(kekSecret);
     const bytes = b64ToBytes(raw.slice('card_v1:'.length));
     const plain = CIPHER(kek).decrypt(bytes);
     const parsed = JSON.parse(bytesToUtf8(plain)) as Partial<MerchantCardEcrSecrets>;

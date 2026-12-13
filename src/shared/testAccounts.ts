@@ -1,5 +1,10 @@
 import type { BusinessVerticalId } from './businessVerticals.ts';
 import type { VendorProfile } from './types.ts';
+export {
+  assertTestAccountProvisioningAllowed,
+  assertTestAccountsAllowed,
+  TestAccountsDisabledError,
+} from './runtimeEnv.ts';
 
 export const TEST_ACCOUNT_UID_PREFIX = 'test_dev_';
 export const TEST_ACCOUNT_DEFAULT_PASSWORD = 'development';

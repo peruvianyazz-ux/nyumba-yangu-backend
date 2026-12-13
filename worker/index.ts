@@ -25,6 +25,15 @@ import {
   type TestAccountsStatusResponse,
 } from '../src/shared/testAccounts.ts';
 import {
+  assertTestAccountProvisioningAllowed,
+  assertTestAccountsAllowed,
+  classifyRuntimeEnvironment,
+  isEnvironmentConfigError,
+  isSecuritySecretError,
+  isTestAccountsDisabledError,
+  resolveExplicitSecretFromChain,
+} from '../src/shared/runtimeEnv.ts';
+import {
   makeSafeFallbackUsername,
   validateUsernamePolicy,
 } from '../src/shared/usernamePolicy.ts';
@@ -312,6 +321,8 @@ interface R2BucketLike {
 }
 
 export interface Env {
+  ENVIRONMENT?: string;
+  NODE_ENV?: string;
   DB: D1Database;
   VAULT_R2?: R2BucketLike;
   ASSETS?: AssetsBinding;
@@ -2832,7 +2843,11 @@ async function purgeLegacyPitchDataEdge(db: D1Database, forceUserScan = false): 
   return removed;
 }
 
-async function getTestAccountsStatusEdge(db: D1Database): Promise<TestAccountsStatusResponse> {
+async function getTestAccountsStatusEdge(
+  db: D1Database,
+  env?: Env
+): Promise<TestAccountsStatusResponse> {
+  assertTestAccountsAllowed(env);
   const specs = buildTestAccountSpecs();
   const [userRows, listingCounts, priceCounts, eventCounts, adCounts, pitchMkt, pitchAds, pitchListings] =
     await Promise.all([
@@ -2932,7 +2947,14 @@ function resolveWorkerBaseUrl(request: Request): string {
 }
 
 async function resolveWorkerDarajaKekSecret(env: Env): Promise<string> {
-  const configured = String(env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET || '').trim();
+  const configured = resolveExplicitSecretFromChain(
+    [
+      { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
+      { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
+    ],
+    'DARAJA_KEK_SECRET',
+    env
+  );
   if (configured) return configured;
   const kvKey = 'sys:daraja_kek';
   const existing = await kvGet(env.DB, kvKey);
@@ -2946,9 +2968,15 @@ async function resolveWorkerDarajaKekSecret(env: Env): Promise<string> {
 }
 
 async function resolveWorkerCardKekSecret(env: Env): Promise<string> {
-  const configured = String(
-    env.CARD_ECR_KEK_SECRET || env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET || ''
-  ).trim();
+  const configured = resolveExplicitSecretFromChain(
+    [
+      { name: 'CARD_ECR_KEK_SECRET', value: env.CARD_ECR_KEK_SECRET },
+      { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
+      { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
+    ],
+    'CARD_ECR_KEK_SECRET',
+    env
+  );
   if (configured) return configured;
   const kvKey = 'sys:card_ecr_kek';
   const existing = await kvGet(env.DB, kvKey);
@@ -2962,7 +2990,14 @@ async function resolveWorkerCardKekSecret(env: Env): Promise<string> {
 }
 
 async function resolveWorkerEtimsKekSecret(env: Env): Promise<string> {
-  const configured = String(env.ETIMS_KEK_SECRET || env.DARAJA_KEK_SECRET || '').trim();
+  const configured = resolveExplicitSecretFromChain(
+    [
+      { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
+      { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
+    ],
+    'ETIMS_KEK_SECRET',
+    env
+  );
   if (configured) return configured;
   const kvKey = 'sys:etims_kek';
   const existing = await kvGet(env.DB, kvKey);
@@ -2976,9 +3011,15 @@ async function resolveWorkerEtimsKekSecret(env: Env): Promise<string> {
 }
 
 async function resolveWorkerLicenseSecret(env: Env): Promise<string> {
-  const configured = String(
-    env.MAZE_LICENSE_SECRET || env.DARAJA_KEK_SECRET || env.ETIMS_KEK_SECRET || ''
-  ).trim();
+  const configured = resolveExplicitSecretFromChain(
+    [
+      { name: 'MAZE_LICENSE_SECRET', value: env.MAZE_LICENSE_SECRET },
+      { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
+      { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
+    ],
+    'MAZE_LICENSE_SECRET',
+    env
+  );
   if (configured) return configured;
   const kvKey = 'sys:license_hmac_key';
   const existing = await kvGet(env.DB, kvKey);
@@ -3995,6 +4036,7 @@ export default {
     env: Env,
     ctx: { waitUntil(promise: Promise<unknown>): void }
   ): Promise<void> {
+    classifyRuntimeEnvironment(env);
     ctx.waitUntil(runScheduledJobsBatch(env));
   },
 };
@@ -4013,6 +4055,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
   }
 
   try {
+    const runtimeEnv = classifyRuntimeEnvironment(env);
+    const strictSecrets = runtimeEnv.isStrictSecrets;
     const moduleRouter = getModuleRouter(env);
     const moduleResponse = await moduleRouter.handle(request, env);
     if (moduleResponse) return moduleResponse;
@@ -4023,13 +4067,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/firebase-config' && request.method === 'GET') {
+        const projectId = (env.FIREBASE_PROJECT_ID || '').trim();
+        if (runtimeEnv.isStagingOrPreview && projectId === 'maze-nyumba-yangu') {
+          return json(
+            {
+              error: 'Production Firebase configuration cannot be served in staging or preview.',
+              code: 'INVALID_ENVIRONMENT_CONFIG',
+            },
+            500,
+            { 'Cache-Control': 'no-store' }
+          );
+        }
         const appId = (env.FIREBASE_APP_ID || '').trim();
         const firestoreDatabaseId = (env.FIREBASE_FIRESTORE_DB_ID || '').trim();
         return json(
           {
             apiKey: (env.FIREBASE_API_KEY || '').trim(),
             authDomain: (env.FIREBASE_AUTH_DOMAIN || '').trim(),
-            projectId: (env.FIREBASE_PROJECT_ID || '').trim(),
+            projectId,
             ...(appId ? { appId } : {}),
             ...(firestoreDatabaseId ? { firestoreDatabaseId } : {}),
           },
@@ -4230,7 +4285,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         try {
           claims = await verifyFirebaseIdToken(
             idToken,
-            (env.FIREBASE_PROJECT_ID || '').trim() || undefined
+            (env.FIREBASE_PROJECT_ID || '').trim() || undefined,
+            { allowDefaultProjectFallback: runtimeEnv.isProduction }
           );
         } catch (err) {
           return json(
@@ -4893,7 +4949,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (!hasConfirm && firebaseIdToken) {
             const claims = await verifyFirebaseIdToken(
               firebaseIdToken,
-              (env.FIREBASE_PROJECT_ID || '').trim() || undefined
+              (env.FIREBASE_PROJECT_ID || '').trim() || undefined,
+              { allowDefaultProjectFallback: runtimeEnv.isProduction }
             ).catch(() => null);
             if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
               hasValidToken = true;
@@ -5066,7 +5123,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (!hasConfirm && firebaseIdToken) {
             const claims = await verifyFirebaseIdToken(
               firebaseIdToken,
-              (env.FIREBASE_PROJECT_ID || '').trim() || undefined
+              (env.FIREBASE_PROJECT_ID || '').trim() || undefined,
+              { allowDefaultProjectFallback: runtimeEnv.isProduction }
             ).catch(() => null);
             if (claims && user.firebase_uid && claims.uid === user.firebase_uid) {
               hasValidToken = true;
@@ -6193,6 +6251,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             purpose: 'events',
             storedMap: stkMap,
             kekSecret: darajaKek,
+            requireExplicitKek: strictSecrets,
             envFallback: platformStkEnvFallbackEdge(env),
             baseUrl,
             phone,
@@ -6200,6 +6259,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             transactionDesc: `Maze Event ${eventId}`.slice(0, 20),
           });
         } catch (err) {
+          if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
           const code = (err as { code?: string })?.code;
           const status = (err as { status?: number })?.status;
           const msg = err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed';
@@ -6351,7 +6411,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const profile = parseVendorProfile(user.vendor_profile);
         const baseUrl = resolveWorkerBaseUrl(request);
         const darajaKek = await resolveWorkerDarajaKekSecret(env);
-        const darajaSecrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        const darajaSecrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek, {
+          requireExplicitKek: strictSecrets,
+        });
         const daraja_config = sanitizePublicDarajaConfig(
           state.daraja_config ||
             (profile?.mpesa_till_or_paybill
@@ -6361,7 +6423,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           baseUrl
         );
         const cardKek = await resolveWorkerCardKekSecret(env);
-        const cardSecrets = decryptCardSecrets(state.card_secrets_enc, cardKek);
+        const cardSecrets = decryptCardSecrets(state.card_secrets_enc, cardKek, {
+          requireExplicitKek: strictSecrets,
+        });
         const card_ecr_config = sanitizePublicCardEcrConfig(
           state.card_ecr_config || { terminals: defaultCardTerminals() },
           cardSecrets,
@@ -6395,7 +6459,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               doc.subscription_billing = subBilling;
               return { changed: true, result: undefined };
             });
-          } catch {
+          } catch (err) {
+            if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
             offlineLicense = state.license || null;
           }
         }
@@ -8454,7 +8519,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         if (commitMeta.pendingQueueItem && commitMeta.pendingQueueItem.mode === 'oscu') {
           const etimsKek = await resolveWorkerEtimsKekSecret(env);
-          const cmcKey = decryptEtimsCmcKey(finalState.etims_cmc_enc, etimsKek);
+          const cmcKey = decryptEtimsCmcKey(finalState.etims_cmc_enc, etimsKek, {
+            requireExplicitKek: strictSecrets,
+          });
           const txResult = await transmitOscuSalesReceipt({
             baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
             env: commitMeta.cfg.env,
@@ -9725,6 +9792,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             purpose: 'ads',
             storedMap: stkMap,
             kekSecret: darajaKek,
+            requireExplicitKek: strictSecrets,
             envFallback: platformStkEnvFallbackEdge(env),
             baseUrl,
             phone,
@@ -9732,6 +9800,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             transactionDesc: `Maze Ad ${ad.id}`.slice(0, 20),
           });
         } catch (err) {
+          if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
           const code = (err as { code?: string })?.code;
           const status = (err as { status?: number })?.status;
           const msg = err instanceof Error ? err.message : 'Safaricom M-Pesa Express STK push failed';
@@ -9895,14 +9964,20 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   env,
                   subRow.uid,
                   subRow.billing === 'annual' ? 'annual' : 'monthly'
-                ).catch(() => undefined);
+                ).catch((err) => {
+                  if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+                  return undefined;
+                });
               } else {
                 await activatePaidSubscriptionEdge(
                   env,
                   subRow.uid,
                   normalizeSubscriptionTierId(subRow.tier),
                   subRow.billing === 'annual' ? 'annual' : 'monthly'
-                ).catch(() => undefined);
+                ).catch((err) => {
+                  if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+                  return undefined;
+                });
               }
             }
           }
@@ -9938,7 +10013,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const state = await loadVendorState(env.DB, user.uid);
         const darajaKek = await resolveWorkerDarajaKekSecret(env);
-        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek, {
+          requireExplicitKek: strictSecrets,
+        });
         const profile = parseVendorProfile(user.vendor_profile);
         const config = sanitizePublicDarajaConfig(
           state.daraja_config ||
@@ -9973,7 +10050,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { result: publicCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           const existingSecrets = clearCreds
             ? null
-            : decryptDarajaSecrets(s.daraja_secrets_enc, darajaKek);
+            : decryptDarajaSecrets(s.daraja_secrets_enc, darajaKek, {
+                requireExplicitKek: strictSecrets,
+              });
 
           const nextConsumerKey = clearCreds
             ? ''
@@ -9996,7 +10075,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             consumer_secret: nextConsumerSecret,
             passkey: nextPasskey,
           };
-          const enc = encryptDarajaSecrets(mergedSecrets, darajaKek);
+          const enc = encryptDarajaSecrets(mergedSecrets, darajaKek, {
+            requireExplicitKek: strictSecrets,
+          });
           const webhookToken = s.daraja_config?.webhook_token || randomHex(16);
           const staticQrImg =
             body.static_qr_image_url === ''
@@ -10075,7 +10156,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const darajaKek = await resolveWorkerDarajaKekSecret(env);
         const state = await loadVendorState(env.DB, user.uid);
         const cfg = sanitizePublicDarajaConfig(state.daraja_config, null, baseUrl);
-        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek, {
+          requireExplicitKek: strictSecrets,
+        });
         if (
           !cfg.shortcode ||
           !secrets?.consumer_key ||
@@ -10208,7 +10291,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         if (attempt.status === 'pending') {
           const darajaKek = await resolveWorkerDarajaKekSecret(env);
-          const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+          const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek, {
+            requireExplicitKek: strictSecrets,
+          });
           if (
             state.daraja_config?.shortcode &&
             secrets?.consumer_key &&
@@ -10273,7 +10358,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           : state.daraja_config?.shortcode_type || 'till';
         const darajaEnv = state.daraja_config?.env || 'sandbox';
         const darajaKek = await resolveWorkerDarajaKekSecret(env);
-        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek);
+        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, darajaKek, {
+          requireExplicitKek: strictSecrets,
+        });
         const shopName = profile?.shop_name || user.username;
         const amount = Math.max(0, Math.round(Number(body.amount || 0)));
         const reference =
@@ -10469,7 +10556,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const state = await loadVendorState(env.DB, user.uid);
         const cardKek = await resolveWorkerCardKekSecret(env);
-        const secrets = decryptCardSecrets(state.card_secrets_enc, cardKek);
+        const secrets = decryptCardSecrets(state.card_secrets_enc, cardKek, {
+          requireExplicitKek: strictSecrets,
+        });
         const config = sanitizePublicCardEcrConfig(
           state.card_ecr_config || { terminals: defaultCardTerminals() },
           secrets,
@@ -10517,7 +10606,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { result: publicCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           const existingSecrets = clearCreds
             ? null
-            : decryptCardSecrets(s.card_secrets_enc, cardKek);
+            : decryptCardSecrets(s.card_secrets_enc, cardKek, {
+                requireExplicitKek: strictSecrets,
+              });
           const nextApiKey = clearCreds
             ? ''
             : typeof body.api_key === 'string' && body.api_key.trim()
@@ -10529,7 +10620,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               ? body.api_secret.trim()
               : existingSecrets?.api_secret || '';
           const mergedSecrets = { api_key: nextApiKey, api_secret: nextApiSecret };
-          const enc = encryptCardSecrets(mergedSecrets, cardKek);
+          const enc = encryptCardSecrets(mergedSecrets, cardKek, {
+            requireExplicitKek: strictSecrets,
+          });
           const webhookToken = s.card_ecr_config?.webhook_token || randomHex(16);
 
           const cfgOut = sanitizePublicCardEcrConfig(
@@ -10587,7 +10680,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const baseUrl = resolveWorkerBaseUrl(request);
         const cardKek = await resolveWorkerCardKekSecret(env);
         const state = await loadVendorState(env.DB, user.uid);
-        const secrets = decryptCardSecrets(state.card_secrets_enc, cardKek);
+        const secrets = decryptCardSecrets(state.card_secrets_enc, cardKek, {
+          requireExplicitKek: strictSecrets,
+        });
         const cfg = sanitizePublicCardEcrConfig(
           state.card_ecr_config || { terminals: defaultCardTerminals() },
           secrets,
@@ -11039,7 +11134,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             s.etims_cmc_enc = null;
             s.etims_cmc_masked = null;
           } else if (plainCmcKey) {
-            s.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek);
+            s.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek, {
+              requireExplicitKek: strictSecrets,
+            });
             s.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
           }
           const cfgOut = sanitizePublicEtimsConfig(
@@ -11135,7 +11232,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         const etimsKek = await resolveWorkerEtimsKekSecret(env);
-        const encCmc = encryptEtimsCmcKey(initRes.cmcKey, etimsKek);
+        const encCmc = encryptEtimsCmcKey(initRes.cmcKey, etimsKek, {
+          requireExplicitKek: strictSecrets,
+        });
         const maskedCmc = maskEtimsCmcKey(initRes.cmcKey) || '••••••••';
         const stamp = nowUtcIso();
         const { result: savedCfg } = await mutateVendorStateEdge(env.DB, user.uid, (doc) => {
@@ -11206,7 +11305,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
         }
 
-        const cmcKey = decryptEtimsCmcKey(curState.etims_cmc_enc, await resolveWorkerEtimsKekSecret(env));
+        const cmcKey = decryptEtimsCmcKey(curState.etims_cmc_enc, await resolveWorkerEtimsKekSecret(env), {
+          requireExplicitKek: strictSecrets,
+        });
         const res = await testOscuConnection({
           baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
           env: etimsEnv,
@@ -11545,6 +11646,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               purpose: payment.payment_purpose === 'ETIMS_ADDON' ? 'etims_addon' : 'subscriptions',
               storedMap: stkMap,
               kekSecret: darajaKek,
+              requireExplicitKek: strictSecrets,
               envFallback: platformStkEnvFallbackEdge(env),
               baseUrl: resolveWorkerBaseUrl(request),
               checkoutRequestId: payment.checkout_request_id,
@@ -11595,7 +11697,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 });
               }
             }
-          } catch {
+          } catch (err) {
+            if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
             // Keep polling cleanly
           }
         }
@@ -11697,6 +11800,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               purpose: 'subscriptions',
               storedMap: stkMap,
               kekSecret: darajaKek,
+              requireExplicitKek: strictSecrets,
               envFallback: platformStkEnvFallbackEdge(env),
               baseUrl: resolveWorkerBaseUrl(request),
               phone,
@@ -11708,6 +11812,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             customerMessage =
               stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.';
           } catch (err) {
+            if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
             const code = (err as { code?: string })?.code;
             const status = (err as { status?: number })?.status;
             const msg = err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed';
@@ -11863,6 +11968,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               purpose: 'etims_addon',
               storedMap: stkMap,
               kekSecret: darajaKek,
+              requireExplicitKek: strictSecrets,
               envFallback: platformStkEnvFallbackEdge(env),
               baseUrl: resolveWorkerBaseUrl(request),
               phone,
@@ -11873,6 +11979,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             merchantRequestId = stkRes.merchantRequestId;
             customerMessage = stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.';
           } catch (err) {
+            if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
             const code = (err as { code?: string })?.code;
             const status = (err as { status?: number })?.status;
             const msg = err instanceof Error ? err.message : 'Safaricom M-Pesa STK push failed';
@@ -12145,7 +12252,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let finalMeta = step1Meta.pendingMeta!;
         if (step1Meta.curCfg.mode === 'oscu' && step1Meta.qItem) {
           const etimsKek = await resolveWorkerEtimsKekSecret(env);
-          const cmcKey = decryptEtimsCmcKey(step1State.etims_cmc_enc, etimsKek);
+          const cmcKey = decryptEtimsCmcKey(step1State.etims_cmc_enc, etimsKek, {
+            requireExplicitKek: strictSecrets,
+          });
           const txResult = await transmitOscuSalesReceipt({
             baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
             env: step1Meta.curCfg.env,
@@ -12519,7 +12628,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let finalCnState = cnState;
         if (cnCommit.qItem && cnCommit.curCfg.mode === 'oscu') {
           const etimsKek = await resolveWorkerEtimsKekSecret(env);
-          const cmcKey = decryptEtimsCmcKey(cnState.etims_cmc_enc, etimsKek);
+          const cmcKey = decryptEtimsCmcKey(cnState.etims_cmc_enc, etimsKek, {
+            requireExplicitKek: strictSecrets,
+          });
           const txResult = await transmitOscuSalesReceipt({
             baseUrlOverride: env.KRA_ETIMS_OSCU_BASE_URL,
             env: cnCommit.curCfg.env,
@@ -12710,7 +12821,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           isValidKraPin(vscuSummary.cfg.tin)
         ) {
           const etimsKek = await resolveWorkerEtimsKekSecret(env);
-          const cmcKey = decryptEtimsCmcKey(afterVscuState.etims_cmc_enc, etimsKek);
+          const cmcKey = decryptEtimsCmcKey(afterVscuState.etims_cmc_enc, etimsKek, {
+            requireExplicitKek: strictSecrets,
+          });
           const oscuResults: Array<{
             id: string;
             receipt_id: string;
@@ -13720,10 +13833,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/admin/test-accounts' && (request.method === 'GET' || request.method === 'POST')) {
+        assertTestAccountsAllowed(env);
         const { user } = await requireSession(request, env, body);
         if (!user.admin) return json({ error: 'Not allowed' }, 403);
         if (request.method === 'GET') {
-          return json(await getTestAccountsStatusEdge(env.DB));
+          return json(await getTestAccountsStatusEdge(env.DB, env));
         }
 
         const action =
@@ -13732,7 +13846,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (action === 'purge_legacy') {
           await purgeLegacyPitchDataEdge(env.DB, true);
           await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
-          return json(await getTestAccountsStatusEdge(env.DB));
+          return json(await getTestAccountsStatusEdge(env.DB, env));
         }
 
         if (action === 'delete') {
@@ -13767,10 +13881,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           await kvBump(env.DB, 'market:rev');
           await kvBump(env.DB, 'vendor:rev');
           await kvBump(env.DB, 'msgmark:global');
-          return json(await getTestAccountsStatusEdge(env.DB));
+          return json(await getTestAccountsStatusEdge(env.DB, env));
         }
 
         // action === 'launch' (authorize or relaunch dev1–dev20)
+        assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD, env);
         await purgeLegacyPitchDataEdge(env.DB, false);
         await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
 
@@ -13857,7 +13972,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           for (const st of stmts) await st.run();
         }
         await kvBump(env.DB, 'vendor:rev');
-        return json(await getTestAccountsStatusEdge(env.DB));
+        return json(await getTestAccountsStatusEdge(env.DB, env));
       }
 
       if (pathname === '/api/admin/demo-seed' && request.method === 'POST') {
@@ -14150,6 +14265,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const profiles = listPublicPlatformStkProfiles({
           storedMap,
           kekSecret: darajaKek,
+          requireExplicitKek: strictSecrets,
           envFallback: platformStkEnvFallbackEdge(env),
           baseUrl: resolveWorkerBaseUrl(request),
         });
@@ -14167,6 +14283,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           storedMap: curMap,
           payload: body,
           kekSecret: darajaKek,
+          requireExplicitKek: strictSecrets,
           nowIso: nowUtcIso(),
         });
         await savePlatformStkMapEdge(env.DB, nextMap);
@@ -14182,6 +14299,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const profiles = listPublicPlatformStkProfiles({
           storedMap: nextMap,
           kekSecret: darajaKek,
+          requireExplicitKek: strictSecrets,
           envFallback: platformStkEnvFallbackEdge(env),
           baseUrl: resolveWorkerBaseUrl(request),
         });
@@ -14212,6 +14330,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const profiles = listPublicPlatformStkProfiles({
           storedMap: curMap,
           kekSecret: darajaKek,
+          requireExplicitKek: strictSecrets,
           envFallback: platformStkEnvFallbackEdge(env),
           baseUrl: resolveWorkerBaseUrl(request),
         });
@@ -15523,7 +15642,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
           // Zero-Custody Direct Vendor STK Push if vendor Daraja is enabled & buyer picked VENDOR_MPESA_STK
           if (paymentMethod === 'VENDOR_MPESA_STK' && vState.daraja_config?.enabled && vState.daraja_secrets_enc) {
-            const secrets = decryptDarajaSecrets(vState.daraja_secrets_enc, darajaKek);
+            const secrets = decryptDarajaSecrets(vState.daraja_secrets_enc, darajaKek, {
+              requireExplicitKek: strictSecrets,
+            });
             const stkPhone = normalizeDarajaPhone(shopperPhone);
             if (stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey) {
               const stk = await initiateTenantStkPush({
@@ -15949,6 +16070,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       return json({ error: 'Not found' }, 404);
     } catch (err) {
+      if (isSecuritySecretError(err)) {
+        return json({ error: err.message, code: err.code }, err.status);
+      }
+      if (isTestAccountsDisabledError(err)) {
+        return json({ error: err.message, code: err.code }, err.status);
+      }
+      if (isEnvironmentConfigError(err)) {
+        return json({ error: err.message, code: err.code }, err.status);
+      }
       if (err instanceof Argon2BusyError) {
         return json(
           { error: err.message, retry_after: err.retryAfter },

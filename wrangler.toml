@@ -21,6 +21,9 @@ database_id = "05123ace-cc87-4b64-864a-cb6286bdc55b"
 # bucket_name = "maze-e2ee-vaults"
 
 [vars]
+ENVIRONMENT = "production"
+MPESA_ENV = "production"
+KRA_ETIMS_ENV = "production"
 APP_NAME = "Maze® — Nyumba Yangu"
 APP_TIMEZONE = "Africa/Nairobi"
 FIREBASE_AUTH_DOMAIN = "maze-nyumba-yangu.firebaseapp.com"
@@ -33,3 +36,33 @@ FIREBASE_APP_ID = "1:42288522725:web:55d6176255b248daa63b0c"
 
 [triggers]
 crons = ["*/5 * * * *"]
+
+# Isolated non-production environments.
+# Production D1, R2, and Firebase bindings are intentionally NOT inherited here.
+# Staging and preview remain non-deployable until dedicated D1/R2/Firebase resources are provisioned.
+[env.staging]
+name = "nyumba-yangu-backend-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+MPESA_ENV = "sandbox"
+KRA_ETIMS_ENV = "sandbox"
+APP_NAME = "Maze® — Nyumba Yangu (Staging)"
+APP_TIMEZONE = "Africa/Nairobi"
+
+[env.staging.triggers]
+crons = []
+
+[env.preview]
+name = "nyumba-yangu-backend-preview"
+
+[env.preview.vars]
+ENVIRONMENT = "preview"
+MPESA_ENV = "sandbox"
+KRA_ETIMS_ENV = "sandbox"
+APP_NAME = "Maze® — Nyumba Yangu (Preview)"
+APP_TIMEZONE = "Africa/Nairobi"
+
+[env.preview.triggers]
+crons = []
+

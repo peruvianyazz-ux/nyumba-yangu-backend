@@ -4,10 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
+import { validateFrontendBuildEnv } from './src/shared/frontendEnv.ts';
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(() => {
+export default defineConfig(({ command, mode }) => {
+  const buildCheck = validateFrontendBuildEnv(process.env, {
+    isDev: command === 'serve',
+    isTest: mode === 'test',
+  });
+  if (!buildCheck.ok) {
+    throw new Error(`Invalid frontend build configuration:\n${buildCheck.errors.join('\n')}`);
+  }
+
   const rawFlavor = String(process.env.VITE_APP_FLAVOR || 'unified')
     .trim()
     .toLowerCase();
@@ -65,7 +74,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir)) {
             fs.writeFileSync(
               path.join(distDir, 'maze-flavor.json'),
-              JSON.stringify({ flavor: appFlavor }, null, 2),
+              JSON.stringify(
+                { flavor: appFlavor, appEnv: buildCheck.config.appEnv },
+                null,
+                2
+              ),
               'utf8'
             );
           }

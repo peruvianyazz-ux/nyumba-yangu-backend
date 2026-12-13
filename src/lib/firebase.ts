@@ -18,7 +18,8 @@ import {
   type Firestore,
   type FirestoreSettings,
 } from 'firebase/firestore';
-import { resolveApiUrl } from './api.ts';
+import { assertFrontendApiReady, resolveApiUrl } from './api.ts';
+import { assertFrontendFirebaseAllowed } from '../shared/frontendEnv.ts';
 
 interface RuntimeFirebaseConfigResponse {
   apiKey?: string;
@@ -44,6 +45,7 @@ async function fetchRuntimeFirebaseOptions(): Promise<{
   options: FirebaseOptions;
   firestoreDatabaseId?: string;
 }> {
+  const frontendCfg = assertFrontendApiReady();
   let res: Response;
   try {
     res = await fetch(resolveApiUrl('/api/firebase-config'), {
@@ -75,6 +77,8 @@ async function fetchRuntimeFirebaseOptions(): Promise<{
       'Firebase configuration is missing from /api/firebase-config. Set FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, and FIREBASE_PROJECT_ID in Cloudflare Worker variables.'
     );
   }
+
+  assertFrontendFirebaseAllowed(projectId, frontendCfg);
 
   return {
     options: {

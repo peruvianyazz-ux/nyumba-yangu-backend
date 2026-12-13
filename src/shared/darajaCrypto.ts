@@ -8,6 +8,11 @@ import type {
   MerchantDarajaConfig,
   MerchantQrResult,
 } from './types.ts';
+import { SecuritySecretError } from './runtimeEnv.ts';
+
+export interface DarajaCryptoOptions {
+  requireExplicitKek?: boolean;
+}
 
 export interface MerchantDarajaSecrets {
   consumer_key: string;
@@ -18,10 +23,13 @@ export interface MerchantDarajaSecrets {
 const CIPHER = managedNonce(xchacha20poly1305);
 let ephemeralProcessKek: Uint8Array | null = null;
 
-function resolveDarajaKekBytes(secret?: string): Uint8Array {
+function resolveDarajaKekBytes(secret?: string, opts?: DarajaCryptoOptions): Uint8Array {
   const clean = String(secret || '').trim();
   if (clean.length > 0) {
     return sha256(utf8ToBytes(`maze_daraja_kek_v1:${clean}`));
+  }
+  if (opts?.requireExplicitKek) {
+    throw new SecuritySecretError('DARAJA_KEK_SECRET');
   }
   if (!ephemeralProcessKek) {
     ephemeralProcessKek = randomBytes(32);
@@ -59,7 +67,8 @@ function utf8ToB64(input: string): string {
 
 export function encryptDarajaSecrets(
   secrets: MerchantDarajaSecrets,
-  kekSecret?: string
+  kekSecret?: string,
+  opts?: DarajaCryptoOptions
 ): string {
   const payload: MerchantDarajaSecrets = {
     consumer_key: String(secrets.consumer_key || '').trim(),
@@ -69,19 +78,20 @@ export function encryptDarajaSecrets(
   if (!payload.consumer_key && !payload.consumer_secret && !payload.passkey) {
     return '';
   }
-  const kek = resolveDarajaKekBytes(kekSecret);
+  const kek = resolveDarajaKekBytes(kekSecret, opts);
   const sealed = CIPHER(kek).encrypt(utf8ToBytes(JSON.stringify(payload)));
   return `daraja_v1:${bytesToB64(sealed)}`;
 }
 
 export function decryptDarajaSecrets(
   storedCiphertext?: string | null,
-  kekSecret?: string
+  kekSecret?: string,
+  opts?: DarajaCryptoOptions
 ): MerchantDarajaSecrets | null {
   const raw = String(storedCiphertext || '').trim();
   if (!raw || !raw.startsWith('daraja_v1:')) return null;
+  const kek = resolveDarajaKekBytes(kekSecret, opts);
   try {
-    const kek = resolveDarajaKekBytes(kekSecret);
     const bytes = b64ToBytes(raw.slice('daraja_v1:'.length));
     const plain = CIPHER(kek).decrypt(bytes);
     const parsed = JSON.parse(bytesToUtf8(plain)) as Partial<MerchantDarajaSecrets>;

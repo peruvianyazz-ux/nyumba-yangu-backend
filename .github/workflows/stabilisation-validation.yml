@@ -1,9 +1,12 @@
-name: Validate Maze Stabilisation Branch
+name: Validate Maze CI Pipeline
 
 on:
   push:
     branches:
-      - stabilisation/consolidation-2026-12-09
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -13,28 +16,64 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out stabilisation branch
+      - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22.12.0'
-          cache: npm
 
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps --no-audit --no-fund || npm install --legacy-peer-deps --no-audit --no-fund
-          else
-            npm install --legacy-peer-deps --no-audit --no-fund
-          fi
+      - name: Set up Bun (pinned 1.4.5)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
 
-      - name: TypeScript validation
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Environment classification and isolation check
+        env:
+          ENVIRONMENT: test
+          NODE_ENV: test
+          VITE_APP_ENV: production
+        run: bun scripts/check-env.ts --require-frontend-env
+
+      - name: Repository secret scan
+        run: bun scripts/scan-secrets.ts
+
+      - name: Dependency vulnerability audit (narrow xlsx@0.18.5 exception)
+        run: bun scripts/audit-deps.ts
+
+      - name: Database migration check
+        run: npm run check:migrations
+
+      - name: Firestore security rules lint
+        run: npx eslint firestore.rules
+
+      - name: TypeScript typecheck
         run: npm run lint
 
+      - name: JavaScript and TypeScript test suite
+        run: npm test
+
+      - name: Python analytics test suite
+        working-directory: analytics
+        run: |
+          python -m pip install --quiet pytest
+          python -m pytest
+
       - name: Production frontend build
+        env:
+          VITE_APP_ENV: production
         run: npm run build
 
       - name: Cloudflare Worker dry run (no deployment)
-        run: npx --yes wrangler@4 deploy --dry-run
+        run: |
+          npx --yes wrangler@4 deploy --dry-run --env="" --outdir /tmp/wp03-wrangler-check
+          rm -rf /tmp/wp03-wrangler-check

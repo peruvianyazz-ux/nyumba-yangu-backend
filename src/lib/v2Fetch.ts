@@ -1,4 +1,4 @@
-import { ApiHttpError, getStoredToken, resolveApiUrl } from './api.ts';
+import { ApiHttpError, assertFrontendApiReady, getStoredToken, resolveApiUrl } from './api.ts';
 
 export interface StaffActorHeadersInput {
   staffId?: string | null;
@@ -138,6 +138,7 @@ export async function v2Request<T>(opts: V2RequestOptions): Promise<T> {
     }
   }
 
+  assertFrontendApiReady();
   const url = resolveApiUrl(path);
   const serializedBody =
     method === 'POST' || method === 'PUT' || method === 'PATCH'
