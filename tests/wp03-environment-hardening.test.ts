@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { HouseholdStore } from '../server/storage.ts';
@@ -104,14 +105,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
 
 function createMigratedWorkerEnv(extraEnv: Record<string, unknown> = {}) {
   const sqlite = new DatabaseSync(':memory:');
-  const migDir = path.join(process.cwd(), 'migrations');
-  const files = fs
-    .readdirSync(migDir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort();
-  for (const file of files) {
-    sqlite.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
-  }
+  applySqliteMigrations(sqlite);
   const db = createSqliteD1Adapter(sqlite);
   const env = {
     DB: db,

@@ -1,8 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import workerApp from '../worker/index.ts';
 import { runScheduledJobsBatch } from '../worker/modules/jobs/scheduled.ts';
 
@@ -68,14 +67,7 @@ function createMockD1(sqlite: DatabaseSync) {
 }
 
 function loadMigrationsUpTo(sqlite: DatabaseSync, maxPrefix: string): void {
-  const migDir = path.resolve(process.cwd(), 'migrations');
-  const files = fs
-    .readdirSync(migDir)
-    .filter((f) => f.endsWith('.sql') && f <= `${maxPrefix}~`)
-    .sort();
-  for (const file of files) {
-    sqlite.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
-  }
+  applySqliteMigrations(sqlite, { maxPrefix });
 }
 
 async function seedAuthenticatedAdminBusiness(sqlite: DatabaseSync) {

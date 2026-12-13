@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import {
   applyScenarioToDigitalTwin,
@@ -86,15 +85,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
 
 function createMigratedTestEnv() {
   const sqlite = new DatabaseSync(':memory:');
-  const migDir = path.join(process.cwd(), 'migrations');
-  const files = fs
-    .readdirSync(migDir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort();
-  for (const file of files) {
-    const sql = fs.readFileSync(path.join(migDir, file), 'utf8');
-    sqlite.exec(sql);
-  }
+  applySqliteMigrations(sqlite);
   const db = createSqliteD1Adapter(sqlite);
   const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
   return { sqlite, db, env };

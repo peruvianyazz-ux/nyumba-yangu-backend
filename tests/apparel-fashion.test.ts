@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import {
   aggregateMultiLocationVariantStock,
@@ -116,15 +115,7 @@ function createMemoryR2Bucket() {
 
 function createMigratedTestEnv() {
   const sqlite = new DatabaseSync(':memory:');
-  const migDir = path.join(process.cwd(), 'migrations');
-  const files = fs
-    .readdirSync(migDir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort();
-  for (const file of files) {
-    const sql = fs.readFileSync(path.join(migDir, file), 'utf8');
-    sqlite.exec(sql);
-  }
+  applySqliteMigrations(sqlite);
   const db = createSqliteD1Adapter(sqlite);
   const r2 = createMemoryR2Bucket();
   const env = { DB: db, VAULT_R2: r2 } as unknown as Parameters<typeof workerApp.fetch>[1];
