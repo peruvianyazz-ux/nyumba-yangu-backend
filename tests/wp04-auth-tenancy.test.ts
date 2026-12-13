@@ -83,8 +83,8 @@ function createMigratedTestEnv() {
   const db = createSqliteD1Adapter(sqlite);
   const env = {
     DB: db,
-    JWT_SECRET: 'wp04-test-secret',
-    R2_SIGNING_SECRET: 'wp04-r2-secret',
+    JWT_SECRET: 'test-wp04-jwt-secret',
+    R2_SIGNING_SECRET: 'test-wp04-r2-secret',
   } as unknown as Parameters<typeof workerApp.fetch>[1];
   return { sqlite, db, env };
 }
