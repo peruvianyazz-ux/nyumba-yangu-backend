@@ -677,6 +677,13 @@ test('Cashier can add and enroll a new loyalty customer and earn points via POS 
     .prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?')
     .run(seedPayloadWithSku('biz_loy_b'), 'biz_loy_b');
 
+  sqlite
+    .prepare(
+      `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+       VALUES (?, ?, ?, ?, 'salt', 'hash', 1, 'active', ?)`
+    )
+    .run('staff_cashier_1', 'biz_loy_a', 'Cashier Loyalty', 'cashier', new Date().toISOString());
+
   const cashierHeaders = {
     'x-staff-id': 'staff_cashier_1',
     'x-staff-role': 'cashier',
@@ -899,7 +906,6 @@ test('Cashier can add and enroll a new loyalty customer and earn points via POS 
   const crossEnroll = await apiJson(env, 'tok_loy_b', '/api/v2/crm/loyalty/enroll', {
     method: 'POST',
     idempotencyKey: 'k_cross_enroll_1',
-    extraHeaders: cashierHeaders,
     body: {
       business_id: 'biz_loy_a',
       name: 'Intruder Customer',
@@ -909,7 +915,6 @@ test('Cashier can add and enroll a new loyalty customer and earn points via POS 
 
   const crossPosSale = await apiJson(env, 'tok_loy_b', '/api/business/sales', {
     method: 'POST',
-    extraHeaders: cashierHeaders,
     body: {
       date: '2026-12-06',
       loyalty_customer_id: enrolledCustomerId,

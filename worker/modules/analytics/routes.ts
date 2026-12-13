@@ -230,7 +230,7 @@ async function resolveAnalyticsPrincipal(
   if (opts.requiredScope === 'analytics:read') {
     requirePermission(ctx, 'reports.view');
   } else {
-    if (ctx.role !== 'owner' && ctx.role !== 'admin') {
+    if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
       throw new GuardError(
         403,
         'FORBIDDEN',
@@ -249,7 +249,7 @@ async function resolveAnalyticsPrincipal(
     businessId,
     branchId: reqBranch,
     actorUid: effectiveActorUid(ctx),
-    isAdmin: ctx.role === 'admin',
+    isAdmin: ctx.is_platform_admin,
     ctx,
   };
 }
@@ -587,11 +587,11 @@ export const analyticsModule: WorkerModule = {
     // 6. Scoped API Key Management (Owner / Admin only)
     router.get('/api/v2/analytics/api-keys', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      if (ctx.role !== 'owner' && ctx.role !== 'admin') {
+      if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
         throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can view analytics API keys.');
       }
       const includePlatform =
-        ctx.role === 'admin' && url.searchParams.get('scope') === 'all';
+        ctx.is_platform_admin && url.searchParams.get('scope') === 'all';
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const res = includePlatform
@@ -622,14 +622,14 @@ export const analyticsModule: WorkerModule = {
 
     router.post('/api/v2/analytics/api-keys', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      if (ctx.role !== 'owner' && ctx.role !== 'admin') {
+      if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
         throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can create analytics API keys.');
       }
       const body = await readJsonBody(request);
       const requestedBiz = cleanText(body.business_id, 96);
       let targetBusinessId: string;
       if (requestedBiz === '*') {
-        if (ctx.role !== 'admin') {
+        if (!ctx.is_platform_admin) {
           throw new GuardError(403, 'FORBIDDEN', 'Only Platform Admins can issue platform-wide (*) analytics keys.');
         }
         targetBusinessId = '*';
@@ -721,7 +721,7 @@ export const analyticsModule: WorkerModule = {
 
     router.post('/api/v2/analytics/api-keys/:id/revoke', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      if (ctx.role !== 'owner' && ctx.role !== 'admin') {
+      if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
         throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can revoke analytics API keys.');
       }
       const body = await readJsonBody(request);
@@ -742,7 +742,7 @@ export const analyticsModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'API_KEY_NOT_FOUND', 'Analytics API key not found.');
       }
-      if (ctx.role !== 'admin' && existing.business_id !== ctx.business_id) {
+      if (!ctx.is_platform_admin && existing.business_id !== ctx.business_id) {
         throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation: cannot revoke another business key.');
       }
 
@@ -758,9 +758,9 @@ export const analyticsModule: WorkerModule = {
           .prepare(
             `UPDATE analytics_api_keys
              SET active = 0, revoked_at = COALESCE(revoked_at, ?)
-             WHERE id = ?`
+             WHERE id = ? AND business_id = ?`
           )
-          .bind(nowIso, keyId),
+          .bind(nowIso, keyId, existing.business_id),
         buildIdempotencyStatement(
           env.DB,
           ctx.business_id,
@@ -830,7 +830,7 @@ export const analyticsModule: WorkerModule = {
 
     router.post('/api/v2/analytics/calendar-rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      if (ctx.role !== 'owner' && ctx.role !== 'admin') {
+      if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
         throw new GuardError(
           403,
           'FORBIDDEN',

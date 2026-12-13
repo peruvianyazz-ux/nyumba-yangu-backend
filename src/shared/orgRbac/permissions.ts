@@ -138,7 +138,9 @@ export interface PermissionEvaluationContext {
   organisation_id: string;
   legal_entity_id: string;
   role: string;
+  is_platform_admin?: boolean;
   branch_ids: string[];
+  has_branch_registry?: boolean;
   branch_legal_entity_map?: Record<string, string>;
   assignments?: ScopedRoleAssignment[];
 }
@@ -251,7 +253,10 @@ function scopeMatchesTarget(
 
   if (assignment.scope_type === 'business') {
     if (scopeId !== ctx.business_id) return false;
-    if (branchId && ctx.branch_ids.length > 0 && branchId !== 'main' && !ctx.branch_ids.includes(branchId)) {
+    if (
+      branchId &&
+      (ctx.has_branch_registry ? !ctx.branch_ids.includes(branchId) : ctx.branch_ids.length > 0 && !ctx.branch_ids.includes(branchId))
+    ) {
       return false;
     }
     return true;
@@ -284,10 +289,7 @@ export function evaluatePermission(
   const cleanBranchId = typeof branchId === 'string' && branchId.trim() ? branchId.trim() : undefined;
   if (
     cleanBranchId &&
-    ctx.role !== 'admin' &&
-    cleanBranchId !== 'main' &&
-    ctx.branch_ids.length > 0 &&
-    !ctx.branch_ids.includes(cleanBranchId)
+    (ctx.has_branch_registry ? !ctx.branch_ids.includes(cleanBranchId) : ctx.branch_ids.length > 0 && !ctx.branch_ids.includes(cleanBranchId))
   ) {
     return {
       allowed: false,
@@ -302,15 +304,14 @@ export function evaluatePermission(
     normalizedKey.startsWith('platform:') ||
     normalizedKey.startsWith('platform.');
 
-  if (ctx.role === 'admin') {
-    return { allowed: true, normalizedKey, matchedScope: 'organisation' };
-  }
-
   if (isAdminRestricted) {
+    if (ctx.is_platform_admin === true) {
+      return { allowed: true, normalizedKey, matchedScope: 'organisation' };
+    }
     return {
       allowed: false,
       normalizedKey,
-      reason: `Role '${ctx.role}' lacks permission '${key}'`,
+      reason: `Platform admin privileges required for '${key}'`,
     };
   }
 

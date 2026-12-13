@@ -31,10 +31,13 @@ import type { TaxCategoryRow, TaxRateRow } from '../../../src/shared/tax/engine.
 import type { KraTaxTypeCode, VendorSku } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
 import {
+  assertPlatformAdmin,
   GuardError,
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBranchId,
+  resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import { postJournal } from '../accounting/posting.ts';
@@ -66,35 +69,14 @@ function parseIntSafe(val: unknown, fallback = 0): number {
 }
 
 function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
-  const clean = typeof requested === 'string' ? requested.trim() : '';
-  if (ctx.role !== 'admin') {
-    if (clean && clean !== ctx.business_id) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Tenancy violation: cannot access eTIMS compliance records for another business.'
-      );
-    }
-    return ctx.business_id;
-  }
-  return clean || ctx.business_id;
+  return resolveTenantBusinessId(ctx, requested);
 }
 
 function assertBranchBelongsToBusiness(
   ctx: BusinessContext,
   requestedBranch: unknown
 ): string {
-  const requested = typeof requestedBranch === 'string' ? requestedBranch.trim() : '';
-  const clean = requested || ctx.branch_ids[0] || 'main';
-  if (
-    ctx.role !== 'admin' &&
-    clean !== 'main' &&
-    ctx.branch_ids.length > 0 &&
-    !ctx.branch_ids.includes(clean)
-  ) {
-    throw new GuardError(403, 'FORBIDDEN', `Branch '${clean}' does not belong to this business.`);
-  }
-  return clean;
+  return resolveTenantBranchId(ctx, requestedBranch);
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -1813,9 +1795,7 @@ export const etimsComplianceModule: WorkerModule = {
     // 8. Admin Cross-Tenant Rejections Dashboard
     router.get('/api/v2/etims/admin/rejections', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      if (ctx.role !== 'admin') {
-        throw new GuardError(403, 'FORBIDDEN', 'Platform admin access required.');
-      }
+      assertPlatformAdmin(ctx);
 
       const resolutionFilter = cleanText(url.searchParams.get('resolution_status'), 20);
       const statusFilter = cleanText(url.searchParams.get('status'), 20);
@@ -1877,9 +1857,7 @@ export const etimsComplianceModule: WorkerModule = {
 
     router.post('/api/v2/etims/admin/rejections/:id/resolve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      if (ctx.role !== 'admin') {
-        throw new GuardError(403, 'FORBIDDEN', 'Platform admin access required.');
-      }
+      assertPlatformAdmin(ctx);
       const subId = cleanText(params.id, 96);
       if (!subId) throw new GuardError(400, 'MISSING_ID', 'Submission ID required.');
 

@@ -216,6 +216,12 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
   const { sqlite, env, r2Objects } = createMigratedTestEnv();
   seedPharmacyTenant(sqlite, { uid: 'biz_pharm_a', username: 'afyacare', token: 'tok_pharm_a' });
   seedPharmacyTenant(sqlite, { uid: 'biz_pharm_b', username: 'otherchem', token: 'tok_pharm_b' });
+  sqlite
+    .prepare(
+      `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+       VALUES (?, ?, ?, ?, 'salt', 'hash', 1, 'active', ?)`
+    )
+    .run('cash_1', 'biz_pharm_a', 'Cashier One', 'cashier', new Date().toISOString());
 
   // 1. Bootstrap verifies interaction table ships empty and policies are NEEDS_VERIFICATION
   const boot0 = await apiCall(env, 'tok_pharm_a', 'GET', '/api/v2/pharmacy/bootstrap');

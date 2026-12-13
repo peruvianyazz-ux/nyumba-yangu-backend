@@ -38,6 +38,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import {
@@ -193,11 +194,7 @@ async function ensureBusinessHealthSchema(db: Env['DB']): Promise<void> {
 }
 
 function resolveScopeBranch(ctx: BusinessContext, requested: unknown): string {
-  const clean = cleanText(requested, 48);
-  if (!clean || clean === '__consolidated__' || clean === '*') {
-    return '__consolidated__';
-  }
-  return resolveBranchId(ctx, clean);
+  return resolveConsolidatedOrBranchScope(ctx, requested, { allowStar: true });
 }
 
 function normalizeVertical(raw: string | null | undefined): string {
@@ -483,11 +480,10 @@ export const businessHealthModule: WorkerModule = {
     // 1. Effective-dated Rules (Weights & Thresholds)
     router.get('/api/v2/health-index/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureBusinessHealthSchema(env.DB);
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureBusinessHealthSchema(env.DB);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const actor = effectiveActorUid(ctx);
 
@@ -502,12 +498,19 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       await ensureBusinessHealthSchema(env.DB);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
+
+      const rawBranch = cleanText(body.branch_id, 48);
+      const branchId =
+        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
+          ? (resolveScopeBranch(ctx, rawBranch), '*')
+          : resolveBranchId(ctx, rawBranch);
+      requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
+
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
 
@@ -515,12 +518,6 @@ export const businessHealthModule: WorkerModule = {
       if (!ruleKey || !VALID_RULE_KEYS.has(ruleKey)) {
         throw new GuardError(400, 'INVALID_RULE_KEY', 'Unsupported business health rule_key.');
       }
-
-      const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? '*'
-          : resolveBranchId(ctx, rawBranch);
 
       const valueInt = Math.max(0, Math.round(Number(body.value_int ?? 0)));
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
@@ -599,11 +596,10 @@ export const businessHealthModule: WorkerModule = {
     // 2. Bounded Inputs for Client-Side Transparent 8-Pillar Calculation (Zero heavy maths in Worker)
     router.get('/api/v2/health-index/inputs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureBusinessHealthSchema(env.DB);
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureBusinessHealthSchema(env.DB);
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const defaultYm = periodYmFromDate(asOfDate);
@@ -994,11 +990,10 @@ export const businessHealthModule: WorkerModule = {
     // 3. Snapshots (Persist computed transparent score + conditionally upsert anonymised contribution if opted in)
     router.get('/api/v2/health-index/snapshots', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureBusinessHealthSchema(env.DB);
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureBusinessHealthSchema(env.DB);
 
       const res = await env.DB.prepare(
         `SELECT id, business_id, branch_id, as_of_date, period_ym,
@@ -1021,14 +1016,11 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/snapshots', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureBusinessHealthSchema(env.DB);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const assessment = body.assessment as BusinessHealthAssessment | undefined;
       if (!assessment || !Array.isArray(assessment.pillars)) {
@@ -1036,6 +1028,10 @@ export const businessHealthModule: WorkerModule = {
       }
 
       const branchId = resolveScopeBranch(ctx, assessment.branch_id || body.branch_id);
+      requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
       const asOfDate = cleanText(assessment.as_of_date, 10) || todayIsoDate();
       const periodYm = normalizePeriodYm(assessment.period_ym, periodYmFromDate(asOfDate));
       const nowIso = new Date().toISOString();
@@ -1207,12 +1203,15 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/challenges', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureBusinessHealthSchema(env.DB);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
+
+      const branchId = resolveScopeBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
 
@@ -1233,7 +1232,6 @@ export const businessHealthModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_REASON', 'Please provide a reason for challenging this score.');
       }
 
-      const branchId = resolveScopeBranch(ctx, body.branch_id);
       const snapshotId = cleanText(body.snapshot_id, 64);
       const proposedValueText = cleanText(body.proposed_value_text, 240);
       const evidenceRef = cleanText(body.evidence_ref, 240);
@@ -1303,14 +1301,11 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/challenges/:id/resolve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       await ensureBusinessHealthSchema(env.DB);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const status = cleanText(body.status, 32) as HealthChallengeStatus | null;
       if (!status || !VALID_CHALLENGE_STATUSES.has(status)) {
@@ -1325,6 +1320,16 @@ export const businessHealthModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'NOT_FOUND', 'Challenge record not found.');
       }
+      requirePermission(
+        ctx,
+        'ledger.post',
+        existing.branch_id && existing.branch_id !== '*' && existing.branch_id !== '__consolidated__'
+          ? existing.branch_id
+          : undefined
+      );
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
 
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);

@@ -32,6 +32,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import {
@@ -260,23 +261,7 @@ async function ensureDefaultFraudRulesSeeded(
 }
 
 function resolveScopeBranch(ctx: BusinessContext, requestedBranch: unknown): string {
-  const raw = typeof requestedBranch === 'string' ? requestedBranch.trim() : '';
-  if (!raw || raw === '__consolidated__' || raw === '*') {
-    if (
-      ctx.role !== 'admin' &&
-      ctx.branch_ids.length > 0 &&
-      ctx.branch_ids.every((b) => b !== '*') &&
-      ctx.role === 'cashier'
-    ) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Role is restricted to assigned branch fraud views.'
-      );
-    }
-    return '__consolidated__';
-  }
-  return resolveBranchId(ctx, raw);
+  return resolveConsolidatedOrBranchScope(ctx, requestedBranch, { allowStar: true });
 }
 
 function addDaysIso(isoDate: string, days: number): string {
@@ -300,11 +285,10 @@ export const fraudDetectionModule: WorkerModule = {
     // 1. Adjustable effective-dated detector threshold rules
     router.get('/api/v2/fraud/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureFraudSchema(env.DB);
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureFraudSchema(env.DB);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
       const rules = await ensureDefaultFraudRulesSeeded(
@@ -328,12 +312,18 @@ export const fraudDetectionModule: WorkerModule = {
 
     router.post('/api/v2/fraud/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       await ensureFraudSchema(env.DB);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
+
+      const rawBranch = cleanText(body.branch_id, 48);
+      const branchId =
+        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
+          ? (resolveScopeBranch(ctx, rawBranch), '*')
+          : resolveBranchId(ctx, rawBranch);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
@@ -346,12 +336,6 @@ export const fraudDetectionModule: WorkerModule = {
           `Unsupported fraud detector rule '${ruleKey}'.`
         );
       }
-
-      const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? '*'
-          : resolveBranchId(ctx, rawBranch);
 
       let valueInt = Math.max(0, Math.round(Number(body.value_int ?? 0)));
       if (ruleKey === 'BUSINESS_OPEN_HOUR' || ruleKey === 'BUSINESS_CLOSE_HOUR') {
@@ -447,11 +431,10 @@ export const fraudDetectionModule: WorkerModule = {
     // 2. Bounded dataset endpoint for client Web Worker (ZERO heavy maths in Worker)
     router.get('/api/v2/fraud/inputs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureFraudSchema(env.DB);
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureFraudSchema(env.DB);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const lookbackDays = Math.max(
         7,
@@ -798,17 +781,16 @@ export const fraudDetectionModule: WorkerModule = {
     // 3. Persist client-computed Fraud & Anomaly scan alerts + evidence rows
     router.post('/api/v2/fraud/runs', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureFraudSchema(env.DB);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchScope = resolveScopeBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
-
-      const branchScope = resolveScopeBranch(ctx, body.branch_id);
       const asOfDate = cleanText(body.as_of_date, 10) || todayIsoDate();
       const lookbackDays = Math.max(
         7,
@@ -1030,12 +1012,11 @@ export const fraudDetectionModule: WorkerModule = {
     // 4. Ranked Alert Inbox
     router.get('/api/v2/fraud/alerts', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureFraudSchema(env.DB);
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchParam = url.searchParams.get('branch_id');
-      const branchScope = branchParam ? resolveScopeBranch(ctx, branchParam) : null;
+      const branchScope = resolveScopeBranch(ctx, branchParam);
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureFraudSchema(env.DB);
       const singleBranch =
         branchScope && branchScope !== '__consolidated__' ? branchScope : null;
 
@@ -1140,7 +1121,6 @@ export const fraudDetectionModule: WorkerModule = {
     // 5. Alert Detail + Evidence Rows
     router.get('/api/v2/fraud/alerts/:id', async ({ request, env, url, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureFraudSchema(env.DB);
 
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -1163,6 +1143,13 @@ export const fraudDetectionModule: WorkerModule = {
       if (!alert) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
+      requirePermission(
+        ctx,
+        'reports.view',
+        alert.branch_id && alert.branch_id !== '*' && alert.branch_id !== '__consolidated__'
+          ? alert.branch_id
+          : undefined
+      );
 
       const evRes = await env.DB.prepare(
         `SELECT id, alert_id, business_id, branch_id, evidence_type, record_id, record_ref,
@@ -1184,15 +1171,11 @@ export const fraudDetectionModule: WorkerModule = {
     // 6. Alert Status Transition (open | reviewed | dismissed | confirmed)
     router.post('/api/v2/fraud/alerts/:id/status', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureFraudSchema(env.DB);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const alertId = cleanText(params.id, 80);
       if (!alertId) {
@@ -1218,6 +1201,16 @@ export const fraudDetectionModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
+      requirePermission(
+        ctx,
+        'reports.view',
+        existing.branch_id && existing.branch_id !== '*' && existing.branch_id !== '__consolidated__'
+          ? existing.branch_id
+          : undefined
+      );
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
 
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1287,11 +1280,10 @@ export const fraudDetectionModule: WorkerModule = {
     // 7. Export Audit Evidence Pack (single alert or filtered ranked alerts)
     router.get('/api/v2/fraud/evidence-pack', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureFraudSchema(env.DB);
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureFraudSchema(env.DB);
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
       const alertIdFilter = cleanText(url.searchParams.get('alert_id'), 80);
       const statusParam = cleanText(url.searchParams.get('status'), 24);
@@ -1381,7 +1373,6 @@ export const fraudDetectionModule: WorkerModule = {
 
     router.get('/api/v2/fraud/alerts/:id/evidence-pack', async ({ request, env, url, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureFraudSchema(env.DB);
 
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -1390,7 +1381,6 @@ export const fraudDetectionModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_ALERT_ID', 'Alert ID is required.');
       }
       const actor = effectiveActorUid(ctx);
-      const rules = await ensureDefaultFraudRulesSeeded(env.DB, businessId, actor);
 
       const alert = await env.DB.prepare(
         `SELECT id, business_id, branch_id, detector_key, fingerprint, severity, risk_score,
@@ -1406,6 +1396,14 @@ export const fraudDetectionModule: WorkerModule = {
       if (!alert) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
+      requirePermission(
+        ctx,
+        'reports.view',
+        alert.branch_id && alert.branch_id !== '*' && alert.branch_id !== '__consolidated__'
+          ? alert.branch_id
+          : undefined
+      );
+      const rules = await ensureDefaultFraudRulesSeeded(env.DB, businessId, actor);
 
       const evRes = await env.DB.prepare(
         `SELECT id, alert_id, business_id, branch_id, evidence_type, record_id, record_ref,

@@ -22,6 +22,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
@@ -53,14 +54,7 @@ function isIsoDate(val: unknown): val is string {
 }
 
 function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
-  const clean = typeof requested === 'string' ? requested.trim() : '';
-  if (ctx.role !== 'admin') {
-    if (clean && clean !== ctx.business_id) {
-      throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation: cannot access another business.');
-    }
-    return ctx.business_id;
-  }
-  return clean || ctx.business_id;
+  return resolveTenantBusinessId(ctx, requested);
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {

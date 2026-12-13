@@ -8,7 +8,14 @@ import type {
   SubscriptionDiscountRow,
 } from '../../../src/shared/entitlements/types.ts';
 import type { BusinessFeatureGates } from '../../../src/shared/types.ts';
-import { GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
+import {
+  assertPlatformAdmin,
+  GuardError,
+  jsonResponse,
+  requireBusiness,
+  requirePermission,
+  type BusinessContext,
+} from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
   checkIdempotencyReplay,
@@ -43,10 +50,8 @@ import {
   suspendSubscriptionForBusiness,
 } from './service.ts';
 
-function requireAdminRole(ctx: { role: string }): void {
-  if (ctx.role !== 'admin') {
-    throw new GuardError(403, 'FORBIDDEN', 'Platform admin privileges required.');
-  }
+function requireAdminRole(ctx: BusinessContext): void {
+  assertPlatformAdmin(ctx);
 }
 
 export const entitlementsModule: WorkerModule = {
@@ -55,6 +60,7 @@ export const entitlementsModule: WorkerModule = {
     // Public-to-business catalog of effective-dated plans, per-unit prices, add-ons, and tax policy
     router.get('/api/v2/entitlements/catalog', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 16) || todayIsoDate();
       let businessType = cleanText(url.searchParams.get('business_type'), 64);
@@ -83,10 +89,11 @@ export const entitlementsModule: WorkerModule = {
     // Single authoritative Worker entitlement evaluation endpoint
     router.get('/api/v2/entitlements/me', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const nowMsParam = url.searchParams.get('now_ms');
       const nowMs =
-        nowMsParam && ctx.role === 'admin' && Number.isFinite(Number(nowMsParam))
+        nowMsParam && ctx.is_platform_admin && Number.isFinite(Number(nowMsParam))
           ? Number(nowMsParam)
           : undefined;
       const entitlements = await evaluateBusinessEntitlementsFromWorker(env.DB, businessId, {
@@ -102,6 +109,7 @@ export const entitlementsModule: WorkerModule = {
     // Single-point check for module, feature gate, or metered quota
     router.post('/api/v2/entitlements/check', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.read');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const entitlements = await evaluateBusinessEntitlementsFromWorker(env.DB, businessId);
@@ -208,6 +216,7 @@ export const entitlementsModule: WorkerModule = {
     // Live proration, seat, add-on, discount & DB tax quote preview
     router.post('/api/v2/entitlements/quote', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.read');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const quote = await previewSubscriptionQuoteForBusiness(env.DB, businessId, body);
@@ -307,6 +316,7 @@ export const entitlementsModule: WorkerModule = {
     // Offline grace license refresh from Worker-evaluated entitlements
     router.post('/api/v2/entitlements/offline-license/refresh', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.read');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const entitlements = await evaluateBusinessEntitlementsFromWorker(env.DB, businessId);
@@ -351,6 +361,7 @@ export const entitlementsModule: WorkerModule = {
 
     router.get('/api/v2/entitlements/discounts', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const res = await env.DB.prepare(
         `SELECT * FROM subscription_discounts

@@ -350,7 +350,7 @@ async function resolvePlannerContext(
     .bind(household.id, user.uid)
     .first<{ role: HouseholdRole }>();
 
-  if (!membership && !user.admin) {
+  if (!membership) {
     throw new GuardError(
       403,
       'FORBIDDEN',
@@ -361,7 +361,7 @@ async function resolvePlannerContext(
   return {
     user,
     household,
-    memberRole: membership?.role || (user.admin ? 'admin' : 'viewer'),
+    memberRole: membership.role,
   };
 }
 

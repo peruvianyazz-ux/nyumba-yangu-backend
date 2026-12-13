@@ -35,6 +35,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import {
@@ -367,23 +368,7 @@ async function ensureDefaultCashFlowRulesSeeded(
 }
 
 function resolveScopeBranch(ctx: BusinessContext, requestedBranch: unknown): string {
-  const raw = typeof requestedBranch === 'string' ? requestedBranch.trim() : '';
-  if (!raw || raw === '__consolidated__') {
-    if (
-      ctx.role !== 'admin' &&
-      ctx.branch_ids.length > 0 &&
-      ctx.branch_ids.every((b) => b !== '*') &&
-      ctx.role === 'cashier'
-    ) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Role is restricted to assigned branch cash-flow views.'
-      );
-    }
-    return '__consolidated__';
-  }
-  return resolveBranchId(ctx, raw);
+  return resolveConsolidatedOrBranchScope(ctx, requestedBranch);
 }
 
 export const cashFlowModule: WorkerModule = {
@@ -392,10 +377,10 @@ export const cashFlowModule: WorkerModule = {
     // 1. Effective-dated cash-flow rules
     router.get('/api/v2/cash-flow/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureCashFlowSchema(env.DB);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureCashFlowSchema(env.DB);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
       const rules = await ensureDefaultCashFlowRulesSeeded(
@@ -420,12 +405,18 @@ export const cashFlowModule: WorkerModule = {
 
     router.post('/api/v2/cash-flow/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       await ensureCashFlowSchema(env.DB);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
+
+      const rawBranch = cleanText(body.branch_id, 48);
+      const branchId =
+        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
+          ? (resolveScopeBranch(ctx, rawBranch), '*')
+          : resolveBranchId(ctx, rawBranch);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
@@ -434,12 +425,6 @@ export const cashFlowModule: WorkerModule = {
       if (!(ruleKey in RULE_UNIT_MAP)) {
         throw new GuardError(400, 'INVALID_RULE_KEY', `Unsupported cash-flow rule '${ruleKey}'.`);
       }
-
-      const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? '*'
-          : resolveBranchId(ctx, rawBranch);
 
       const valueInt = Math.max(0, Math.round(Number(body.value_int ?? 0)));
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
@@ -518,11 +503,10 @@ export const cashFlowModule: WorkerModule = {
     // 2. Bounded dataset endpoint for client Web Worker (ZERO heavy math in Worker)
     router.get('/api/v2/cash-flow/inputs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureCashFlowSchema(env.DB);
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureCashFlowSchema(env.DB);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const horizonDays = Math.max(
         30,
@@ -1029,12 +1013,19 @@ export const cashFlowModule: WorkerModule = {
     // 3. Snapshots list & save
     router.get('/api/v2/cash-flow/snapshots', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureCashFlowSchema(env.DB);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchScope = url.searchParams.get('branch_id')
-        ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
-        : null;
+      const rawBranch = url.searchParams.get('branch_id');
+      const branchScope = rawBranch
+        ? resolveScopeBranch(ctx, rawBranch)
+        : resolveScopeBranch(ctx, null) === '__consolidated__'
+          ? null
+          : null;
+      requirePermission(
+        ctx,
+        'reports.view',
+        branchScope && branchScope !== '__consolidated__' ? branchScope : undefined
+      );
+      await ensureCashFlowSchema(env.DB);
 
       const res = await (branchScope
         ? env.DB.prepare(
@@ -1126,7 +1117,6 @@ export const cashFlowModule: WorkerModule = {
 
     router.post('/api/v2/cash-flow/snapshots', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureCashFlowSchema(env.DB);
 
       const body = await readJsonBody(request);
@@ -1137,10 +1127,11 @@ export const cashFlowModule: WorkerModule = {
       }
 
       const businessId = resolveBusinessId(ctx, forecast.business_id || body.business_id);
+      const branchScope = resolveScopeBranch(ctx, forecast.branch_id);
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
-
-      const branchScope = resolveScopeBranch(ctx, forecast.branch_id);
       const asOfDate = cleanText(forecast.as_of_date, 10) || todayIsoDate();
       const horizonDays = Math.max(30, Math.min(180, Math.round(Number(forecast.horizon_days || 90))));
       const h30 = forecast.horizons?.find((h) => h.horizon_days === 30);
@@ -1260,10 +1251,10 @@ export const cashFlowModule: WorkerModule = {
     // 4. Cash-flow commitments CRUD (Rent, Loan Repayments, Utilities, Planned Purchases, Payroll, Tax, Refunds)
     router.get('/api/v2/cash-flow/commitments', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-      await ensureCashFlowSchema(env.DB);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      await ensureCashFlowSchema(env.DB);
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
 
       const res = await (singleBranch
@@ -1294,23 +1285,23 @@ export const cashFlowModule: WorkerModule = {
 
     router.post('/api/v2/cash-flow/commitments', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       await ensureCashFlowSchema(env.DB);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
-
       const rawBranch = cleanText(body.branch_id, 48);
       const branchId =
         !rawBranch || rawBranch === '__consolidated__'
-          ? ctx.branch_ids[0] || 'main'
+          ? resolveBranchId(ctx, undefined)
           : rawBranch === '*'
-            ? '*'
+            ? (resolveScopeBranch(ctx, '*'), '*')
             : resolveBranchId(ctx, rawBranch);
+      requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
 
       const category = String(body.category || '').trim() as CashFlowCommitmentCategory;
       if (!VALID_COMMITMENT_CATEGORIES.has(category)) {
@@ -1452,15 +1443,11 @@ export const cashFlowModule: WorkerModule = {
     router.post('/api/v2/cash-flow/commitments/:id/settle', async ({ request, env, params }) => {
       try {
         const ctx = await requireBusiness(request, env);
-        requirePermission(ctx, 'ledger.post');
         await ensureCashFlowSchema(env.DB);
 
         const body = await readJsonBody(request);
         const idempotencyKey = requireIdempotencyKey(request, body);
         const businessId = resolveBusinessId(ctx, body.business_id);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const commitment = await env.DB.prepare(
           `SELECT id, business_id, branch_id, direction, category, title, counterparty_name,
@@ -1479,8 +1466,12 @@ export const cashFlowModule: WorkerModule = {
 
         const branchId =
           commitment.branch_id === '*'
-            ? ctx.branch_ids[0] || 'main'
+            ? resolveBranchId(ctx, undefined)
             : resolveBranchId(ctx, commitment.branch_id);
+        requirePermission(ctx, 'ledger.post', branchId);
+
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
         const legalEntityId = resolveLegalEntityId(ctx, branchId);
         const entryDate = cleanText(body.entry_date, 10) || todayIsoDate();
         const amountMinor = Math.round(

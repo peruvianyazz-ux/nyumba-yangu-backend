@@ -81,6 +81,7 @@ export const partnerAffiliateModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOf = cleanText(url.searchParams.get('as_of_date'), 16) || todayIsoDate();
       const { rules, config } = await loadEffectivePartnerConfig(env.DB, businessId, branchId, asOf);
       return jsonResponse({ ok: true, business_id: businessId, branch_id: branchId, as_of_date: asOf, config, rules });
@@ -169,6 +170,7 @@ export const partnerAffiliateModule: WorkerModule = {
     // 2. Partner Onboarding CRUD
     router.get('/api/v2/partners', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const status = cleanText(url.searchParams.get('status'), 24);
       const nowIso = new Date().toISOString();
@@ -442,6 +444,7 @@ export const partnerAffiliateModule: WorkerModule = {
     // 3. Commission Schedules per Partner & Category
     router.get('/api/v2/partners/schedules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
 
@@ -621,6 +624,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/:id/feeds/runs', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       await getPartnerByIdScoped(env.DB, businessId, params.id);
 
@@ -658,6 +662,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/catalog', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
       const nowIso = cleanText(url.searchParams.get('as_of_iso'), 40) || new Date().toISOString();
@@ -713,6 +718,7 @@ export const partnerAffiliateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const partnerId = cleanText(body.partner_id, 64);
       if (!partnerId) {
         throw new GuardError(400, 'MISSING_PARTNER_ID', 'partner_id is required.');
@@ -738,6 +744,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/clicks', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
 
@@ -946,6 +953,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/conversions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
 
@@ -1055,6 +1063,7 @@ export const partnerAffiliateModule: WorkerModule = {
     // 7. Monthly Affiliate Statement Reconciliation & ERP Receipt Posting
     router.get('/api/v2/partners/reconciliations', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
 
@@ -1073,6 +1082,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/reconciliations/:id', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const recon = await env.DB.prepare(
@@ -1378,6 +1388,7 @@ export const partnerAffiliateModule: WorkerModule = {
     // 8. Partner Performance Reports
     router.get('/api/v2/partners/reports/performance', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
       const nowIso = cleanText(url.searchParams.get('as_of_iso'), 40) || new Date().toISOString();

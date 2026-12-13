@@ -36,6 +36,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -78,14 +79,7 @@ function cleanId(val: unknown, maxLen = 64): string {
 }
 
 function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
-  const clean = typeof requested === 'string' ? requested.trim() : '';
-  if (ctx.role !== 'admin') {
-    if (clean && clean !== ctx.business_id) {
-      throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation: cannot access another business.');
-    }
-    return ctx.business_id;
-  }
-  return clean || ctx.business_id;
+  return resolveTenantBusinessId(ctx, requested);
 }
 
 function effectiveActorUid(ctx: BusinessContext): string {

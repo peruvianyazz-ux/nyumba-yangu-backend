@@ -47,6 +47,8 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBranchId,
+  resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -122,18 +124,7 @@ function resolveBusinessId(
   ctx: BusinessContext,
   requested: unknown
 ): string {
-  const clean = typeof requested === 'string' ? requested.trim() : '';
-  if (ctx.role !== 'admin') {
-    if (clean && clean !== ctx.business_id) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Tenancy violation: cannot access another business.'
-      );
-    }
-    return ctx.business_id;
-  }
-  return clean || ctx.business_id;
+  return resolveTenantBusinessId(ctx, requested);
 }
 
 function assertMutationAllowed(
@@ -142,22 +133,7 @@ function assertMutationAllowed(
   op: 'upsert' | 'delete',
   row: Record<string, unknown>
 ): void {
-  const rawBranch =
-    typeof row.branch_id === 'string' && row.branch_id.trim()
-      ? row.branch_id.trim()
-      : ctx.branch_ids[0] || 'main';
-  if (
-    ctx.role !== 'admin' &&
-    rawBranch !== 'main' &&
-    ctx.branch_ids.length > 0 &&
-    !ctx.branch_ids.includes(rawBranch)
-  ) {
-    throw new GuardError(
-      403,
-      'FORBIDDEN',
-      `Branch '${rawBranch}' does not belong to this business.`
-    );
-  }
+  const rawBranch = resolveTenantBranchId(ctx, row.branch_id);
   if (op === 'delete') {
     requirePermission(ctx, 'sync:write', rawBranch);
     return;
@@ -1258,6 +1234,7 @@ export const businessSyncModule: WorkerModule = {
 
     router.post('/api/v2/business/push', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sync.write');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
 

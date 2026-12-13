@@ -90,6 +90,7 @@ export const adMarketplaceModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOf = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const { rules, config } = await loadEffectiveAdConfig(env.DB, businessId, branchId, asOf);
       return jsonResponse({
@@ -193,6 +194,7 @@ export const adMarketplaceModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const wallet = await getOrCreateAdWallet(env.DB, businessId, branchId);
       const txRes = await env.DB.prepare(
         `SELECT * FROM ad_wallet_transactions
@@ -415,7 +417,9 @@ export const adMarketplaceModule: WorkerModule = {
     router.get('/api/v2/ads/campaigns', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
+      const rawBranch = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = rawBranch ? resolveBranchId(ctx, rawBranch) : null;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const statusFilter = cleanText(url.searchParams.get('status'), 32);
       const typeFilter = cleanText(url.searchParams.get('campaign_type'), 32);
 
@@ -834,7 +838,9 @@ export const adMarketplaceModule: WorkerModule = {
     router.get('/api/v2/ads/analytics', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
+      const rawBranch = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = rawBranch ? resolveBranchId(ctx, rawBranch) : null;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const days = Math.max(1, Math.min(90, Math.round(Number(url.searchParams.get('days') || 30))));
       const cutoffDate = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 
@@ -932,6 +938,7 @@ export const adMarketplaceModule: WorkerModule = {
     // 6. Paid Event Promotion for the Consumer App
     router.get('/api/v2/ads/event-promos', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const res = await env.DB.prepare(
         `SELECT * FROM ad_paid_event_promos

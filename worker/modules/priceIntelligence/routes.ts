@@ -33,6 +33,8 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  requireSessionIdentity,
+  type SessionIdentity,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -53,8 +55,6 @@ import {
   loadActivePriceIntelligenceRules,
   runPriceAlertEvaluation,
 } from './alertJob.ts';
-
-const SESSION_COOKIE = 'maze_session';
 
 const VALID_RULE_KEYS = new Set<PriceIntelligenceRuleKey>([
   'FRESHNESS_LIVE_MAX_HOURS',
@@ -112,87 +112,8 @@ const VALID_RELATION_TYPES = new Set<SubstitutionRelationType>([
   'GENERIC_EQUIVALENT',
 ]);
 
-interface SessionUser {
-  uid: string;
-  username: string;
-  role: string;
-  admin: number;
-}
-
-function parseCookies(req: Request): Record<string, string> {
-  const raw = req.headers.get('cookie') || '';
-  const out: Record<string, string> = {};
-  for (const part of raw.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    try {
-      out[k] = decodeURIComponent(v);
-    } catch {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
-function extractSessionToken(req: Request): { token: string | null; viaCookie: boolean } {
-  const auth = req.headers.get('authorization') || '';
-  if (auth.toLowerCase().startsWith('bearer ')) {
-    const val = auth.slice(7).trim();
-    if (val) return { token: val, viaCookie: false };
-  }
-  const cookieToken = parseCookies(req)[SESSION_COOKIE];
-  if (cookieToken) return { token: cookieToken, viaCookie: true };
-  return { token: null, viaCookie: false };
-}
-
-function assertCsrfIfCookie(req: Request, viaCookie: boolean): void {
-  if (!viaCookie || req.method === 'GET' || req.method === 'HEAD') return;
-  if (req.headers.get('x-requested-with')) return;
-  const origin = req.headers.get('origin');
-  const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
-  if (origin && host) {
-    try {
-      if (new URL(origin).host === host) return;
-    } catch {
-      // fall through
-    }
-  }
-  throw new GuardError(403, 'CSRF_BLOCKED', 'Cross-site request blocked');
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-async function requireSessionUser(request: Request, env: Env): Promise<SessionUser> {
-  const { token, viaCookie } = extractSessionToken(request);
-  if (!token) {
-    throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
-  }
-  assertCsrfIfCookie(request, viaCookie);
-
-  const digest = await sha256Hex(token);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const user = await env.DB.prepare(
-    `SELECT u.uid, u.username, u.role, u.admin
-     FROM sessions s
-     JOIN users u ON s.uid = u.uid
-     WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1
-     LIMIT 1`
-  )
-    .bind(digest, nowSec)
-    .first<SessionUser>();
-
-  if (!user) {
-    throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
-  }
-  return user;
+async function requireSessionUser(request: Request, env: Env): Promise<SessionIdentity> {
+  return requireSessionIdentity(request, env);
 }
 
 interface NetworkOfferDbRow {
@@ -497,11 +418,11 @@ export const priceIntelligenceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const requestedBiz = cleanText(body.business_id, 96);
       const businessId =
-        requestedBiz === '*' && ctx.role === 'admin'
+        requestedBiz === '*' && ctx.is_platform_admin
           ? '*'
           : resolveBusinessId(ctx, requestedBiz);
       const branchId =
-        cleanText(body.branch_id, 48) === '*' && (ctx.role === 'admin' || businessId === ctx.business_id)
+        cleanText(body.branch_id, 48) === '*' && (ctx.is_platform_admin || businessId === ctx.business_id)
           ? '*'
           : resolveBranchId(ctx, body.branch_id);
 

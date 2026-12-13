@@ -14,6 +14,21 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
 };
 
+const ALLOWED_STAFF_ROLES = new Set<BusinessRole>([
+  'manager',
+  'cashier',
+  'accountant',
+  'auditor',
+]);
+
+const ALLOWED_TENANT_ROLES = new Set<BusinessRole>([
+  'owner',
+  'manager',
+  'cashier',
+  'accountant',
+  'auditor',
+]);
+
 export type BusinessRole =
   | 'admin'
   | 'owner'
@@ -22,13 +37,30 @@ export type BusinessRole =
   | 'accountant'
   | 'auditor';
 
+export interface SessionIdentity {
+  uid: string;
+  username: string;
+  role: string;
+  admin: number;
+  is_platform_admin: boolean;
+  vendor_profile: string | null;
+}
+
+export interface PlatformAdminContext extends SessionIdentity {
+  is_platform_admin: true;
+  role: 'admin';
+  staff_id: null;
+}
+
 export interface BusinessContext {
   uid: string;
   business_id: string;
   organisation_id: string;
   legal_entity_id: string;
   role: BusinessRole;
+  is_platform_admin: boolean;
   branch_ids: string[];
+  has_branch_registry: boolean;
   branch_legal_entity_map: Record<string, string>;
   staff_id: string | null;
   assignments: ScopedRoleAssignment[];
@@ -151,6 +183,11 @@ async function sha256Hex(text: string): Promise<string> {
     .join('');
 }
 
+function isMissingTableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /no such table/i.test(msg);
+}
+
 function resolveBranchIds(vendorProfileRaw: string | null): string[] {
   if (!vendorProfileRaw) return ['main'];
   try {
@@ -167,26 +204,17 @@ function resolveBranchIds(vendorProfileRaw: string | null): string[] {
   return ['main'];
 }
 
-function resolveEffectiveRole(
-  userRole: string,
-  isAdmin: boolean,
-  request: Request
-): BusinessRole {
-  const staffHeader = String(request.headers.get('x-staff-role') || '')
-    .trim()
-    .toLowerCase();
-  // Never allow x-staff-role to escalate beyond the authenticated session role.
-  if (
-    staffHeader === 'manager' ||
-    staffHeader === 'cashier' ||
-    staffHeader === 'accountant' ||
-    staffHeader === 'auditor'
-  ) {
-    return staffHeader;
+function normalizeTenantRole(raw: unknown): BusinessRole | null {
+  const clean = String(raw || '').trim().toLowerCase() as BusinessRole;
+  return ALLOWED_TENANT_ROLES.has(clean) ? clean : null;
+}
+
+function normalizeRoleAssignmentCode(raw: unknown, allowAdmin: boolean): BusinessRole | null {
+  const clean = String(raw || '').trim().toLowerCase() as BusinessRole;
+  if (clean === 'admin') {
+    return allowAdmin ? 'admin' : null;
   }
-  if (isAdmin) return 'admin';
-  if (userRole === 'vendor') return 'owner';
-  throw new GuardError(403, 'FORBIDDEN', 'Business account required');
+  return ALLOWED_TENANT_ROLES.has(clean) ? clean : null;
 }
 
 interface SessionUserRow {
@@ -201,11 +229,21 @@ interface BusinessMetaRow {
   id: string;
   organisation_id: string;
   legal_entity_id: string;
+  status: string;
 }
 
 interface BranchMetaRow {
   id: string;
   legal_entity_id: string;
+  active: number;
+}
+
+interface ShopStaffRow {
+  id: string;
+  shop_uid: string;
+  role: string;
+  active: number;
+  status: string | null;
 }
 
 interface AssignmentJoinedRow {
@@ -246,10 +284,10 @@ function buildFallbackAssignment(
   };
 }
 
-export async function requireBusiness(
+export async function requireSessionIdentity(
   request: Request,
   env: Env
-): Promise<BusinessContext> {
+): Promise<SessionIdentity> {
   const { token, viaCookie } = extractToken(request);
   if (!token) {
     throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
@@ -259,7 +297,7 @@ export async function requireBusiness(
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
   const user = await env.DB.prepare(
-    'SELECT u.uid, u.username, u.role, u.admin, u.vendor_profile FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1'
+    'SELECT u.uid, u.username, u.role, u.admin, u.vendor_profile FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1 LIMIT 1'
   )
     .bind(digest, nowSec)
     .first<SessionUserRow>();
@@ -268,71 +306,363 @@ export async function requireBusiness(
     throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
   }
 
-  const isAdmin = Boolean(user.admin);
-  if (user.role !== 'vendor' && !isAdmin) {
+  return {
+    uid: user.uid,
+    username: user.username,
+    role: user.role,
+    admin: Number(user.admin || 0),
+    is_platform_admin: Boolean(user.admin),
+    vendor_profile: user.vendor_profile ?? null,
+  };
+}
+
+export async function requirePlatformAdmin(
+  request: Request,
+  env: Env
+): Promise<PlatformAdminContext> {
+  const identity = await requireSessionIdentity(request, env);
+  if (!identity.is_platform_admin) {
+    throw new GuardError(403, 'FORBIDDEN', 'Platform admin privileges required.');
+  }
+  const staffIdHdr = String(request.headers.get('x-staff-id') || '').trim();
+  const staffRoleHdr = String(request.headers.get('x-staff-role') || '').trim();
+  if (staffIdHdr || staffRoleHdr) {
+    throw new GuardError(
+      403,
+      'FORBIDDEN',
+      'Tenant staff headers cannot be used on platform admin endpoints.'
+    );
+  }
+  return {
+    ...identity,
+    is_platform_admin: true,
+    role: 'admin',
+    staff_id: null,
+  };
+}
+
+export function assertPlatformAdmin(
+  ctx: Pick<BusinessContext, 'is_platform_admin' | 'role'> | PlatformAdminContext
+): void {
+  if (!ctx.is_platform_admin || ctx.role !== 'admin') {
+    throw new GuardError(403, 'FORBIDDEN', 'Platform admin privileges required.');
+  }
+}
+
+export async function resolveStaffActorForBusiness(
+  db: Env['DB'],
+  request: Request,
+  user: Pick<SessionIdentity, 'uid' | 'role' | 'admin'>,
+  opts?: { fallbackStaffId?: string | null }
+): Promise<{
+  actorUid: string;
+  actorRole: BusinessRole;
+  staffId: string | null;
+  isStaffActor: boolean;
+}> {
+  const headerStaffId = String(request.headers.get('x-staff-id') || '').trim().slice(0, 96);
+  const fallbackStaffId = String(opts?.fallbackStaffId || '').trim().slice(0, 96);
+  const staffIdHdr = headerStaffId || fallbackStaffId;
+  const staffRoleHdr = String(request.headers.get('x-staff-role') || '')
+    .trim()
+    .toLowerCase();
+
+  if (staffRoleHdr && !ALLOWED_STAFF_ROLES.has(staffRoleHdr as BusinessRole)) {
+    throw new GuardError(403, 'FORBIDDEN', 'Invalid or disallowed staff role header.');
+  }
+
+  const isDbAdmin = Boolean(user.admin);
+
+  if (staffIdHdr) {
+    const shopStaffRow = await db
+      .prepare('SELECT id, shop_uid, role, active, status FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
+      .bind(user.uid, staffIdHdr)
+      .first<ShopStaffRow>()
+      .catch((err) => {
+        if (isMissingTableError(err)) return null;
+        throw err;
+      });
+
+    if (
+      shopStaffRow &&
+      (Number(shopStaffRow.active) !== 1 ||
+        (shopStaffRow.status && shopStaffRow.status.toLowerCase() !== 'active'))
+    ) {
+      throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership is inactive or revoked.');
+    }
+
+    const assignRows = await db
+      .prepare(
+        `SELECT id, role_id, active
+         FROM role_assignments
+         WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)
+         LIMIT 50`
+      )
+      .bind(user.uid, staffIdHdr, staffIdHdr)
+      .all<{ id: string; role_id: string; active: number }>()
+      .catch((err) => {
+        if (isMissingTableError(err)) return { results: [] as Array<{ id: string; role_id: string; active: number }> };
+        throw err;
+      });
+
+    const allAssigns = assignRows.results || [];
+    const activeAssigns = allAssigns.filter((r) => Number(r.active) === 1);
+    if (allAssigns.length > 0 && activeAssigns.length === 0) {
+      throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff role assignment has been revoked.');
+    }
+
+    if (!shopStaffRow && activeAssigns.length === 0) {
+      throw new GuardError(
+        403,
+        'STAFF_NOT_FOUND',
+        'Staff member is not active or does not belong to this business.'
+      );
+    }
+
+    const dbRole =
+      normalizeTenantRole(activeAssigns[0]?.role_id) ||
+      normalizeTenantRole(shopStaffRow?.role);
+
+    if (!dbRole) {
+      throw new GuardError(403, 'FORBIDDEN', 'Staff role configuration is invalid.');
+    }
+
+    if (staffRoleHdr && staffRoleHdr !== dbRole) {
+      throw new GuardError(
+        403,
+        'ROLE_ESCALATION_DENIED',
+        'Client staff role header does not match verified server staff role.'
+      );
+    }
+
+    return {
+      actorUid: staffIdHdr,
+      actorRole: dbRole,
+      staffId: staffIdHdr,
+      isStaffActor: true,
+    };
+  }
+
+  const userAssignsRes = await db
+    .prepare(
+      `SELECT id, role_id, active
+       FROM role_assignments
+       WHERE business_id = ? AND subject_uid = ?
+       LIMIT 50`
+    )
+    .bind(user.uid, user.uid)
+    .all<{ id: string; role_id: string; active: number }>()
+    .catch((err) => {
+      if (isMissingTableError(err)) return { results: [] as Array<{ id: string; role_id: string; active: number }> };
+      throw err;
+    });
+
+  const allUserAssigns = userAssignsRes.results || [];
+  const activeUserAssigns = allUserAssigns.filter((r) => Number(r.active) === 1);
+  if (allUserAssigns.length > 0 && activeUserAssigns.length === 0) {
+    throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Business role assignment has been revoked.');
+  }
+
+  const baseRole =
+    normalizeRoleAssignmentCode(activeUserAssigns[0]?.role_id, isDbAdmin) ||
+    (isDbAdmin ? 'admin' : 'owner');
+
+  if (staffRoleHdr) {
+    if (baseRole !== 'owner' && baseRole !== 'admin' && staffRoleHdr !== baseRole) {
+      throw new GuardError(
+        403,
+        'ROLE_ESCALATION_DENIED',
+        'Cannot escalate beyond verified server role.'
+      );
+    }
+    return {
+      actorUid: user.uid,
+      actorRole: staffRoleHdr as BusinessRole,
+      staffId: null,
+      isStaffActor: true,
+    };
+  }
+
+  return {
+    actorUid: user.uid,
+    actorRole: baseRole,
+    staffId: null,
+    isStaffActor: false,
+  };
+}
+
+export async function requireBusiness(
+  request: Request,
+  env: Env
+): Promise<BusinessContext> {
+  const user = await requireSessionIdentity(request, env);
+
+  const isDbAdmin = Boolean(user.admin);
+  if (user.role !== 'vendor' && !isDbAdmin) {
     throw new GuardError(403, 'FORBIDDEN', 'Business account required');
   }
 
-  const role = resolveEffectiveRole(user.role, isAdmin, request);
   const profileBranchIds = resolveBranchIds(user.vendor_profile);
   const staffIdHdr = String(request.headers.get('x-staff-id') || '').trim().slice(0, 96);
   const staffRoleHdr = String(request.headers.get('x-staff-role') || '').trim().toLowerCase();
-  const isStaffNarrowed =
-    Boolean(staffIdHdr) ||
-    staffRoleHdr === 'manager' ||
-    staffRoleHdr === 'cashier' ||
-    staffRoleHdr === 'accountant' ||
-    staffRoleHdr === 'auditor';
+
+  if (staffRoleHdr && !ALLOWED_STAFF_ROLES.has(staffRoleHdr as BusinessRole)) {
+    throw new GuardError(403, 'FORBIDDEN', 'Invalid or disallowed x-staff-role header.');
+  }
 
   let organisationId = `org_${user.uid}`;
   let legalEntityId = `ent_${user.uid}`;
   let branchIds = [...profileBranchIds];
+  let hasBranchRegistry = false;
   const branchLegalEntityMap: Record<string, string> = {};
   let assignments: ScopedRoleAssignment[] = [];
   let permissionsSource: 'db' | 'legacy_fallback' = 'legacy_fallback';
+  let role: BusinessRole = isDbAdmin ? 'admin' : 'owner';
+  let isPlatformAdmin = isDbAdmin;
 
   try {
     const subjectUid = staffIdHdr || user.uid;
-    const [bizRow, branchRes, assignRes] = await Promise.all([
+    const [bizRow, branchRes, assignRes, shopStaffRow] = await Promise.all([
       env.DB.prepare(
-        'SELECT id, organisation_id, legal_entity_id FROM businesses WHERE id = ? LIMIT 1'
+        'SELECT id, organisation_id, legal_entity_id, status FROM businesses WHERE id = ? LIMIT 1'
       )
         .bind(user.uid)
-        .first<BusinessMetaRow>(),
+        .first<BusinessMetaRow>()
+        .catch((err) => {
+          if (isMissingTableError(err)) return null;
+          throw err;
+        }),
       env.DB.prepare(
-        'SELECT id, legal_entity_id FROM branches WHERE business_id = ? AND active = 1 ORDER BY is_default DESC, id ASC LIMIT 50'
+        'SELECT id, legal_entity_id, active FROM branches WHERE business_id = ? ORDER BY is_default DESC, id ASC LIMIT 50'
       )
         .bind(user.uid)
-        .all<BranchMetaRow>(),
+        .all<BranchMetaRow>()
+        .catch((err) => {
+          if (isMissingTableError(err)) return { results: [] as BranchMetaRow[] };
+          throw err;
+        }),
       env.DB.prepare(
         `SELECT ra.id, ra.business_id, ra.subject_uid, ra.subject_type, ra.staff_id,
                 ra.role_id, ra.scope_type, ra.scope_id, ra.active, rp.permission_key
          FROM role_assignments ra
          LEFT JOIN role_permissions rp ON rp.role_id = ra.role_id
-         WHERE ra.business_id = ? AND ra.subject_uid = ? AND ra.active = 1
+         WHERE ra.business_id = ? AND (ra.subject_uid = ? OR (? != '' AND ra.staff_id = ?))
          LIMIT 200`
       )
-        .bind(user.uid, subjectUid)
-        .all<AssignmentJoinedRow>(),
+        .bind(user.uid, subjectUid, staffIdHdr, staffIdHdr)
+        .all<AssignmentJoinedRow>()
+        .catch((err) => {
+          if (isMissingTableError(err)) return { results: [] as AssignmentJoinedRow[] };
+          throw err;
+        }),
+      staffIdHdr
+        ? env.DB.prepare(
+            'SELECT id, shop_uid, role, active, status FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1'
+          )
+            .bind(user.uid, staffIdHdr)
+            .first<ShopStaffRow>()
+            .catch((err) => {
+              if (isMissingTableError(err)) return null;
+              throw err;
+            })
+        : Promise.resolve(null),
     ]);
 
     if (bizRow) {
+      const bizStatus = String(bizRow.status || 'ACTIVE').trim().toUpperCase();
+      if (bizStatus === 'REVOKED' || bizStatus === 'DELETED' || bizStatus === 'INACTIVE') {
+        throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account is inactive or revoked.');
+      }
       organisationId = bizRow.organisation_id;
       legalEntityId = bizRow.legal_entity_id;
     }
 
-    const dbBranches = branchRes.results || [];
-    if (dbBranches.length > 0) {
-      const merged = new Set<string>(profileBranchIds);
-      for (const br of dbBranches) {
-        merged.add(br.id);
+    const allDbBranches = branchRes.results || [];
+    if (allDbBranches.length > 0) {
+      hasBranchRegistry = true;
+      const activeBranches = allDbBranches.filter((b) => Number(b.active) === 1);
+      branchIds = activeBranches.map((br) => br.id);
+      for (const br of activeBranches) {
         branchLegalEntityMap[br.id] = br.legal_entity_id || legalEntityId;
       }
-      branchIds = Array.from(merged);
+    }
+
+    const allAssignRows = assignRes.results || [];
+    const activeAssignRows = allAssignRows.filter((r) => Number(r.active) === 1);
+
+    if (staffIdHdr) {
+      if (
+        shopStaffRow &&
+        (Number(shopStaffRow.active) !== 1 ||
+          (shopStaffRow.status && shopStaffRow.status.toLowerCase() !== 'active'))
+      ) {
+        throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership is inactive or revoked.');
+      }
+
+      if (allAssignRows.length > 0 && activeAssignRows.length === 0) {
+        throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff role assignment has been revoked.');
+      }
+
+      if (!shopStaffRow && activeAssignRows.length === 0) {
+        throw new GuardError(
+          403,
+          'STAFF_NOT_FOUND',
+          'Staff member is not active or does not belong to this business.'
+        );
+      }
+
+      const verifiedStaffRole =
+        normalizeTenantRole(activeAssignRows[0]?.role_id) ||
+        normalizeTenantRole(shopStaffRow?.role);
+
+      if (!verifiedStaffRole) {
+        throw new GuardError(403, 'FORBIDDEN', 'Staff role configuration is invalid.');
+      }
+
+      if (staffRoleHdr && staffRoleHdr !== verifiedStaffRole) {
+        throw new GuardError(
+          403,
+          'ROLE_ESCALATION_DENIED',
+          'Client staff role header does not match verified server staff role.'
+        );
+      }
+
+      role = verifiedStaffRole;
+      isPlatformAdmin = false;
+    } else {
+      if (allAssignRows.length > 0 && activeAssignRows.length === 0) {
+        throw new GuardError(
+          403,
+          'MEMBERSHIP_REVOKED',
+          'Business role assignment has been revoked.'
+        );
+      }
+
+      const dbUserRole =
+        normalizeRoleAssignmentCode(activeAssignRows[0]?.role_id, isDbAdmin) ||
+        (isDbAdmin ? 'admin' : 'owner');
+
+      if (staffRoleHdr) {
+        if (dbUserRole !== 'owner' && dbUserRole !== 'admin' && staffRoleHdr !== dbUserRole) {
+          throw new GuardError(
+            403,
+            'ROLE_ESCALATION_DENIED',
+            'Cannot escalate beyond verified server role.'
+          );
+        }
+        role = staffRoleHdr as BusinessRole;
+        isPlatformAdmin = false;
+      } else {
+        role = dbUserRole;
+        isPlatformAdmin = isDbAdmin && dbUserRole === 'admin';
+      }
     }
 
     const grouped = new Map<string, ScopedRoleAssignment>();
-    for (const row of assignRes.results || []) {
+    for (const row of activeAssignRows) {
+      if (staffRoleHdr && !staffIdHdr && row.role_id !== role) {
+        continue;
+      }
       let existing = grouped.get(row.id);
       if (!existing) {
         existing = {
@@ -344,7 +674,7 @@ export async function requireBusiness(
           role_id: row.role_id,
           scope_type: row.scope_type,
           scope_id: row.scope_id,
-          active: Boolean(row.active),
+          active: true,
           permissions: [],
         };
         grouped.set(row.id, existing);
@@ -357,33 +687,37 @@ export async function requireBusiness(
     if (grouped.size > 0) {
       assignments = Array.from(grouped.values());
       permissionsSource = 'db';
-    } else if (isStaffNarrowed) {
-      // Staff header narrowed without an explicit staff role_assignment row:
-      // load permissions strictly for the requested non-escalating staff role.
-      const rpRes = await env.DB.prepare(
-        'SELECT permission_key FROM role_permissions WHERE role_id = ? LIMIT 100'
-      )
-        .bind(role)
-        .all<{ permission_key: string }>();
-      const dbPerms = (rpRes.results || []).map((r) => r.permission_key);
-      assignments = [
-        buildFallbackAssignment(user.uid, subjectUid, role, staffIdHdr || null, dbPerms),
-      ];
-      permissionsSource = dbPerms.length > 0 ? 'db' : 'legacy_fallback';
     } else {
-      // Newly registered owner/admin before migration backfill ran for that user
       const rpRes = await env.DB.prepare(
         'SELECT permission_key FROM role_permissions WHERE role_id = ? LIMIT 100'
       )
         .bind(role)
-        .all<{ permission_key: string }>();
+        .all<{ permission_key: string }>()
+        .catch((err) => {
+          if (isMissingTableError(err)) return { results: [] as Array<{ permission_key: string }> };
+          throw err;
+        });
       const dbPerms = (rpRes.results || []).map((r) => r.permission_key);
-      assignments = [buildFallbackAssignment(user.uid, user.uid, role, null, dbPerms)];
+      assignments = [buildFallbackAssignment(user.uid, subjectUid, role, staffIdHdr || null, dbPerms)];
       permissionsSource = dbPerms.length > 0 ? 'db' : 'legacy_fallback';
     }
-  } catch {
-    // Graceful fallback if org/RBAC migration 0023 has not yet been applied in a test env
-    assignments = [buildFallbackAssignment(user.uid, staffIdHdr || user.uid, role, staffIdHdr || null)];
+  } catch (err) {
+    if (err instanceof GuardError) {
+      throw err;
+    }
+    if (!isMissingTableError(err)) {
+      throw err;
+    }
+    if (staffIdHdr) {
+      throw new GuardError(
+        403,
+        'STAFF_NOT_FOUND',
+        'Staff member cannot be verified without RBAC tables.'
+      );
+    }
+    role = staffRoleHdr ? (staffRoleHdr as BusinessRole) : isDbAdmin ? 'admin' : 'owner';
+    isPlatformAdmin = isDbAdmin && !staffRoleHdr;
+    assignments = [buildFallbackAssignment(user.uid, user.uid, role, null)];
     permissionsSource = 'legacy_fallback';
   }
 
@@ -393,7 +727,9 @@ export async function requireBusiness(
     organisation_id: organisationId,
     legal_entity_id: legalEntityId,
     role,
+    is_platform_admin: isPlatformAdmin,
     branch_ids: branchIds,
+    has_branch_registry: hasBranchRegistry,
     branch_legal_entity_map: branchLegalEntityMap,
     staff_id: staffIdHdr || null,
     assignments,
@@ -415,4 +751,217 @@ export function requirePermission(
       result.reason || `Role '${ctx.role}' lacks permission '${key}'`
     );
   }
+}
+
+/**
+ * Resolves and enforces the tenant business_id from verified server-side context.
+ * Never trusts client-supplied cross-tenant business IDs — even for platform admins.
+ */
+export function resolveTenantBusinessId(
+  ctx: Pick<BusinessContext, 'business_id'>,
+  requested: unknown
+): string {
+  const clean = typeof requested === 'string' ? requested.trim() : '';
+  if (clean && clean !== ctx.business_id) {
+    throw new GuardError(
+      403,
+      'FORBIDDEN',
+      'Tenancy violation: cannot access data for another business.'
+    );
+  }
+  return ctx.business_id;
+}
+
+/**
+ * Explicitly resolves a target business_id ONLY on designated platform-admin routes.
+ */
+export function resolvePlatformTargetBusinessId(
+  ctx: Pick<BusinessContext, 'business_id' | 'is_platform_admin' | 'role'>,
+  requested: unknown
+): string {
+  assertPlatformAdmin(ctx);
+  const clean = typeof requested === 'string' ? requested.trim() : '';
+  return clean || ctx.business_id;
+}
+
+/**
+ * Resolves and enforces branch membership and RBAC scope for the active tenant context.
+ */
+export function resolveTenantBranchId(
+  ctx: Pick<
+    BusinessContext,
+    'branch_ids' | 'has_branch_registry' | 'assignments' | 'branch_legal_entity_map' | 'legal_entity_id' | 'organisation_id' | 'business_id'
+  >,
+  requested: unknown
+): string {
+  if (ctx.has_branch_registry && ctx.branch_ids.length === 0) {
+    throw new GuardError(403, 'FORBIDDEN', 'No active branches exist for this business.');
+  }
+
+  const activeAssigns = (ctx.assignments || []).filter((a) => a.active);
+  const broadAssigns = activeAssigns.filter((a) => a.scope_type !== 'branch');
+  const branchAssigns = activeAssigns.filter((a) => a.scope_type === 'branch');
+
+  const rawRequested =
+    typeof requested === 'string' && requested.trim()
+      ? requested.trim().slice(0, 48)
+      : '';
+
+  const clean =
+    rawRequested ||
+    (broadAssigns.length === 0 && branchAssigns.length > 0
+      ? branchAssigns[0].scope_id
+      : ctx.branch_ids[0] || 'main');
+
+  if (
+    ctx.has_branch_registry
+      ? !ctx.branch_ids.includes(clean)
+      : ctx.branch_ids.length > 0 && !ctx.branch_ids.includes(clean)
+  ) {
+    throw new GuardError(
+      403,
+      'FORBIDDEN',
+      `Branch '${clean}' does not belong to this business.`
+    );
+  }
+
+  if (activeAssigns.length > 0) {
+    const allowedByOrgOrBiz = broadAssigns.some(
+      (a) =>
+        (a.scope_type === 'organisation' && a.scope_id === ctx.organisation_id) ||
+        (a.scope_type === 'business' && a.scope_id === ctx.business_id)
+    );
+    if (!allowedByOrgOrBiz) {
+      const targetEntity = ctx.branch_legal_entity_map[clean] || ctx.legal_entity_id;
+      const allowedByEntity = broadAssigns.some(
+        (a) => a.scope_type === 'entity' && a.scope_id === targetEntity
+      );
+      const allowedByBranch = branchAssigns.some((a) => a.scope_id === clean);
+      if (!allowedByEntity && !allowedByBranch) {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          `Branch '${clean}' is outside your assigned branch scope.`
+        );
+      }
+    }
+  }
+
+  return clean;
+}
+
+/**
+ * Resolves either consolidated multi-branch view (only for org/business/entity-scoped actors)
+ * or a single validated branch for branch-restricted actors.
+ */
+export function resolveConsolidatedOrBranchScope(
+  ctx: BusinessContext,
+  requested: unknown,
+  opts?: { allowStar?: boolean }
+): string {
+  const raw = typeof requested === 'string' ? requested.trim() : '';
+  if (!raw || raw === '__consolidated__' || (opts?.allowStar && raw === '*')) {
+    const activeAssigns = ctx.assignments.filter((a) => a.active);
+    const hasBroadScope = activeAssigns.some((a) => a.scope_type !== 'branch');
+    if (
+      ctx.role === 'cashier' ||
+      (activeAssigns.length > 0 && !hasBroadScope)
+    ) {
+      throw new GuardError(
+        403,
+        'FORBIDDEN',
+        'Role is restricted to assigned branch views.'
+      );
+    }
+    return '__consolidated__';
+  }
+  return resolveTenantBranchId(ctx, raw);
+}
+
+/**
+ * Central tenant-scoped repository enforcing business_id & branch scope on every query.
+ */
+export class TenantRepository {
+  readonly db: Env['DB'];
+  readonly ctx: BusinessContext;
+  readonly businessId: string;
+
+  constructor(db: Env['DB'], ctx: BusinessContext, requestedBusinessId?: unknown) {
+    this.db = db;
+    this.ctx = ctx;
+    this.businessId = resolveTenantBusinessId(ctx, requestedBusinessId);
+  }
+
+  resolveBranch(requestedBranchId?: unknown): string {
+    return resolveTenantBranchId(this.ctx, requestedBranchId);
+  }
+
+  requirePermission(key: string, branchId?: unknown): string | undefined {
+    const cleanBranch =
+      branchId !== undefined && branchId !== null && String(branchId).trim() !== ''
+        ? this.resolveBranch(branchId)
+        : undefined;
+    requirePermission(this.ctx, key, cleanBranch);
+    return cleanBranch;
+  }
+
+  async findScopedById<T extends Record<string, unknown>>(
+    table: string,
+    id: string,
+    opts?: { idColumn?: string; branchId?: string }
+  ): Promise<T | null> {
+    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
+      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
+    }
+    const idCol =
+      opts?.idColumn && /^[a-z_][a-z0-9_]*$/i.test(opts.idColumn)
+        ? opts.idColumn
+        : 'id';
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return null;
+
+    if (opts?.branchId) {
+      const branch = this.resolveBranch(opts.branchId);
+      return this.db
+        .prepare(
+          `SELECT * FROM ${table} WHERE business_id = ? AND branch_id = ? AND ${idCol} = ? LIMIT 1`
+        )
+        .bind(this.businessId, branch, cleanId)
+        .first<T>();
+    }
+
+    return this.db
+      .prepare(`SELECT * FROM ${table} WHERE business_id = ? AND ${idCol} = ? LIMIT 1`)
+      .bind(this.businessId, cleanId)
+      .first<T>();
+  }
+
+  async requireScopedById<T extends Record<string, unknown>>(
+    table: string,
+    id: string,
+    opts?: {
+      idColumn?: string;
+      branchId?: string;
+      notFoundCode?: string;
+      notFoundMessage?: string;
+    }
+  ): Promise<T> {
+    const row = await this.findScopedById<T>(table, id, opts);
+    if (!row) {
+      throw new GuardError(
+        404,
+        opts?.notFoundCode || 'NOT_FOUND',
+        opts?.notFoundMessage || 'Record not found for this business.'
+      );
+    }
+    return row;
+  }
+}
+
+export function createTenantRepository(
+  env: Env,
+  ctx: BusinessContext,
+  requestedBusinessId?: unknown
+): TenantRepository {
+  return new TenantRepository(env.DB, ctx, requestedBusinessId);
 }

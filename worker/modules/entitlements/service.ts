@@ -60,7 +60,11 @@ import type {
   VendorSubscriptionOverride,
 } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
-import { GuardError, type BusinessContext } from '../_shared/guards.ts';
+import {
+  GuardError,
+  resolvePlatformTargetBusinessId,
+  type BusinessContext,
+} from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
   checkIdempotencyReplay,
@@ -1956,8 +1960,8 @@ export async function enterGracePeriodForBusiness(
   grace_ends_at: string;
   entitlements: EvaluatedBusinessEntitlements;
 }> {
-  const businessId = resolveBusinessId(ctx, body.business_id);
-  const branchId = resolveBranchId(ctx, body.branch_id);
+  const businessId = resolvePlatformTargetBusinessId(ctx, body.business_id);
+  const branchId = cleanText(body.branch_id, 48) || 'main';
   const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
   if (replay) return replay as { ok: boolean; business_id: string; grace_ends_at: string; entitlements: EvaluatedBusinessEntitlements };
 
@@ -2021,8 +2025,8 @@ export async function suspendSubscriptionForBusiness(
   entitlements: EvaluatedBusinessEntitlements;
   license: SignedOfflineLicense;
 }> {
-  const businessId = resolveBusinessId(ctx, body.business_id);
-  const branchId = resolveBranchId(ctx, body.branch_id);
+  const businessId = resolvePlatformTargetBusinessId(ctx, body.business_id);
+  const branchId = cleanText(body.branch_id, 48) || 'main';
   const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
   if (replay) {
     return replay as { ok: boolean; entitlements: EvaluatedBusinessEntitlements; license: SignedOfflineLicense };
@@ -2369,8 +2373,8 @@ export async function issueRefundForInvoice(
   invoice: SubscriptionInvoiceRow;
   invoice_status: string;
 }> {
-  const businessId = resolveBusinessId(ctx, body.business_id);
-  const branchId = resolveBranchId(ctx, body.branch_id);
+  const businessId = resolvePlatformTargetBusinessId(ctx, body.business_id);
+  const branchId = cleanText(body.branch_id, 48) || 'main';
   const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
   if (replay) return replay as { ok: boolean; refund: SubscriptionRefundRow; invoice: SubscriptionInvoiceRow; invoice_status: string };
 

@@ -1252,7 +1252,7 @@ app.post(
   '/api/business/restocks/manage',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.manageVendorRestock(user, body));
   })
 );
@@ -1269,7 +1269,7 @@ app.post(
   '/api/business/b2b-restock-orders',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.createB2bRestockOrder(user, body));
   })
 );
@@ -1278,7 +1278,7 @@ app.post(
   '/api/business/b2b-restock-orders/status',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.updateB2bRestockOrderStatus(user, body));
   })
 );
@@ -1287,7 +1287,7 @@ app.post(
   '/api/business/b2b-restock-orders/supplier-action',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.supplierActionB2bRestockOrder(user, body));
   })
 );
@@ -1296,7 +1296,7 @@ app.post(
   '/api/business/b2b-restock-orders/receive',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.receiveB2bRestockOrder(user, body));
   })
 );
@@ -1305,7 +1305,7 @@ app.post(
   '/api/business/b2b-restock-orders/followup',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.resolveB2bShortDeliveryFollowup(user, body));
   })
 );
@@ -2237,9 +2237,29 @@ app.get(
   })
 );
 
-function assertNotReadOnlyStaffNode(req: express.Request): void {
-  const role = String(req.header('x-staff-role') || '').trim().toLowerCase();
-  if (role === 'accountant' || role === 'auditor') {
+async function assertNotReadOnlyStaffNode(
+  req: express.Request,
+  store: HouseholdStore,
+  user: StoredUserRecord
+): Promise<void> {
+  const roleHdr = String(req.header('x-staff-role') || '').trim().toLowerCase();
+  const staffIdHdr = String(req.header('x-staff-id') || '').trim().slice(0, 96);
+  if (staffIdHdr) {
+    const staffList = await store.listStaff(user);
+    const member = staffList.find((s) => s.id === staffIdHdr);
+    if (!member || member.active === false) {
+      throw new ApiError(403, 'Staff member is not active or does not belong to this business.');
+    }
+    const dbRole = String(member.role || '').trim().toLowerCase();
+    if (roleHdr && roleHdr !== dbRole) {
+      throw new ApiError(403, 'Client staff role header does not match verified staff role.');
+    }
+    if (dbRole === 'accountant' || dbRole === 'auditor') {
+      throw new ApiError(403, 'Read-only Accountant/Auditor role cannot modify ledgers or sales.');
+    }
+    return;
+  }
+  if (roleHdr === 'accountant' || roleHdr === 'auditor') {
     throw new ApiError(403, 'Read-only Accountant/Auditor role cannot modify ledgers or sales.');
   }
 }
@@ -2258,7 +2278,7 @@ app.post(
   '/api/business/erp/manual-journal',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.postManualErpJournal(user, body));
   })
 );
@@ -2275,7 +2295,7 @@ app.post(
   '/api/business/erp/assets',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.createFixedAsset(user, body));
   })
 );
@@ -2284,7 +2304,7 @@ app.post(
   '/api/business/erp/depreciate',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     const periodYm = typeof body.period_ym === 'string' ? body.period_ym : undefined;
     res.json(await store.runMonthlyDepreciation(user, periodYm));
   })
@@ -2353,7 +2373,7 @@ app.post(
   '/api/business/orders/status',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    assertNotReadOnlyStaffNode(req);
+    await assertNotReadOnlyStaffNode(req, store, user);
     res.json(await store.updateBusinessOrderStatus(user, body));
   })
 );

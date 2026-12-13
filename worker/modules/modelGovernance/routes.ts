@@ -21,6 +21,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import {
@@ -70,9 +71,8 @@ function assertCanWriteGovernance(ctx: BusinessContext, actionLabel: string): vo
   }
 }
 
-function normalizeScopeBranch(requested: unknown): string {
-  const raw = typeof requested === 'string' ? requested.trim().slice(0, 48) : '';
-  return raw || '__consolidated__';
+function normalizeScopeBranch(ctx: BusinessContext, requested: unknown): string {
+  return resolveConsolidatedOrBranchScope(ctx, requested, { allowStar: true });
 }
 
 interface FigureProvenanceDbRow {
@@ -336,13 +336,13 @@ export const modelGovernanceModule: WorkerModule = {
     // 2. Single figure explainability lookup for 'About this number' drawer
     router.get('/api/v2/model-governance/figure', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const figureKey = cleanText(url.searchParams.get('figure_key'), 160);
       if (!figureKey) {
         throw new GuardError(400, 'MISSING_FIGURE_KEY', 'figure_key query parameter is required.');
       }
-      const branchId = normalizeScopeBranch(url.searchParams.get('branch_id'));
+      const branchId = normalizeScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
       const domain = cleanText(url.searchParams.get('domain'), 40) as ModelDomain | null;
 
       const [figRow, overridesRes, profilesRes] = await Promise.all([
@@ -410,7 +410,6 @@ export const modelGovernanceModule: WorkerModule = {
     // 3. Batch upsert figure provenance records from analytics/risk/score consoles (idempotent, bounded)
     router.post('/api/v2/model-governance/figures/upsert', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       assertCanWriteGovernance(ctx, 'persist analytic figure provenance');
 
       const body = await readJsonBody(request);
@@ -461,7 +460,8 @@ export const modelGovernanceModule: WorkerModule = {
           );
         }
 
-        const branchId = normalizeScopeBranch(raw.branch_id);
+        const branchId = normalizeScopeBranch(ctx, raw.branch_id);
+        requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
         const pointMinor =
           typeof raw.point_value_minor === 'number' && Number.isFinite(raw.point_value_minor)
             ? Math.round(raw.point_value_minor)
@@ -563,16 +563,17 @@ export const modelGovernanceModule: WorkerModule = {
     // 4. Record human override with mandatory reason (idempotent)
     router.post('/api/v2/model-governance/overrides', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       assertCanWriteGovernance(ctx, 'override analytic figures');
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
+
+      const branchId = normalizeScopeBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
-
-      const branchId = normalizeScopeBranch(body.branch_id);
       const domain = cleanText(body.domain, 40) as ModelDomain | null;
       const figureKey = cleanText(body.figure_key, 160);
       const figureLabel = cleanText(body.figure_label, 180) || figureKey;
@@ -752,14 +753,11 @@ export const modelGovernanceModule: WorkerModule = {
     // 5. Revert active override (idempotent)
     router.post('/api/v2/model-governance/overrides/:id/revert', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       assertCanWriteGovernance(ctx, 'revert analytic overrides');
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const overrideId = cleanText(params.id, 96);
       if (!overrideId) {
@@ -777,6 +775,16 @@ export const modelGovernanceModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'NOT_FOUND', 'Override record not found.');
       }
+      requirePermission(
+        ctx,
+        'reports.view',
+        existing.branch_id && existing.branch_id !== '*' && existing.branch_id !== '__consolidated__'
+          ? existing.branch_id
+          : undefined
+      );
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
@@ -840,7 +848,9 @@ export const modelGovernanceModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_FLAG', 'AUTO_FALLBACK_ENABLED must be 0 or 1.');
       }
 
-      const branchId = cleanText(body.branch_id, 48) || '*';
+      const normalizedScope = normalizeScopeBranch(ctx, body.branch_id);
+      const branchId = normalizedScope === '__consolidated__' ? '*' : normalizedScope;
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 10);
       const verificationStatus =
@@ -1031,19 +1041,20 @@ export const modelGovernanceModule: WorkerModule = {
     // 8. Run bounded backtest now or enqueue monthly job (idempotent)
     router.post('/api/v2/model-governance/backtest/run', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       assertCanWriteGovernance(ctx, 'trigger model backtest');
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
       const asOfDate = cleanText(body.as_of_date, 10) || nowIso.slice(0, 10);
       const evalPeriodYm = cleanText(body.eval_period_ym, 7) || asOfDate.slice(0, 7);
-      const branchId = normalizeScopeBranch(body.branch_id);
+      const branchId = normalizeScopeBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       if (body.async_job === true) {
         const bus = new D1JobBus(env.DB);

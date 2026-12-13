@@ -267,6 +267,18 @@ test('Document & Contract Vault built on documents table with expiry reminders a
 test('Generic table-driven workflow engine integrates with Prompt 8 approvals inbox and escalates after SLA days', async () => {
   const { sqlite, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_wf_1', username: 'wf_owner', token: 'tok_wf_1' });
+  sqlite
+    .prepare(
+      `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+       VALUES (?, ?, ?, ?, 'salt', 'hash', 1, 'active', ?)`
+    )
+    .run('stf_req_1', 'biz_wf_1', 'Requester Cashier', 'cashier', new Date().toISOString());
+  sqlite
+    .prepare(
+      `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+       VALUES (?, ?, ?, ?, 'salt', 'hash', 1, 'active', ?)`
+    )
+    .run('stf_mgr_1', 'biz_wf_1', 'Workflow Manager', 'manager', new Date().toISOString());
 
   // Configure custom 2-step workflow purely in tables (no code change)
   const defRes = await callApi(env, {
@@ -383,6 +395,18 @@ test('Generic table-driven workflow engine integrates with Prompt 8 approvals in
 test('Franchise management: effective-dated royalty schedules, workflow-gated invoice issuance, balanced GL journals & consolidated report', async () => {
   const { sqlite, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_frn_1', username: 'franchisor_hq', token: 'tok_frn_1' });
+  sqlite
+    .prepare(
+      `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+       VALUES (?, ?, ?, ?, 'salt', 'hash', 1, 'active', ?)`
+    )
+    .run('stf_ops_1', 'biz_frn_1', 'Ops Manager', 'manager', new Date().toISOString());
+  sqlite
+    .prepare(
+      `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+       VALUES (?, ?, ?, ?, 'salt', 'hash', 1, 'active', ?)`
+    )
+    .run('stf_acc_1', 'biz_frn_1', 'Franchise Accountant', 'accountant', new Date().toISOString());
 
   // Seed default overview first
   const ovRes = await callApi(env, {

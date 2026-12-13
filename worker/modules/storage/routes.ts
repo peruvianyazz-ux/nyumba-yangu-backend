@@ -14,7 +14,11 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  requireSessionIdentity,
+  resolveTenantBranchId,
+  resolveTenantBusinessId,
   type BusinessContext,
+  type SessionIdentity,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
 import { hasR2Binding, WorkerStorageService } from './service.ts';
@@ -22,82 +26,9 @@ import { hasR2Binding, WorkerStorageService } from './service.ts';
 const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
 const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
 const IDEMPOTENCY_TTL_SEC = 86_400;
-const SESSION_COOKIE = 'maze_session';
 
-interface AnySessionUser {
-  uid: string;
-  username: string;
-  role: string;
-  admin: number;
-}
-
-function parseCookies(req: Request): Record<string, string> {
-  const raw = req.headers.get('cookie') || '';
-  const out: Record<string, string> = {};
-  for (const part of raw.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    try {
-      out[k] = decodeURIComponent(v);
-    } catch {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
-async function sha256HexText(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function requireAnySession(request: Request, env: Env): Promise<AnySessionUser> {
-  const auth = request.headers.get('authorization') || '';
-  let token: string | null = null;
-  let viaCookie = false;
-  if (auth.toLowerCase().startsWith('bearer ')) {
-    token = auth.slice(7).trim() || null;
-  } else {
-    const cookieTok = parseCookies(request)[SESSION_COOKIE];
-    if (cookieTok) {
-      token = cookieTok;
-      viaCookie = true;
-    }
-  }
-  if (!token) {
-    throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
-  }
-  if (viaCookie && request.method !== 'GET' && request.method !== 'HEAD') {
-    if (!request.headers.get('x-requested-with')) {
-      const origin = request.headers.get('origin');
-      const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
-      let sameOrigin = false;
-      if (origin && host) {
-        try {
-          sameOrigin = new URL(origin).host === host;
-        } catch {
-          sameOrigin = false;
-        }
-      }
-      if (!sameOrigin) {
-        throw new GuardError(403, 'CSRF_BLOCKED', 'Cross-site request blocked');
-      }
-    }
-  }
-  const digest = await sha256HexText(token);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const user = await env.DB.prepare(
-    'SELECT u.uid, u.username, u.role, u.admin FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1 LIMIT 1'
-  )
-    .bind(digest, nowSec)
-    .first<AnySessionUser>();
-  if (!user) {
-    throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
-  }
-  return user;
+async function requireAnySession(request: Request, env: Env): Promise<SessionIdentity> {
+  return requireSessionIdentity(request, env);
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -115,38 +46,11 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown>> 
 }
 
 function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
-  const clean = typeof requested === 'string' ? requested.trim() : '';
-  if (ctx.role !== 'admin') {
-    if (clean && clean !== ctx.business_id) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Tenancy violation: cannot access storage for another business.'
-      );
-    }
-    return ctx.business_id;
-  }
-  return clean || ctx.business_id;
+  return resolveTenantBusinessId(ctx, requested);
 }
 
 function resolveBranchId(ctx: BusinessContext, requested: unknown): string {
-  const clean =
-    typeof requested === 'string' && requested.trim()
-      ? requested.trim().slice(0, 48)
-      : ctx.branch_ids[0] || 'main';
-  if (
-    ctx.role !== 'admin' &&
-    clean !== 'main' &&
-    ctx.branch_ids.length > 0 &&
-    !ctx.branch_ids.includes(clean)
-  ) {
-    throw new GuardError(
-      403,
-      'FORBIDDEN',
-      `Branch '${clean}' does not belong to business.`
-    );
-  }
-  return clean;
+  return resolveTenantBranchId(ctx, requested);
 }
 
 function extractIdempotencyKey(

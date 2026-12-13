@@ -5,6 +5,9 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  requirePlatformAdmin,
+  resolveTenantBranchId,
+  resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -28,18 +31,7 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown>> 
 }
 
 function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
-  const clean = typeof requested === 'string' ? requested.trim() : '';
-  if (ctx.role !== 'admin') {
-    if (clean && clean !== ctx.business_id) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Tenancy violation: cannot access jobs for another business.'
-      );
-    }
-    return ctx.business_id;
-  }
-  return clean || ctx.business_id;
+  return resolveTenantBusinessId(ctx, requested);
 }
 
 function extractIdempotencyKey(
@@ -110,13 +102,6 @@ async function recordIdempotencyReplay(
     .run();
 }
 
-function assertAdmin(ctx: BusinessContext): void {
-  if (ctx.role !== 'admin') {
-    throw new GuardError(403, 'FORBIDDEN', 'Platform admin privileges required.');
-  }
-  requirePermission(ctx, 'admin.*');
-}
-
 export const jobsModule: WorkerModule = {
   name: 'jobs',
   register(router) {
@@ -144,19 +129,7 @@ export const jobsModule: WorkerModule = {
         body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload)
           ? (body.payload as Record<string, unknown>)
           : {};
-      const branchId =
-        typeof body.branch_id === 'string' && body.branch_id.trim()
-          ? body.branch_id.trim().slice(0, 48)
-          : ctx.branch_ids[0] || 'main';
-
-      if (
-        ctx.role !== 'admin' &&
-        branchId !== 'main' &&
-        ctx.branch_ids.length > 0 &&
-        !ctx.branch_ids.includes(branchId)
-      ) {
-        throw new GuardError(403, 'FORBIDDEN', `Branch '${branchId}' does not belong to business.`);
-      }
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
 
       const bus = new D1JobBus(env.DB);
       const enqueued = await bus.enqueue({
@@ -234,8 +207,7 @@ export const jobsModule: WorkerModule = {
     });
 
     router.get('/api/v2/admin/jobs/failed', async ({ request, env, url }) => {
-      const ctx = await requireBusiness(request, env);
-      assertAdmin(ctx);
+      const ctx = await requirePlatformAdmin(request, env);
 
       const statusParam = String(url.searchParams.get('status') || 'all_failed').trim();
       const status =
@@ -261,8 +233,7 @@ export const jobsModule: WorkerModule = {
     });
 
     router.post('/api/v2/admin/jobs/:id/retry', async ({ request, env, params }) => {
-      const ctx = await requireBusiness(request, env);
-      assertAdmin(ctx);
+      await requirePlatformAdmin(request, env);
       const body = await readJsonBody(request);
       const jobId = String(params.id || '').trim();
       if (!jobId) {
@@ -304,8 +275,7 @@ export const jobsModule: WorkerModule = {
     });
 
     router.post('/api/v2/admin/jobs/run-due', async ({ request, env }) => {
-      const ctx = await requireBusiness(request, env);
-      assertAdmin(ctx);
+      const ctx = await requirePlatformAdmin(request, env);
       const body = await readJsonBody(request);
       const idempotencyKey = extractIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, 'platform_admin', idempotencyKey);

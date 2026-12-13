@@ -274,7 +274,7 @@ import {
 import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
-import { GuardError } from './modules/_shared/guards.ts';
+import { GuardError, resolveStaffActorForBusiness } from './modules/_shared/guards.ts';
 import { getModuleRouter } from './modules/registry.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
@@ -2460,11 +2460,25 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
   ensuredExtendedDbs.add(db);
 }
 
-function assertNotReadOnlyStaffEdge(request: Request): void {
-  const staffRole = String(request.headers.get('x-staff-role') || '').trim().toLowerCase();
-  if (staffRole === 'accountant' || staffRole === 'auditor') {
+async function assertNotReadOnlyStaffEdge(
+  db: D1Database,
+  request: Request,
+  user: DbUserRow
+): Promise<{
+  actorUid: string;
+  actorRole: string;
+  staffId: string | null;
+  isStaffActor: boolean;
+}> {
+  const actor = await resolveStaffActorForBusiness(db, request, {
+    uid: user.uid,
+    role: user.role,
+    admin: user.admin,
+  });
+  if (actor.actorRole === 'accountant' || actor.actorRole === 'auditor') {
     throw new EdgeApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
   }
+  return actor;
 }
 
 async function ensureBusinessCoaSeededEdge(
@@ -6510,7 +6524,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const deleteIds = new Set<string>(
           Array.isArray(body.delete_ids) ? body.delete_ids.map((id) => String(id || '').trim()).filter(Boolean) : []
         );
@@ -6749,7 +6763,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/restocks' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const itemsRaw = body.items;
         if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
           return json({ error: 'Add at least one restock or expense item' }, 400);
@@ -6955,7 +6969,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const id = String(body.id || '').trim();
         const action = body.action === 'delete' ? 'delete' : 'update';
         if (!id) return json({ error: 'Missing restock id' }, 400);
@@ -7155,7 +7169,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/b2b-restock-orders' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        const poStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const supplierBizId = body.supplier_business_id ? String(body.supplier_business_id).trim() : undefined;
         if (supplierBizId && supplierBizId === user.uid) {
           return json({ error: 'Cannot submit a B2B restock order to your own business.' }, 400);
@@ -7298,11 +7312,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           typeof body.branch_id === 'string' && body.branch_id.trim()
             ? body.branch_id.trim().slice(0, 48)
             : 'main';
-        const poActorUid =
-          String(request.headers.get('x-staff-id') || '').trim().slice(0, 64) || user.uid;
-        const poActorRole =
-          String(request.headers.get('x-staff-role') || '').trim().toLowerCase() ||
-          (user.admin ? 'admin' : 'owner');
+        const poActorUid = poStaffActor.actorUid;
+        const poActorRole = poStaffActor.actorRole;
         const poRuleRes = await enforceRules({
           db: env.DB,
           businessId: user.uid,
@@ -7370,14 +7381,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/b2b-restock-orders/supplier-action' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const result = await applySupplierB2bActionEdge(user, body);
         return json(result);
       }
 
       if (pathname === '/api/business/b2b-restock-orders/status' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const orderId = String(body.order_id || body.id || '').trim();
         const rawStatus = String(body.status || '').trim().toUpperCase();
         const allowed: B2bRestockOrderStatus[] = [
@@ -7431,7 +7442,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/b2b-restock-orders/receive' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const orderId = String(body.order_id || body.id || '').trim();
         if (!orderId) return json({ error: 'Missing B2B restock order_id.' }, 400);
         const linesRawInput = Array.isArray(body.lines) ? body.lines : [];
@@ -7771,7 +7782,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/b2b-restock-orders/followup' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const orderId = String(body.order_id || body.id || '').trim();
         if (!orderId) return json({ error: 'Missing order_id.' }, 400);
         const note = String(body.note || 'Supplier follow-up resolved').trim().slice(0, 200);
@@ -7809,7 +7820,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/sales' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        const saleStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const itemsRaw = body.items;
         if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
           return json({ error: 'Select at least one SKU sale' }, 400);
@@ -7922,12 +7933,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ? body.branch_id.trim().slice(0, 48)
             : 'main';
         const saleActorUid =
-          String(request.headers.get('x-staff-id') || '').trim().slice(0, 64) ||
+          saleStaffActor.staffId ||
           firstCashierId ||
-          user.uid;
-        const saleActorRole =
-          String(request.headers.get('x-staff-role') || '').trim().toLowerCase() ||
-          (user.admin ? 'admin' : 'owner');
+          saleStaffActor.actorUid;
+        const saleActorRole = saleStaffActor.actorRole;
         const saleApprovalId =
           typeof body.approval_id === 'string' ? body.approval_id : undefined;
 
@@ -8713,7 +8722,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/sales/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        const voidStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const id = String(body.id || '').trim();
         const action =
           body.action === 'delete'
@@ -8730,14 +8739,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ? body.branch_id.trim().slice(0, 48)
             : 'main';
         const voidActorUid =
-          String(request.headers.get('x-staff-id') || '').trim().slice(0, 64) ||
+          voidStaffActor.staffId ||
           (typeof body.staff_id === 'string' && body.staff_id.trim()
             ? body.staff_id.trim().slice(0, 64)
             : '') ||
-          user.uid;
-        const voidActorRole =
-          String(request.headers.get('x-staff-role') || '').trim().toLowerCase() ||
-          (user.admin ? 'admin' : 'owner');
+          voidStaffActor.actorUid;
+        const voidActorRole = voidStaffActor.actorRole;
         let voidedSaleTotalMinor = 0;
         let voidedReceiptNo = '';
         if (action === 'delete') {
@@ -9433,7 +9440,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/dispatches' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const vehiclePlate = String(body.vehicle_plate ?? '').trim().toUpperCase().slice(0, 24);
         const driverName = String(body.driver_name ?? '').trim().slice(0, 60);
         const route = String(body.route ?? '').trim().slice(0, 120);
@@ -9478,7 +9485,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/dispatches/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const id = String(body.id || '').trim();
         const action = body.action === 'delete' ? 'delete' : 'update';
         if (!id) return json({ error: 'Missing dispatch id' }, 400);
@@ -9526,6 +9533,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/staff/save' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Business account required' }, 403);
+        }
+        const staffActor = await resolveStaffActorForBusiness(env.DB, request, {
+          uid: user.uid,
+          role: user.role,
+          admin: user.admin,
+        });
+        if (
+          staffActor.actorRole !== 'owner' &&
+          staffActor.actorRole !== 'manager' &&
+          staffActor.actorRole !== 'admin'
+        ) {
+          return json({ error: 'Only Business Owners or Managers can manage staff.' }, 403);
+        }
         const action = body.action === 'delete' ? 'delete' : 'save';
         const stamp = nowUtcIso();
         if (action === 'delete') {
@@ -9533,6 +9555,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           await env.DB.prepare('DELETE FROM shop_staff WHERE id = ? AND shop_uid = ?')
             .bind(id, user.uid)
             .run();
+          await env.DB.prepare(
+            'UPDATE role_assignments SET active = 0, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'
+          )
+            .bind(stamp, user.uid, id, id)
+            .run()
+            .catch(() => undefined);
           await touchVendorStateVersionEdge(env.DB, user.uid);
           const nextStaff = await listShopStaffEdge(env.DB, user.uid);
           await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, {
@@ -9551,6 +9579,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           body.role === 'auditor'
             ? body.role
             : 'cashier';
+        if (role === 'owner' && staffActor.actorRole !== 'owner' && staffActor.actorRole !== 'admin') {
+          return json({ error: 'Only Owners can assign the owner role.' }, 403);
+        }
         const pinRaw = typeof body.pin === 'string' ? body.pin.trim() : '';
         const existing = await env.DB.prepare('SELECT * FROM shop_staff WHERE id = ? AND shop_uid = ?')
           .bind(id, user.uid)
@@ -9589,10 +9620,25 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             pinSalt,
             pinHash,
             active,
-            active ? 'active' : existing?.status || 'active',
+            active ? 'active' : 'inactive',
             existing?.created || stamp
           )
           .run();
+        if (active) {
+          await env.DB.prepare(
+            'UPDATE role_assignments SET role_id = ?, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'
+          )
+            .bind(role, stamp, user.uid, id, id)
+            .run()
+            .catch(() => undefined);
+        } else {
+          await env.DB.prepare(
+            'UPDATE role_assignments SET active = 0, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'
+          )
+            .bind(stamp, user.uid, id, id)
+            .run()
+            .catch(() => undefined);
+        }
         await touchVendorStateVersionEdge(env.DB, user.uid);
         const nextStaff = await listShopStaffEdge(env.DB, user.uid);
         await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, {
@@ -11321,7 +11367,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/sales/batch' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         let batch: CompactBatchPayload;
         if (typeof body.payload_gz_b64 === 'string' && body.payload_gz_b64.trim()) {
           batch = await gzipDecompressJsonBase64<CompactBatchPayload>(body.payload_gz_b64.trim());
@@ -12306,7 +12352,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/etims/credit-note' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        const refundStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const receiptIdInput = String(body.receipt_id || '').trim();
         const saleIdInput = String(body.sale_id || '').trim();
         if (!receiptIdInput && !saleIdInput) {
@@ -12375,11 +12421,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           typeof body.branch_id === 'string' && body.branch_id.trim()
             ? body.branch_id.trim().slice(0, 48)
             : 'main';
-        const refundActorUid =
-          String(request.headers.get('x-staff-id') || '').trim().slice(0, 64) || user.uid;
-        const refundActorRole =
-          String(request.headers.get('x-staff-role') || '').trim().toLowerCase() ||
-          (user.admin ? 'admin' : 'owner');
+        const refundActorUid = refundStaffActor.actorUid;
+        const refundActorRole = refundStaffActor.actorRole;
         const refundRuleRes = await enforceRules({
           db: env.DB,
           businessId: user.uid,
@@ -15214,7 +15257,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/erp/manual-journal' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
         const level = entitlements.feature_gates.erp_tier_access || 'preview';
         if (level === 'preview' || level === 'starter_taste') {
@@ -15271,7 +15314,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/erp/assets' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
         if (entitlements.feature_gates.erp_tier_access !== 'enterprise_actuarial') {
           return json({ error: 'Fixed Asset Register requires Business or Enterprise tier.', code: 'quota_exceeded' }, 402);
@@ -15343,7 +15386,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/erp/depreciate' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
         if (entitlements.feature_gates.erp_tier_access !== 'enterprise_actuarial') {
           return json({ error: 'Fixed Asset Depreciation runs require Business or Enterprise tier.', code: 'quota_exceeded' }, 402);
@@ -15830,7 +15873,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/orders/status' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        assertNotReadOnlyStaffEdge(request);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user);
         const orderCode = String(body.order_code || body.code || '').trim().toUpperCase();
         const status = [
           'NEW',
@@ -16085,6 +16128,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           err.status,
           { 'Retry-After': String(err.retryAfter) }
         );
+      }
+      if (err instanceof GuardError) {
+        return json({ error: err.message, code: err.code }, err.status);
       }
       if (err instanceof EdgeApiError) {
         const headers: Record<string, string> = {};

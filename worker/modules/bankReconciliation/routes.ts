@@ -25,6 +25,8 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBranchId,
+  resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa, postJournal } from '../accounting/posting.ts';
@@ -60,34 +62,11 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown>> 
 }
 
 function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
-  const clean = typeof requested === 'string' ? requested.trim() : '';
-  if (ctx.role !== 'admin') {
-    if (clean && clean !== ctx.business_id) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Tenancy violation: cannot access bank reconciliation for another business.'
-      );
-    }
-    return ctx.business_id;
-  }
-  return clean || ctx.business_id;
+  return resolveTenantBusinessId(ctx, requested);
 }
 
 function resolveBranchId(ctx: BusinessContext, requested: unknown): string {
-  const clean =
-    typeof requested === 'string' && requested.trim()
-      ? requested.trim().slice(0, 48)
-      : ctx.branch_ids[0] || 'main';
-  if (
-    ctx.role !== 'admin' &&
-    clean !== 'main' &&
-    ctx.branch_ids.length > 0 &&
-    !ctx.branch_ids.includes(clean)
-  ) {
-    throw new GuardError(403, 'FORBIDDEN', `Branch '${clean}' does not belong to this business.`);
-  }
-  return clean;
+  return resolveTenantBranchId(ctx, requested);
 }
 
 function resolveAccountCode(raw: unknown): ReconAccountCode {

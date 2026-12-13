@@ -24,28 +24,17 @@ import type {
 import type { ArCustomerRecord, ArInvoiceRecord } from '../../../src/shared/customerLedger/types.ts';
 import type { Env } from '../../index.ts';
 import {
-  GuardError,
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import { runBatches } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
 
 function resolveBusinessId(ctx: BusinessContext, requested: string | null): string {
-  const clean = (requested || '').trim();
-  if (ctx.role !== 'admin') {
-    if (clean && clean !== ctx.business_id) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Tenancy violation: cannot access CRM or sales data for another business.'
-      );
-    }
-    return ctx.business_id;
-  }
-  return clean || ctx.business_id;
+  return resolveTenantBusinessId(ctx, requested);
 }
 
 function cleanIntMinor(val: unknown): number {
