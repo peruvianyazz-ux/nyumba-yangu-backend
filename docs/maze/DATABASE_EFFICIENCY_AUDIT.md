@@ -1,0 +1,118 @@
+# MAZE DATABASE ENGINEERING — WP01
+## Deliverable 2: Production Cloudflare D1 Efficiency Audit
+
+- **Document ID**: `MAZE-WP01-DEA`
+- **Status**: Complete (Audit Only — Zero Production Mutations or Code Edits)
+- **Evidence Standard**: All counts, line numbers, SQL statements, and index definitions below are **`[MEASURED]`** directly from repository source files and an in-memory `node:sqlite` replay of `/migrations/0001..0085`. Production row counts and Cloudflare D1 Analytics billing figures cannot be queried from this workspace and are explicitly tagged `[UNKNOWN / TELEMETRY NEEDED]`.
+
+---
+
+## 1. Forensic Root-Cause Trace of Observed Production Telemetry
+
+### 1.1 Telemetry Event A: Repeated `ALTER TABLE forecasts_v2 RENAME TO forecasts`
+**Traced Source**: `worker/modules/_shared/v2SchemaBootstrap.ts:2715-2718`, invoked via `worker/modules/registry.ts:180` and `worker/modules/jobs/scheduled.ts:271`.
+
+**Exact Execution Chain**:
+1. `.github/workflows/deploy-cloudflare.yml` deploys Workers without running `wrangler d1 migrations apply maze-db --remote`. Consequently, production schema changes depend on `ensureV2Schema(env.DB)` at runtime.
+2. `ensureV2Schema(env.DB)` (`v2SchemaBootstrap.ts:3497-3510`) relies only on an **isolate-local** `WeakSet` (`ensuredV2Dbs`) + `inflightV2Dbs` `WeakMap` — **there is no cross-isolate lock**. Every cold start across Cloudflare edge POPs or cron invocations checks `kv_store` key `schema:v2_erp_all_v23` (`line 3364`).
+3. Whenever `V2_SCHEMA_KV_KEY` is bumped (e.g., when migration `0085` updated the key to `v23` and added the `hasAdWalletCbHash` check at `lines 3401, 3414-3416`) while production D1 has not yet recorded `schema:v2_erp_all_v23 = '1'` or has not applied `0085`, the fast-path guard (`lines 3377-3434`) evaluates `false` and enters `runV2Bootstrap` (`lines 3439-3495`).
+4. `runV2Bootstrap` iterates **all 53 `V2_BOOTSTRAP_STEPS` (`2,198` candidate DDL/DML statements total)**:
+   - Step `0068_analytics_forecast_granularity.sql` (`lines 2715-2718`) runs **unconditionally** inside a `batch` (even when `forecasts` already contains the `0068` columns):
+     ```sql
+     CREATE TABLE IF NOT EXISTS forecasts_v2 (...);
+     INSERT OR IGNORE INTO forecasts_v2 (id, business_id, branch_id, entity_type, entity_id, granularity, horizon, forecast_date, p10, p50, p90, model_id, model_version, generated_at)
+       SELECT id, business_id, branch_id, entity_type, entity_id, 'day', horizon, forecast_date, p10, p50, p90, model_id, model_version, generated_at FROM forecasts;
+     DROP TABLE forecasts;
+     ALTER TABLE forecasts_v2 RENAME TO forecasts;
+     ```
+5. **Why It Repeats & Data-Integrity Risk**:
+   - **Concurrent Isolate Storm**: Multiple Worker isolates hitting `schema:v2_erp_all_v23` miss concurrently execute `runV2Bootstrap` simultaneously. One isolate executes `DROP TABLE forecasts` while another runs `INSERT INTO forecasts_v2 ... FROM forecasts` or `CREATE INDEX`, throwing an error **before** `kv_store` (`line 3485`) is written. Every subsequent `/api/v2/*` request and 5-minute cron tick repeats the entire `2,198`-statement replay until an isolate survives to `line 3489`!
+   - **Silent Data Corruption Risk**: The `INSERT ... SELECT` copies `'day'` hardcoded as `granularity` and omits `selected_model`, `backtest_mape`, `backtest_wape`, and `stockout_days_corrected` (`0068` columns), silently resetting non-daily forecasts and erasing ML backtest telemetry on every replay.
+
+---
+
+### 1.2 Telemetry Event B: Large Repeated `UPDATE coa_accounts` Operations
+**Traced Sources**:
+1. **Primary Cause — `v2SchemaBootstrap.ts:633`** (backfill from `0028_coa_templates_hierarchy_roles.sql`):
+   - Inside `runV2Bootstrap`, step index for `0028` executes an **unbounded, `WHERE`-less full-table `UPDATE` across every tenant's Chart of Accounts**:
+     ```sql
+     UPDATE coa_accounts SET normal_balance = CASE ..., level = CASE ..., parent_code = CASE ..., system_role = CASE ...
+     ```
+   - Every time `runV2Bootstrap` triggers (per uncached isolate race / schema bump / fresh DB), D1 rewrites **100% of `coa_accounts` rows across all businesses**, followed by `INSERT OR IGNORE INTO coa_system_roles ... SELECT ... FROM coa_accounts` (`line 637`).
+2. **Secondary Cause — Per-Request COA Maintenance (`worker/modules/accounting/coa.ts` & `worker/index.ts:2504`)**:
+   - `ensureCoaSchema` (`coa.ts:76-172`) runs 12 DDL statements on isolate miss if `schema:coa_v1` is absent; `loadBusinessCoaWithRoles` repairs missing system accounts / roles dynamically when business accounts are loaded without per-tenant/KV memoization.
+
+---
+
+### 1.3 Telemetry Event C: Complete 5-Minute Production Cron Trigger Path
+**Trigger**: `wrangler.toml:40` (`crons = ["*/5 * * * *"]` → **288 executions/day**, **8,640/month**) → `worker/index.ts:4230-4237` → `runScheduledJobsBatch(env)` (`worker/modules/jobs/scheduled.ts:266-347`).
+
+**Step-by-Step Execution & Verified Index Audit (`PRAGMA index_list` measured on migrated schema)**:
+
+| Step | Source Location | SQL / Operation | Indexed? (`[MEASURED]`) | Production Impact |
+|---|---|---|---|---|
+| 1 | `scheduled.ts:271` | `await ensureV2Schema(env.DB)` | `kv_store` PK lookup (or `2,198` DDL/DML storm if `kv_store` misses) | 288 reads/day minimum; catastrophic DDL spike on schema bump/miss |
+| 2 | `scheduled.ts:29-37` | `SELECT id, business_id, branch_id, next_run_date FROM recurring_journal_templates WHERE active = 1 AND next_run_date <= ? ORDER BY next_run_date ASC LIMIT 10` | **NO** — `idx_recurring_templates_due` is `(business_id, active, next_run_date)` | **Full table scan + temp sort every 5 min (288x/day)** |
+| 3a | `scheduled.ts:61-75` (`00:00–04:59` EAT = **60 runs/night**) | `SELECT b.id, b.default_branch_id FROM businesses b WHERE b.status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM jobs j ...)` | **NO** — `businesses` has zero index on `status` | **Full `businesses` scan + `jobs` anti-join 60x every night** |
+| 3b | `scheduled.ts:98-113` (`00:00–04:59` EAT = **60 runs/night**) | `SELECT DISTINCT fa.business_id, fa.branch_id FROM fixed_assets fa WHERE fa.status IN ('ACTIVE','IMPAIRED') AND COALESCE(last_depreciated_ym,'') != ? AND NOT EXISTS (...)` | **NO** — `fixed_assets` indexes all lead with `business_id` | **Full `fixed_assets` scan 60x every night** |
+| 4 | `scheduled.ts:136-153` | `SELECT ... FROM accounting_schedule_lines l JOIN accounting_schedules s ... WHERE l.status = 'PENDING' AND s.status = 'ACTIVE' AND l.release_date <= ?` | **Partial** — `idx_accounting_sched_lines_due(status, release_date, business_id)` exists | Index range scan on `(PENDING, <= today)` + join |
+| 5 | `scheduled.ts:197-214` | `SELECT DISTINCT l.business_id, l.branch_id FROM re_leases l WHERE l.status = 'ACTIVE' AND l.start_date <= ? AND l.end_date >= ? AND l.billing_day <= ? AND COALESCE(l.last_billed_period_ym, '') != ? AND NOT EXISTS (...)` | **NO** — all 3 `re_leases` indexes lead with `business_id` | **Full `re_leases` scan every 5 min (288x/day)** |
+| 6 | `monthlyBacktestJob.ts` (`scheduled.ts:241`) | Monthly model backtest enqueue check | Only runs in nightly/monthly window | Bounded (`[MEASURED]` via call path) |
+| 7 | `alertJob.ts:610-644` (`scheduled.ts:248`) | `SELECT COUNT(*) AS cnt FROM price_alerts WHERE status = 'ACTIVE' LIMIT 1` → builds `INSERT OR IGNORE INTO jobs` (`price_alert_sweep:${hourBucket}`) | **NO** — `price_alerts` indexes lead with `owner_uid` or `canonical_id`, never `status` | **Full `price_alerts` scan every 5 min** (`COUNT(*)` ignores `LIMIT 1`!) + **11 redundant ignored `INSERT` writes/hour (264 wasted writes/day)** |
+| 8 | `partnerAffiliate/jobs.ts:94-153` (`scheduled.ts:251`) | `SELECT ... FROM partners WHERE status = 'ACTIVE' AND feed_format IN ('CSV','JSON','XML') AND feed_url IS NOT NULL AND TRIM(feed_url) != '' ORDER BY COALESCE(last_feed_sync_at, '') ASC LIMIT 5` | **Partial** — `idx_partners_due_sync(status, feed_format, last_feed_sync_at)` exists, `COALESCE(...)` blocks index sort | Temp B-tree sort + repeated `INSERT OR IGNORE INTO jobs` every 5 min during sync bucket |
+| 9 | `workflows/service.ts` (`scheduled.ts:277`) | `escalateDueWorkflowsD1` queries `workflow_instances WHERE status = 'PENDING_APPROVAL' AND escalation_due_at <= ?` | `idx_workflow_instances_due(status, escalation_due_at)` exists | Uses `SELECT *` + sequential N+1 lookup per due instance |
+| 10 | `d1JobBus.ts:276-330` (`scheduled.ts:293`) | `SELECT * FROM jobs WHERE status IN ('pending','failed') AND next_run_at <= ? LIMIT 10` + loop of up to **10 sequential `UPDATE jobs`** | `idx_jobs_due(status, next_run_at)` exists | Up to **11 D1 round-trips** just to claim jobs; `enqueue` also executes 2 queries (`INSERT` + `SELECT *`) instead of `RETURNING` |
+
+---
+
+## 2. Prioritized Catalog of Read & Write Inefficiencies
+
+### P0 — Critical / Immediate Cost & Stability Multipliers
+
+| ID | Category | Location & Measured Evidence | Impact on D1 Consumption & Reliability |
+|---|---|---|---|
+| **E-01** | Write + Schema Storm | `v2SchemaBootstrap.ts:633, 2715-2718, 3361-3510`; `registry.ts:180`; `scheduled.ts:271` | Uncached/bumped `kv_store` triggers `2,198`-statement replay including `DROP/RENAME forecasts` and `WHERE`-less `UPDATE coa_accounts`; isolate races repeat storm and risk data loss. |
+| **E-02** | Runtime DDL Proliferation | `worker/index.ts:2226` (`ensureExtendedTables`, 177 DDLs, called at `4292` + 10+ sub-routes) & 9 module `ensure*Schema` functions (4 with no `kv_store` guard & no `WeakSet`, 4 with `WeakSet` only) | Re-executes DDL statements on every isolate cold start across POPs (`businessHealth`, `cashFlow`, `risk`, `simulationLab`, `fraud`, `governance`, `inventoryScience`, `pricingAnalytics`). |
+| **E-03** | Unindexed 5-Min Cron Scans & Redundant Writes | `scheduled.ts:29-259`, `alertJob.ts:614-643`, `partnerAffiliate/jobs.ts:98-150`, `d1JobBus.ts:292-328` | Missing leading indexes on `recurring_journal_templates`, `re_leases`, `price_alerts`, `businesses`, `fixed_assets` scan tables 288x/day (or 60x/night); `COUNT(*)` ignores `LIMIT 1`; hourly sweep writes ignored 11/12 ticks; 10 sequential `UPDATE jobs`. |
+| **E-04** | Auth & RBAC Read Amplification (5–6 Queries/Req) | `worker/modules/_shared/guards.ts:14-650` (`requireBusiness`) & `worker/index.ts:1441` (`requireSession`) | Every `/api/v2/*` request queries `sessions JOIN users` + `businesses` + `branches` + `role_assignments JOIN role_permissions` + optional `shop_staff` + fallback `role_permissions` with **zero** cache; `requireSession` pulls `SELECT u.*` (incl. Argon2/PBKDF2 hashes and `vendor_profile`). |
+
+### P1 — High-Impact Operational Hot-Path Bottlenecks
+
+| ID | Category | Location & Measured Evidence | Impact |
+|---|---|---|---|
+| **E-05** | Monolithic `vendor_states` CAS Rewrites & Duplicate Reads on POS Sale | `worker/index.ts:8056-8955` (`POST /api/business/sales`) | Loads & decompresses full `vendor_states` JSON blob **twice** (`line 8093` pre-check + `line 1874` inside `mutateVendorStateEdge`), plus **third** read/write if OSCU enabled (`line 8783`). Runs `enforceRules` twice (`lines 8179, 8217`), checks `assertAccountingPeriodOpenEdge` twice (`lines 8267, 2595`), calls `ensureBusinessCoaSeededEdge` (`line 8820`), and calls `syncTouchedVendorListingsEdge`. |
+| **E-06** | Unconditional `vendor_listings_fts` Rebuild on Stock-Only POS Delta | `worker/index.ts:2046, 2050-2090` | Even when a POS sale only decrements `units_remaining` (searchable FTS text `product, brand, category, specs, shop_name, county, town` is unchanged!), `syncVendorListingsFtsEdge` unconditionally runs `DELETE FROM vendor_listings_fts` + `INSERT INTO vendor_listings_fts` for every touched SKU. |
+| **E-07** | Client Polling & Full-State Refetch Amplification | `src/components/BusinessApp.tsx:1758-1775, 1826-1844`, `worker/index.ts:6540-6770` | Business POS UI polls `/api/business/state` every **45s** + tab visibility (`>=10s`) + **15s** B2B order poll (`line 1843`). When `since` misses or state bumps, `GET /api/business/state` reads/decompresses full `vendor_states` blob + 6 parallel queries AND **executes a write** (`upsertVendorQuotaSnapshotEdge` at `line 6716`) on a `GET` request! |
+| **E-08** | Unbatched Bulk Loops & Analytics N+1 | `worker/index.ts:6967-6993` (`POST /api/business/skus/bulk`), `worker/modules/analytics/aggregateJob.ts:418-551`, `worker/modules/businessSync/routes.ts:1699-1779` | `skus/bulk` loops sequential `await env.DB.prepare('UPDATE vendor_skus ...').run()` per SKU instead of `db.batch()`. `aggregateJob.ts` backfill & `businessSync` enqueue execute per-order/per-sale N+1 `SELECT * FROM vendor_sale_lines` / `commerce_order_lines` loops. |
+
+### P2 — Medium-Impact Structural Read/Write Debt
+
+| ID | Category | Location & Measured Evidence | Impact |
+|---|---|---|---|
+| **E-09** | `SELECT *` Over-Fetching | Across `worker/`: **1,345 occurrences** (`TenantRepository` at `guards.ts:932,939`, `d1JobBus.ts:116,148,175,294`, `alertJob.ts:430`, `businessSync/routes.ts:188,1021,1701`, etc.) | Reads wide `payload_json`, `items_gz`, password hashes, and unused columns, inflating D1 `rows_read` bytes, serialization, and memory. |
+| **E-10** | Uncached Read-Path Default Seeding | `operationsCommon.ts:199-258` (`loadBusinessSwitches`), `workflows/service.ts:19-83`, `warranty/routes.ts:198`, `governance/enforce.ts`, ~30 `ensure*RulesSeeded`/`Coa` helpers | Each unmemoized module probes DB (or inserts defaults if missing) inside operational read/write requests instead of checking a cached tenant config or provisioning once at onboarding. |
+| **E-11** | Repeated Lookups Inside Single Request | `worker/index.ts:8820` (`ensureBusinessCoaSeededEdge` re-queries `coa_accounts` + `coa_system_roles`), `worker/index.ts:8260-8267` (`getPolicies` + `loadVendorOverrideEdge` + `assertAccountingPeriodOpenEdge` duplicated inside `postBalancedJournalEdge:2595`), `businessSync/routes.ts:1572` loop | Multiplies identical D1 reads within one HTTP request. |
+| **E-12** | Duplicate `kv_store` Polling & `vendor_states` Dual-Write Overhead | `worker/index.ts` `kvGet`/`kvBump`, `businessSync/routes.ts:1576-1626` | Using D1 `kv_store` for high-frequency rate limits/cache counters converts Edge traffic into D1 writes; `'dual'` mode decodes & rewrites entire `vendor_states` gzip blob on every normalized sync push. |
+
+---
+
+## 3. Enforceable Maze Database Efficiency Standards
+
+Every optimization in WP02+ **MUST** obey these database engineering rules without compromising financial, inventory, or security invariants:
+
+1. **Zero Runtime Schema DDL on Request/Cron Paths**: Schema evolution belongs exclusively to CI/CD (`wrangler d1 migrations apply`), verified by one lightweight `schema_migrations` / schema-version check on cold start only if needed — never 2,000-statement bootstraps or per-module `CREATE/ALTER` loops.
+2. **Minimal-Column Projection (No `SELECT *` in Production Paths)**: Explicitly project required columns (especially excluding password hashes, encrypted blobs, and unused `*_json` payloads).
+3. **Index-Backed Predicates for All Cron & Hot Queries**: Every scheduled scan (`WHERE status = ... AND next_run_at <= ?`) and hot API filter must have a leading composite index matching equality filters before range/sort columns. Never wrap indexed filter/order columns in functions (`COALESCE(...)`) or use `COUNT(*)` for existence checks (use `SELECT 1 ... LIMIT 1`).
+4. **No Writes on `GET` Requests**: Read endpoints (`/api/business/state`, `/api/market/*`, dashboards) must never mutate `vendor_quota_snapshot`, `vendor_states`, or seed default rows unconditionally; seeding happens atomically at business creation/upgrade or via idempotent one-time backfill.
+5. **No-Op & Delta-Aware Writes**:
+   - Never run `UPDATE` without a strict `WHERE` predicate filtering only dirty/unmigrated rows.
+   - Skip `vendor_listings_fts` delete/insert when only price/stock changed and indexed text columns (`product, brand, category, specs, shop_name, county, town`) are unchanged.
+6. **Single-Batch Atomic Financial & Inventory Commits**:
+   - POS sales, commerce checkout, inventory valuation/ledger, and balanced GL journal posting (`journal_entries` + `journal_lines` + `account_balances`) must commit in **one `env.DB.batch([...])` transaction** (within D1's batch limits) alongside their `sync_idempotency` / `vendor_sale_uuids` record.
+   - Preserve `assertAccountingPeriodOpen`, double-entry minor-unit balance checks (`SUM(debit_minor) == SUM(credit_minor)`), immutable `audit_events` hash chaining, and `UNIQUE(business_id, idempotency_key)` guarantees unconditionally.
+7. **Request-Scoped & Isolate-Safe Memoization (Never Stale for Security/Money)**:
+   - Deduplicate identical intra-request reads (`policies`, `COA`, `accounting_periods`, `business_rules`) in a per-request context cache.
+   - Cache static/low-churn tenant metadata (`coa_accounts`, `role_permissions`, `businesses`) only with explicit short TTL + version/invalidation key on mutation — **never** cache account balances, stock quantities, `sessions.expires`, revocation flags (`approved`, `active`, `status`), or payment attempt states across requests.
+8. **Strict Idempotency & Single-Trip Job Claiming**:
+   - Use `UPDATE ... WHERE id IN (SELECT id FROM jobs WHERE status IN ('pending','failed') AND next_run_at <= ? ORDER BY next_run_at ASC LIMIT ?) AND status IN ('pending','failed') RETURNING *` (or bounded atomic claim) + `INSERT ... RETURNING *` on enqueue.
+   - Coarse-bucket cron idempotency checks (e.g., hourly `price_alert_sweep`, nightly `gl_integrity_check`) should skip enqueue work when the bucket already ran or let `INSERT OR IGNORE` run without redundant pre-scans.
