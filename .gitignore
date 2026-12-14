@@ -11,3 +11,5 @@ coverage/
 android/
 release-desktop/
 .wrangler/
+*.keystore
+*.jks

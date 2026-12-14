@@ -21,6 +21,8 @@ interface SecretRule {
   description: string;
   pattern: RegExp;
   allowLine?: (line: string, relFile: string) => boolean;
+  extractMatch?: (match: RegExpExecArray) => string;
+  skipMatchedValue?: (matchedText: string) => boolean;
 }
 
 const SKIP_DIRS = new Set([
@@ -67,6 +69,18 @@ const PUBLIC_FIREBASE_WEB_CLIENT_FILES = new Set([
 
 const PLACEHOLDER_VALUE_RE =
   /^(?:changeme|placeholder|example|dummy|sample|test[-_]?placeholder|your[-_]|<[^>]+>|\$\{\{[^}]+\}\}|x{4,}|\*{4,})$/i;
+
+const SHELL_VAR_OR_SECRET_EXPR_RE =
+  /^(?:\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\})$/;
+
+function isPlaceholderOrVarRef(rawVal: string): boolean {
+  const trimmed = rawVal.trim().replace(/^pass:/i, '');
+  return (
+    PLACEHOLDER_VALUE_RE.test(trimmed) ||
+    /^your[-_][a-z0-9_-]+$/i.test(trimmed) ||
+    SHELL_VAR_OR_SECRET_EXPR_RE.test(trimmed)
+  );
+}
 
 export function redactSecretMatch(raw: string): string {
   const clean = String(raw || '').replace(/\s+/g, ' ').trim();
@@ -169,6 +183,31 @@ const SECRET_RULES: SecretRule[] = [
       return false;
     },
   },
+  {
+    id: 'KEYTOOL_INLINE_PASSWORD',
+    description: 'Inline keytool/jarsigner password flag (-storepass/-keypass)',
+    pattern:
+      /(?:^|[\s"'`])--?(?:src|dest)?(?:storepass|keypass)(?:\s+|=)(?:(\$\{\{[^}\r\n]+\}\})|"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s'"`\\;]+))/gi,
+    extractMatch: (match) => match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[0],
+    skipMatchedValue: (matchedText) => isPlaceholderOrVarRef(matchedText),
+  },
+  {
+    id: 'APKSIGNER_INLINE_PASSWORD',
+    description: 'Inline apksigner password flag (--ks-pass/--key-pass)',
+    pattern:
+      /(?:^|[\s"'`])--(?:ks-pass|key-pass)(?:\s+|=)(?!["']?(?:env:|file:|stdin(?:[\s"'`]|$)))(?:"(?:pass:)?([^"\r\n]+)"|'(?:pass:)?([^'\r\n]+)'|pass:(?:(\$\{\{[^}\r\n]+\}\})|"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s'"`\\;]+))|(?!pass:)(?:(\$\{\{[^}\r\n]+\}\})|([^\s'"`\\;]+)))/gi,
+    extractMatch: (match) =>
+      match[1] ??
+      match[2] ??
+      match[3] ??
+      match[4] ??
+      match[5] ??
+      match[6] ??
+      match[7] ??
+      match[8] ??
+      match[0],
+    skipMatchedValue: (matchedText) => isPlaceholderOrVarRef(matchedText),
+  },
 ];
 
 function collectFilesToScan(rootDir: string): string[] {
@@ -221,8 +260,9 @@ export function scanTextForSecrets(
       const re = new RegExp(rule.pattern.source, rule.pattern.flags);
       let match: RegExpExecArray | null;
       while ((match = re.exec(line)) !== null) {
-        const matchedText = match[3] || match[0];
+        const matchedText = rule.extractMatch ? rule.extractMatch(match) : match[3] || match[0];
         if (PLACEHOLDER_VALUE_RE.test(matchedText)) continue;
+        if (rule.skipMatchedValue && rule.skipMatchedValue(matchedText)) continue;
         findings.push({
           file: relFile,
           line: i + 1,

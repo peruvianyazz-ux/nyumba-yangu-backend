@@ -7,6 +7,9 @@ on:
       - 'V*'
       - 'v*'
 
+permissions:
+  contents: read
+
 jobs:
   build-android-apks:
     runs-on: ubuntu-latest
@@ -41,12 +44,55 @@ jobs:
           VITE_APP_ENV: production
           MAZE_APP_ENV: production
           VITE_API_BASE_URL: https://nyumba-yangu-backend.peruvianyazz.workers.dev
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF: ${{ github.ref }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-          keytool -genkeypair -v -keystore /tmp/maze-ci.keystore -alias maze \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass maze123456 -keypass maze123456 \
-            -dname "CN=Maze, OU=Mobile, O=Maze Technologies, L=Nairobi, S=Nairobi, C=KE"
+          KEYSTORE_PATH="${RUNNER_TEMP:-/tmp}/maze-release.keystore"
+          cleanup_keystore() {
+            rm -f "$KEYSTORE_PATH" /tmp/*-aligned.apk
+          }
+          trap cleanup_keystore EXIT
+
+          # --- BEGIN ANDROID SIGNING PREFLIGHT ---
+          IS_TAG_BUILD=false
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] || [[ "${GITHUB_REF:-}" == refs/tags/* ]] || [ "${GITHUB_EVENT_NAME:-}" != "workflow_dispatch" ]; then
+            IS_TAG_BUILD=true
+          fi
+
+          PRESENT_SECRETS=0
+          MISSING_SECRETS=()
+          for VAR_NAME in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -n "${!VAR_NAME:-}" ]; then
+              PRESENT_SECRETS=$((PRESENT_SECRETS + 1))
+            else
+              MISSING_SECRETS+=("$VAR_NAME")
+            fi
+          done
+
+          if [ "$PRESENT_SECRETS" -eq 4 ]; then
+            SIGNING_MODE="release"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            test -s "$KEYSTORE_PATH"
+            keytool -list -keystore "$KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
+            echo "Android APK signing mode: release (permanent keystore from GitHub Secrets)"
+          elif [ "$IS_TAG_BUILD" = "true" ]; then
+            echo "::error::Release tag builds require permanent Android signing secrets. Missing: ${MISSING_SECRETS[*]}" >&2
+            exit 1
+          elif [ "$PRESENT_SECRETS" -ne 0 ]; then
+            echo "::error::Partial Android signing secrets configured on manual run. Provide all 4 secrets or none. Missing: ${MISSING_SECRETS[*]}" >&2
+            exit 1
+          else
+            SIGNING_MODE="debug"
+            echo "::warning::Manual workflow_dispatch run without Android signing secrets — building DEBUG APKs for manual testing only."
+          fi
+          # --- END ANDROID SIGNING PREFLIGHT ---
 
           build_flavor_apk() {
             FLAVOR="$1"
@@ -164,17 +210,28 @@ jobs:
               }
             "
             MAZE_APP_FLAVOR="$FLAVOR" VITE_APP_FLAVOR="$FLAVOR" npx cap sync android
-            (cd android && ./gradlew assembleRelease --no-daemon)
-
-            RAW_APK=$(find android/app/build/outputs/apk -name "*.apk" ! -name "*-unsigned.apk" | head -n 1 || true)
-            if [ -z "$RAW_APK" ]; then
-              UNSIGNED_APK=$(find android/app/build/outputs/apk -name "*-unsigned.apk" | head -n 1)
-              test -n "$UNSIGNED_APK"
-              "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$UNSIGNED_APK" "/tmp/$FLAVOR-aligned.apk"
-              "$BUILD_TOOLS_DIR/apksigner" sign --ks /tmp/maze-ci.keystore --ks-key-alias maze \
-                --ks-pass pass:maze123456 --key-pass pass:maze123456 --out "$OUT_APK" "/tmp/$FLAVOR-aligned.apk"
+            if [ "$SIGNING_MODE" = "release" ]; then
+              (cd android && ./gradlew assembleRelease --no-daemon)
+              UNSIGNED_APK=$(find android/app/build/outputs/apk -name "*-unsigned.apk" | head -n 1 || true)
+              if [ -n "$UNSIGNED_APK" ]; then
+                "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$UNSIGNED_APK" "/tmp/$FLAVOR-aligned.apk"
+              else
+                RAW_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1 || true)
+                test -n "$RAW_APK"
+                "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" "/tmp/$FLAVOR-aligned.apk"
+              fi
+              "$BUILD_TOOLS_DIR/apksigner" sign \
+                --ks "$KEYSTORE_PATH" \
+                --ks-key-alias "$ANDROID_KEY_ALIAS" \
+                --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+                --key-pass env:ANDROID_KEY_PASSWORD \
+                --out "$OUT_APK" "/tmp/$FLAVOR-aligned.apk"
+              "$BUILD_TOOLS_DIR/apksigner" verify "$OUT_APK"
             else
-              cp "$RAW_APK" "$OUT_APK"
+              (cd android && ./gradlew assembleDebug --no-daemon)
+              DEBUG_APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1 || true)
+              test -n "$DEBUG_APK"
+              cp "$DEBUG_APK" "$OUT_APK"
             fi
 
             SIZE=$(stat -c%s "$OUT_APK")
