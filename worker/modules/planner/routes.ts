@@ -33,6 +33,7 @@ import type {
   ProjectPlanType,
 } from '../../../src/shared/planner/types.ts';
 import type { TransportMode } from '../../../src/shared/types.ts';
+import { assertTestAccountEnabledForAuth } from '../../../src/shared/testAccounts.ts';
 import type { Env } from '../../index.ts';
 import { postJournal } from '../accounting/posting.ts';
 import { GuardError, jsonResponse } from '../_shared/guards.ts';
@@ -155,19 +156,23 @@ async function requireConsumerSession(
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
   const user = await env.DB.prepare(
-    `SELECT u.uid, u.username, u.role, u.admin
+    `SELECT u.uid, u.username, u.role, u.admin, u.pending, u.approved
      FROM sessions s
      JOIN users u ON s.uid = u.uid
-     WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1
+     WHERE s.digest = ? AND s.expires > ?
      LIMIT 1`
   )
     .bind(digest, nowSec)
-    .first<ConsumerSessionUser>();
+    .first<ConsumerSessionUser & { pending?: number; approved?: number }>();
 
   if (!user) {
     throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
   }
-  return user;
+  assertTestAccountEnabledForAuth(user.uid, env);
+  if (user.pending || user.approved === 0) {
+    throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
+  }
+  return { uid: user.uid, username: user.username, role: user.role, admin: user.admin };
 }
 
 async function ensurePersonalFinanceCoa(

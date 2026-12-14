@@ -15,6 +15,7 @@ import { searchKenyaCatalog500k } from '../src/shared/kenyaCatalog500k.ts';
 import { isValidKenyanCounty, resolveKenyaCoords } from '../src/shared/kenyaLocations.ts';
 import { isPitchRecordId } from '../src/shared/pitchSeedData.ts';
 import {
+  assertTestAccountEnabledForAuth,
   buildTestAccountSpecs,
   isTestAccountUid,
   isTestAccountUsername,
@@ -2096,12 +2097,13 @@ export class HouseholdStore {
   ): Promise<{ user: StoredUserRecord | null; error: string | null }> {
     await this.ensureLegacyPitchPurged();
     const user = await this.findUserRecord(username);
-    if (user && user.approved === false) {
-      return { user: null, error: 'Your account is awaiting admin approval.' };
-    }
     if (!user) {
       await dummyPasswordCheck();
       return { user: null, error: WRONG_LOGIN };
+    }
+    assertTestAccountEnabledForAuth(user.uid);
+    if (user.approved === false) {
+      return { user: null, error: 'Your account is awaiting admin approval.' };
     }
     const { ok, needsUpgrade } = await verifyPasswordHash(password || '', user, legacyPbkdf2Verifier);
     if (!ok) {
@@ -2196,16 +2198,21 @@ export class HouseholdStore {
     } catch {
       return null;
     }
+    assertTestAccountEnabledForAuth(rec.uid);
     const nowSec = Math.floor(Date.now() / 1000);
     if (!rec.expires || rec.expires <= nowSec) {
       await this.kv.delete(TOKEN_KEY_PREFIX + digest).catch(() => undefined);
       return null;
     }
+    let user: StoredUserRecord | null = null;
     if (rec.uid) {
-      const byId = await this.userByUid(rec.uid);
-      if (byId) return byId;
+      user = await this.userByUid(rec.uid);
     }
-    return this.findUserRecord(rec.user);
+    if (!user) {
+      user = await this.findUserRecord(rec.user);
+    }
+    assertTestAccountEnabledForAuth(user?.uid);
+    return user;
   }
 
   async revokeToken(token: string | null | undefined): Promise<void> {
@@ -2391,6 +2398,7 @@ export class HouseholdStore {
     }
 
     if (existing) {
+      assertTestAccountEnabledForAuth(existing.uid);
       if (existing.approved === false) {
         throw new ApiError(403, 'Your account is awaiting admin approval.');
       }
@@ -2717,6 +2725,7 @@ export class HouseholdStore {
   }
 
   async setEmailForExistingUser(user: StoredUserRecord, emailRaw: string) {
+    assertTestAccountEnabledForAuth(user?.uid);
     if (mailerMode() === 'off') {
       throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
     }
@@ -2733,6 +2742,7 @@ export class HouseholdStore {
   }
 
   async resendVerificationCode(user: StoredUserRecord) {
+    assertTestAccountEnabledForAuth(user?.uid);
     const fresh = await this.userByUid(user.uid);
     if (!fresh || !fresh.pending_email) {
       throw new ApiError(400, 'There is no email waiting to be verified');
@@ -2742,6 +2752,7 @@ export class HouseholdStore {
   }
 
   async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser') {
+    assertTestAccountEnabledForAuth(user?.uid);
     const fresh = await this.userByUid(user.uid);
     const email = fresh?.pending_email;
     if (!fresh || !email) {
@@ -2777,14 +2788,15 @@ export class HouseholdStore {
 
   // ---------- Forgot Password / Account Recovery ----------
   async startPasswordReset(identifierRaw: string) {
-    if (mailerMode() === 'off') {
-      throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
-    }
     const identifier = String(identifierRaw || '').trim();
     if (!identifier) {
       throw new ApiError(400, 'Enter your username or verified email address');
     }
     const user = await this.findUserRecordByIdentifier(identifier);
+    assertTestAccountEnabledForAuth(user?.uid);
+    if (mailerMode() === 'off') {
+      throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
+    }
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(
         400,
@@ -2797,6 +2809,7 @@ export class HouseholdStore {
 
   async issuePasswordResetEnvelope(identifierRaw: string, codeRaw: string) {
     const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
+    assertTestAccountEnabledForAuth(user?.uid);
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(400, 'Account or verified email not found');
     }
@@ -2820,10 +2833,11 @@ export class HouseholdStore {
     newPassword: string,
     opts?: { resetToken?: string; wrappedDekPw?: string }
   ) {
+    const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
+    assertTestAccountEnabledForAuth(user?.uid);
     if ((newPassword || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
     }
-    const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(400, 'Account or verified email not found');
     }
@@ -2880,6 +2894,7 @@ export class HouseholdStore {
     deviceLabel = 'Web Browser',
     nextWrappedDekPwRaw?: string
   ): Promise<string> {
+    assertTestAccountEnabledForAuth(user?.uid);
     let verified: StoredUserRecord = user;
     if (user.has_local_password !== false) {
       const res = await this.verifyCredentials(user.username, currentPassword, true);
@@ -3012,6 +3027,7 @@ export class HouseholdStore {
     if (!existing) {
       throw new ApiError(404, 'Account not found');
     }
+    assertTestAccountEnabledForAuth(existing.uid);
     let user: StoredUserRecord = existing;
     if (existing.has_local_password === false) {
       const hasConfirm = opts?.confirm === 'DELETE';
@@ -7559,6 +7575,7 @@ export class HouseholdStore {
   }
 
   async verifyStaffPin(user: StoredUserRecord, payload: Record<string, unknown>) {
+    assertTestAccountEnabledForAuth(user?.uid);
     if (typeof payload.password === 'string' && payload.password.length > 0) {
       const { ok, needsUpgrade } = await verifyPasswordHash(payload.password, user, legacyPbkdf2Verifier);
       if (ok) {
@@ -7637,7 +7654,7 @@ export class HouseholdStore {
   }
 
   async adminGetTestAccounts(user: StoredUserRecord): Promise<TestAccountsStatusResponse> {
-    assertTestAccountsAllowed();
+    const classified = assertTestAccountsAllowed();
     this.requireAdmin(user);
     const specs = buildTestAccountSpecs();
     const userMap = await this.usersByUids(specs.map((s) => s.uid));
@@ -7728,7 +7745,9 @@ export class HouseholdStore {
       ok: true,
       active_count: activeCount,
       total_count: TEST_ACCOUNT_COUNT,
-      default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD,
+      ...(classified.isLocalOrTest
+        ? { default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD }
+        : {}),
       accounts,
       data_counts: {
         vendor_listings: totalListings,
@@ -8177,7 +8196,9 @@ export class HouseholdStore {
       throw new ApiError(401, 'Invalid or revoked POS Store Sync API Key');
     }
     const mapping = JSON.parse(mappingRaw) as { uid: string };
+    assertTestAccountEnabledForAuth(mapping.uid);
     const vendor = await this.userByUid(mapping.uid);
+    assertTestAccountEnabledForAuth(vendor?.uid);
     if (!vendor || vendor.pending) {
       throw new ApiError(404, 'Vendor account not found');
     }

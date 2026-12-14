@@ -5,6 +5,7 @@ import {
   type OrgScopeType,
   type ScopedRoleAssignment,
 } from '../../../src/shared/orgRbac/permissions.ts';
+import { assertTestAccountEnabledForAuth } from '../../../src/shared/testAccounts.ts';
 import type { Env } from '../../index.ts';
 
 const SESSION_COOKIE = 'maze_session';
@@ -297,12 +298,16 @@ export async function requireSessionIdentity(
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
   const user = await env.DB.prepare(
-    'SELECT u.uid, u.username, u.role, u.admin, u.vendor_profile FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1 LIMIT 1'
+    'SELECT u.uid, u.username, u.role, u.admin, u.vendor_profile, u.pending, u.approved FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? LIMIT 1'
   )
     .bind(digest, nowSec)
-    .first<SessionUserRow>();
+    .first<SessionUserRow & { pending?: number; approved?: number }>();
 
   if (!user) {
+    throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
+  }
+  assertTestAccountEnabledForAuth(user.uid, env);
+  if (user.pending || user.approved === 0) {
     throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
   }
 

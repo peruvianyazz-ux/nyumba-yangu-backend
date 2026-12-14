@@ -17,6 +17,7 @@ import { isValidKenyanCounty } from '../src/shared/kenyaLocations.ts';
 import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../src/shared/kenyaTransportRoutes.ts';
 import { isPitchRecordId } from '../src/shared/pitchSeedData.ts';
 import {
+  assertTestAccountEnabledForAuth,
   buildTestAccountSpecs,
   isTestAccountUid,
   isTestAccountUsername,
@@ -1438,11 +1439,13 @@ async function requireSession(
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
   const user = await env.DB.prepare(
-    'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1'
+    'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?'
   )
     .bind(digest, nowSec)
     .first<DbUserRow>();
   if (!user) throw new EdgeApiError(401, 'Please sign in again');
+  assertTestAccountEnabledForAuth(user.uid, env);
+  if (user.pending || user.approved === 0) throw new EdgeApiError(401, 'Please sign in again');
   return { user, token, body: parsedBody || {} };
 }
 
@@ -1450,7 +1453,8 @@ async function verifyCredentials(
   db: D1Database,
   username: string,
   password: string,
-  allowPending = false
+  allowPending = false,
+  env?: Env
 ): Promise<DbUserRow | null> {
   const user = await db
     .prepare('SELECT * FROM users WHERE username = ?')
@@ -1460,6 +1464,7 @@ async function verifyCredentials(
     await dummyPasswordCheck();
     return null;
   }
+  assertTestAccountEnabledForAuth(user.uid, env);
   if (user.approved === 0) {
     throw new EdgeApiError(401, 'Your account is awaiting admin approval.');
   }
@@ -2876,7 +2881,7 @@ async function getTestAccountsStatusEdge(
   db: D1Database,
   env?: Env
 ): Promise<TestAccountsStatusResponse> {
-  assertTestAccountsAllowed(env);
+  const classified = assertTestAccountsAllowed(env);
   const specs = buildTestAccountSpecs();
   const [userRows, listingCounts, priceCounts, eventCounts, adCounts, pitchMkt, pitchAds, pitchListings] =
     await Promise.all([
@@ -2937,7 +2942,9 @@ async function getTestAccountsStatusEdge(
     ok: true,
     active_count: activeCount,
     total_count: TEST_ACCOUNT_COUNT,
-    default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD,
+    ...(classified.isLocalOrTest
+      ? { default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD }
+      : {}),
     accounts,
     data_counts: {
       vendor_listings: totalListings,
@@ -4311,11 +4318,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const digest = await sha256Hex(token);
         const nowSec = Math.floor(Date.now() / 1000);
         const user = await env.DB.prepare(
-          'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? AND u.pending = 0 AND u.approved = 1'
+          'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?'
         )
           .bind(digest, nowSec)
           .first<DbUserRow>();
         if (!user) {
+          return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
+        }
+        if (isTestAccountUid(user.uid) && runtimeEnv.isProduction) {
+          return json(
+            {
+              error: 'Development test accounts are disabled in production.',
+              code: 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION',
+            },
+            403,
+            { 'Set-Cookie': clearCookieHeader(request) }
+          );
+        }
+        if (user.pending || user.approved === 0) {
           return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
         }
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
@@ -4447,7 +4467,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'Enter a username and password' }, 400);
         }
         const { userKey, ipKey } = await gateLoginLimit(request, env.DB, username);
-        const user = await verifyCredentials(env.DB, username, password, false);
+        const user = await verifyCredentials(env.DB, username, password, false, env);
         if (!user) {
           await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
           await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
@@ -4505,6 +4525,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         if (existing) {
+          assertTestAccountEnabledForAuth(existing.uid, env);
           if (existing.approved === 0) {
             return json({ error: 'Your account is awaiting admin approval.' }, 403);
           }
@@ -4738,7 +4759,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const username = String(body.username || '').trim();
         const password = String(body.password || '');
         const { userKey, ipKey } = await gateLoginLimit(request, env.DB, username);
-        const user = await verifyCredentials(env.DB, username, password, true);
+        const user = await verifyCredentials(env.DB, username, password, true, env);
         if (!user) {
           await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
           await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
@@ -4761,7 +4782,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const username = String(body.username || '').trim();
         const password = String(body.password || '');
         const { userKey, ipKey } = await gateLoginLimit(request, env.DB, username);
-        const user = await verifyCredentials(env.DB, username, password, true);
+        const user = await verifyCredentials(env.DB, username, password, true, env);
         if (!user) {
           await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
           await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
@@ -4778,7 +4799,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const password = String(body.password || '');
         const code = String(body.code || '');
         const { userKey, ipKey } = await gateLoginLimit(request, env.DB, username);
-        const user = await verifyCredentials(env.DB, username, password, true);
+        const user = await verifyCredentials(env.DB, username, password, true, env);
         if (!user) {
           await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
           await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
@@ -4846,11 +4867,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!identifier) return json({ error: 'Enter your username or verified email address' }, 400);
 
         const user = await env.DB.prepare(
-          'SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND pending = 0'
+          'SELECT * FROM users WHERE username = ? OR (email = ? AND email_verified = 1) LIMIT 1'
         )
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
-        if (!user || !user.email_verified || !user.email) {
+        assertTestAccountEnabledForAuth(user?.uid, env);
+        if (!user || user.pending || !user.email_verified || !user.email) {
           return json(
             { error: 'No verified email is linked to that account. Contact support if you need help.' },
             400
@@ -4875,11 +4897,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const identifier = String(body.identifier || '').trim();
         const code = String(body.code || '');
         const user = await env.DB.prepare(
-          'SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND pending = 0'
+          'SELECT * FROM users WHERE username = ? OR (email = ? AND email_verified = 1) LIMIT 1'
         )
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
-        if (!user || !user.email_verified || !user.email) {
+        assertTestAccountEnabledForAuth(user?.uid, env);
+        if (!user || user.pending || !user.email_verified || !user.email) {
           return json({ error: 'Account or verified email not found' }, 400);
         }
         await verifyOtpCode(env.DB, user.uid, user.email, code, 'reset');
@@ -4907,15 +4930,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const newPassword = String(body.new_password || '');
         const nextWrappedPw =
           typeof body.wrapped_dek_pw === 'string' ? body.wrapped_dek_pw.trim() : '';
-        if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
-          return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
-        }
         const user = await env.DB.prepare(
-          'SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND pending = 0'
+          'SELECT * FROM users WHERE username = ? OR (email = ? AND email_verified = 1) LIMIT 1'
         )
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
-        if (!user || !user.email_verified || !user.email) {
+        assertTestAccountEnabledForAuth(user?.uid, env);
+        if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
+          return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
+        }
+        if (!user || user.pending || !user.email_verified || !user.email) {
           return json({ error: 'Account or verified email not found' }, 400);
         }
         if (resetToken) {
@@ -4955,7 +4979,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const nextWrappedPw =
           typeof body.wrapped_dek_pw === 'string' ? body.wrapped_dek_pw.trim() : '';
         if (user.has_local_password !== 0) {
-          const verified = await verifyCredentials(env.DB, user.username, currentPassword, true);
+          const verified = await verifyCredentials(env.DB, user.username, currentPassword, true, env);
           if (!verified) return json({ error: 'Current password is incorrect' }, 401);
         }
         if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
@@ -5152,7 +5176,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (!password) {
             return json({ error: 'Enter your current password to confirm account deletion' }, 400);
           }
-          const verified = await verifyCredentials(env.DB, user.username, password, true);
+          const verified = await verifyCredentials(env.DB, user.username, password, true, env);
           if (!verified) return json({ error: 'Wrong username or password.' }, 401);
         }
         if (user.admin) {
@@ -5299,7 +5323,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { user } = await requireSession(request, env, body);
         if (user.has_local_password !== 0) {
           const password = String(body.password || '');
-          const verified = await verifyCredentials(env.DB, user.username, password, true);
+          const verified = await verifyCredentials(env.DB, user.username, password, true, env);
           if (!verified) {
             return json({ error: 'Current password is required to disable encryption' }, 401);
           }
@@ -9862,7 +9886,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/staff/verify-pin' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         if (typeof body.password === 'string' && body.password.length > 0) {
-          const verified = await verifyCredentials(env.DB, user.username, body.password, true);
+          const verified = await verifyCredentials(env.DB, user.username, body.password, true, env);
           if (!verified) return json({ error: 'Incorrect owner password' }, 401);
           return json({ ok: true, unlocked_owner: true, staff: null });
         }
@@ -11442,10 +11466,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!posRow) {
           return json({ error: 'Invalid or revoked POS Store Sync API Key' }, 401);
         }
-        const vendor = await env.DB.prepare('SELECT * FROM users WHERE uid = ? AND pending = 0')
+        assertTestAccountEnabledForAuth(posRow.uid, env);
+        const vendor = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(posRow.uid)
           .first<DbUserRow>();
         if (!vendor) return json({ error: 'Vendor account not found' }, 404);
+        assertTestAccountEnabledForAuth(vendor.uid, env);
+        if (vendor.pending) return json({ error: 'Vendor account not found' }, 404);
 
         const eventsRaw = body.events;
         if (!Array.isArray(eventsRaw) || eventsRaw.length === 0 || eventsRaw.length > 250) {

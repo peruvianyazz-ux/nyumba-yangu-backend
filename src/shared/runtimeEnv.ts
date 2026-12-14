@@ -211,21 +211,10 @@ export function assertTestAccountsAllowed(
 }
 
 export function assertTestAccountProvisioningAllowed(
-  password: string,
+  _password: string,
   input?: RuntimeEnvironmentInput
 ): RuntimeEnvironmentClassification {
-  const classified = assertTestAccountsAllowed(input);
-  if (classified.isProduction || (classified.nodeEnv === 'production' && !classified.isStagingOrPreview)) {
-    throw new TestAccountsDisabledError(
-      'Development test-account provisioning is disabled in production.'
-    );
-  }
-  if (classified.isProduction && password === 'development') {
-    throw new TestAccountsDisabledError(
-      'Default development password cannot be provisioned in production.'
-    );
-  }
-  return classified;
+  return assertTestAccountsAllowed(input);
 }
 
 export function findExplicitSecretInChain(

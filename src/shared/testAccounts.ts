@@ -1,5 +1,9 @@
 import type { BusinessVerticalId } from './businessVerticals.ts';
 import type { VendorProfile } from './types.ts';
+import {
+  assertTestAccountsAllowed,
+  type RuntimeEnvironmentInput,
+} from './runtimeEnv.ts';
 export {
   assertTestAccountProvisioningAllowed,
   assertTestAccountsAllowed,
@@ -12,6 +16,15 @@ export const TEST_ACCOUNT_COUNT = 21;
 
 export function isTestAccountUid(uid?: string | null): boolean {
   return typeof uid === 'string' && uid.startsWith(TEST_ACCOUNT_UID_PREFIX);
+}
+
+export function assertTestAccountEnabledForAuth(
+  uid?: string | null,
+  input?: RuntimeEnvironmentInput
+): void {
+  if (isTestAccountUid(uid)) {
+    assertTestAccountsAllowed(input);
+  }
 }
 
 export function isTestAccountUsername(username?: string | null): boolean {
@@ -49,7 +62,7 @@ export interface TestAccountsStatusResponse {
   ok: boolean;
   active_count: number;
   total_count: number;
-  default_password_hint: string;
+  default_password_hint?: string;
   accounts: TestAccountPublicStatus[];
   data_counts: {
     vendor_listings: number;

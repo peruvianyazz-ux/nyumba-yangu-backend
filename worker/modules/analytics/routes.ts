@@ -14,6 +14,7 @@ import type {
   ModelRegistryRecord,
   SkuStockSnapshot,
 } from '../../../src/shared/analytics/types.ts';
+import { assertTestAccountEnabledForAuth } from '../../../src/shared/testAccounts.ts';
 import type { Env } from '../../index.ts';
 import {
   GuardError,
@@ -156,6 +157,8 @@ async function resolveAnalyticsPrincipal(
     if (!keyRow) {
       throw new GuardError(401, 'INVALID_ANALYTICS_KEY', 'Invalid analytics API key.');
     }
+    assertTestAccountEnabledForAuth(keyRow.business_id, env);
+    assertTestAccountEnabledForAuth(keyRow.created_by, env);
     if (!keyRow.active || keyRow.revoked_at) {
       throw new GuardError(403, 'REVOKED_ANALYTICS_KEY', 'Analytics API key has been revoked.');
     }
@@ -199,6 +202,7 @@ async function resolveAnalyticsPrincipal(
         'Tenancy violation: API key is scoped to a different business.'
       );
     }
+    assertTestAccountEnabledForAuth(resolvedBiz, env);
 
     const reqBranch =
       typeof opts.requestedBranchId === 'string' && opts.requestedBranchId.trim()

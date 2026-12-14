@@ -505,7 +505,15 @@ app.get(
       return;
     }
     const store = getStore();
-    const user = await store.userForToken(token);
+    let user: StoredUserRecord | null = null;
+    try {
+      user = await store.userForToken(token);
+    } catch (err) {
+      if (isTestAccountsDisabledError(err)) {
+        clearSessionCookie(req, res);
+      }
+      throw err;
+    }
     if (!user || user.pending || user.approved === false) {
       clearSessionCookie(req, res);
       res.status(401).json({ error: 'Please sign in again' });
