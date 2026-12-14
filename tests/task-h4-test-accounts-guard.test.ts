@@ -338,7 +338,7 @@ test('H4.2: Worker rejects all sign-in, verification, reset, session, and key au
   try {
     const { sqlite, env: baseEnv } = createWorkerEnv({
       FIREBASE_PROJECT_ID: projectId,
-      BREVO_API_KEY: 'mock-brevo-key',
+      BREVO_API_KEY: 'test_h4_brevo_api_key',
       SMTP_FROM: 'noreply@test.maze.local',
     });
 
