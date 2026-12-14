@@ -908,7 +908,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   // First request fails mid-DDL without poisoning module-level shared promises for subsequent requests
   const failedInitResp = await workerApp.fetch(new Request('https://example.workers.dev/api/policies'), env);
   assert.equal(failedInitResp.status, 500);
-  assert.equal(kv.get('schema:extended_v14'), undefined);
+  assert.equal(kv.get('schema:extended_v15'), undefined);
 
   // Burst concurrent sign-ins for admin and dev1 must all resolve independently
   const [adminRes, dev1Res, policiesRes] = await Promise.all([
@@ -944,7 +944,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
   assert.ok(dev1Json.token);
 
   assert.equal(policiesRes.status, 200);
-  assert.equal(kv.get('schema:extended_v14')?.v, '1');
+  assert.equal(kv.get('schema:extended_v15')?.v, '1');
 
   // Guard against re-introducing cross-request promise caches in Worker code
   const workerSource = fs.readFileSync(path.join(process.cwd(), 'worker/index.ts'), 'utf8');
@@ -2023,34 +2023,65 @@ test('Multi-tenant shop Daraja encrypted vault hides secrets, generates static Q
   ];
   await kv.set(vendorStateKey, encodePayload(rawVendorState, true));
 
-  // Cross-tenant spoof using Shop B's webhook token MUST NOT settle Shop A's STK attempt
-  await store.handleTenantDarajaCallback(savedB.webhook_token!, {
-    Body: {
-      stkCallback: {
-        CheckoutRequestID: 'ws_CO_TEST_ALPHA_001',
-        ResultCode: 0,
-        ResultDesc: 'The service request is processed successfully.',
-        CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SPOOF12345' }] },
-      },
-    },
-  });
-  const afterSpoof = await store.getShopPosStkStatus(shopA, 'ws_CO_TEST_ALPHA_001');
-  assert.equal(afterSpoof.attempt.status, 'pending');
+  const origFetchTenant = globalThis.fetch;
+  let tenantQueryResp: Record<string, unknown> = { errorCode: '500.001.1001' };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/oauth/v1/generate')) {
+      return new Response(JSON.stringify({ access_token: 'mock_tenant_tok', expires_in: '3599' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/mpesa/stkpushquery/v1/query')) {
+      return new Response(JSON.stringify(tenantQueryResp), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch in tenant test: ${url}`);
+  }) as typeof fetch;
 
-  // Authentic callback on Shop A's unique webhook token settles Shop A's STK attempt
-  await store.handleTenantDarajaCallback(savedA.webhook_token!, {
-    Body: {
-      stkCallback: {
-        CheckoutRequestID: 'ws_CO_TEST_ALPHA_001',
-        ResultCode: 0,
-        ResultDesc: 'The service request is processed successfully.',
-        CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SLK98XYZ12' }] },
+  try {
+    // Cross-tenant spoof using Shop B's webhook token MUST NOT settle Shop A's STK attempt
+    await store.handleTenantDarajaCallback(savedB.webhook_token!, {
+      Body: {
+        stkCallback: {
+          CheckoutRequestID: 'ws_CO_TEST_ALPHA_001',
+          ResultCode: 0,
+          ResultDesc: 'The service request is processed successfully.',
+          CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SPOOF12345' }] },
+        },
       },
-    },
-  });
-  const afterValid = await store.getShopPosStkStatus(shopA, 'ws_CO_TEST_ALPHA_001');
-  assert.equal(afterValid.attempt.status, 'completed');
-  assert.equal(afterValid.attempt.mpesa_receipt, 'SLK98XYZ12');
+    });
+    const afterSpoof = await store.getShopPosStkStatus(shopA, 'ws_CO_TEST_ALPHA_001');
+    assert.equal(afterSpoof.attempt.status, 'pending');
+
+    // Authentic callback on Shop A's unique webhook token settles Shop A's STK attempt via authoritative STK query
+    tenantQueryResp = {
+      ResponseCode: '0',
+      ResultCode: '0',
+      ResultDesc: 'The service request is processed successfully.',
+    };
+    await store.handleTenantDarajaCallback(savedA.webhook_token!, {
+      Body: {
+        stkCallback: {
+          CheckoutRequestID: 'ws_CO_TEST_ALPHA_001',
+          ResultCode: 0,
+          ResultDesc: 'The service request is processed successfully.',
+          CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SLK98XYZ12' }] },
+        },
+      },
+    });
+    const afterValid = await store.getShopPosStkStatus(shopA, 'ws_CO_TEST_ALPHA_001');
+    assert.equal(afterValid.attempt.status, 'completed');
+    assert.equal(
+      (afterValid.attempt as { mpesa_receipt?: string }).mpesa_receipt,
+      'SLK98XYZ12'
+    );
+  } finally {
+    globalThis.fetch = origFetchTenant;
+  }
 });
 
 test('Cloudflare Worker handles /api/business/mpesa/config, /api/business/state, QR, and isolated callback routes', async () => {
@@ -2656,15 +2687,19 @@ test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status,
 
   // Pending Cloud ECR push + Webhook callback settlement
   const origFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(
+  let capturedEcrCbUrl = '';
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const reqBody = JSON.parse(String(init?.body || '{}')) as { callback_url?: string };
+    capturedEcrCbUrl = String(reqBody.callback_url || '');
+    return new Response(
       JSON.stringify({
         attempt_id: 'ecr_pending_custom_1',
         status: 'PENDING',
         message: 'Awaiting card tap',
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } }
-    )) as typeof fetch;
+    );
+  }) as typeof fetch;
   let pendingAttemptId = '';
   try {
     const pushRes = await workerApp.fetch(
@@ -2685,6 +2720,7 @@ test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status,
     const pushBody = (await pushRes.json()) as { ok: boolean; result: UnifiedCardPaymentResult };
     assert.equal(pushBody.result.status, 'PENDING');
     pendingAttemptId = pushBody.result.attempt_id;
+    assert.ok(new URL(capturedEcrCbUrl).searchParams.get('cb_token'));
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -2714,7 +2750,7 @@ test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status,
 
   // Authentic webhook settles attempt with RRN + Last4 + Card Scheme
   await workerApp.fetch(
-    new Request(saveBody.config.callback_url!, {
+    new Request(capturedEcrCbUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3633,6 +3669,16 @@ test('Store policy 403 guard, multi-purpose encrypted Platform STK Vault, Foundi
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
+    if (url.includes('/mpesa/stkpushquery/v1/query')) {
+      return new Response(
+        JSON.stringify({
+          ResponseCode: '0',
+          ResultCode: '0',
+          ResultDesc: 'Success',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
     throw new Error(`Unexpected fetch URL in test: ${url}`);
   }) as typeof fetch;
 
@@ -3653,18 +3699,25 @@ test('Store policy 403 guard, multi-purpose encrypted Platform STK Vault, Foundi
     assert.equal(stkCheckout.discount_pct, 50);
     assert.equal(capturedStkBody?.['Amount'], 250);
     assert.equal(capturedStkBody?.['TransactionType'], 'CustomerPayBillOnline');
+    const cbToken = new URL(String(capturedStkBody?.['CallBackURL'] || '')).searchParams.get(
+      'cb_token'
+    );
+    assert.ok(cbToken);
 
-    // M-Pesa callback settles the subscription automatically
-    await store.handleMpesaCallback({
-      Body: {
-        stkCallback: {
-          CheckoutRequestID: 'ws_CO_SUB_50PCT_01',
-          ResultCode: 0,
-          ResultDesc: 'Success',
-          CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SLK77FOUND01' }] },
+    // M-Pesa callback settles the subscription automatically via STK query confirmation
+    await store.handleMpesaCallback(
+      {
+        Body: {
+          stkCallback: {
+            CheckoutRequestID: 'ws_CO_SUB_50PCT_01',
+            ResultCode: 0,
+            ResultDesc: 'Success',
+            CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'SLK77FOUND01' }] },
+          },
         },
       },
-    });
+      { purpose: 'subscriptions', callbackToken: cbToken }
+    );
     const statusAfter = await store.getBusinessSubscriptionPaymentStatus(foundingVendor, stkCheckout.payment!.id);
     assert.equal(statusAfter.payment.status, 'paid');
     assert.equal(statusAfter.payment.mpesa_receipt, 'SLK77FOUND01');
@@ -4388,7 +4441,8 @@ test('Failed STK logs, mandatory override expiry/lifetime, mandatory cash reason
     );
 
     // 2. Simulate STK Push accepted followed by Safaricom ResultCode 1032 callback failure
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    let failCbUrl = '';
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/oauth/v1/generate')) {
         return new Response(JSON.stringify({ access_token: 'tok_test_1', expires_in: '3599' }), {
@@ -4396,6 +4450,18 @@ test('Failed STK logs, mandatory override expiry/lifetime, mandatory cash reason
           headers: { 'content-type': 'application/json' },
         });
       }
+      if (url.includes('/mpesa/stkpushquery/v1/query')) {
+        return new Response(
+          JSON.stringify({
+            ResponseCode: '0',
+            ResultCode: '1032',
+            ResultDesc: 'Request cancelled by user',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      const parsedReq = JSON.parse(String(init?.body || '{}')) as { CallBackURL?: string };
+      failCbUrl = String(parsedReq.CallBackURL || '');
       return new Response(
         JSON.stringify({
           ResponseCode: '0',
@@ -4420,17 +4486,22 @@ test('Failed STK logs, mandatory override expiry/lifetime, mandatory cash reason
     );
     assert.equal(pendingSub.payment?.payment_purpose, 'SUBSCRIPTION');
     assert.equal(pendingSub.payment?.checkout_request_id, 'ws_CO_SUB_FAIL_102');
+    const failCbToken = new URL(failCbUrl).searchParams.get('cb_token');
+    assert.ok(failCbToken);
 
-    await store.handleMpesaCallback({
-      Body: {
-        stkCallback: {
-          CheckoutRequestID: 'ws_CO_SUB_FAIL_102',
-          MerchantRequestID: 'mr_sub_102',
-          ResultCode: 1032,
-          ResultDesc: 'Request cancelled by user',
+    await store.handleMpesaCallback(
+      {
+        Body: {
+          stkCallback: {
+            CheckoutRequestID: 'ws_CO_SUB_FAIL_102',
+            MerchantRequestID: 'mr_sub_102',
+            ResultCode: 1032,
+            ResultDesc: 'Request cancelled by user',
+          },
         },
       },
-    });
+      { purpose: 'subscriptions', callbackToken: failCbToken }
+    );
   } finally {
     globalThis.fetch = origFetch;
   }

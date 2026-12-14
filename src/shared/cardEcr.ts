@@ -583,3 +583,86 @@ export async function initiateCloudEcrCharge(params: {
     'Configure Cloud ECR API Key/Secret or Endpoint URL in Card & PDQ Setup first (or switch terminal to Manual / Sandbox test).'
   );
 }
+
+export async function queryCloudEcrChargeStatus(params: {
+  attemptId: string;
+  provider: CloudEcrProviderId;
+  env: DarajaEnv;
+  endpointUrl?: string;
+  apiKey?: string;
+  apiSecret?: string;
+  expectedAmount: number;
+  terminal?: CardTerminalProfile;
+}): Promise<{
+  supported: boolean;
+  pending: boolean;
+  result?: UnifiedCardPaymentResult;
+}> {
+  if (params.provider === 'pesapal_sabi' && params.apiKey && params.apiSecret && !params.endpointUrl) {
+    const base =
+      params.env === 'production'
+        ? 'https://pay.pesapal.com/v3/api'
+        : 'https://cybqa.pesapal.com/pesapalv3/api';
+    const authResp = await fetch(`${base}/Auth/RequestToken`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        consumer_key: params.apiKey,
+        consumer_secret: params.apiSecret,
+      }),
+    });
+    const authData = (await authResp.json().catch(() => ({}))) as { token?: string };
+    if (!authResp.ok || !authData.token) {
+      return { supported: true, pending: true };
+    }
+
+    const statusResp = await fetch(
+      `${base}/Transactions/GetTransactionStatus?orderTrackingId=${encodeURIComponent(params.attemptId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${authData.token}`,
+          Accept: 'application/json',
+        },
+      }
+    );
+    const data = (await statusResp.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!statusResp.ok) {
+      return { supported: true, pending: true };
+    }
+    if (data.amount !== undefined && data.amount !== null && data.amount !== '') {
+      const qAmt = Number(data.amount);
+      if (!Number.isFinite(qAmt) || Math.abs(qAmt - params.expectedAmount) > 0.01) {
+        return { supported: true, pending: true };
+      }
+    }
+    const statusCode = Number(data.status_code);
+    const mappedRaw: Record<string, unknown> = {
+      ...data,
+      attempt_id: params.attemptId,
+      card_scheme: data.payment_method || params.terminal?.default_scheme,
+      masked_pan: data.payment_account,
+      message: data.description || data.message,
+    };
+    if (!mappedRaw.payment_status_description && !mappedRaw.status && Number.isFinite(statusCode)) {
+      if (statusCode === 1) mappedRaw.status = 'APPROVED';
+      else if (statusCode === 2 || statusCode === 3) mappedRaw.status = 'DECLINED';
+    }
+    const normalized = normalizeUnifiedCardResult(mappedRaw, {
+      attemptId: params.attemptId,
+      mode: 'ECR_CLOUD',
+      amount: params.expectedAmount,
+      acquirerBank: params.terminal?.acquirer_bank || 'Pesapal Sabi',
+      cardScheme: params.terminal?.default_scheme,
+      terminalId: params.terminal?.id,
+      terminalLabel: params.terminal?.label,
+    });
+    if (normalized.status === 'PENDING') {
+      return { supported: true, pending: true };
+    }
+    return { supported: true, pending: false, result: normalized };
+  }
+
+  return { supported: false, pending: true };
+}
+

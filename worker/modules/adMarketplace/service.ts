@@ -30,7 +30,14 @@ import type {
   AdWalletTransactionRecord,
   ResolvedAdConfig,
 } from '../../../src/shared/adMarketplace/types.ts';
-import { normalizeKenyaPhone } from '../../../src/shared/darajaCrypto.ts';
+import {
+  doesStkCallbackAmountMatch,
+  generateCallbackToken,
+  hashCallbackToken,
+  normalizeKenyaPhone,
+  omitCallbackTokenHash,
+  verifyCallbackToken,
+} from '../../../src/shared/darajaCrypto.ts';
 import type { TaxRateRuleRow } from '../../../src/shared/migration/normalizeVendorState.ts';
 import {
   queryPlatformStkStatus,
@@ -248,12 +255,20 @@ async function loadPlatformStkRuntime(env: Env): Promise<{
   kekSecret: string;
   envFallback: PlatformStkEnvFallback;
 }> {
-  const row = await env.DB.prepare(
+  let row = await env.DB.prepare(
     'SELECT payload_json FROM platform_config WHERE config_key = ? LIMIT 1'
   )
     .bind('platform_stk_profiles')
     .first<{ payload_json: string }>()
     .catch(() => null);
+  if (!row) {
+    row = await env.DB.prepare(
+      'SELECT value_json AS payload_json FROM platform_config WHERE key = ? LIMIT 1'
+    )
+      .bind('platform_stk_profiles')
+      .first<{ payload_json: string }>()
+      .catch(() => null);
+  }
   let storedMap: Record<string, StoredPlatformStkProfile> = {};
   if (row?.payload_json) {
     try {
@@ -450,6 +465,8 @@ export async function initiateAdWalletTopupStk(opts: {
   const baseUrl = new URL(opts.requestUrl).origin;
   const { storedMap, kekSecret, envFallback } = await loadPlatformStkRuntime(opts.env);
   const amountKesWhole = Math.max(1, Math.round(amountMinor / 100));
+  const cbToken = generateCallbackToken();
+  const cbHash = hashCallbackToken(cbToken);
 
   let stkRes: { checkoutRequestId: string; merchantRequestId?: string; customerMessage?: string };
   try {
@@ -459,6 +476,7 @@ export async function initiateAdWalletTopupStk(opts: {
       kekSecret,
       envFallback,
       baseUrl,
+      callbackToken: cbToken,
       phone: normalizedPhone,
       amount: amountKesWhole,
       transactionDesc: `Maze Ad Wallet`.slice(0, 20),
@@ -498,8 +516,8 @@ export async function initiateAdWalletTopupStk(opts: {
     `INSERT INTO ad_wallet_transactions (
       id, business_id, branch_id, wallet_id, tx_type, status, amount_minor, tax_minor,
       balance_after_minor, phone, checkout_request_id, merchant_request_id, reference, notes,
-      idempotency_key, created_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'STK_TOPUP', 'PENDING', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      idempotency_key, created_by, created_at, updated_at, callback_token_hash
+    ) VALUES (?, ?, ?, ?, 'STK_TOPUP', 'PENDING', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       txRecord.id,
@@ -516,13 +534,14 @@ export async function initiateAdWalletTopupStk(opts: {
       opts.idempotencyKey,
       opts.actorUid,
       nowIso,
-      nowIso
+      nowIso,
+      cbHash
     )
     .run();
 
   return {
     wallet,
-    transaction: txRecord,
+    transaction: omitCallbackTokenHash(txRecord),
     stk_initiated: true,
     customer_message: stkRes.customerMessage || 'Check your phone to enter your M-Pesa PIN.',
   };
@@ -539,6 +558,11 @@ export async function confirmAdWalletTopupTx(opts: {
   actorUid: string;
   legalEntityId?: string | null;
   queryDarajaIfPending?: boolean;
+  requireDarajaQuery?: boolean;
+  isCallback?: boolean;
+  providedCallbackToken?: string | null;
+  callbackAmountProvided?: boolean;
+  callbackAmount?: number | null;
 }): Promise<{
   wallet: AdWalletRecord;
   transaction: AdWalletTransactionRecord;
@@ -565,21 +589,43 @@ export async function confirmAdWalletTopupTx(opts: {
   const businessId = txRow.business_id;
   const nowIso = new Date().toISOString();
   const wallet = await getOrCreateAdWallet(opts.env.DB, businessId, txRow.branch_id, nowIso);
+  const publicTx = omitCallbackTokenHash(txRow);
 
-  if (txRow.status === 'COMPLETED') {
-    return { wallet, transaction: txRow, settled_now: false };
+  // Strict pending -> final immutability: once COMPLETED, FAILED, or REVERSED, never transition.
+  if (txRow.status !== 'PENDING') {
+    return { wallet, transaction: publicTx, settled_now: false };
   }
 
-  let effectiveCode = opts.resultCode;
+  if (opts.isCallback) {
+    if (
+      txRow.callback_token_hash &&
+      !verifyCallbackToken(opts.providedCallbackToken, txRow.callback_token_hash)
+    ) {
+      return { wallet, transaction: publicTx, settled_now: false };
+    }
+    const expectedKes = Math.max(1, Math.round(Number(txRow.amount_minor || 0) / 100));
+    if (
+      !doesStkCallbackAmountMatch(
+        {
+          amountProvided: Boolean(opts.callbackAmountProvided),
+          amount: opts.callbackAmount ?? null,
+        },
+        expectedKes
+      )
+    ) {
+      return { wallet, transaction: publicTx, settled_now: false };
+    }
+  }
+
+  const mustQueryDaraja = Boolean(opts.requireDarajaQuery || opts.isCallback);
+  let effectiveCode: number | undefined = mustQueryDaraja ? undefined : opts.resultCode;
   let effectiveReceipt = cleanText(opts.mpesaReceipt, 64);
   let effectiveDesc = cleanText(opts.resultDesc, 200);
 
-  if (
-    effectiveCode === undefined &&
-    !effectiveReceipt &&
-    opts.queryDarajaIfPending &&
-    txRow.checkout_request_id
-  ) {
+  if (mustQueryDaraja || (effectiveCode === undefined && !effectiveReceipt && opts.queryDarajaIfPending)) {
+    if (!txRow.checkout_request_id) {
+      return { wallet, transaction: publicTx, settled_now: false };
+    }
     const { storedMap, kekSecret, envFallback } = await loadPlatformStkRuntime(opts.env);
     const statusRes = await queryPlatformStkStatus({
       purpose: 'ads',
@@ -588,18 +634,13 @@ export async function confirmAdWalletTopupTx(opts: {
       envFallback,
       checkoutRequestId: txRow.checkout_request_id,
     }).catch(() => null);
-    if (statusRes && !statusRes.pending && statusRes.resultCode === 0) {
-      effectiveCode = 0;
+    if (!statusRes || statusRes.pending || statusRes.resultCode === undefined) {
+      return { wallet, transaction: publicTx, settled_now: false };
+    }
+    effectiveCode = Number(statusRes.resultCode);
+    effectiveDesc = cleanText(statusRes.resultDesc, 200) || effectiveDesc;
+    if (effectiveCode === 0 && !effectiveReceipt) {
       effectiveReceipt = txRow.checkout_request_id;
-      effectiveDesc = statusRes.resultDesc || 'Confirmed via Safaricom query';
-    } else if (
-      statusRes &&
-      !statusRes.pending &&
-      statusRes.resultCode !== undefined &&
-      statusRes.resultCode !== 0
-    ) {
-      effectiveCode = Number(statusRes.resultCode ?? 1);
-      effectiveDesc = statusRes.resultDesc || 'M-Pesa STK payment failed';
     }
   }
 
@@ -617,16 +658,53 @@ export async function confirmAdWalletTopupTx(opts: {
     )
       .bind(txRow.id)
       .first<AdWalletTransactionRecord>();
-    return { wallet, transaction: updatedTx || txRow, settled_now: false };
+    return { wallet, transaction: omitCallbackTokenHash(updatedTx || txRow), settled_now: false };
   }
 
-  if (effectiveCode !== 0 && !effectiveReceipt) {
-    return { wallet, transaction: txRow, settled_now: false };
+  if (effectiveCode !== 0 && (!effectiveReceipt || mustQueryDaraja)) {
+    return { wallet, transaction: publicTx, settled_now: false };
   }
 
   const finalReceipt = effectiveReceipt || txRow.checkout_request_id || txRow.id;
   const newBalance = wallet.balance_minor + txRow.amount_minor;
   const jId = nextId('jrn');
+
+  // Claim PENDING -> COMPLETED atomically BEFORE crediting ad_wallets or posting GL journals
+  const claimRes = (await opts.env.DB.prepare(
+    `UPDATE ad_wallet_transactions
+     SET status = 'COMPLETED',
+         balance_after_minor = ?,
+         mpesa_receipt = ?,
+         journal_id = ?,
+         notes = ?,
+         updated_at = ?
+     WHERE id = ? AND business_id = ? AND status = 'PENDING'`
+  )
+    .bind(
+      newBalance,
+      finalReceipt,
+      jId,
+      effectiveDesc || `M-Pesa confirmed (${finalReceipt})`,
+      nowIso,
+      txRow.id,
+      businessId
+    )
+    .run()) as { meta?: { changes?: number } } | undefined;
+
+  if (Number(claimRes?.meta?.changes ?? 0) !== 1) {
+    const [curWallet, curTx] = await Promise.all([
+      getOrCreateAdWallet(opts.env.DB, businessId, txRow.branch_id, nowIso),
+      opts.env.DB.prepare('SELECT * FROM ad_wallet_transactions WHERE id = ? LIMIT 1')
+        .bind(txRow.id)
+        .first<AdWalletTransactionRecord>(),
+    ]);
+    return {
+      wallet: curWallet,
+      transaction: omitCallbackTokenHash(curTx || txRow),
+      settled_now: false,
+    };
+  }
+
   const coa = await ensureAdMarketplaceCoa(opts.env.DB, businessId, nowIso);
   const jData = buildAdWalletTopupJournalData({
     journalId: jId,
@@ -643,43 +721,23 @@ export async function confirmAdWalletTopupTx(opts: {
     createdAt: nowIso,
   });
 
-  const stmts: D1Statement[] = [
-    opts.env.DB.prepare(
-      `UPDATE ad_wallets
-       SET balance_minor = balance_minor + ?,
-           total_topped_up_minor = total_topped_up_minor + ?,
-           updated_at = ?
-       WHERE id = ? AND business_id = ?`
-    ).bind(txRow.amount_minor, txRow.amount_minor, nowIso, wallet.id, businessId),
-    opts.env.DB.prepare(
-      `UPDATE ad_wallet_transactions
-       SET status = 'COMPLETED',
-           balance_after_minor = ?,
-           mpesa_receipt = ?,
-           journal_id = ?,
-           notes = ?,
-           updated_at = ?
-       WHERE id = ? AND business_id = ? AND status = 'PENDING'`
-    ).bind(
-      newBalance,
-      finalReceipt,
-      jId,
-      effectiveDesc || `M-Pesa confirmed (${finalReceipt})`,
-      nowIso,
-      txRow.id,
-      businessId
-    ),
-  ];
+  const walletStmt = opts.env.DB.prepare(
+    `UPDATE ad_wallets
+     SET balance_minor = balance_minor + ?,
+         total_topped_up_minor = total_topped_up_minor + ?,
+         updated_at = ?
+     WHERE id = ? AND business_id = ?`
+  ).bind(txRow.amount_minor, txRow.amount_minor, nowIso, wallet.id, businessId);
 
   const postedId = jData
     ? await postAdJournalSafe(opts.env.DB, {
         businessId,
         postingInput: jData.postingInput,
         idempotencyKey: `ad_topup_confirm_${txRow.id}`,
-        extraStatements: stmts,
+        extraStatements: [walletStmt],
         nowIso,
       })
-    : (await runBatches(opts.env.DB, stmts), null);
+    : (await runBatches(opts.env.DB, [walletStmt]), null);
 
   const [updatedWallet, updatedTx] = await Promise.all([
     getOrCreateAdWallet(opts.env.DB, businessId, txRow.branch_id, nowIso),
@@ -688,9 +746,10 @@ export async function confirmAdWalletTopupTx(opts: {
       .first<AdWalletTransactionRecord>(),
   ]);
 
+  const safeTx = omitCallbackTokenHash(updatedTx || txRow);
   return {
     wallet: updatedWallet,
-    transaction: updatedTx ? { ...updatedTx, journal_id: postedId || updatedTx.journal_id } : txRow,
+    transaction: { ...safeTx, journal_id: postedId || safeTx.journal_id },
     settled_now: true,
   };
 }
@@ -1565,6 +1624,8 @@ export async function createPaidEventPromoOrder(opts: {
   const baseUrl = new URL(opts.requestUrl).origin;
   const { storedMap, kekSecret, envFallback } = await loadPlatformStkRuntime(opts.env);
   const feeKesWhole = Math.max(1, Math.round(totalMinor / 100));
+  const cbToken = generateCallbackToken();
+  const cbHash = hashCallbackToken(cbToken);
 
   let stkRes: { checkoutRequestId: string; merchantRequestId?: string; customerMessage?: string };
   try {
@@ -1574,6 +1635,7 @@ export async function createPaidEventPromoOrder(opts: {
       kekSecret,
       envFallback,
       baseUrl,
+      callbackToken: cbToken,
       phone: normalizedPhone,
       amount: feeKesWhole,
       transactionDesc: `Maze Event Boost`.slice(0, 20),
@@ -1604,6 +1666,7 @@ export async function createPaidEventPromoOrder(opts: {
     merchant_request_id: stkRes.merchantRequestId || null,
     mpesa_receipt: null,
     journal_id: null,
+    callback_token_hash: cbHash,
     starts_at: startsAt,
     expires_at: expiresAt,
     created_at: nowIso,
@@ -1616,7 +1679,7 @@ export async function createPaidEventPromoOrder(opts: {
   ]);
 
   return {
-    promo,
+    promo: omitCallbackTokenHash(promo),
     campaign: baseCampaign,
     wallet,
     stk_initiated: true,
@@ -1632,6 +1695,11 @@ export async function confirmPaidEventPromoStk(opts: {
   mpesaReceipt?: string | null;
   resultCode?: number;
   actorUid: string;
+  requireDarajaQuery?: boolean;
+  isCallback?: boolean;
+  providedCallbackToken?: string | null;
+  callbackAmountProvided?: boolean;
+  callbackAmount?: number | null;
 }): Promise<{ promo: AdPaidEventPromoRecord; activated_now: boolean }> {
   const row = opts.promoId && opts.businessId
     ? await opts.env.DB.prepare(
@@ -1650,14 +1718,40 @@ export async function confirmPaidEventPromoStk(opts: {
   if (!row) {
     throw new GuardError(404, 'EVENT_PROMO_NOT_FOUND', 'Paid event promotion order not found.');
   }
-  if (row.status === 'ACTIVE') {
-    return { promo: row, activated_now: false };
+  const publicRow = omitCallbackTokenHash(row);
+  if (row.status !== 'PENDING_PAYMENT') {
+    return { promo: publicRow, activated_now: false };
   }
 
-  let effectiveCode = opts.resultCode;
+  if (opts.isCallback) {
+    if (
+      row.callback_token_hash &&
+      !verifyCallbackToken(opts.providedCallbackToken, row.callback_token_hash)
+    ) {
+      return { promo: publicRow, activated_now: false };
+    }
+    const expectedKes = Math.max(1, Math.round((Number(row.fee_minor || 0) + Number(row.tax_minor || 0)) / 100));
+    if (
+      !doesStkCallbackAmountMatch(
+        {
+          amountProvided: Boolean(opts.callbackAmountProvided),
+          amount: opts.callbackAmount ?? null,
+        },
+        expectedKes
+      )
+    ) {
+      return { promo: publicRow, activated_now: false };
+    }
+  }
+
+  const mustQueryDaraja = Boolean(opts.requireDarajaQuery || opts.isCallback);
+  let effectiveCode: number | undefined = mustQueryDaraja ? undefined : opts.resultCode;
   let effectiveReceipt = cleanText(opts.mpesaReceipt, 64);
 
-  if (effectiveCode === undefined && !effectiveReceipt && row.checkout_request_id) {
+  if (mustQueryDaraja || (effectiveCode === undefined && !effectiveReceipt)) {
+    if (!row.checkout_request_id) {
+      return { promo: publicRow, activated_now: false };
+    }
     const { storedMap, kekSecret, envFallback } = await loadPlatformStkRuntime(opts.env);
     const st = await queryPlatformStkStatus({
       purpose: 'events',
@@ -1666,11 +1760,12 @@ export async function confirmPaidEventPromoStk(opts: {
       envFallback,
       checkoutRequestId: row.checkout_request_id,
     }).catch(() => null);
-    if (st && !st.pending && st.resultCode === 0) {
-      effectiveCode = 0;
+    if (!st || st.pending || st.resultCode === undefined) {
+      return { promo: publicRow, activated_now: false };
+    }
+    effectiveCode = Number(st.resultCode);
+    if (effectiveCode === 0 && !effectiveReceipt) {
       effectiveReceipt = row.checkout_request_id;
-    } else if (st && !st.pending && st.resultCode !== undefined && st.resultCode !== 0) {
-      effectiveCode = Number(st.resultCode ?? 1);
     }
   }
 
@@ -1686,23 +1781,36 @@ export async function confirmPaidEventPromoStk(opts: {
     )
       .bind(row.id)
       .first<AdPaidEventPromoRecord>();
-    return { promo: failedRow || row, activated_now: false };
+    return { promo: omitCallbackTokenHash(failedRow || row), activated_now: false };
   }
 
-  if (effectiveCode !== 0 && !effectiveReceipt) {
-    return { promo: row, activated_now: false };
+  if (effectiveCode !== 0 && (!effectiveReceipt || mustQueryDaraja)) {
+    return { promo: publicRow, activated_now: false };
   }
 
   const receipt = effectiveReceipt || row.checkout_request_id || row.id;
   const jId = nextId('jrn');
   const totalMinor = row.fee_minor + row.tax_minor;
-  const stmts: D1Statement[] = [
-    opts.env.DB.prepare(
-      `UPDATE ad_paid_event_promos
-       SET status = 'ACTIVE', mpesa_receipt = ?, journal_id = ?, updated_at = ?
-       WHERE id = ? AND business_id = ? AND status = 'PENDING_PAYMENT'`
-    ).bind(receipt, jId, nowIso, row.id, row.business_id),
-  ];
+
+  // Claim PENDING_PAYMENT -> ACTIVE atomically BEFORE updating campaigns/GL/featured event
+  const claimRes = (await opts.env.DB.prepare(
+    `UPDATE ad_paid_event_promos
+     SET status = 'ACTIVE', mpesa_receipt = ?, journal_id = ?, updated_at = ?
+     WHERE id = ? AND business_id = ? AND status = 'PENDING_PAYMENT'`
+  )
+    .bind(receipt, jId, nowIso, row.id, row.business_id)
+    .run()) as { meta?: { changes?: number } } | undefined;
+
+  if (Number(claimRes?.meta?.changes ?? 0) !== 1) {
+    const cur = await opts.env.DB.prepare(
+      'SELECT * FROM ad_paid_event_promos WHERE id = ? LIMIT 1'
+    )
+      .bind(row.id)
+      .first<AdPaidEventPromoRecord>();
+    return { promo: omitCallbackTokenHash(cur || row), activated_now: false };
+  }
+
+  const stmts: D1Statement[] = [];
   if (row.campaign_id) {
     stmts.push(
       opts.env.DB.prepare(
@@ -1738,7 +1846,7 @@ export async function confirmPaidEventPromoStk(opts: {
       extraStatements: stmts,
       nowIso,
     });
-  } else {
+  } else if (stmts.length > 0) {
     await runBatches(opts.env.DB, stmts);
   }
 
@@ -1749,7 +1857,7 @@ export async function confirmPaidEventPromoStk(opts: {
   )
     .bind(row.id)
     .first<AdPaidEventPromoRecord>();
-  return { promo: updated || row, activated_now: true };
+  return { promo: omitCallbackTokenHash(updated || row), activated_now: true };
 }
 
 async function markEventFeaturedBestEffort(
@@ -1860,8 +1968,8 @@ function buildInsertEventPromoStmt(
         id, business_id, branch_id, owner_uid, event_id, event_title, county, event_date,
         campaign_id, fee_minor, tax_minor, duration_days, status, payment_method,
         checkout_request_id, merchant_request_id, mpesa_receipt, journal_id,
-        starts_at, expires_at, idempotency_key, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        starts_at, expires_at, idempotency_key, created_at, updated_at, callback_token_hash
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       p.id,
@@ -1886,7 +1994,8 @@ function buildInsertEventPromoStmt(
       p.expires_at || null,
       idempotencyKey,
       p.created_at,
-      p.updated_at
+      p.updated_at,
+      p.callback_token_hash || null
     );
 }
 

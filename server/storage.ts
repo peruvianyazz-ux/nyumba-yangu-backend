@@ -83,6 +83,7 @@ import {
   TRIAL_DURATION_DAYS,
 } from '../src/shared/subscriptionEntitlements.ts';
 import {
+  doesCallbackPurposeMatchRow,
   listPublicPlatformStkProfiles,
   normalizeStkPurposeKey,
   queryPlatformStkStatus,
@@ -98,16 +99,23 @@ import {
 import { signOfflineLicense } from '../src/shared/offlineLicense.ts';
 import { gzipDecompressJsonBase64 } from '../src/lib/compress.ts';
 import {
+  appendCallbackTokenToUrl,
   decryptDarajaSecrets,
+  doesStkCallbackAmountMatch,
   encryptDarajaSecrets,
+  generateCallbackToken,
   generateTenantDynamicQr,
+  hashCallbackToken,
   initiateTenantStkPush,
   normalizeKenyaPhone,
+  omitCallbackTokenHash,
   parseDarajaC2bWebhook,
+  parseStkCallbackPayload,
   queryTenantStkStatus,
   sanitizeDarajaEnv,
   sanitizePublicDarajaConfig,
   sanitizeShortcodeType,
+  verifyCallbackToken,
 } from '../src/shared/darajaCrypto.ts';
 import {
   decryptCardSecrets,
@@ -116,6 +124,7 @@ import {
   initiateCloudEcrCharge,
   isPrivateOrDisallowedHost,
   normalizeUnifiedCardResult,
+  queryCloudEcrChargeStatus,
   sanitizeCloudEcrProvider,
   sanitizePublicCardEcrConfig,
   sanitizeTerminalList,
@@ -3828,6 +3837,8 @@ export class HouseholdStore {
     await this.stampVendorActivity(user.uid, { last_promo_posted_at: nowUtcIso() }).catch(() => undefined);
 
     const stkMap = await this.loadPlatformStkProfilesMap();
+    const cbToken = generateCallbackToken();
+    const cbHash = hashCallbackToken(cbToken);
     let stkRes: Awaited<ReturnType<typeof triggerPlatformStkPush>>;
     try {
       stkRes = await triggerPlatformStkPush({
@@ -3837,6 +3848,7 @@ export class HouseholdStore {
         requireExplicitKek: isStrictSecretsEnvironment(),
         envFallback: this.platformStkEnvFallback(),
         baseUrl,
+        callbackToken: cbToken,
         phone,
         amount: feeKes,
         transactionDesc: `Maze Ad ${ad.id}`.slice(0, 20),
@@ -3879,6 +3891,7 @@ export class HouseholdStore {
       status: 'pending',
       created: stamp,
       updated: stamp,
+      callback_token_hash: cbHash,
     };
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -3904,132 +3917,75 @@ export class HouseholdStore {
     };
   }
 
-  async handleMpesaCallback(body: Record<string, unknown>) {
-    const stk = ((body.Body as Record<string, unknown> | undefined)?.stkCallback || {}) as {
-      CheckoutRequestID?: string;
-      MerchantRequestID?: string;
-      ResultCode?: number;
-      ResultDesc?: string;
-      CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
-    };
-    const checkoutId = String(stk.CheckoutRequestID || '').trim();
-    if (!checkoutId) {
-      return { ResultCode: 0, ResultDesc: 'Accepted' };
+  private async settleMpesaPaymentFromQuery(
+    checkoutId: string,
+    qRes: { resultCode?: number; resultDesc?: string; pending: boolean },
+    mpesaReceipt?: string
+  ): Promise<MpesaPaymentRecord | null> {
+    if (qRes.pending || qRes.resultCode === undefined) {
+      return null;
     }
-    const resultCode = Number(stk.ResultCode ?? -1);
-    const resultDesc = String(stk.ResultDesc || '').slice(0, 200);
-    const metaItems = stk.CallbackMetadata?.Item || [];
-    const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
-    const mpesaReceipt = receiptItem?.Value ? String(receiptItem.Value).slice(0, 60) : undefined;
     const stamp = nowUtcIso();
+    const nextStatus: MpesaPaymentRecord['status'] = qRes.resultCode === 0 ? 'completed' : 'failed';
+    let settledRec: MpesaPaymentRecord | null = null;
+    let settledNow = false;
 
-    let matchedAdId = '';
-    let failedMpesaRec: MpesaPaymentRecord | null = null;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const raw = await this.kv.get(MPESA_PAYMENTS_KEY);
       const list = decodePayload<MpesaPaymentRecord[]>(raw) || [];
       const rec = list.find((p) => p.checkout_request_id === checkoutId);
-      if (!rec) break;
-      matchedAdId = rec.ad_id;
-      rec.status = resultCode === 0 ? 'completed' : 'failed';
-      rec.result_code = resultCode;
-      rec.result_desc = resultDesc;
-      if (mpesaReceipt) rec.mpesa_receipt = mpesaReceipt;
+      if (!rec) return null;
+      if (rec.status !== 'pending') {
+        return rec;
+      }
+      rec.status = nextStatus;
+      rec.result_code = qRes.resultCode;
+      rec.result_desc = String(qRes.resultDesc || '').slice(0, 200);
+      if (qRes.resultCode === 0 && mpesaReceipt) {
+        rec.mpesa_receipt = mpesaReceipt;
+      }
       rec.updated = stamp;
-      failedMpesaRec = resultCode !== 0 ? { ...rec } : null;
       try {
         await this.kv.saveIfUnchanged(MPESA_PAYMENTS_KEY, fingerprint(raw), encodePayload(list, true));
+        settledRec = { ...rec };
+        settledNow = true;
         break;
       } catch (err) {
         if (err instanceof ConflictError && attempt < 3) continue;
         throw err;
       }
     }
-    if (failedMpesaRec) {
-      const ownerUser = await this.userByUid(failedMpesaRec.owner_uid).catch(() => null);
+
+    if (!settledNow || !settledRec) {
+      return settledRec;
+    }
+
+    if (settledRec.status === 'failed') {
+      const ownerUser = await this.userByUid(settledRec.owner_uid).catch(() => null);
       const inferredPurpose: StkPaymentPurpose =
-        failedMpesaRec.payment_purpose ||
-        (String(failedMpesaRec.ad_id || '').startsWith('event:')
+        settledRec.payment_purpose ||
+        (String(settledRec.ad_id || '').startsWith('event:')
           ? 'EVENT_BOOST'
           : 'AD_PROMOTION');
       await this.appendFailedStkLog({
         id: `stkfail_${checkoutId}`,
         checkout_request_id: checkoutId,
-        owner_uid: failedMpesaRec.owner_uid,
+        owner_uid: settledRec.owner_uid,
         username: ownerUser?.username,
         shop_name: ownerUser?.vendor_profile?.shop_name || ownerUser?.username,
         payment_purpose: inferredPurpose,
-        phone: failedMpesaRec.phone,
-        amount_kes: Math.max(0, Math.round(Number(failedMpesaRec.amount || 0))),
-        result_code: resultCode,
-        error_message: resultDesc || 'M-Pesa STK payment failed or cancelled',
+        phone: settledRec.phone,
+        amount_kes: Math.max(0, Math.round(Number(settledRec.amount || 0))),
+        result_code: qRes.resultCode,
+        error_message: settledRec.result_desc || 'M-Pesa STK payment failed or cancelled',
         created_at: stamp,
       }).catch(() => undefined);
+      return settledRec;
     }
 
-    // Check if checkout matches a pending Business Subscription STK invoice
-    let matchedSubPayment: BusinessSubscriptionPayment | null = null;
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
-      const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
-      const idx = list.findIndex((p) => p.checkout_request_id === checkoutId);
-      if (idx < 0) break;
-      const cur = list[idx];
-      const nextStatus = resultCode === 0 ? 'paid' : 'failed';
-      const updatedRec: BusinessSubscriptionPayment = {
-        ...cur,
-        status: nextStatus,
-        ...(mpesaReceipt ? { mpesa_receipt: mpesaReceipt, reference: mpesaReceipt } : {}),
-        ...(resultCode === 0 ? { paid_at: stamp, marked_paid_by: 'mpesa_stk_callback' } : { notes: resultDesc || cur.notes }),
-        updated_at: stamp,
-      };
-      list[idx] = updatedRec;
-      try {
-        await this.kv.saveIfUnchanged(SUBSCRIPTION_PAYMENTS_KEY, fingerprint(raw), encodePayload(list.slice(0, 1000), true));
-        matchedSubPayment = updatedRec;
-        break;
-      } catch (err) {
-        if (err instanceof ConflictError && attempt < 3) continue;
-        throw err;
-      }
-    }
-
-    if (matchedSubPayment && matchedSubPayment.status === 'paid') {
-      if (matchedSubPayment.payment_purpose === 'ETIMS_ADDON') {
-        await this.activateEtimsAddonForUid(
-          matchedSubPayment.uid,
-          matchedSubPayment.billing
-        ).catch((err) => {
-          if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
-          return undefined;
-        });
-      } else {
-        await this.activatePaidSubscriptionForUid(
-          matchedSubPayment.uid,
-          matchedSubPayment.tier,
-          matchedSubPayment.billing
-        ).catch((err) => {
-          if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
-          return undefined;
-        });
-      }
-    } else if (matchedSubPayment && matchedSubPayment.status === 'failed') {
-      await this.appendFailedStkLog({
-        id: `stkfail_${checkoutId}`,
-        checkout_request_id: checkoutId,
-        owner_uid: matchedSubPayment.uid,
-        username: matchedSubPayment.username,
-        shop_name: matchedSubPayment.shop_name,
-        payment_purpose: matchedSubPayment.payment_purpose || 'SUBSCRIPTION',
-        phone: matchedSubPayment.phone || '',
-        amount_kes: matchedSubPayment.amount_kes,
-        result_code: resultCode,
-        error_message: resultDesc || 'Subscription STK Push failed or cancelled',
-        created_at: stamp,
-      }).catch(() => undefined);
-    }
-
-    if (resultCode === 0 && matchedAdId) {
+    const matchedAdId = settledRec.ad_id;
+    const effectiveReceipt = settledRec.mpesa_receipt || mpesaReceipt;
+    if (matchedAdId) {
       if (matchedAdId.startsWith('event:')) {
         const evtId = matchedAdId.slice('event:'.length);
         for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -4038,7 +3994,7 @@ export class HouseholdStore {
           const evt = list.find((e) => e.id === evtId);
           if (!evt) break;
           evt.is_featured = true;
-          if (mpesaReceipt) evt.mpesa_receipt = mpesaReceipt;
+          if (effectiveReceipt) evt.mpesa_receipt = effectiveReceipt;
           evt.updated = stamp;
           try {
             await this.kv.saveIfUnchanged(EVENTS_KEY, fingerprint(raw), encodePayload(list, true));
@@ -4059,7 +4015,7 @@ export class HouseholdStore {
           ad.active = true;
           const tierDays = Math.max(1, Number(ad.duration_days || getAdTierSpec(ad.ad_tier).duration_days || 7));
           ad.expires_at = new Date(Date.now() + tierDays * 86_400_000).toISOString();
-          if (mpesaReceipt) ad.mpesa_receipt = mpesaReceipt;
+          if (effectiveReceipt) ad.mpesa_receipt = effectiveReceipt;
           ad.updated = stamp.slice(0, 19);
           try {
             await this.kv.saveIfUnchanged(MARKET_ADS_KEY, fingerprint(raw), encodePayload({ ads }, true));
@@ -4071,6 +4027,196 @@ export class HouseholdStore {
           }
         }
       }
+    }
+
+    return settledRec;
+  }
+
+  private async settleSubscriptionPaymentFromQuery(
+    lookup: { checkoutRequestId?: string; paymentId?: string },
+    qRes: { resultCode?: number; resultDesc?: string; pending: boolean },
+    mpesaReceipt?: string,
+    markedBy: 'mpesa_stk_callback' | 'mpesa_stk_query' = 'mpesa_stk_query'
+  ): Promise<BusinessSubscriptionPayment | null> {
+    if (qRes.pending || qRes.resultCode === undefined) {
+      return null;
+    }
+    const stamp = nowUtcIso();
+    const nextStatus: BusinessSubscriptionPayment['status'] = qRes.resultCode === 0 ? 'paid' : 'failed';
+    let matchedSubPayment: BusinessSubscriptionPayment | null = null;
+    let settledNow = false;
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
+      const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
+      const idx = list.findIndex((p) =>
+        lookup.paymentId
+          ? p.id === lookup.paymentId
+          : Boolean(lookup.checkoutRequestId && p.checkout_request_id === lookup.checkoutRequestId)
+      );
+      if (idx < 0) return null;
+      const cur = list[idx];
+      if (cur.status !== 'pending') {
+        return cur;
+      }
+      const updatedRec: BusinessSubscriptionPayment = {
+        ...cur,
+        status: nextStatus,
+        ...(qRes.resultCode === 0 && mpesaReceipt
+          ? { mpesa_receipt: mpesaReceipt, reference: mpesaReceipt }
+          : {}),
+        ...(qRes.resultCode === 0
+          ? { paid_at: stamp, marked_paid_by: markedBy }
+          : { notes: qRes.resultDesc || cur.notes }),
+        updated_at: stamp,
+      };
+      list[idx] = updatedRec;
+      try {
+        await this.kv.saveIfUnchanged(
+          SUBSCRIPTION_PAYMENTS_KEY,
+          fingerprint(raw),
+          encodePayload(list.slice(0, 1000), true)
+        );
+        matchedSubPayment = updatedRec;
+        settledNow = true;
+        break;
+      } catch (err) {
+        if (err instanceof ConflictError && attempt < 3) continue;
+        throw err;
+      }
+    }
+
+    if (!settledNow || !matchedSubPayment) {
+      return matchedSubPayment;
+    }
+
+    if (matchedSubPayment.status === 'paid') {
+      if (matchedSubPayment.payment_purpose === 'ETIMS_ADDON') {
+        await this.activateEtimsAddonForUid(
+          matchedSubPayment.uid,
+          matchedSubPayment.billing
+        ).catch((err) => {
+          if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+          return undefined;
+        });
+      } else {
+        await this.activatePaidSubscriptionForUid(
+          matchedSubPayment.uid,
+          matchedSubPayment.tier,
+          matchedSubPayment.billing
+        ).catch((err) => {
+          if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+          return undefined;
+        });
+      }
+    } else if (matchedSubPayment.status === 'failed') {
+      await this.appendFailedStkLog({
+        id: `stkfail_${matchedSubPayment.checkout_request_id || matchedSubPayment.id}`,
+        checkout_request_id: matchedSubPayment.checkout_request_id,
+        owner_uid: matchedSubPayment.uid,
+        username: matchedSubPayment.username,
+        shop_name: matchedSubPayment.shop_name,
+        payment_purpose: matchedSubPayment.payment_purpose || 'SUBSCRIPTION',
+        phone: matchedSubPayment.phone || '',
+        amount_kes: matchedSubPayment.amount_kes,
+        result_code: qRes.resultCode,
+        error_message: qRes.resultDesc || 'Subscription STK Push failed or cancelled',
+        created_at: stamp,
+      }).catch(() => undefined);
+    }
+
+    return matchedSubPayment;
+  }
+
+  async handleMpesaCallback(
+    body: Record<string, unknown>,
+    opts?: { purpose?: string; callbackToken?: string | null }
+  ) {
+    const parsed = parseStkCallbackPayload(body);
+    const checkoutId = parsed.checkoutRequestId;
+    if (!checkoutId) {
+      return { ResultCode: 0, ResultDesc: 'Accepted' };
+    }
+
+    const mpesaRaw = await this.kv.get(MPESA_PAYMENTS_KEY);
+    const mpesaList = decodePayload<MpesaPaymentRecord[]>(mpesaRaw) || [];
+    const mpesaRec = mpesaList.find((p) => p.checkout_request_id === checkoutId);
+
+    if (mpesaRec) {
+      if (mpesaRec.status !== 'pending') {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      const inferredPurpose =
+        mpesaRec.payment_purpose ||
+        (String(mpesaRec.ad_id || '').startsWith('event:') ? 'EVENT_BOOST' : 'AD_PROMOTION');
+      if (!doesCallbackPurposeMatchRow(opts?.purpose, inferredPurpose, mpesaRec.ad_id)) {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      if (
+        mpesaRec.callback_token_hash &&
+        !verifyCallbackToken(opts?.callbackToken, mpesaRec.callback_token_hash)
+      ) {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      if (!doesStkCallbackAmountMatch(parsed, mpesaRec.amount)) {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      const queryPurpose = inferredPurpose === 'EVENT_BOOST' ? 'events' : 'ads';
+      const stkMap = await this.loadPlatformStkProfilesMap();
+      const qRes = await queryPlatformStkStatus({
+        purpose: queryPurpose,
+        storedMap: stkMap,
+        kekSecret: await this.platformDarajaKekSecretAsync(),
+        requireExplicitKek: isStrictSecretsEnvironment(),
+        envFallback: this.platformStkEnvFallback(),
+        checkoutRequestId: checkoutId,
+      }).catch(() => null);
+      if (!qRes || qRes.pending || qRes.resultCode === undefined) {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      await this.settleMpesaPaymentFromQuery(checkoutId, qRes, parsed.mpesaReceipt);
+      return { ResultCode: 0, ResultDesc: 'Accepted' };
+    }
+
+    const subList = await this.loadSubscriptionPaymentsList();
+    const subRec = subList.find((p) => p.checkout_request_id === checkoutId);
+    if (subRec) {
+      if (subRec.status !== 'pending') {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      if (!doesCallbackPurposeMatchRow(opts?.purpose, subRec.payment_purpose || 'SUBSCRIPTION')) {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      if (
+        subRec.callback_token_hash &&
+        !verifyCallbackToken(opts?.callbackToken, subRec.callback_token_hash)
+      ) {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      if (!doesStkCallbackAmountMatch(parsed, subRec.amount_kes)) {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      const queryPurpose =
+        subRec.payment_purpose === 'ETIMS_ADDON' ? 'etims_addon' : 'subscriptions';
+      const stkMap = await this.loadPlatformStkProfilesMap();
+      const qRes = await queryPlatformStkStatus({
+        purpose: queryPurpose,
+        storedMap: stkMap,
+        kekSecret: await this.platformDarajaKekSecretAsync(),
+        requireExplicitKek: isStrictSecretsEnvironment(),
+        envFallback: this.platformStkEnvFallback(),
+        checkoutRequestId: checkoutId,
+      }).catch(() => null);
+      if (!qRes || qRes.pending || qRes.resultCode === undefined) {
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+      await this.settleSubscriptionPaymentFromQuery(
+        { checkoutRequestId: checkoutId },
+        qRes,
+        parsed.mpesaReceipt,
+        'mpesa_stk_callback'
+      );
+      return { ResultCode: 0, ResultDesc: 'Accepted' };
     }
 
     return { ResultCode: 0, ResultDesc: 'Accepted' };
@@ -4299,6 +4445,8 @@ export class HouseholdStore {
     const feeKes = eventBoost.amount_kes;
 
     const stkMap = await this.loadPlatformStkProfilesMap();
+    const cbToken = generateCallbackToken();
+    const cbHash = hashCallbackToken(cbToken);
     let stkRes: Awaited<ReturnType<typeof triggerPlatformStkPush>>;
     try {
       stkRes = await triggerPlatformStkPush({
@@ -4308,6 +4456,7 @@ export class HouseholdStore {
         requireExplicitKek: isStrictSecretsEnvironment(),
         envFallback: this.platformStkEnvFallback(),
         baseUrl,
+        callbackToken: cbToken,
         phone,
         amount: feeKes,
         transactionDesc: `Maze Event ${event.id}`.slice(0, 20),
@@ -4350,6 +4499,7 @@ export class HouseholdStore {
       status: 'pending',
       created: stamp,
       updated: stamp,
+      callback_token_hash: cbHash,
     };
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -4375,24 +4525,74 @@ export class HouseholdStore {
     };
   }
 
-  async getEventStatus(user: StoredUserRecord, eventId: string) {
-    const list = decodePayload<LocalEvent[]>(await this.kv.get(EVENTS_KEY)) || [];
-    const event = list.find((e) => e.id === eventId) || null;
+  async getEventStatus(user: StoredUserRecord, eventId: string, baseUrl = '') {
+    let list = decodePayload<LocalEvent[]>(await this.kv.get(EVENTS_KEY)) || [];
+    let event = list.find((e) => e.id === eventId) || null;
     if (!event) throw new ApiError(404, 'Event not found');
     if (event.owner_uid !== user.uid && !user.admin) throw new ApiError(403, 'Not allowed');
-    const payments = decodePayload<MpesaPaymentRecord[]>(await this.kv.get(MPESA_PAYMENTS_KEY)) || [];
-    const payment = payments.find((p) => p.ad_id === `event:${eventId}`) || null;
-    return { event, payment };
+    let payments = decodePayload<MpesaPaymentRecord[]>(await this.kv.get(MPESA_PAYMENTS_KEY)) || [];
+    let payment = payments.find((p) => p.ad_id === `event:${eventId}`) || null;
+
+    if (payment && payment.status === 'pending' && payment.checkout_request_id) {
+      try {
+        const stkMap = await this.loadPlatformStkProfilesMap();
+        const qRes = await queryPlatformStkStatus({
+          purpose: 'events',
+          storedMap: stkMap,
+          kekSecret: await this.platformDarajaKekSecretAsync(),
+          requireExplicitKek: isStrictSecretsEnvironment(),
+          envFallback: this.platformStkEnvFallback(),
+          baseUrl,
+          checkoutRequestId: payment.checkout_request_id,
+        });
+        if (!qRes.pending && qRes.resultCode !== undefined) {
+          await this.settleMpesaPaymentFromQuery(payment.checkout_request_id, qRes);
+          list = decodePayload<LocalEvent[]>(await this.kv.get(EVENTS_KEY)) || [];
+          event = list.find((e) => e.id === eventId) || event;
+          payments = decodePayload<MpesaPaymentRecord[]>(await this.kv.get(MPESA_PAYMENTS_KEY)) || [];
+          payment = payments.find((p) => p.ad_id === `event:${eventId}`) || payment;
+        }
+      } catch (err) {
+        if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+      }
+    }
+
+    return { event, payment: payment ? omitCallbackTokenHash(payment) : null };
   }
 
-  async getVendorAdStatus(user: StoredUserRecord, adId: string) {
-    const doc = decodePayload<{ ads?: SponsoredAd[] }>(await this.kv.get(MARKET_ADS_KEY)) || {};
-    const ad = (doc.ads || []).find((a) => a.id === adId);
+  async getVendorAdStatus(user: StoredUserRecord, adId: string, baseUrl = '') {
+    let doc = decodePayload<{ ads?: SponsoredAd[] }>(await this.kv.get(MARKET_ADS_KEY)) || {};
+    let ad = (doc.ads || []).find((a) => a.id === adId);
     if (!ad) throw new ApiError(404, 'Ad not found');
     if (ad.owner_uid !== user.uid && !user.admin) throw new ApiError(403, 'Not allowed');
-    const payments = decodePayload<MpesaPaymentRecord[]>(await this.kv.get(MPESA_PAYMENTS_KEY)) || [];
-    const payment = payments.find((p) => p.ad_id === adId) || null;
-    return { ad, payment };
+    let payments = decodePayload<MpesaPaymentRecord[]>(await this.kv.get(MPESA_PAYMENTS_KEY)) || [];
+    let payment = payments.find((p) => p.ad_id === adId) || null;
+
+    if (payment && payment.status === 'pending' && payment.checkout_request_id) {
+      try {
+        const stkMap = await this.loadPlatformStkProfilesMap();
+        const qRes = await queryPlatformStkStatus({
+          purpose: 'ads',
+          storedMap: stkMap,
+          kekSecret: await this.platformDarajaKekSecretAsync(),
+          requireExplicitKek: isStrictSecretsEnvironment(),
+          envFallback: this.platformStkEnvFallback(),
+          baseUrl,
+          checkoutRequestId: payment.checkout_request_id,
+        });
+        if (!qRes.pending && qRes.resultCode !== undefined) {
+          await this.settleMpesaPaymentFromQuery(payment.checkout_request_id, qRes);
+          doc = decodePayload<{ ads?: SponsoredAd[] }>(await this.kv.get(MARKET_ADS_KEY)) || {};
+          ad = (doc.ads || []).find((a) => a.id === adId) || ad;
+          payments = decodePayload<MpesaPaymentRecord[]>(await this.kv.get(MPESA_PAYMENTS_KEY)) || [];
+          payment = payments.find((p) => p.ad_id === adId) || payment;
+        }
+      } catch (err) {
+        if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+      }
+    }
+
+    return { ad, payment: payment ? omitCallbackTokenHash(payment) : null };
   }
 
   async adminModerateAd(user: StoredUserRecord, adId: string, statusRaw: string) {
@@ -5405,10 +5605,10 @@ export class HouseholdStore {
       etims_config,
       etims_queue: state.etims_queue || [],
       daraja_config,
-      pos_stk_attempts: (state.pos_stk_attempts || []).slice(0, 30),
+      pos_stk_attempts: (state.pos_stk_attempts || []).slice(0, 30).map((a) => omitCallbackTokenHash(a)),
       mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
       card_ecr_config,
-      pos_card_attempts: (state.pos_card_attempts || []).slice(0, 20),
+      pos_card_attempts: (state.pos_card_attempts || []).slice(0, 20).map((a) => omitCallbackTokenHash(a)),
       active_shift: (state.shifts || []).find((s) => s.status === 'OPEN') || null,
       shifts: (state.shifts || []).slice(0, 30),
       shift_movements: (state.shift_movements || []).slice(0, 120),
@@ -5419,7 +5619,7 @@ export class HouseholdStore {
       subscription_billing: subBilling,
       subscription_paid_until: entitlements.paid_until || null,
       subscription_override: state.subscription_override || null,
-      subscription_payments: userSubPayments,
+      subscription_payments: userSubPayments.map((p) => omitCallbackTokenHash(p)),
       entitlements,
       server_now_ms: Date.now(),
     };
@@ -10636,16 +10836,20 @@ export class HouseholdStore {
     }
     await this.kv.setEx(DARAJA_WH_PREFIX + webhookToken, user.uid, 86_400 * 365 * 5);
 
-    const callbackUrl =
+    const baseCallbackUrl =
       cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
         ? cfg.callback_url
         : baseUrl
           ? `${baseUrl.replace(/\/+$/, '')}/api/mpesa/shop-callback/${webhookToken}`
           : (process.env.MPESA_CALLBACK_URL || '').trim();
 
-    if (!callbackUrl || !/^https?:\/\//i.test(callbackUrl)) {
+    if (!baseCallbackUrl || !/^https?:\/\//i.test(baseCallbackUrl)) {
       throw new ApiError(400, 'Public HTTPS callback URL is required for Daraja STK Push');
     }
+
+    const cbToken = generateCallbackToken();
+    const cbHash = hashCallbackToken(cbToken);
+    const callbackUrl = appendCallbackTokenToUrl(baseCallbackUrl, cbToken);
 
     const refPrefix = cfg.account_reference_prefix || user.vendor_profile?.shop_name || 'ShopPOS';
     const reference = String(payload.reference || `${refPrefix}-${Date.now().toString().slice(-4)}`)
@@ -10691,6 +10895,7 @@ export class HouseholdStore {
       status: 'pending',
       created: stamp,
       updated: stamp,
+      callback_token_hash: cbHash,
     };
 
     await this.mutateVendorState(user.uid, (doc) => {
@@ -10700,7 +10905,7 @@ export class HouseholdStore {
 
     return {
       ok: true,
-      attempt,
+      attempt: omitCallbackTokenHash(attempt),
       customer_message: stkRes.customerMessage || 'Customer prompted to enter M-Pesa PIN.',
     };
   }
@@ -10714,9 +10919,53 @@ export class HouseholdStore {
 
     const state = await this.loadVendorState(user.uid);
     const attempt = (state.pos_stk_attempts || []).find((a) => a.checkout_request_id === cleanId);
-    if (!attempt) throw new ApiError(404, 'Checkout request not found for this shop');
+    if (attempt) {
+      if (attempt.status === 'pending') {
+        const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret(), {
+          requireExplicitKek: isStrictSecretsEnvironment(),
+        });
+        if (state.daraja_config?.shortcode && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey) {
+          const queried = await queryTenantStkStatus({
+            uid: user.uid,
+            env: state.daraja_config.env,
+            shortcode: state.daraja_config.shortcode,
+            storeShortcode: state.daraja_config.store_shortcode,
+            consumerKey: secrets.consumer_key,
+            consumerSecret: secrets.consumer_secret,
+            passkey: secrets.passkey,
+            checkoutRequestId: cleanId,
+          }).catch(() => null);
 
-    if (attempt.status === 'pending') {
+          if (queried && !queried.pending && queried.resultCode !== undefined) {
+            const nextStatus = queried.resultCode === 0 ? ('completed' as const) : ('failed' as const);
+            const stamp = nowUtcIso();
+            const updated = await this.mutateVendorState(user.uid, (doc) => {
+              const target = (doc.pos_stk_attempts || []).find((a) => a.checkout_request_id === cleanId);
+              if (!target || target.status !== 'pending') {
+                return { changed: false, result: target || attempt };
+              }
+              target.status = nextStatus;
+              target.result_code = queried.resultCode;
+              target.result_desc = queried.resultDesc;
+              target.updated = stamp;
+              return { changed: true, result: { ...target } };
+            });
+            return { ok: true, attempt: omitCallbackTokenHash(updated) };
+          }
+        }
+      }
+
+      return { ok: true, attempt: omitCallbackTokenHash(attempt) };
+    }
+
+    const orders = decodePayload<MarketplaceOrder[]>(await this.kv.get(MARKETPLACE_ORDERS_KEY)) || [];
+    let ord = orders.find((o) => o.business_id === user.uid && o.vendor_mpesa_ref === cleanId);
+    if (!ord) throw new ApiError(404, 'Checkout request not found for this shop');
+
+    const isOrdPending =
+      ord.payment_status === 'STK_PENDING_VENDOR_DIRECT' ||
+      ord.payment_status === 'PENDING_VENDOR_DIRECT';
+    if (isOrdPending) {
       const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret(), {
         requireExplicitKek: isStrictSecretsEnvironment(),
       });
@@ -10733,61 +10982,203 @@ export class HouseholdStore {
         }).catch(() => null);
 
         if (queried && !queried.pending && queried.resultCode !== undefined) {
-          const nextStatus = queried.resultCode === 0 ? ('completed' as const) : ('failed' as const);
+          const nextPaymentStatus: MarketplaceOrder['payment_status'] =
+            queried.resultCode === 0 ? 'PAID_VENDOR_DIRECT' : 'FAILED_VENDOR_DIRECT';
           const stamp = nowUtcIso();
-          const updated = await this.mutateVendorState(user.uid, (doc) => {
-            const target = (doc.pos_stk_attempts || []).find((a) => a.checkout_request_id === cleanId);
-            if (!target) return { changed: false, result: attempt };
-            target.status = nextStatus;
-            target.result_code = queried.resultCode;
-            target.result_desc = queried.resultDesc;
-            target.updated = stamp;
-            return { changed: true, result: { ...target } };
-          });
-          return { ok: true, attempt: updated };
+          for (let attemptIdx = 0; attemptIdx < 4; attemptIdx += 1) {
+            const rawOrd = await this.kv.get(MARKETPLACE_ORDERS_KEY);
+            const curList = decodePayload<MarketplaceOrder[]>(rawOrd) || [];
+            const idx = curList.findIndex(
+              (o) => o.id === ord!.id && o.business_id === user.uid
+            );
+            if (idx < 0) break;
+            const curOrd = curList[idx];
+            if (
+              curOrd.payment_status !== 'STK_PENDING_VENDOR_DIRECT' &&
+              curOrd.payment_status !== 'PENDING_VENDOR_DIRECT'
+            ) {
+              ord = curOrd;
+              break;
+            }
+            curList[idx] = { ...curOrd, payment_status: nextPaymentStatus, updated_at: stamp };
+            try {
+              await this.kv.saveIfUnchanged(
+                MARKETPLACE_ORDERS_KEY,
+                fingerprint(rawOrd),
+                encodePayload(curList, true)
+              );
+              ord = curList[idx];
+              break;
+            } catch (err) {
+              if (err instanceof ConflictError && attemptIdx < 3) continue;
+              throw err;
+            }
+          }
         }
       }
     }
 
-    return { ok: true, attempt };
+    const mappedStatus =
+      ord.payment_status === 'PAID_VENDOR_DIRECT' || ord.payment_status === 'PAID_TO_VENDOR'
+        ? 'completed'
+        : ord.payment_status === 'FAILED_VENDOR_DIRECT'
+          ? 'failed'
+          : 'pending';
+    return {
+      ok: true,
+      attempt: {
+        checkout_request_id: cleanId,
+        owner_uid: user.uid,
+        phone: ord.shopper_phone,
+        amount: Math.max(1, Math.round(ord.total_kes)),
+        reference: ord.order_code,
+        status: mappedStatus,
+        created: ord.created_at,
+        updated: ord.updated_at,
+      },
+    };
   }
 
-  async handleTenantDarajaCallback(webhookToken: string, body: Record<string, unknown>) {
+  async handleTenantDarajaCallback(
+    webhookToken: string,
+    body: Record<string, unknown>,
+    callbackToken?: string | null
+  ) {
     const cleanToken = String(webhookToken || '').trim();
     if (!/^[a-f0-9]{16,64}$/i.test(cleanToken)) return { ResultCode: 0, ResultDesc: 'Accepted' };
     const merchantUid = await this.kv.get(DARAJA_WH_PREFIX + cleanToken);
     if (!merchantUid) return { ResultCode: 0, ResultDesc: 'Accepted' };
 
-    const stk = ((body.Body as Record<string, unknown> | undefined)?.stkCallback || {}) as {
-      CheckoutRequestID?: string;
-      ResultCode?: number;
-      ResultDesc?: string;
-      CallbackMetadata?: { Item?: Array<{ Name?: string; Value?: unknown }> };
-    };
-    const checkoutId = String(stk.CheckoutRequestID || '').trim();
+    const parsed = parseStkCallbackPayload(body);
+    const checkoutId = parsed.checkoutRequestId;
     const stamp = nowUtcIso();
 
     if (checkoutId) {
-      const resultCode = Number(stk.ResultCode ?? -1);
-      const resultDesc = String(stk.ResultDesc || '').slice(0, 200);
-      const metaItems = stk.CallbackMetadata?.Item || [];
-      const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
-      const mpesaReceipt = receiptItem?.Value ? String(receiptItem.Value).slice(0, 60) : undefined;
-
-      await this.mutateVendorState(merchantUid, (doc) => {
-        const target = (doc.pos_stk_attempts || []).find(
-          (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
-        );
-        if (!target) {
-          return { changed: false, result: null };
-        }
-        target.status = resultCode === 0 ? 'completed' : 'failed';
-        target.result_code = resultCode;
-        target.result_desc = resultDesc;
-        if (mpesaReceipt) target.mpesa_receipt = mpesaReceipt;
-        target.updated = stamp;
-        return { changed: true, result: null };
+      const state = await this.loadVendorState(merchantUid);
+      const attempt = (state.pos_stk_attempts || []).find(
+        (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
+      );
+      const secrets = decryptDarajaSecrets(state.daraja_secrets_enc, await this.darajaKekSecret(), {
+        requireExplicitKek: isStrictSecretsEnvironment(),
       });
+      const canQueryTenant = Boolean(
+        state.daraja_config?.shortcode &&
+          secrets?.consumer_key &&
+          secrets?.consumer_secret &&
+          secrets?.passkey
+      );
+
+      if (attempt) {
+        if (attempt.status !== 'pending') {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        if (
+          attempt.callback_token_hash &&
+          !verifyCallbackToken(callbackToken, attempt.callback_token_hash)
+        ) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        if (!doesStkCallbackAmountMatch(parsed, attempt.amount)) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        if (!canQueryTenant) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        const queried = await queryTenantStkStatus({
+          uid: merchantUid,
+          env: state.daraja_config!.env,
+          shortcode: state.daraja_config!.shortcode,
+          storeShortcode: state.daraja_config!.store_shortcode,
+          consumerKey: secrets!.consumer_key,
+          consumerSecret: secrets!.consumer_secret,
+          passkey: secrets!.passkey,
+          checkoutRequestId: checkoutId,
+        }).catch(() => null);
+
+        if (!queried || queried.pending || queried.resultCode === undefined) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+
+        await this.mutateVendorState(merchantUid, (doc) => {
+          const target = (doc.pos_stk_attempts || []).find(
+            (a) => a.checkout_request_id === checkoutId && a.owner_uid === merchantUid
+          );
+          if (!target || target.status !== 'pending') {
+            return { changed: false, result: null };
+          }
+          target.status = queried.resultCode === 0 ? 'completed' : 'failed';
+          target.result_code = queried.resultCode;
+          target.result_desc = String(queried.resultDesc || parsed.resultDesc || '').slice(0, 200);
+          if (queried.resultCode === 0 && parsed.mpesaReceipt) {
+            target.mpesa_receipt = parsed.mpesaReceipt;
+          }
+          target.updated = stamp;
+          return { changed: true, result: null };
+        });
+        return { ResultCode: 0, ResultDesc: 'Accepted' };
+      }
+
+      const orders = decodePayload<MarketplaceOrder[]>(await this.kv.get(MARKETPLACE_ORDERS_KEY)) || [];
+      const ord = orders.find((o) => o.business_id === merchantUid && o.vendor_mpesa_ref === checkoutId);
+      if (ord) {
+        const isOrdPending =
+          ord.payment_status === 'STK_PENDING_VENDOR_DIRECT' ||
+          ord.payment_status === 'PENDING_VENDOR_DIRECT';
+        if (!isOrdPending) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        if (ord.callback_token_hash && !verifyCallbackToken(callbackToken, ord.callback_token_hash)) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        if (!doesStkCallbackAmountMatch(parsed, ord.total_kes)) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        if (!canQueryTenant) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        const queried = await queryTenantStkStatus({
+          uid: merchantUid,
+          env: state.daraja_config!.env,
+          shortcode: state.daraja_config!.shortcode,
+          storeShortcode: state.daraja_config!.store_shortcode,
+          consumerKey: secrets!.consumer_key,
+          consumerSecret: secrets!.consumer_secret,
+          passkey: secrets!.passkey,
+          checkoutRequestId: checkoutId,
+        }).catch(() => null);
+        if (!queried || queried.pending || queried.resultCode === undefined) {
+          return { ResultCode: 0, ResultDesc: 'Accepted' };
+        }
+        const nextPaymentStatus: MarketplaceOrder['payment_status'] =
+          queried.resultCode === 0 ? 'PAID_VENDOR_DIRECT' : 'FAILED_VENDOR_DIRECT';
+        for (let attemptIdx = 0; attemptIdx < 4; attemptIdx += 1) {
+          const rawOrd = await this.kv.get(MARKETPLACE_ORDERS_KEY);
+          const curList = decodePayload<MarketplaceOrder[]>(rawOrd) || [];
+          const idx = curList.findIndex(
+            (o) => o.id === ord.id && o.business_id === merchantUid
+          );
+          if (idx < 0) break;
+          const curOrd = curList[idx];
+          if (
+            curOrd.payment_status !== 'STK_PENDING_VENDOR_DIRECT' &&
+            curOrd.payment_status !== 'PENDING_VENDOR_DIRECT'
+          ) {
+            break;
+          }
+          curList[idx] = { ...curOrd, payment_status: nextPaymentStatus, updated_at: stamp };
+          try {
+            await this.kv.saveIfUnchanged(
+              MARKETPLACE_ORDERS_KEY,
+              fingerprint(rawOrd),
+              encodePayload(curList, true)
+            );
+            break;
+          } catch (err) {
+            if (err instanceof ConflictError && attemptIdx < 3) continue;
+            throw err;
+          }
+        }
+      }
       return { ResultCode: 0, ResultDesc: 'Accepted' };
     }
 
@@ -10833,7 +11224,7 @@ export class HouseholdStore {
       throw new ApiError(403, 'Vendor account required');
     }
     const state = await this.loadVendorState(user.uid);
-    if (state.daraja_config?.env === 'production') {
+    if (classifyRuntimeEnvironment().isProduction || state.daraja_config?.env === 'production') {
       throw new ApiError(403, 'C2B sandbox simulation is disabled in Production mode.');
     }
     const amount = Math.round(Number(payload.amount || 0) * 100) / 100;
@@ -11134,12 +11525,23 @@ export class HouseholdStore {
     }
     await this.kv.setEx(CARD_ECR_WH_PREFIX + webhookToken, user.uid, 86_400 * 365 * 5);
 
-    const callbackUrl =
+    const baseCallbackUrl =
       cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
         ? cfg.callback_url
         : baseUrl
           ? `${baseUrl.replace(/\/+$/, '')}/api/card/ecr-callback/${webhookToken}`
           : '';
+
+    if (
+      payload.sandbox_simulate === true &&
+      (classifyRuntimeEnvironment().isProduction || cfg.cloud_env === 'production')
+    ) {
+      throw new ApiError(403, 'Card ECR sandbox simulation is disabled in Production mode.');
+    }
+
+    const cbToken = generateCallbackToken();
+    const cbHash = hashCallbackToken(cbToken);
+    const callbackUrl = baseCallbackUrl ? appendCallbackTokenToUrl(baseCallbackUrl, cbToken) : '';
 
     const attemptId = `ecr_${Date.now().toString(36)}_${crypto.randomBytes(5).toString('hex')}`;
     const reference =
@@ -11173,6 +11575,7 @@ export class HouseholdStore {
     const storedAttempt: UnifiedCardPaymentResult = {
       ...result,
       owner_uid: user.uid,
+      callback_token_hash: cbHash,
     };
 
     await this.mutateVendorState(user.uid, (doc) => {
@@ -11180,7 +11583,7 @@ export class HouseholdStore {
       return { changed: true, result: null };
     });
 
-    return { ok: true, result: storedAttempt };
+    return { ok: true, result: omitCallbackTokenHash(storedAttempt) };
   }
 
   async getShopCardEcrStatus(user: StoredUserRecord, attemptId: string) {
@@ -11193,10 +11596,59 @@ export class HouseholdStore {
     const state = await this.loadVendorState(user.uid);
     const attempt = (state.pos_card_attempts || []).find((a) => a.attempt_id === cleanId);
     if (!attempt) throw new ApiError(404, 'Card ECR attempt not found for this shop');
-    return { ok: true, result: attempt };
+
+    if (attempt.status === 'PENDING') {
+      const secrets = decryptCardSecrets(state.card_secrets_enc, await this.cardEcrKekSecret(), {
+        requireExplicitKek: isStrictSecretsEnvironment(),
+      });
+      const cfg = sanitizePublicCardEcrConfig(
+        state.card_ecr_config || { terminals: defaultCardTerminals() },
+        secrets
+      );
+      const terminal =
+        cfg.terminals.find((t) => t.id === attempt.terminalId) ||
+        cfg.terminals.find((t) => t.mode === 'ecr_cloud') ||
+        cfg.terminals[0];
+      const queried = await queryCloudEcrChargeStatus({
+        attemptId: cleanId,
+        provider: terminal?.cloud_provider || cfg.cloud_provider,
+        env: cfg.cloud_env,
+        endpointUrl: cfg.cloud_endpoint_url,
+        apiKey: secrets?.api_key,
+        apiSecret: secrets?.api_secret,
+        expectedAmount: attempt.amount,
+        terminal,
+      }).catch(() => null);
+      if (queried?.supported && !queried.pending && queried.result) {
+        const qRes = queried.result;
+        const updatedAttempt = await this.mutateVendorState(user.uid, (doc) => {
+          const target = (doc.pos_card_attempts || []).find((a) => a.attempt_id === cleanId);
+          if (!target || target.status !== 'PENDING') {
+            return { changed: false, result: target || attempt };
+          }
+          target.status = qRes.status;
+          if (qRes.rrn) target.rrn = qRes.rrn;
+          if (qRes.authCode) target.authCode = qRes.authCode;
+          if (qRes.cardScheme) target.cardScheme = qRes.cardScheme;
+          if (qRes.maskedPan) target.maskedPan = qRes.maskedPan;
+          if (qRes.last4) target.last4 = qRes.last4;
+          if (qRes.acquirerBank) target.acquirerBank = qRes.acquirerBank;
+          if (qRes.statusMessage) target.statusMessage = qRes.statusMessage;
+          target.updated = nowUtcIso();
+          return { changed: true, result: { ...target } };
+        });
+        return { ok: true, result: omitCallbackTokenHash(updatedAttempt) };
+      }
+    }
+
+    return { ok: true, result: omitCallbackTokenHash(attempt) };
   }
 
-  async handleTenantCardEcrCallback(webhookToken: string, body: Record<string, unknown>) {
+  async handleTenantCardEcrCallback(
+    webhookToken: string,
+    body: Record<string, unknown>,
+    callbackToken?: string | null
+  ) {
     const cleanToken = String(webhookToken || '').trim();
     if (!/^[a-f0-9]{16,64}$/i.test(cleanToken)) return { ok: true };
     const merchantUid = await this.kv.get(CARD_ECR_WH_PREFIX + cleanToken);
@@ -11207,28 +11659,92 @@ export class HouseholdStore {
     ).trim();
     if (!attemptId) return { ok: true };
 
+    const state = await this.loadVendorState(merchantUid);
+    const targetAttempt = (state.pos_card_attempts || []).find(
+      (a) => a.attempt_id === attemptId && a.owner_uid === merchantUid
+    );
+    if (!targetAttempt || targetAttempt.status !== 'PENDING') {
+      return { ok: true };
+    }
+    if (
+      targetAttempt.callback_token_hash &&
+      !verifyCallbackToken(callbackToken, targetAttempt.callback_token_hash)
+    ) {
+      return { ok: true };
+    }
+    const rawCbAmount = body.amount ?? body.Amount;
+    if (rawCbAmount !== undefined && rawCbAmount !== null && rawCbAmount !== '') {
+      const cbAmt = Number(rawCbAmount);
+      if (!Number.isFinite(cbAmt) || Math.abs(cbAmt - targetAttempt.amount) > 0.01) {
+        return { ok: true };
+      }
+    }
+
+    const secrets = decryptCardSecrets(state.card_secrets_enc, await this.cardEcrKekSecret(), {
+      requireExplicitKek: isStrictSecretsEnvironment(),
+    });
+    const cfg = sanitizePublicCardEcrConfig(
+      state.card_ecr_config || { terminals: defaultCardTerminals() },
+      secrets
+    );
+    const terminal =
+      cfg.terminals.find((t) => t.id === targetAttempt.terminalId) ||
+      cfg.terminals.find((t) => t.mode === 'ecr_cloud') ||
+      cfg.terminals[0];
+    const provider = terminal?.cloud_provider || cfg.cloud_provider;
+
+    let authoritativeResult: UnifiedCardPaymentResult | null = null;
+    if (provider === 'pesapal_sabi' && !cfg.cloud_endpoint_url) {
+      if (!secrets?.api_key || !secrets?.api_secret) {
+        return { ok: true };
+      }
+      const queried = await queryCloudEcrChargeStatus({
+        attemptId,
+        provider,
+        env: cfg.cloud_env,
+        endpointUrl: cfg.cloud_endpoint_url,
+        apiKey: secrets.api_key,
+        apiSecret: secrets.api_secret,
+        expectedAmount: targetAttempt.amount,
+        terminal,
+      }).catch(() => null);
+      if (!queried?.supported || queried.pending || !queried.result) {
+        return { ok: true };
+      }
+      authoritativeResult = queried.result;
+    } else {
+      if (!targetAttempt.callback_token_hash) {
+        return { ok: true };
+      }
+      authoritativeResult = normalizeUnifiedCardResult(body, {
+        attemptId: targetAttempt.attempt_id,
+        mode: targetAttempt.mode,
+        amount: targetAttempt.amount,
+        acquirerBank: targetAttempt.acquirerBank,
+        cardScheme: targetAttempt.cardScheme,
+        terminalId: targetAttempt.terminalId,
+        terminalLabel: targetAttempt.terminalLabel,
+      });
+    }
+
+    const finalResult = authoritativeResult;
+    if (!finalResult || finalResult.status === 'PENDING') {
+      return { ok: true };
+    }
+
     await this.mutateVendorState(merchantUid, (doc) => {
       const target = (doc.pos_card_attempts || []).find(
         (a) => a.attempt_id === attemptId && a.owner_uid === merchantUid
       );
-      if (!target) return { changed: false, result: null };
-      const normalized = normalizeUnifiedCardResult(body, {
-        attemptId: target.attempt_id,
-        mode: target.mode,
-        amount: target.amount,
-        acquirerBank: target.acquirerBank,
-        cardScheme: target.cardScheme,
-        terminalId: target.terminalId,
-        terminalLabel: target.terminalLabel,
-      });
-      target.status = normalized.status;
-      if (normalized.rrn) target.rrn = normalized.rrn;
-      if (normalized.authCode) target.authCode = normalized.authCode;
-      if (normalized.cardScheme) target.cardScheme = normalized.cardScheme;
-      if (normalized.maskedPan) target.maskedPan = normalized.maskedPan;
-      if (normalized.last4) target.last4 = normalized.last4;
-      if (normalized.acquirerBank) target.acquirerBank = normalized.acquirerBank;
-      if (normalized.statusMessage) target.statusMessage = normalized.statusMessage;
+      if (!target || target.status !== 'PENDING') return { changed: false, result: null };
+      target.status = finalResult.status;
+      if (finalResult.rrn) target.rrn = finalResult.rrn;
+      if (finalResult.authCode) target.authCode = finalResult.authCode;
+      if (finalResult.cardScheme) target.cardScheme = finalResult.cardScheme;
+      if (finalResult.maskedPan) target.maskedPan = finalResult.maskedPan;
+      if (finalResult.last4) target.last4 = finalResult.last4;
+      if (finalResult.acquirerBank) target.acquirerBank = finalResult.acquirerBank;
+      if (finalResult.statusMessage) target.statusMessage = finalResult.statusMessage;
       target.updated = nowUtcIso();
       return { changed: true, result: null };
     });
@@ -11683,7 +12199,10 @@ export class HouseholdStore {
       throw new ApiError(403, 'Vendor account required');
     }
     const all = await this.loadSubscriptionPaymentsList();
-    const payments = all.filter((p) => p.uid === user.uid).slice(0, 50);
+    const payments = all
+      .filter((p) => p.uid === user.uid)
+      .slice(0, 50)
+      .map((p) => omitCallbackTokenHash(p));
     const entitlements = await this.computeUserEntitlements(user);
     return { ok: true, payments, entitlements };
   }
@@ -11706,8 +12225,10 @@ export class HouseholdStore {
     ) {
       try {
         const stkMap = await this.loadPlatformStkProfilesMap();
+        const queryPurpose =
+          payment.payment_purpose === 'ETIMS_ADDON' ? 'etims_addon' : 'subscriptions';
         const qRes = await queryPlatformStkStatus({
-          purpose: 'subscriptions',
+          purpose: queryPurpose,
           storedMap: stkMap,
           kekSecret: await this.platformDarajaKekSecretAsync(),
           requireExplicitKek: isStrictSecretsEnvironment(),
@@ -11716,54 +12237,14 @@ export class HouseholdStore {
           checkoutRequestId: payment.checkout_request_id,
         });
         if (!qRes.pending && qRes.resultCode !== undefined) {
-          const stamp = nowUtcIso();
-          const nextStatus = qRes.resultCode === 0 ? 'paid' : 'failed';
-          for (let attempt = 0; attempt < 4; attempt += 1) {
-            const raw = await this.kv.get(SUBSCRIPTION_PAYMENTS_KEY);
-            const list = decodePayload<BusinessSubscriptionPayment[]>(raw) || [];
-            const idx = list.findIndex((p) => p.id === cleanId);
-            if (idx < 0) break;
-            list[idx] = {
-              ...list[idx],
-              status: nextStatus,
-              ...(qRes.resultCode === 0
-                ? { paid_at: stamp, marked_paid_by: 'mpesa_stk_query' }
-                : { notes: qRes.resultDesc || list[idx].notes }),
-              updated_at: stamp,
-            };
-            try {
-              await this.kv.saveIfUnchanged(
-                SUBSCRIPTION_PAYMENTS_KEY,
-                fingerprint(raw),
-                encodePayload(list.slice(0, 1000), true)
-              );
-              payment = list[idx];
-              break;
-            } catch (err) {
-              if (err instanceof ConflictError && attempt < 3) continue;
-              throw err;
-            }
-          }
-          if (nextStatus === 'paid') {
-            if (payment.payment_purpose === 'ETIMS_ADDON') {
-              await this.activateEtimsAddonForUid(payment.uid, payment.billing);
-            } else {
-              await this.activatePaidSubscriptionForUid(payment.uid, payment.tier, payment.billing);
-            }
-          } else if (nextStatus === 'failed') {
-            await this.appendFailedStkLog({
-              id: `stkfail_${payment.checkout_request_id || payment.id}`,
-              checkout_request_id: payment.checkout_request_id,
-              owner_uid: payment.uid,
-              username: payment.username,
-              shop_name: payment.shop_name,
-              payment_purpose: payment.payment_purpose || 'SUBSCRIPTION',
-              phone: payment.phone || '',
-              amount_kes: payment.amount_kes,
-              result_code: qRes.resultCode,
-              error_message: qRes.resultDesc || 'Subscription STK Push failed or cancelled',
-              created_at: stamp,
-            }).catch(() => undefined);
+          const settled = await this.settleSubscriptionPaymentFromQuery(
+            { paymentId: cleanId },
+            qRes,
+            undefined,
+            'mpesa_stk_query'
+          );
+          if (settled) {
+            payment = settled;
           }
         }
       } catch (err) {
@@ -11777,7 +12258,7 @@ export class HouseholdStore {
     const entitlements = await this.computeUserEntitlements(ownerUser, ownerState);
     return {
       ok: true,
-      payment,
+      payment: omitCallbackTokenHash(payment),
       license: ownerState.license || null,
       entitlements,
     };
@@ -11857,10 +12338,13 @@ export class HouseholdStore {
     let checkoutRequestId: string | undefined;
     let merchantRequestId: string | undefined;
     let customerMessage: string | undefined;
+    let cbHash: string | undefined;
 
     if (method === 'mpesa_stk') {
       phone = normalizeKenyaMsisdn(payload.phone);
       const stkMap = await this.loadPlatformStkProfilesMap();
+      const cbToken = generateCallbackToken();
+      cbHash = hashCallbackToken(cbToken);
       try {
         const stkRes = await triggerPlatformStkPush({
           purpose: 'subscriptions',
@@ -11869,6 +12353,7 @@ export class HouseholdStore {
           requireExplicitKek: isStrictSecretsEnvironment(),
           envFallback: this.platformStkEnvFallback(),
           baseUrl,
+          callbackToken: cbToken,
           phone,
           amount: disc.final_amount_kes,
           transactionDesc: `Maze ${spec.label}`.slice(0, 20),
@@ -11926,6 +12411,7 @@ export class HouseholdStore {
       ...(merchantRequestId ? { merchant_request_id: merchantRequestId } : {}),
       ...(reference ? { reference } : {}),
       ...(notes ? { notes } : {}),
+      ...(cbHash ? { callback_token_hash: cbHash } : {}),
       source_platform: 'web',
       created_at: stamp,
       updated_at: stamp,
@@ -11956,7 +12442,7 @@ export class HouseholdStore {
       amount_kes: disc.final_amount_kes,
       base_amount_kes: disc.base_amount_kes,
       discount_pct: disc.discount_pct,
-      payment,
+      payment: omitCallbackTokenHash(payment),
       customer_message:
         customerMessage ||
         'Payment submitted and awaiting Admin verification. Your plan upgrades immediately once marked as Paid.',
@@ -12033,10 +12519,13 @@ export class HouseholdStore {
     let checkoutRequestId: string | undefined;
     let merchantRequestId: string | undefined;
     let customerMessage: string | undefined;
+    let cbHash: string | undefined;
 
     if (method === 'mpesa_stk') {
       phone = normalizeKenyaMsisdn(payload.phone);
       const stkMap = await this.loadPlatformStkProfilesMap();
+      const cbToken = generateCallbackToken();
+      cbHash = hashCallbackToken(cbToken);
       try {
         const stkRes = await triggerPlatformStkPush({
           purpose: 'etims_addon',
@@ -12045,6 +12534,7 @@ export class HouseholdStore {
           requireExplicitKek: isStrictSecretsEnvironment(),
           envFallback: this.platformStkEnvFallback(),
           baseUrl,
+          callbackToken: cbToken,
           phone,
           amount: disc.final_amount_kes,
           transactionDesc: 'Maze KRA eTIMS'.slice(0, 20),
@@ -12101,6 +12591,7 @@ export class HouseholdStore {
       ...(merchantRequestId ? { merchant_request_id: merchantRequestId } : {}),
       ...(reference ? { reference } : {}),
       ...(notes ? { notes } : {}),
+      ...(cbHash ? { callback_token_hash: cbHash } : {}),
       source_platform: 'web',
       created_at: stamp,
       updated_at: stamp,
@@ -12130,7 +12621,7 @@ export class HouseholdStore {
       amount_kes: disc.final_amount_kes,
       base_amount_kes: disc.base_amount_kes,
       discount_pct: disc.discount_pct,
-      payment,
+      payment: omitCallbackTokenHash(payment),
       customer_message:
         customerMessage ||
         'KRA eTIMS add-on invoice submitted and awaiting Admin verification. eTIMS activates immediately once marked Paid.',
@@ -13651,7 +14142,7 @@ export class HouseholdStore {
           totalComm > 0 ? Math.round((attributedGmv / totalComm) * 10) / 10 : 0,
       },
       attributions,
-      orders,
+      orders: orders.map((o) => omitCallbackTokenHash(o)),
     };
   }
 
@@ -13782,14 +14273,38 @@ export class HouseholdStore {
       if (
         paymentMethod === 'VENDOR_MPESA_STK' &&
         vState.daraja_config?.enabled &&
-        vState.daraja_secrets_enc &&
-        baseUrl
+        vState.daraja_secrets_enc
       ) {
         const secrets = decryptDarajaSecrets(vState.daraja_secrets_enc, darajaKek, {
           requireExplicitKek: isStrictSecretsEnvironment(),
         });
         const stkPhone = normalizeKenyaPhone(shopperPhone);
-        if (stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey) {
+        const explicitCb =
+          vState.daraja_config.callback_url && /^https?:\/\//i.test(vState.daraja_config.callback_url)
+            ? vState.daraja_config.callback_url
+            : '';
+        let webhookToken = vState.daraja_config.webhook_token || '';
+        if (!webhookToken && (baseUrl || explicitCb)) {
+          webhookToken = crypto.randomBytes(16).toString('hex');
+          await this.mutateVendorState(vUser.uid, (doc) => {
+            if (!doc.daraja_config || doc.daraja_config.webhook_token) {
+              return { changed: false, result: null };
+            }
+            doc.daraja_config.webhook_token = webhookToken;
+            return { changed: true, result: null };
+          });
+        }
+        if (webhookToken) {
+          await this.kv.setEx(DARAJA_WH_PREFIX + webhookToken, vUser.uid, 86_400 * 365 * 5);
+        }
+        const baseCb =
+          explicitCb ||
+          (baseUrl && webhookToken
+            ? `${baseUrl.replace(/\/+$/, '')}/api/mpesa/shop-callback/${encodeURIComponent(webhookToken)}`
+            : '');
+        if (stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey && baseCb) {
+          const cbToken = generateCallbackToken();
+          const cbHash = hashCallbackToken(cbToken);
           const stk = await initiateTenantStkPush({
             uid: vUser.uid,
             env: vState.daraja_config.env,
@@ -13801,14 +14316,13 @@ export class HouseholdStore {
             passkey: secrets.passkey,
             phone: stkPhone,
             amount: Math.max(1, Math.round(order.total_kes)),
-            callbackUrl: `${baseUrl}/api/mpesa/shop-callback/${encodeURIComponent(
-              vState.daraja_config.webhook_token || vUser.uid
-            )}`,
+            callbackUrl: appendCallbackTokenToUrl(baseCb, cbToken),
             accountReference: order.order_code,
             transactionDesc: `Order ${order.order_code}`,
           }).catch(() => null);
           if (stk?.checkoutRequestId) {
             order.vendor_mpesa_ref = stk.checkoutRequestId;
+            order.callback_token_hash = cbHash;
           }
         }
       }
@@ -13847,7 +14361,11 @@ export class HouseholdStore {
       }
     }
 
-    return { ok: true, parent_checkout_id: parentCheckoutId, orders: createdOrders };
+    return {
+      ok: true,
+      parent_checkout_id: parentCheckoutId,
+      orders: createdOrders.map((o) => omitCallbackTokenHash(o)),
+    };
   }
 
   async claimMarketplaceVoucher(payload: Record<string, unknown>) {
@@ -13910,7 +14428,8 @@ export class HouseholdStore {
     ]);
     const orders = (decodePayload<MarketplaceOrder[]>(ordRaw) || [])
       .filter((o) => o.business_id === user.uid)
-      .slice(0, 120);
+      .slice(0, 120)
+      .map((o) => omitCallbackTokenHash(o));
     const attributions = (decodePayload<AffiliateAttributionRecord[]>(attrRaw) || [])
       .filter((a) => a.business_id === user.uid)
       .slice(0, 120);
@@ -14021,7 +14540,7 @@ export class HouseholdStore {
       ok: true,
       code,
       type: ord ? ('ORDER' as const) : ('VOUCHER_CLAIM' as const),
-      order: ord || null,
+      order: ord ? omitCallbackTokenHash(ord) : null,
       claim: attr || null,
       items_for_cart: ord ? ord.items : [],
       discount_pct: attr?.discount_pct || 0,

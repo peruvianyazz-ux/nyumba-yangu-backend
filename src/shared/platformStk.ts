@@ -1,4 +1,5 @@
 import {
+  appendCallbackTokenToUrl,
   decryptDarajaSecrets,
   encryptDarajaSecrets,
   initiateTenantStkPush,
@@ -263,6 +264,7 @@ export function resolveExecutablePlatformStkConfig(opts: {
   requireExplicitKek?: boolean;
   envFallback?: PlatformStkEnvFallback;
   baseUrl?: string;
+  allowMissingCallbackUrl?: boolean;
 }): {
   purpose: string;
   env: DarajaEnv;
@@ -298,7 +300,7 @@ export function resolveExecutablePlatformStkConfig(opts: {
     const callbackUrl = String(
       candidate.callback_url || envFb.MPESA_CALLBACK_URL || defaultCb
     ).trim();
-    if (consumerKey && consumerSecret && passkey && shortcode && callbackUrl) {
+    if (consumerKey && consumerSecret && passkey && shortcode && (callbackUrl || opts.allowMissingCallbackUrl)) {
       return {
         purpose,
         env: sanitizeDarajaEnv(candidate.env),
@@ -324,7 +326,7 @@ export function resolveExecutablePlatformStkConfig(opts: {
   const passkey = String(envFb.MPESA_PASSKEY || '').trim();
   const shortcode = String(envFb.MPESA_SHORTCODE || '').trim();
   const callbackUrl = String(envFb.MPESA_CALLBACK_URL || defaultCb).trim();
-  if (consumerKey && consumerSecret && passkey && shortcode && callbackUrl) {
+  if (consumerKey && consumerSecret && passkey && shortcode && (callbackUrl || opts.allowMissingCallbackUrl)) {
     return {
       purpose,
       env: sanitizeDarajaEnv(envFb.MPESA_ENV),
@@ -351,6 +353,7 @@ export async function triggerPlatformStkPush(opts: {
   requireExplicitKek?: boolean;
   envFallback?: PlatformStkEnvFallback;
   baseUrl?: string;
+  callbackToken?: string;
   phone: string;
   amount: number;
   accountReference?: string;
@@ -378,6 +381,10 @@ export async function triggerPlatformStkPush(opts: {
     throw err;
   }
 
+  const finalCallbackUrl = opts.callbackToken
+    ? appendCallbackTokenToUrl(cfg.callbackUrl, opts.callbackToken)
+    : cfg.callbackUrl;
+
   const result = await initiateTenantStkPush({
     uid: `platform_${cfg.purpose}`,
     env: cfg.env,
@@ -389,7 +396,7 @@ export async function triggerPlatformStkPush(opts: {
     passkey: cfg.passkey,
     phone: opts.phone,
     amount: opts.amount,
-    callbackUrl: cfg.callbackUrl,
+    callbackUrl: finalCallbackUrl,
     accountReference: opts.accountReference || cfg.accountReferencePrefix,
     transactionDesc: opts.transactionDesc,
   });
@@ -420,6 +427,7 @@ export async function queryPlatformStkStatus(opts: {
     requireExplicitKek: opts.requireExplicitKek,
     envFallback: opts.envFallback,
     baseUrl: opts.baseUrl,
+    allowMissingCallbackUrl: true,
   });
   if (!cfg) {
     return { pending: true, resultDesc: 'STK query gateway unavailable' };
@@ -434,4 +442,39 @@ export async function queryPlatformStkStatus(opts: {
     passkey: cfg.passkey,
     checkoutRequestId: opts.checkoutRequestId,
   });
+}
+
+export function doesCallbackPurposeMatchRow(
+  routePurposeRaw: string | null | undefined,
+  rowPurposeRaw: string | null | undefined,
+  adId?: string | null
+): boolean {
+  if (!routePurposeRaw || !String(routePurposeRaw).trim()) {
+    return true;
+  }
+  const routePurpose = normalizeStkPurposeKey(routePurposeRaw);
+  const rawExpected = String(rowPurposeRaw || '').trim().toUpperCase();
+  const expected =
+    rawExpected ||
+    (adId && String(adId).startsWith('event:') ? 'EVENT_BOOST' : adId ? 'AD_PROMOTION' : 'SUBSCRIPTION');
+
+  if (routePurpose === 'subscriptions') {
+    return expected === 'SUBSCRIPTION';
+  }
+  if (routePurpose === 'etims_addon') {
+    return expected === 'ETIMS_ADDON';
+  }
+  if (routePurpose === 'ads') {
+    return expected === 'AD_PROMOTION' || expected === 'AD_WALLET_TOPUP';
+  }
+  if (routePurpose === 'events') {
+    return expected === 'EVENT_BOOST';
+  }
+  if (routePurpose === 'sms') {
+    return expected === 'SMS_BUNDLE';
+  }
+  if (routePurpose === 'onboarding') {
+    return expected === 'ONBOARDING_FEE';
+  }
+  return false;
 }

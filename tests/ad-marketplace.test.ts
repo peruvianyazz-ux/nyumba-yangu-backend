@@ -245,18 +245,31 @@ test('Advertising & Promotion Marketplace: rules, tenancy, M-Pesa wallet GL jour
 
   // 3. M-Pesa Express STK push top-up + Daraja callback + balanced GL journal + refund
   const origFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  let capturedTopupCbUrl = '';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const urlStr = String(input);
     if (urlStr.includes('oauth/v1/generate')) {
       return new Response(JSON.stringify({ access_token: 'mock_daraja_token' }), { status: 200 });
     }
     if (urlStr.includes('stkpush/v1/processrequest')) {
+      const reqJson = JSON.parse(String(init?.body || '{}')) as { CallBackURL?: string };
+      capturedTopupCbUrl = String(reqJson.CallBackURL || '');
       return new Response(
         JSON.stringify({
           MerchantRequestID: 'MR_ADS_001',
           CheckoutRequestID: 'ws_CO_ADS_001',
           ResponseCode: '0',
           CustomerMessage: 'Success. Request accepted for processing',
+        }),
+        { status: 200 }
+      );
+    }
+    if (urlStr.includes('stkpushquery/v1/query')) {
+      return new Response(
+        JSON.stringify({
+          ResponseCode: '0',
+          ResultCode: '0',
+          ResultDesc: 'The service request is processed successfully.',
         }),
         { status: 200 }
       );
@@ -276,26 +289,28 @@ test('Advertising & Promotion Marketplace: rules, tenancy, M-Pesa wallet GL jour
       (stkInit.json.transaction as { checkout_request_id: string }).checkout_request_id,
       'ws_CO_ADS_001'
     );
-  } finally {
-    globalThis.fetch = origFetch;
-  }
+    const cbSearch = new URL(capturedTopupCbUrl).search;
+    assert.ok(cbSearch.includes('cb_token='));
 
-  // Trigger Daraja STK webhook callback
-  const cbRes = await callApi(env, 'POST', '/api/v2/ads/mpesa/callback', {
-    body: {
-      Body: {
-        stkCallback: {
-          CheckoutRequestID: 'ws_CO_ADS_001',
-          ResultCode: 0,
-          ResultDesc: 'The service request is processed successfully.',
-          CallbackMetadata: {
-            Item: [{ Name: 'MpesaReceiptNumber', Value: 'UBK12345XY' }],
+    // Trigger Daraja STK webhook callback with valid cb_token (confirmed via stkpushquery)
+    const cbRes = await callApi(env, 'POST', `/api/v2/ads/mpesa/callback${cbSearch}`, {
+      body: {
+        Body: {
+          stkCallback: {
+            CheckoutRequestID: 'ws_CO_ADS_001',
+            ResultCode: 0,
+            ResultDesc: 'The service request is processed successfully.',
+            CallbackMetadata: {
+              Item: [{ Name: 'MpesaReceiptNumber', Value: 'UBK12345XY' }],
+            },
           },
         },
       },
-    },
-  });
-  assert.equal(cbRes.status, 200);
+    });
+    assert.equal(cbRes.status, 200);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 
   const walletAfterTopup = await callApi(env, 'GET', '/api/v2/ads/wallet', { token: 'tok_a' });
   assert.equal(walletAfterTopup.status, 200);
@@ -624,18 +639,31 @@ test('Advertising & Promotion Marketplace: rules, tenancy, M-Pesa wallet GL jour
     .run(new Date().toISOString(), new Date().toISOString());
 
   const origFetch2 = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  let capturedEvtCbUrl = '';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const urlStr = String(input);
     if (urlStr.includes('oauth/v1/generate')) {
       return new Response(JSON.stringify({ access_token: 'mock_daraja_evt' }), { status: 200 });
     }
     if (urlStr.includes('stkpush/v1/processrequest')) {
+      const reqJson = JSON.parse(String(init?.body || '{}')) as { CallBackURL?: string };
+      capturedEvtCbUrl = String(reqJson.CallBackURL || '');
       return new Response(
         JSON.stringify({
           MerchantRequestID: 'MR_EVT_002',
           CheckoutRequestID: 'ws_CO_EVT_002',
           ResponseCode: '0',
           CustomerMessage: 'Confirm M-Pesa PIN for Event Boost',
+        }),
+        { status: 200 }
+      );
+    }
+    if (urlStr.includes('stkpushquery/v1/query')) {
+      return new Response(
+        JSON.stringify({
+          ResponseCode: '0',
+          ResultCode: '0',
+          ResultDesc: 'Confirm M-Pesa PIN for Event Boost',
         }),
         { status: 200 }
       );
@@ -660,22 +688,25 @@ test('Advertising & Promotion Marketplace: rules, tenancy, M-Pesa wallet GL jour
     assert.equal(stkEvt.status, 201);
     assert.equal(stkEvt.json.stk_initiated, true);
     assert.equal((stkEvt.json.promo as { status: string }).status, 'PENDING_PAYMENT');
+
+    const evtCbSearch = new URL(capturedEvtCbUrl).search;
+    assert.ok(evtCbSearch.includes('cb_token='));
+
+    const evtCb = await callApi(env, 'POST', `/api/v2/ads/mpesa/callback${evtCbSearch}`, {
+      body: {
+        Body: {
+          stkCallback: {
+            CheckoutRequestID: 'ws_CO_EVT_002',
+            ResultCode: 0,
+            CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'EVT99887ZZ' }] },
+          },
+        },
+      },
+    });
+    assert.equal(evtCb.status, 200);
   } finally {
     globalThis.fetch = origFetch2;
   }
-
-  const evtCb = await callApi(env, 'POST', '/api/v2/ads/mpesa/callback', {
-    body: {
-      Body: {
-        stkCallback: {
-          CheckoutRequestID: 'ws_CO_EVT_002',
-          ResultCode: 0,
-          CallbackMetadata: { Item: [{ Name: 'MpesaReceiptNumber', Value: 'EVT99887ZZ' }] },
-        },
-      },
-    },
-  });
-  assert.equal(evtCb.status, 200);
   const evtRow2 = sqlite
     .prepare('SELECT is_featured, mpesa_receipt FROM events WHERE id = ?')
     .get('evt_nbo_2') as { is_featured: number; mpesa_receipt: string };

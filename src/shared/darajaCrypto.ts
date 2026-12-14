@@ -656,3 +656,156 @@ export async function generateTenantDynamicQr(params: {
     return fallback;
   }
 }
+
+export function generateCallbackToken(): string {
+  const bytes = randomBytes(16);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+export function hashCallbackToken(token: string): string {
+  const clean = String(token || '').trim();
+  const digest = sha256(utf8ToBytes(`maze_cb_token_v1:${clean}`));
+  let hex = '';
+  for (let i = 0; i < digest.length; i += 1) {
+    hex += digest[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+export function verifyCallbackToken(providedToken: unknown, expectedHash: unknown): boolean {
+  const cleanProvided = typeof providedToken === 'string' ? providedToken.trim() : '';
+  const cleanExpected = typeof expectedHash === 'string' ? expectedHash.trim().toLowerCase() : '';
+  if (!cleanProvided || !/^[a-f0-9]{64}$/.test(cleanExpected)) {
+    return false;
+  }
+  const actual = hashCallbackToken(cleanProvided);
+  if (actual.length !== cleanExpected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actual.length; i += 1) {
+    diff |= actual.charCodeAt(i) ^ cleanExpected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function appendCallbackTokenToUrl(callbackUrl: string, token: string): string {
+  const cleanUrl = String(callbackUrl || '').trim();
+  const cleanTok = String(token || '').trim();
+  if (!cleanUrl || !cleanTok) return cleanUrl;
+  try {
+    const parsed = new URL(cleanUrl);
+    parsed.searchParams.set('cb_token', cleanTok);
+    return parsed.toString();
+  } catch {
+    const sep = cleanUrl.includes('?') ? '&' : '?';
+    return `${cleanUrl}${sep}cb_token=${encodeURIComponent(cleanTok)}`;
+  }
+}
+
+export function extractCallbackTokenFromRequestUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const val = parsed.searchParams.get('cb_token');
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function omitCallbackTokenHash<T>(record: T): T {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return record;
+  }
+  const clone = { ...(record as Record<string, unknown>) };
+  delete clone.callback_token_hash;
+  return clone as T;
+}
+
+export interface ParsedStkCallbackPayload {
+  checkoutRequestId: string;
+  merchantRequestId?: string;
+  resultCode?: number;
+  resultDesc: string;
+  mpesaReceipt?: string;
+  amountProvided: boolean;
+  amount: number | null;
+}
+
+export function parseStkCallbackPayload(body: Record<string, unknown>): ParsedStkCallbackPayload {
+  const bodyObj = body.Body as Record<string, unknown> | undefined;
+  const stk = ((bodyObj?.stkCallback as Record<string, unknown> | undefined) ||
+    (body.stkCallback as Record<string, unknown> | undefined) ||
+    body) as {
+    CheckoutRequestID?: unknown;
+    checkout_request_id?: unknown;
+    MerchantRequestID?: unknown;
+    merchant_request_id?: unknown;
+    ResultCode?: unknown;
+    result_code?: unknown;
+    ResultDesc?: unknown;
+    result_desc?: unknown;
+    MpesaReceiptNumber?: unknown;
+    mpesa_receipt?: unknown;
+    Amount?: unknown;
+    amount?: unknown;
+    CallbackMetadata?: { Item?: Array<{ Name?: unknown; Value?: unknown }> };
+  };
+
+  const checkoutRequestId = String(stk.CheckoutRequestID ?? stk.checkout_request_id ?? '').trim();
+  const merchantRequestId =
+    String(stk.MerchantRequestID ?? stk.merchant_request_id ?? '').trim() || undefined;
+
+  const rawCode = stk.ResultCode ?? stk.result_code;
+  const parsedCode =
+    rawCode !== undefined && rawCode !== null && rawCode !== '' ? Number(rawCode) : undefined;
+  const resultCode =
+    parsedCode !== undefined && Number.isFinite(parsedCode) ? parsedCode : undefined;
+  const resultDesc = String(stk.ResultDesc ?? stk.result_desc ?? '').slice(0, 200);
+
+  const metaItems = Array.isArray(stk.CallbackMetadata?.Item) ? stk.CallbackMetadata.Item : [];
+  const receiptItem = metaItems.find(
+    (i) => String(i?.Name || '').trim().toLowerCase() === 'mpesareceiptnumber'
+  );
+  const rawReceipt = receiptItem?.Value ?? stk.MpesaReceiptNumber ?? stk.mpesa_receipt;
+  const mpesaReceipt =
+    rawReceipt !== undefined && rawReceipt !== null && String(rawReceipt).trim()
+      ? String(rawReceipt).trim().slice(0, 60)
+      : undefined;
+
+  const amountItem = metaItems.find(
+    (i) => String(i?.Name || '').trim().toLowerCase() === 'amount'
+  );
+  const rawAmount = amountItem !== undefined ? amountItem.Value : stk.Amount ?? stk.amount;
+  const amountProvided = rawAmount !== undefined && rawAmount !== null && rawAmount !== '';
+  let amount: number | null = null;
+  if (amountProvided) {
+    const num = Number(rawAmount);
+    amount = Number.isFinite(num) ? num : null;
+  }
+
+  return {
+    checkoutRequestId,
+    merchantRequestId,
+    resultCode,
+    resultDesc,
+    mpesaReceipt,
+    amountProvided,
+    amount,
+  };
+}
+
+export function doesStkCallbackAmountMatch(
+  parsed: Pick<ParsedStkCallbackPayload, 'amountProvided' | 'amount'>,
+  expectedAmountKes: number
+): boolean {
+  if (!parsed.amountProvided) return true;
+  if (parsed.amount === null || !Number.isFinite(parsed.amount) || parsed.amount <= 0) {
+    return false;
+  }
+  const expectedRounded = Math.max(1, Math.round(Number(expectedAmountKes || 0)));
+  return Math.round(parsed.amount) === expectedRounded;
+}
+

@@ -98,6 +98,12 @@ const CORE_BASE_DDL_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS sync_idempotency (business_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, table_name TEXT NOT NULL, row_key TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (business_id, idempotency_key))`,
   `CREATE TABLE IF NOT EXISTS canonical_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, canonical_key TEXT NOT NULL, department TEXT NOT NULL, category TEXT NOT NULL, brand TEXT, unit TEXT NOT NULL, specs TEXT, ref_price REAL NOT NULL DEFAULT 0, barcode TEXT, store_hint TEXT, county TEXT, search_text TEXT DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS transport_routes (id TEXT PRIMARY KEY, origin_county TEXT NOT NULL, origin_town TEXT NOT NULL, destination_county TEXT NOT NULL, destination_town TEXT NOT NULL, mode TEXT NOT NULL, operator_hint TEXT, distance_km REAL NOT NULL DEFAULT 0, est_duration_min INTEGER NOT NULL DEFAULT 0, fare_min_kes REAL NOT NULL DEFAULT 0, fare_max_kes REAL NOT NULL DEFAULT 0, fare_typical_kes REAL NOT NULL DEFAULT 0, notes TEXT)`,
+  `CREATE TABLE IF NOT EXISTS business_type_configs (business_type TEXT NOT NULL, tier TEXT NOT NULL, max_skus INTEGER, updated_at TEXT NOT NULL, PRIMARY KEY (business_type, tier))`,
+  `CREATE TABLE IF NOT EXISTS vendor_quota_snapshot (uid TEXT PRIMARY KEY, sku_count INTEGER NOT NULL DEFAULT 0, staff_count INTEGER NOT NULL DEFAULT 0, manager_count INTEGER NOT NULL DEFAULT 0, paid_until TEXT, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS mpesa_payments (checkout_request_id TEXT PRIMARY KEY, merchant_request_id TEXT, ad_id TEXT NOT NULL, owner_uid TEXT NOT NULL, phone TEXT NOT NULL, amount INTEGER NOT NULL, payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION', status TEXT NOT NULL DEFAULT 'pending', mpesa_receipt TEXT, result_code INTEGER, result_desc TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL, owner_username TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, county TEXT NOT NULL, venue TEXT NOT NULL, event_date TEXT NOT NULL, event_time TEXT NOT NULL DEFAULT '10:00', entry_fee_kes INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT '', organizer_name TEXT NOT NULL, is_featured INTEGER NOT NULL DEFAULT 0, mpesa_receipt TEXT, created TEXT NOT NULL, updated TEXT NOT NULL, expires_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS admin_audit_logs (id TEXT PRIMARY KEY, actor_uid TEXT NOT NULL, actor_username TEXT NOT NULL, action TEXT NOT NULL, target_uid TEXT, target_username TEXT, reference TEXT, reason TEXT, amount_kes INTEGER, details TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS failed_stk_logs (id TEXT PRIMARY KEY, checkout_request_id TEXT, owner_uid TEXT NOT NULL, username TEXT, shop_name TEXT, payment_purpose TEXT NOT NULL, phone TEXT NOT NULL, amount_kes INTEGER NOT NULL, result_code INTEGER, error_message TEXT NOT NULL, created_at TEXT NOT NULL)`,
 ];
 
 const migDir = path.resolve(process.cwd(), 'migrations');
@@ -173,7 +179,7 @@ type BootstrapStep =
   | { kind: 'vendor_sale_uuids_backfill' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v22';
+const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v23';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = ${JSON.stringify(CORE_BASE_DDL_STATEMENTS, null, 2)};
@@ -363,7 +369,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
   }
 
   try {
-    const [tablesRow, jobsRow, approvalCols, expenseCols, pfTxCols] = await Promise.all([
+    const [tablesRow, jobsRow, approvalCols, expenseCols, pfTxCols, adWalletTxCols] = await Promise.all([
       db
         .prepare(
           "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs', 'price_intelligence_rules', 'canonical_price_history', 'canonical_product_substitutes', 'price_alerts', 'price_alert_deliveries', 'pf_project_plans', 'pf_project_plan_items', 'pf_project_plan_rules', 'partners', 'partner_rules', 'partner_commission_schedules', 'partner_feed_runs', 'partner_catalog_items', 'partner_clicks', 'partner_conversions', 'partner_reconciliations', 'partner_reconciliation_lines', 'ad_pricing_rules', 'ad_wallets', 'ad_wallet_transactions', 'ad_campaigns', 'ad_dedup_buckets', 'ad_telemetry_events', 'ad_daily_metrics', 'ad_conversions', 'ad_paid_event_promos')"
@@ -386,6 +392,10 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
         .prepare('PRAGMA table_info("pf_transactions")')
         .all<{ name: string }>()
         .catch(() => ({ results: [] as Array<{ name: string }> })),
+      db
+        .prepare('PRAGMA table_info("ad_wallet_transactions")')
+        .all<{ name: string }>()
+        .catch(() => ({ results: [] as Array<{ name: string }> })),
     ]);
     const hasApprovalWf = (approvalCols.results || []).some(
       (c) => String(c.name).toLowerCase() === 'workflow_instance_id'
@@ -396,12 +406,16 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
     const hasPfPlanLink = (pfTxCols.results || []).some(
       (c) => String(c.name).toLowerCase() === 'project_plan_id'
     );
+    const hasAdWalletCbHash = (adWalletTxCols.results || []).some(
+      (c) => String(c.name).toLowerCase() === 'callback_token_hash'
+    );
     if (
       Number(tablesRow?.cnt || 0) === 68 &&
       Boolean(jobsRow?.sql && jobsRow.sql.includes('partner_image_sync')) &&
       hasApprovalWf &&
       hasExpenseStage &&
-      hasPfPlanLink
+      hasPfPlanLink &&
+      hasAdWalletCbHash
     ) {
       await db
         .prepare(

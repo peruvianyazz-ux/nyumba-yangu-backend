@@ -730,6 +730,7 @@ export interface PosStkPaymentAttempt {
   mpesa_receipt?: string;
   result_code?: number;
   result_desc?: string;
+  callback_token_hash?: string;
   created: string;
   updated: string;
 }
@@ -792,6 +793,7 @@ export interface UnifiedCardPaymentResult {
   terminalLabel?: string;
   kraPaymentCode: '04';
   statusMessage?: string;
+  callback_token_hash?: string;
   created?: string;
   updated: string;
 }
@@ -931,6 +933,7 @@ export interface MpesaPaymentRecord {
   mpesa_receipt?: string;
   result_code?: number;
   result_desc?: string;
+  callback_token_hash?: string;
   created: string;
   updated: string;
 }
@@ -1298,6 +1301,7 @@ export interface BusinessSubscriptionPayment {
   updated_at: string;
   paid_at?: string;
   marked_paid_by?: string;
+  callback_token_hash?: string;
 }
 
 export interface VendorSubscriptionOverride {
@@ -2479,6 +2483,7 @@ export interface MarketplaceOrder {
   payment_method: MarketplaceOrderPaymentMethod;
   payment_status: string;
   vendor_mpesa_ref?: string;
+  callback_token_hash?: string;
   subtotal_kes: number;
   discount_kes: number;
   total_kes: number;

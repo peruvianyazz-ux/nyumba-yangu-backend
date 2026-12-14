@@ -1,4 +1,5 @@
 import { BUSINESS_VERTICALS, normalizeBusinessVerticalId } from './businessVerticals.ts';
+import { omitCallbackTokenHash } from './darajaCrypto.ts';
 import {
   resolveEffectiveBusinessEntitlements,
   resolveFreeSkuLimitForVertical,
@@ -528,9 +529,9 @@ export function buildAdminDeepSummary(opts: {
       by_vertical: Array.from(verticalSummaryMap.values()),
     },
     vendors: vendorRows,
-    subscription_payments: payments.slice(0, 300),
+    subscription_payments: payments.slice(0, 300).map((p) => omitCallbackTokenHash(p)),
     overrides: opts.overrides,
-    recent_mpesa_payments: [...opts.mpesaPayments].slice(0, 100),
+    recent_mpesa_payments: [...opts.mpesaPayments].slice(0, 100).map((p) => omitCallbackTokenHash(p)),
     failed_stk_logs: mergedFailedStkLogs,
     admin_audit_logs: mergedAuditLogs,
     pricing: opts.pricing,

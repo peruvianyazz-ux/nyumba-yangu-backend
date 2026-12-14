@@ -1212,7 +1212,9 @@ app.get(
   '/api/events/:id/status',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
-    res.json(await store.getEventStatus(user, String(req.params.id || '')));
+    res.json(
+      await store.getEventStatus(user, String(req.params.id || ''), resolveRequestBaseUrl(req))
+    );
   })
 );
 
@@ -1489,7 +1491,9 @@ app.get(
   '/api/business/ads/:id/status',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
-    res.json(await store.getVendorAdStatus(user, String(req.params.id || '')));
+    res.json(
+      await store.getVendorAdStatus(user, String(req.params.id || ''), resolveRequestBaseUrl(req))
+    );
   })
 );
 
@@ -1499,7 +1503,8 @@ app.post(
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body || {}) as Record<string, unknown>;
-    res.json(await store.handleMpesaCallback(body));
+    const callbackToken = typeof req.query.cb_token === 'string' ? req.query.cb_token : null;
+    res.json(await store.handleMpesaCallback(body, { purpose: '', callbackToken }));
   })
 );
 
@@ -1508,7 +1513,13 @@ app.post(
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body || {}) as Record<string, unknown>;
-    res.json(await store.handleMpesaCallback(body));
+    const callbackToken = typeof req.query.cb_token === 'string' ? req.query.cb_token : null;
+    res.json(
+      await store.handleMpesaCallback(body, {
+        purpose: String(req.params.purpose || ''),
+        callbackToken,
+      })
+    );
   })
 );
 
@@ -1597,7 +1608,14 @@ app.post(
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body || {}) as Record<string, unknown>;
-    res.json(await store.handleTenantDarajaCallback(String(req.params.token || ''), body));
+    const callbackToken = typeof req.query.cb_token === 'string' ? req.query.cb_token : null;
+    res.json(
+      await store.handleTenantDarajaCallback(
+        String(req.params.token || ''),
+        body,
+        callbackToken
+      )
+    );
   })
 );
 
@@ -1606,7 +1624,14 @@ app.post(
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body || {}) as Record<string, unknown>;
-    res.json(await store.handleTenantDarajaCallback(String(req.params.token || ''), body));
+    const callbackToken = typeof req.query.cb_token === 'string' ? req.query.cb_token : null;
+    res.json(
+      await store.handleTenantDarajaCallback(
+        String(req.params.token || ''),
+        body,
+        callbackToken
+      )
+    );
   })
 );
 
@@ -1651,7 +1676,14 @@ app.post(
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body || {}) as Record<string, unknown>;
-    res.json(await store.handleTenantCardEcrCallback(String(req.params.token || ''), body));
+    const callbackToken = typeof req.query.cb_token === 'string' ? req.query.cb_token : null;
+    res.json(
+      await store.handleTenantCardEcrCallback(
+        String(req.params.token || ''),
+        body,
+        callbackToken
+      )
+    );
   })
 );
 

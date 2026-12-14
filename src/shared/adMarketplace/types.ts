@@ -116,6 +116,7 @@ export interface AdWalletTransactionRecord {
   journal_id?: string | null;
   reference?: string | null;
   notes?: string | null;
+  callback_token_hash?: string | null;
   created_by?: string | null;
   created_at: string;
   updated_at: string;
@@ -252,6 +253,7 @@ export interface AdPaidEventPromoRecord {
   journal_id?: string | null;
   starts_at?: string | null;
   expires_at?: string | null;
+  callback_token_hash?: string | null;
   created_at: string;
   updated_at: string;
 }

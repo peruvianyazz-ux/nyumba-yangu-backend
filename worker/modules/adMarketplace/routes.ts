@@ -15,6 +15,11 @@ import type {
   AdPricingRuleRecord,
   AdWalletTransactionRecord,
 } from '../../../src/shared/adMarketplace/types.ts';
+import {
+  extractCallbackTokenFromRequestUrl,
+  omitCallbackTokenHash,
+  parseStkCallbackPayload,
+} from '../../../src/shared/darajaCrypto.ts';
 import { GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -209,7 +214,7 @@ export const adMarketplaceModule: WorkerModule = {
         business_id: businessId,
         branch_id: branchId,
         wallet,
-        transactions: txRes.results || [],
+        transactions: (txRes.results || []).map(omitCallbackTokenHash),
       });
     });
 
@@ -239,7 +244,7 @@ export const adMarketplaceModule: WorkerModule = {
         phone: String(body.phone || ''),
         amountMinor,
         channel: body.channel === 'bank' ? 'bank' : 'mpesa',
-        mpesaReceiptOverride: cleanText(body.mpesa_receipt, 64),
+        mpesaReceiptOverride: ctx.is_platform_admin ? cleanText(body.mpesa_receipt, 64) : null,
         actorUid: effectiveActorUid(ctx),
         idempotencyKey: idemKey,
       });
@@ -271,15 +276,16 @@ export const adMarketplaceModule: WorkerModule = {
         env,
         businessId,
         txId: params.id,
-        mpesaReceipt: cleanText(body.mpesa_receipt, 64),
+        mpesaReceipt: ctx.is_platform_admin ? cleanText(body.mpesa_receipt, 64) : null,
         resultCode:
-          body.result_code !== undefined && body.result_code !== null
+          ctx.is_platform_admin && body.result_code !== undefined && body.result_code !== null
             ? Number(body.result_code)
             : undefined,
-        resultDesc: cleanText(body.result_desc, 200),
+        resultDesc: ctx.is_platform_admin ? cleanText(body.result_desc, 200) : null,
         actorUid: effectiveActorUid(ctx),
         legalEntityId,
         queryDarajaIfPending: true,
+        requireDarajaQuery: !ctx.is_platform_admin,
       });
 
       return jsonResponse({ ok: true, ...res });
@@ -951,7 +957,7 @@ export const adMarketplaceModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
-        promos: res.results || [],
+        promos: (res.results || []).map(omitCallbackTokenHash),
       });
     });
 
@@ -992,7 +998,7 @@ export const adMarketplaceModule: WorkerModule = {
         shopName: cleanText(body.shop_name, 120),
         paymentMethod,
         phone: cleanText(body.phone, 24),
-        mpesaReceiptOverride: cleanText(body.mpesa_receipt, 64),
+        mpesaReceiptOverride: ctx.is_platform_admin ? cleanText(body.mpesa_receipt, 64) : null,
         idempotencyKey: idemKey,
       });
 
@@ -1021,12 +1027,13 @@ export const adMarketplaceModule: WorkerModule = {
         env,
         businessId,
         promoId: params.id,
-        mpesaReceipt: cleanText(body.mpesa_receipt, 64),
+        mpesaReceipt: ctx.is_platform_admin ? cleanText(body.mpesa_receipt, 64) : null,
         resultCode:
-          body.result_code !== undefined && body.result_code !== null
+          ctx.is_platform_admin && body.result_code !== undefined && body.result_code !== null
             ? Number(body.result_code)
             : undefined,
         actorUid: effectiveActorUid(ctx),
+        requireDarajaQuery: !ctx.is_platform_admin,
       });
 
       return jsonResponse({ ok: true, ...res });
@@ -1139,29 +1146,13 @@ export const adMarketplaceModule: WorkerModule = {
     // 8. Safaricom Daraja STK Callback for Ad Wallet Top-ups & Event Promotions
     router.post('/api/v2/ads/mpesa/callback', async ({ request, env }) => {
       const body = await readJsonBody(request);
-      const stk =
-        (body.Body as { stkCallback?: Record<string, unknown> } | undefined)?.stkCallback ||
-        (body.stkCallback as Record<string, unknown> | undefined) ||
-        body;
-
-      const checkoutRequestId = cleanText(stk.CheckoutRequestID ?? stk.checkout_request_id, 96);
+      const parsed = parseStkCallbackPayload(body);
+      const checkoutRequestId = cleanText(parsed.checkoutRequestId, 96);
       if (!checkoutRequestId) {
-        return jsonResponse({ ResultCode: 0, ResultDesc: 'Ignored: missing CheckoutRequestID' }, 200);
+        return jsonResponse({ ResultCode: 0, ResultDesc: 'Accepted' }, 200);
       }
 
-      const resultCode = Number(stk.ResultCode ?? stk.result_code ?? 0);
-      const resultDesc = cleanText(stk.ResultDesc ?? stk.result_desc, 200);
-      const metaItems =
-        (stk.CallbackMetadata as { Item?: Array<{ Name?: string; Value?: unknown }> } | undefined)
-          ?.Item || [];
-      let mpesaReceipt = cleanText(stk.MpesaReceiptNumber ?? stk.mpesa_receipt, 64);
-      if (!mpesaReceipt && Array.isArray(metaItems)) {
-        const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
-        if (receiptItem && receiptItem.Value != null) {
-          mpesaReceipt = cleanText(String(receiptItem.Value), 64);
-        }
-      }
-
+      const providedCallbackToken = extractCallbackTokenFromRequestUrl(request.url);
       const walletTx = await env.DB.prepare(
         'SELECT id, business_id FROM ad_wallet_transactions WHERE checkout_request_id = ? LIMIT 1'
       )
@@ -1175,11 +1166,15 @@ export const adMarketplaceModule: WorkerModule = {
           businessId: walletTx.business_id,
           txId: walletTx.id,
           checkoutRequestId,
-          mpesaReceipt,
-          resultCode,
-          resultDesc,
+          mpesaReceipt: parsed.mpesaReceipt || null,
+          resultDesc: parsed.resultDesc,
           actorUid: 'mpesa_callback',
-          queryDarajaIfPending: false,
+          queryDarajaIfPending: true,
+          requireDarajaQuery: true,
+          isCallback: true,
+          providedCallbackToken,
+          callbackAmountProvided: parsed.amountProvided,
+          callbackAmount: parsed.amount,
         }).catch(() => undefined);
       } else {
         const eventPromo = await env.DB.prepare(
@@ -1194,9 +1189,13 @@ export const adMarketplaceModule: WorkerModule = {
             businessId: eventPromo.business_id,
             promoId: eventPromo.id,
             checkoutRequestId,
-            mpesaReceipt,
-            resultCode,
+            mpesaReceipt: parsed.mpesaReceipt || null,
             actorUid: 'mpesa_callback',
+            requireDarajaQuery: true,
+            isCallback: true,
+            providedCallbackToken,
+            callbackAmountProvided: parsed.amountProvided,
+            callbackAmount: parsed.amount,
           }).catch(() => undefined);
         }
       }
