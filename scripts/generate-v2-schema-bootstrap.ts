@@ -217,7 +217,7 @@ for (const file of files) {
 
 const outPath = path.resolve(process.cwd(), 'worker/modules/_shared/v2SchemaBootstrap.ts');
 const content = `/* eslint-disable */
-// AUTO-GENERATED from migrations/0020..0086 by scripts/generate-v2-schema-bootstrap.ts.
+// AUTO-GENERATED from migrations/0020..0087 by scripts/generate-v2-schema-bootstrap.ts.
 // In strict environments (production, staging, preview), ensureV2Schema performs a fast,
 // read-only structural verification and fails closed with 503 SCHEMA_MIGRATION_REQUIRED if
 // migrations are missing (zero runtime DDL replay).
@@ -338,6 +338,7 @@ const JOBS_INDEX_SQLS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_jobs_due ON jobs (status, next_run_at ASC)',
   'CREATE INDEX IF NOT EXISTS idx_jobs_biz_status ON jobs (business_id, status, updated_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_jobs_status_updated ON jobs (status, updated_at DESC)',
+  "CREATE INDEX IF NOT EXISTS idx_jobs_running_lease ON jobs (status, locked_at ASC, attempts, max_attempts, id) WHERE status = 'running'",
 ];
 
 const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = ${JSON.stringify(steps, null, 2)};

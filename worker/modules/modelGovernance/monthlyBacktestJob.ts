@@ -750,7 +750,7 @@ export async function enqueueMonthlyModelBacktestJobs(
     .prepare(
       `SELECT b.id AS business_id, b.default_branch_id
        FROM businesses b
-       WHERE UPPER(COALESCE(b.status, 'active')) = 'ACTIVE'
+       WHERE b.status IN ('ACTIVE', 'active')
          AND NOT EXISTS (
            SELECT 1 FROM jobs j
            WHERE j.business_id = b.id

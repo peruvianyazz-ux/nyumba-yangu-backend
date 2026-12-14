@@ -27,10 +27,17 @@ async function enqueueNightlyAccountingJobs(
 
   try {
     const dueTemplates = await env.DB.prepare(
-      `SELECT id, business_id, branch_id, next_run_date
-       FROM recurring_journal_templates
-       WHERE active = 1 AND next_run_date <= ?
-       ORDER BY next_run_date ASC
+      `SELECT t.id, t.business_id, t.branch_id, t.next_run_date
+       FROM recurring_journal_templates t
+       WHERE t.active = 1
+         AND t.next_run_date <= ?
+         AND NOT EXISTS (
+           SELECT 1 FROM jobs j
+           WHERE j.business_id = t.business_id
+             AND j.type = 'recurring_journal'
+             AND j.idempotency_key = ('rec:' || t.id || ':' || t.next_run_date)
+         )
+       ORDER BY t.next_run_date ASC
        LIMIT 10`
     )
       .bind(todayDate)
@@ -95,20 +102,54 @@ async function enqueueNightlyAccountingJobs(
       }
 
       const periodYm = todayDate.slice(0, 7);
+      const depIdemKey = `monthly_dep:${periodYm}`;
       const depBizRes = await env.DB.prepare(
-        `SELECT DISTINCT fa.business_id, fa.branch_id
-         FROM fixed_assets fa
-         WHERE fa.status IN ('ACTIVE', 'IMPAIRED')
-           AND COALESCE(fa.last_depreciated_ym, '') != ?
-           AND NOT EXISTS (
-             SELECT 1 FROM jobs j
-             WHERE j.business_id = fa.business_id
-               AND j.type = 'fixed_asset_depreciation'
-               AND j.idempotency_key = ?
+        `SELECT DISTINCT business_id, branch_id FROM (
+           SELECT * FROM (
+             SELECT DISTINCT fa.business_id, fa.branch_id
+             FROM fixed_assets fa
+             WHERE fa.status IN ('ACTIVE', 'IMPAIRED')
+               AND fa.last_depreciated_ym IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM jobs j
+                 WHERE j.business_id = fa.business_id
+                   AND j.type = 'fixed_asset_depreciation'
+                   AND j.idempotency_key = ?
+               )
+             LIMIT 10
            )
+           UNION ALL
+           SELECT * FROM (
+             SELECT DISTINCT fa.business_id, fa.branch_id
+             FROM fixed_assets fa
+             WHERE fa.status IN ('ACTIVE', 'IMPAIRED')
+               AND fa.last_depreciated_ym < ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM jobs j
+                 WHERE j.business_id = fa.business_id
+                   AND j.type = 'fixed_asset_depreciation'
+                   AND j.idempotency_key = ?
+               )
+             LIMIT 10
+           )
+           UNION ALL
+           SELECT * FROM (
+             SELECT DISTINCT fa.business_id, fa.branch_id
+             FROM fixed_assets fa
+             WHERE fa.status IN ('ACTIVE', 'IMPAIRED')
+               AND fa.last_depreciated_ym > ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM jobs j
+                 WHERE j.business_id = fa.business_id
+                   AND j.type = 'fixed_asset_depreciation'
+                   AND j.idempotency_key = ?
+               )
+             LIMIT 10
+           )
+         )
          LIMIT 10`
       )
-        .bind(periodYm, `monthly_dep:${periodYm}`)
+        .bind(depIdemKey, periodYm, depIdemKey, periodYm, depIdemKey)
         .all<{ business_id: string; branch_id: string }>()
         .catch(() => ({ results: [] as { business_id: string; branch_id: string }[] }));
 
@@ -194,23 +235,79 @@ async function enqueueNightlyAccountingJobs(
 
     const currentPeriodYm = todayDate.slice(0, 7);
     const currentDay = Math.max(1, Math.min(31, Number(todayDate.slice(8, 10) || '1')));
+    const rentIdemKey = `re_rent_sched:${currentPeriodYm}`;
+    const monthStartDate = `${currentPeriodYm}-01`;
     const dueRentBizRes = await env.DB.prepare(
-      `SELECT DISTINCT l.business_id, l.branch_id
-       FROM re_leases l
-       WHERE l.status = 'ACTIVE'
-         AND l.start_date <= ?
-         AND l.end_date >= ?
-         AND l.billing_day <= ?
-         AND COALESCE(l.last_billed_period_ym, '') != ?
-         AND NOT EXISTS (
-           SELECT 1 FROM jobs j
-           WHERE j.business_id = l.business_id
-             AND j.type = 'real_estate_rent_invoicing'
-             AND j.idempotency_key = ?
+      `SELECT DISTINCT business_id, branch_id FROM (
+         SELECT * FROM (
+           SELECT DISTINCT l.business_id, l.branch_id
+           FROM re_leases l
+           WHERE l.status = 'ACTIVE'
+             AND l.last_billed_period_ym IS NULL
+             AND l.billing_day <= ?
+             AND l.start_date <= ?
+             AND l.end_date >= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM jobs j
+               WHERE j.business_id = l.business_id
+                 AND j.type = 'real_estate_rent_invoicing'
+                 AND j.idempotency_key = ?
+             )
+           LIMIT 10
          )
+         UNION ALL
+         SELECT * FROM (
+           SELECT DISTINCT l.business_id, l.branch_id
+           FROM re_leases l
+           WHERE l.status = 'ACTIVE'
+             AND l.last_billed_period_ym < ?
+             AND l.billing_day <= ?
+             AND l.start_date <= ?
+             AND l.end_date >= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM jobs j
+               WHERE j.business_id = l.business_id
+                 AND j.type = 'real_estate_rent_invoicing'
+                 AND j.idempotency_key = ?
+             )
+           LIMIT 10
+         )
+         UNION ALL
+         SELECT * FROM (
+           SELECT DISTINCT l.business_id, l.branch_id
+           FROM re_leases l
+           WHERE l.status = 'ACTIVE'
+             AND l.last_billed_period_ym > ?
+             AND l.billing_day <= ?
+             AND l.start_date <= ?
+             AND l.end_date >= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM jobs j
+               WHERE j.business_id = l.business_id
+                 AND j.type = 'real_estate_rent_invoicing'
+                 AND j.idempotency_key = ?
+             )
+           LIMIT 10
+         )
+       )
        LIMIT 10`
     )
-      .bind(todayDate, `${currentPeriodYm}-01`, currentDay, currentPeriodYm, `re_rent_sched:${currentPeriodYm}`)
+      .bind(
+        currentDay,
+        todayDate,
+        monthStartDate,
+        rentIdemKey,
+        currentPeriodYm,
+        currentDay,
+        todayDate,
+        monthStartDate,
+        rentIdemKey,
+        currentPeriodYm,
+        currentDay,
+        todayDate,
+        monthStartDate,
+        rentIdemKey
+      )
       .all<{ business_id: string; branch_id: string }>()
       .catch(() => ({ results: [] as Array<{ business_id: string; branch_id: string }> }));
 

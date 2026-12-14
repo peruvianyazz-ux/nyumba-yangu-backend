@@ -335,6 +335,7 @@ export async function dispatchSingleAlertTrigger(
           alert_id: opts.alert.id,
         },
         idempotency_key: `email_${opts.idempotency_key}`,
+        run_at: nowIso,
       });
       childJobId = enq.job.id;
     } else if (opts.alert.channel === 'sms') {
@@ -349,6 +350,7 @@ export async function dispatchSingleAlertTrigger(
           alert_id: opts.alert.id,
         },
         idempotency_key: `sms_${opts.idempotency_key}`,
+        run_at: nowIso,
       });
       childJobId = enq.job.id;
     }
@@ -491,6 +493,7 @@ export async function runPriceAlertEvaluation(
           delivery_idempotency_key: t.idempotency_key,
         },
         idempotency_key: `pad_${t.idempotency_key}`,
+        run_at: nowIso,
       });
       if (!enq.deduplicated) dispatchedJobs += 1;
       outTriggers.push({
@@ -611,17 +614,34 @@ export async function enqueuePeriodicPriceAlertEvalJobs(
   db: Env['DB'],
   nowIso: string
 ): Promise<D1Statement[]> {
-  const activeCountRow = await db
-    .prepare("SELECT COUNT(*) AS cnt FROM price_alerts WHERE status = 'ACTIVE' LIMIT 1")
-    .first<{ cnt: number }>()
-    .catch(() => ({ cnt: 0 }));
+  const activeAlertRow = await db
+    .prepare("SELECT 1 AS active_flag FROM price_alerts WHERE status = 'ACTIVE' LIMIT 1")
+    .first<{ active_flag: number }>()
+    .catch(() => null);
 
-  if (!activeCountRow || Number(activeCountRow.cnt || 0) === 0) {
+  if (!activeAlertRow) {
     return [];
   }
 
   const hourBucket = nowIso.slice(0, 13);
   const idemKey = `price_alert_sweep:${hourBucket}`;
+  const existingSweepRow = await db
+    .prepare(
+      `SELECT 1 AS exists_flag
+       FROM jobs
+       WHERE business_id = '__consumer__'
+         AND type = 'price_alert_eval'
+         AND idempotency_key = ?
+       LIMIT 1`
+    )
+    .bind(idemKey)
+    .first<{ exists_flag: number }>()
+    .catch(() => null);
+
+  if (existingSweepRow) {
+    return [];
+  }
+
   const jobId = `job_palert_${hourBucket.replace(/[^0-9]/g, '')}`.slice(0, 64);
 
   return [

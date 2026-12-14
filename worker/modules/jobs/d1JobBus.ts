@@ -1,5 +1,6 @@
 import {
   computeNextJobStateAfterFailure,
+  DEFAULT_JOB_LEASE_TIMEOUT_MS,
   DEFAULT_MAX_JOB_ATTEMPTS,
   DEFAULT_SCHEDULED_CLAIM_LIMIT,
   isValidJobType,
@@ -88,13 +89,14 @@ export class D1JobBus implements JobBus {
     const payloadJson = JSON.stringify(input.payload ?? {});
     const id = makeJobId();
 
-    const insertRes = await this.db
+    const insertedRow = await this.db
       .prepare(
         `INSERT INTO jobs (
           id, business_id, branch_id, type, payload, status, attempts, max_attempts,
           next_run_at, idempotency_key, last_error, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, NULL, ?, ?)
-        ON CONFLICT(business_id, type, idempotency_key) DO NOTHING`
+        ON CONFLICT(business_id, type, idempotency_key) DO NOTHING
+        RETURNING *`
       )
       .bind(
         id,
@@ -108,9 +110,15 @@ export class D1JobBus implements JobBus {
         nowIso,
         nowIso
       )
-      .run();
+      .first<JobRecord>();
 
-    const insertedChanges = Number(insertRes.meta?.changes ?? 0);
+    if (insertedRow) {
+      return {
+        job: insertedRow,
+        deduplicated: false,
+      };
+    }
+
     const row = await this.db
       .prepare(
         `SELECT * FROM jobs
@@ -126,7 +134,7 @@ export class D1JobBus implements JobBus {
 
     return {
       job: row,
-      deduplicated: insertedChanges === 0,
+      deduplicated: true,
     };
   }
 
@@ -277,6 +285,7 @@ export class D1JobBus implements JobBus {
     limit?: number;
     workerId: string;
     nowIso?: string;
+    leaseTimeoutMs?: number;
   }): Promise<JobRecord[]> {
     const limit = Math.max(
       1,
@@ -286,46 +295,88 @@ export class D1JobBus implements JobBus {
       )
     );
     const nowIso = opts.nowIso || new Date().toISOString();
+    const parsedNowMs = Date.parse(nowIso);
+    const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+    const leaseTimeoutMs =
+      typeof opts.leaseTimeoutMs === 'number' && Number.isFinite(opts.leaseTimeoutMs)
+        ? Math.max(1, Math.trunc(opts.leaseTimeoutMs))
+        : DEFAULT_JOB_LEASE_TIMEOUT_MS;
+    const staleBeforeIso = new Date(nowMs - leaseTimeoutMs).toISOString();
     const workerId = String(opts.workerId || 'cron').slice(0, 64);
 
-    // Bounded read: fetch only up to `limit` due candidate jobs.
-    const dueRes = await this.db
+    // 1. Recover expired in-flight leases (uses partial index idx_jobs_running_lease).
+    // Exhausted leases move directly to dead_letter; others return to failed for immediate claim.
+    await this.db
       .prepare(
-        `SELECT * FROM jobs
-         WHERE status IN ('pending', 'failed') AND next_run_at <= ?
-         ORDER BY next_run_at ASC
-         LIMIT ?`
+        `UPDATE jobs
+         SET status = CASE WHEN attempts >= max_attempts THEN 'dead_letter' ELSE 'failed' END,
+             next_run_at = CASE WHEN attempts >= max_attempts THEN next_run_at ELSE ? END,
+             last_error = COALESCE(
+               last_error,
+               CASE
+                 WHEN attempts >= max_attempts THEN 'Job lease expired after maximum attempts'
+                 ELSE 'Job lease expired before completion'
+               END
+             ),
+             locked_by = NULL,
+             locked_at = NULL,
+             updated_at = ?
+         WHERE status = 'running'
+           AND (locked_at IS NULL OR locked_at <= ?)`
       )
-      .bind(nowIso, limit)
+      .bind(nowIso, nowIso, staleBeforeIso)
+      .run();
+
+    // 2. Atomically claim up to `limit` due jobs in a single SQLite/D1 statement.
+    // Bounded UNION ALL reads at most `limit` rows per status via idx_jobs_due;
+    // unary `+` on outer status/next_run_at ensures PK lookup (`id IN (...)`) with concurrency guards.
+    const claimRes = await this.db
+      .prepare(
+        `UPDATE jobs
+         SET status = 'running',
+             attempts = attempts + 1,
+             locked_by = ?,
+             locked_at = ?,
+             updated_at = ?
+         WHERE id IN (
+           SELECT id FROM (
+             SELECT * FROM (
+               SELECT id, next_run_at
+               FROM jobs
+               WHERE status = 'pending'
+                 AND next_run_at <= ?
+                 AND attempts < max_attempts
+               ORDER BY next_run_at ASC
+               LIMIT ?
+             )
+             UNION ALL
+             SELECT * FROM (
+               SELECT id, next_run_at
+               FROM jobs
+               WHERE status = 'failed'
+                 AND next_run_at <= ?
+                 AND attempts < max_attempts
+               ORDER BY next_run_at ASC
+               LIMIT ?
+             )
+           )
+           ORDER BY next_run_at ASC
+           LIMIT ?
+         )
+           AND +status IN ('pending', 'failed')
+           AND +next_run_at <= ?
+           AND attempts < max_attempts
+         RETURNING *`
+      )
+      .bind(workerId, nowIso, nowIso, nowIso, limit, nowIso, limit, limit, nowIso)
       .all<JobRecord>();
 
-    const claimed: JobRecord[] = [];
-    for (const candidate of dueRes.results || []) {
-      const claimRes = await this.db
-        .prepare(
-          `UPDATE jobs
-           SET status = 'running',
-               attempts = attempts + 1,
-               locked_by = ?,
-               locked_at = ?,
-               updated_at = ?
-           WHERE id = ? AND status IN ('pending', 'failed') AND next_run_at <= ?`
-        )
-        .bind(workerId, nowIso, nowIso, candidate.id, nowIso)
-        .run();
-
-      if (Number(claimRes.meta?.changes ?? 0) === 1) {
-        claimed.push({
-          ...candidate,
-          status: 'running',
-          attempts: Number(candidate.attempts || 0) + 1,
-          locked_by: workerId,
-          locked_at: nowIso,
-          updated_at: nowIso,
-        });
-      }
-    }
-
+    const claimed = [...(claimRes.results || [])];
+    claimed.sort((a, b) => {
+      if (a.next_run_at !== b.next_run_at) return a.next_run_at < b.next_run_at ? -1 : 1;
+      if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
     return claimed;
   }
 
@@ -337,6 +388,34 @@ export class D1JobBus implements JobBus {
   }): Promise<void> {
     const nowIso = opts.nowIso || new Date().toISOString();
     const outputJson = JSON.stringify(opts.output ?? {});
+    const updateJobStmt = opts.job.locked_by
+      ? this.db
+          .prepare(
+            `UPDATE jobs
+             SET status = 'completed',
+                 result_json = ?,
+                 last_error = NULL,
+                 locked_by = NULL,
+                 locked_at = NULL,
+                 completed_at = ?,
+                 updated_at = ?
+             WHERE id = ? AND status = 'running' AND locked_by = ?`
+          )
+          .bind(outputJson, nowIso, nowIso, opts.job.id, opts.job.locked_by)
+      : this.db
+          .prepare(
+            `UPDATE jobs
+             SET status = 'completed',
+                 result_json = ?,
+                 last_error = NULL,
+                 locked_by = NULL,
+                 locked_at = NULL,
+                 completed_at = ?,
+                 updated_at = ?
+             WHERE id = ? AND status != 'completed'`
+          )
+          .bind(outputJson, nowIso, nowIso, opts.job.id);
+
     const stmts: D1Statement[] = [
       ...(opts.extraStatements || []),
       this.db
@@ -353,19 +432,7 @@ export class D1JobBus implements JobBus {
           outputJson,
           nowIso
         ),
-      this.db
-        .prepare(
-          `UPDATE jobs
-           SET status = 'completed',
-               result_json = ?,
-               last_error = NULL,
-               locked_by = NULL,
-               locked_at = NULL,
-               completed_at = ?,
-               updated_at = ?
-           WHERE id = ?`
-        )
-        .bind(outputJson, nowIso, nowIso, opts.job.id),
+      updateJobStmt,
     ];
 
     await runBatch(this.db, stmts);
@@ -385,25 +452,48 @@ export class D1JobBus implements JobBus {
       nowMs,
     });
 
-    await this.db
-      .prepare(
-        `UPDATE jobs
-         SET status = ?,
-             next_run_at = ?,
-             last_error = ?,
-             locked_by = NULL,
-             locked_at = NULL,
-             updated_at = ?
-         WHERE id = ?`
-      )
-      .bind(
-        transition.status,
-        transition.next_run_at,
-        transition.last_error,
-        nowIso,
-        opts.job.id
-      )
-      .run();
+    if (opts.job.locked_by) {
+      await this.db
+        .prepare(
+          `UPDATE jobs
+           SET status = ?,
+               next_run_at = ?,
+               last_error = ?,
+               locked_by = NULL,
+               locked_at = NULL,
+               updated_at = ?
+           WHERE id = ? AND status = 'running' AND locked_by = ?`
+        )
+        .bind(
+          transition.status,
+          transition.next_run_at,
+          transition.last_error,
+          nowIso,
+          opts.job.id,
+          opts.job.locked_by
+        )
+        .run();
+    } else {
+      await this.db
+        .prepare(
+          `UPDATE jobs
+           SET status = ?,
+               next_run_at = ?,
+               last_error = ?,
+               locked_by = NULL,
+               locked_at = NULL,
+               updated_at = ?
+           WHERE id = ?`
+        )
+        .bind(
+          transition.status,
+          transition.next_run_at,
+          transition.last_error,
+          nowIso,
+          opts.job.id
+        )
+        .run();
+    }
 
     return transition;
   }

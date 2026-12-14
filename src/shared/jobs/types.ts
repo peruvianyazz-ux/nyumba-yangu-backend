@@ -32,6 +32,7 @@ export const DEFAULT_MAX_JOB_ATTEMPTS = 5;
 export const DEFAULT_BACKOFF_BASE_SECONDS = 30;
 export const DEFAULT_BACKOFF_MAX_SECONDS = 3600;
 export const DEFAULT_SCHEDULED_CLAIM_LIMIT = 5;
+export const DEFAULT_JOB_LEASE_TIMEOUT_MS = 300_000;
 
 export interface JobRecord {
   id: string;

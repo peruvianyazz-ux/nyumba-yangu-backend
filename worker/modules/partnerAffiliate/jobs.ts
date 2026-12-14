@@ -103,7 +103,7 @@ export async function enqueueDuePartnerFeedSyncJobs(
          AND feed_format IN ('CSV', 'JSON', 'XML')
          AND feed_url IS NOT NULL
          AND TRIM(feed_url) != ''
-       ORDER BY COALESCE(last_feed_sync_at, '') ASC
+       ORDER BY last_feed_sync_at ASC
        LIMIT 5`
     )
     .all<{
@@ -126,6 +126,20 @@ export async function enqueueDuePartnerFeedSyncJobs(
 
     const bucket = Math.floor(nowMs / (intervalMin * 60_000));
     const idempotencyKey = `pfeed:${p.id}:${bucket}`;
+    const alreadyQueued = await db
+      .prepare(
+        `SELECT 1 AS exists_flag
+         FROM jobs
+         WHERE business_id = ?
+           AND type = 'partner_feed_sync'
+           AND idempotency_key = ?
+         LIMIT 1`
+      )
+      .bind(p.business_id, idempotencyKey)
+      .first<{ exists_flag: number }>()
+      .catch(() => null);
+    if (alreadyQueued) continue;
+
     const jobId = `job_pfeed_${p.id}_${bucket}`.slice(0, 96);
 
     stmts.push(

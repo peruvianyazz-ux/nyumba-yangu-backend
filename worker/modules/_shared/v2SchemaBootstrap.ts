@@ -1,5 +1,5 @@
 /* eslint-disable */
-// AUTO-GENERATED from migrations/0020..0086 by scripts/generate-v2-schema-bootstrap.ts.
+// AUTO-GENERATED from migrations/0020..0087 by scripts/generate-v2-schema-bootstrap.ts.
 // In strict environments (production, staging, preview), ensureV2Schema performs a fast,
 // read-only structural verification and fails closed with 503 SCHEMA_MIGRATION_REQUIRED if
 // migrations are missing (zero runtime DDL replay).
@@ -159,6 +159,7 @@ const JOBS_INDEX_SQLS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_jobs_due ON jobs (status, next_run_at ASC)',
   'CREATE INDEX IF NOT EXISTS idx_jobs_biz_status ON jobs (business_id, status, updated_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_jobs_status_updated ON jobs (status, updated_at DESC)',
+  "CREATE INDEX IF NOT EXISTS idx_jobs_running_lease ON jobs (status, locked_at ASC, attempts, max_attempts, id) WHERE status = 'running'",
 ];
 
 const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
@@ -3376,6 +3377,17 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
   },
   {
     "kind": "runtime_gap_indexes"
+  },
+  {
+    "kind": "batch",
+    "statements": [
+      "CREATE INDEX IF NOT EXISTS idx_recurring_templates_sched_due ON recurring_journal_templates (next_run_date ASC, business_id, branch_id, id) WHERE active = 1",
+      "CREATE INDEX IF NOT EXISTS idx_businesses_status_sched ON businesses (status, id, default_branch_id)",
+      "CREATE INDEX IF NOT EXISTS idx_fixed_assets_dep_sched ON fixed_assets (status, last_depreciated_ym, business_id, branch_id)",
+      "CREATE INDEX IF NOT EXISTS idx_re_leases_rent_sched ON re_leases (last_billed_period_ym, billing_day, start_date, end_date, business_id, branch_id) WHERE status = 'ACTIVE'",
+      "CREATE INDEX IF NOT EXISTS idx_price_alerts_status_updated ON price_alerts (status, updated_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_partners_sync_sched ON partners (status, last_feed_sync_at ASC, feed_format, feed_url, id, business_id, branch_id, sync_interval_minutes) WHERE status = 'ACTIVE' AND feed_url IS NOT NULL"
+    ]
   }
 ];
 
