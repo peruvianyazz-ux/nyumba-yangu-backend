@@ -28,6 +28,7 @@ import {
   assertTestAccountProvisioningAllowed,
   assertTestAccountsAllowed,
   classifyRuntimeEnvironment,
+  isCorsOriginAllowed,
   isEnvironmentConfigError,
   isSecuritySecretError,
   isTestAccountsDisabledError,
@@ -334,6 +335,7 @@ interface R2BucketLike {
 export interface Env {
   ENVIRONMENT?: string;
   NODE_ENV?: string;
+  ALLOWED_ORIGINS?: string;
   DB: D1Database;
   VAULT_R2?: R2BucketLike;
   ASSETS?: AssetsBinding;
@@ -2179,32 +2181,30 @@ async function rebuildVendorListings(db: D1Database, user: DbUserRow, skus: Vend
   return kvBump(db, 'vendor:rev');
 }
 
-const NATIVE_ALLOWED_ORIGINS = new Set([
-  'https://localhost',
-  'http://localhost',
-  'capacitor://localhost',
-  'ionic://localhost',
-  'maze://app',
-]);
-
-function isAllowedCorsOrigin(origin: string | null): boolean {
-  if (!origin) return false;
-  if (NATIVE_ALLOWED_ORIGINS.has(origin)) return true;
-  try {
-    const parsed = new URL(origin);
-    if (parsed.protocol === 'https:') return true;
-    if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
-      return true;
+export function isAllowedCorsOrigin(
+  origin: string | null,
+  request?: Request | null,
+  env?: Pick<Env, 'ALLOWED_ORIGINS' | 'ENVIRONMENT' | 'NODE_ENV'>
+): boolean {
+  let requestOrigin: string | null = null;
+  if (request?.url) {
+    try {
+      requestOrigin = new URL(request.url).origin;
+    } catch {
+      requestOrigin = null;
     }
-  } catch {
-    return false;
   }
-  return false;
+  return isCorsOriginAllowed({
+    origin,
+    requestOrigin,
+    allowedOrigins: env?.ALLOWED_ORIGINS,
+    runtimeInput: env,
+  });
 }
 
-function withCors(req: Request, res: Response): Response {
+function withCors(req: Request, res: Response, env?: Env): Response {
   const origin = req.headers.get('origin');
-  if (!origin || !isAllowedCorsOrigin(origin)) return res;
+  if (!origin || !isAllowedCorsOrigin(origin, req, env)) return res;
   const headers = new Headers(res.headers);
   headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Vary', 'Origin');
@@ -4216,7 +4216,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const resp = withSecurityHeaders(await handleWorkerRequest(request, env));
     if (new URL(request.url).pathname.startsWith('/api/')) {
-      return withCors(request, resp);
+      return withCors(request, resp, env);
     }
     return resp;
   },

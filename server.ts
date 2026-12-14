@@ -13,6 +13,7 @@ import {
 import {
   assertTestAccountsAllowed,
   classifyRuntimeEnvironment,
+  isCorsOriginAllowed,
   isEnvironmentConfigError,
   isSecuritySecretError,
   isTestAccountsDisabledError,
@@ -341,25 +342,55 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '10mb' }));
 
-const NATIVE_ALLOWED_ORIGINS = new Set([
-  'https://localhost',
-  'http://localhost',
-  'capacitor://localhost',
-  'ionic://localhost',
-  'maze://app',
-]);
+function resolveNodeRequestOrigin(
+  req?: Pick<Request, 'secure' | 'header'>
+): string | null {
+  if (!req) return null;
+  const rawHost = String(req.header('host') || '').trim();
+  if (!rawHost || /[\s/@?#\\]/.test(rawHost)) {
+    return null;
+  }
+  const proto = isHttpsRequest(req as Request) ? 'https' : 'http';
+  try {
+    const parsed = new URL(`${proto}://${rawHost}`);
+    if (
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.origin === 'null'
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 
-function isAllowedNodeCorsOrigin(origin: string | undefined): boolean {
-  if (!origin) return false;
-  if (NATIVE_ALLOWED_ORIGINS.has(origin)) return true;
-  return /^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+export function isAllowedNodeCorsOrigin(
+  origin: string | undefined,
+  req?: Pick<Request, 'secure' | 'header'>,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  return isCorsOriginAllowed({
+    origin,
+    requestOrigin: resolveNodeRequestOrigin(req),
+    allowedOrigins: env.ALLOWED_ORIGINS,
+    runtimeInput: {
+      ENVIRONMENT: env.ENVIRONMENT,
+      NODE_ENV: env.NODE_ENV,
+      VERCEL: env.VERCEL,
+    },
+  });
 }
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   const origin = req.header('origin');
-  if (isAllowedNodeCorsOrigin(origin)) {
+  if (isAllowedNodeCorsOrigin(origin, req)) {
     res.setHeader('Access-Control-Allow-Origin', origin!);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -2521,7 +2552,7 @@ async function bootstrapLocalServer(): Promise<void> {
   }
 }
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && process.env.MAZE_NO_LISTEN !== '1') {
   process.on('uncaughtException', (err) => {
     if (isTransientSocketError(err)) {
       return;

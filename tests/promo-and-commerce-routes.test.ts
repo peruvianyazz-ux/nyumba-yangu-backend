@@ -181,7 +181,7 @@ test('Worker CORS preflight allows Commerce v2 headers (Idempotency-Key, X-Staff
       method: 'OPTIONS',
       headers: { Origin: 'https://maze.example' },
     }),
-    env
+    { ...env, ALLOWED_ORIGINS: 'https://maze.example' } as Parameters<typeof workerApp.fetch>[1]
   );
   assert.equal(res.status, 204);
   const allowHeaders = (res.headers.get('Access-Control-Allow-Headers') || '').toLowerCase();

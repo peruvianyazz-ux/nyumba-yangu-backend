@@ -30,6 +30,8 @@ FIREBASE_AUTH_DOMAIN = "maze-nyumba-yangu.firebaseapp.com"
 FIREBASE_PROJECT_ID = "maze-nyumba-yangu"
 FIREBASE_API_KEY = "AIzaSyCbypAqPzX0xFrk6CcBoc0psumT2RGW63w"
 FIREBASE_APP_ID = "1:42288522725:web:55d6176255b248daa63b0c"
+# Optional comma-separated additional CORS origins (explicit scheme + host[:port]; '*' is ignored; omit when same-origin/native-only):
+# ALLOWED_ORIGINS = ""
 # Configure secret vars in Cloudflare Dashboard or via:
 # wrangler secret put BREVO_API_KEY
 # wrangler secret put SMTP_FROM

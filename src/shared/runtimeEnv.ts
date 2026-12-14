@@ -277,3 +277,134 @@ export function redactSecretValue(value: string): string {
   if (clean.length <= 8) return '[REDACTED]';
   return `${clean.slice(0, 3)}...[REDACTED:${clean.length}]...${clean.slice(-2)}`;
 }
+
+export const NATIVE_ALLOWED_ORIGINS = new Set<string>([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'ionic://localhost',
+  'maze://app',
+]);
+
+const DISALLOWED_ORIGIN_SCHEMES = new Set([
+  'javascript:',
+  'data:',
+  'blob:',
+  'file:',
+  'vbscript:',
+  'about:',
+]);
+
+export function normalizeConfiguredOrigin(raw: string): string | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed === '*' || trimmed.includes('*') || trimmed.toLowerCase() === 'null') {
+    return null;
+  }
+  const withoutTrailingSlash = trimmed.replace(/\/+$/, '');
+  if (!withoutTrailingSlash) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol === 'https:' || protocol === 'http:') {
+      if (
+        parsed.username ||
+        parsed.password ||
+        parsed.pathname !== '/' ||
+        parsed.search ||
+        parsed.hash ||
+        parsed.origin === 'null'
+      ) {
+        return null;
+      }
+      return parsed.origin;
+    }
+    if (DISALLOWED_ORIGIN_SCHEMES.has(protocol)) {
+      return null;
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]+(?::\d{1,5})?$/i.test(withoutTrailingSlash)) {
+      return withoutTrailingSlash.toLowerCase();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function parseAllowedOrigins(rawList?: string | null): Set<string> {
+  const out = new Set<string>();
+  const text = String(rawList || '').trim();
+  if (!text) return out;
+  for (const part of text.split(/[\s,]+/)) {
+    const normalized = normalizeConfiguredOrigin(part);
+    if (normalized) {
+      out.add(normalized);
+    }
+  }
+  return out;
+}
+
+export function isLocalhostOriginHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
+}
+
+export function isCorsOriginAllowed(opts: {
+  origin: string | null | undefined;
+  requestOrigin?: string | null;
+  allowedOrigins?: string | null;
+  runtimeInput?: RuntimeEnvironmentInput;
+}): boolean {
+  const origin = opts.origin;
+  if (!origin || typeof origin !== 'string') return false;
+  if (origin.trim() !== origin || origin.toLowerCase() === 'null' || origin.includes('*')) {
+    return false;
+  }
+
+  if (NATIVE_ALLOWED_ORIGINS.has(origin)) {
+    return true;
+  }
+
+  if (origin.endsWith('/')) {
+    return false;
+  }
+  const normalizedIncoming = normalizeConfiguredOrigin(origin);
+  if (!normalizedIncoming) {
+    return false;
+  }
+
+  if (opts.requestOrigin) {
+    const normalizedRequestOrigin = normalizeConfiguredOrigin(opts.requestOrigin);
+    if (normalizedRequestOrigin && normalizedIncoming === normalizedRequestOrigin) {
+      return true;
+    }
+  }
+
+  const configured = parseAllowedOrigins(opts.allowedOrigins);
+  if (configured.has(normalizedIncoming)) {
+    return true;
+  }
+
+  let isProduction = true;
+  try {
+    isProduction = classifyRuntimeEnvironment(opts.runtimeInput).isProduction;
+  } catch {
+    isProduction = true;
+  }
+  if (!isProduction) {
+    try {
+      const parsed = new URL(origin);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        isLocalhostOriginHostname(parsed.hostname)
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
