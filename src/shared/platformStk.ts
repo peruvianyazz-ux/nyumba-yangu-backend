@@ -167,6 +167,28 @@ export function listPublicPlatformStkProfiles(opts: {
   return out;
 }
 
+export class PlatformStkConflictError extends Error {
+  readonly status = 409;
+  readonly code = 'CREDENTIALS_DECRYPT_FAILED';
+
+  constructor(
+    message = 'Stored platform STK credentials could not be decrypted with the current security key. Pass clear_credentials: true to replace them.'
+  ) {
+    super(message);
+    this.name = 'PlatformStkConflictError';
+  }
+}
+
+export function isPlatformStkConflictError(err: unknown): err is PlatformStkConflictError {
+  return (
+    err instanceof PlatformStkConflictError ||
+    (typeof err === 'object' &&
+      err !== null &&
+      (err as { code?: unknown }).code === 'CREDENTIALS_DECRYPT_FAILED' &&
+      (err as { status?: unknown }).status === 409)
+  );
+}
+
 export function upsertStoredPlatformStkProfile(opts: {
   storedMap: Record<string, StoredPlatformStkProfile> | null | undefined;
   payload: Record<string, unknown>;
@@ -186,6 +208,9 @@ export function upsertStoredPlatformStkProfile(opts: {
     : decryptDarajaSecrets(existing?.secrets_enc, opts.kekSecret, {
         requireExplicitKek: opts.requireExplicitKek,
       });
+  if (!clearCreds && String(existing?.secrets_enc || '').trim() && existingSecrets === null) {
+    throw new PlatformStkConflictError();
+  }
 
   const nextSecrets: MerchantDarajaSecrets = {
     consumer_key: clearCreds

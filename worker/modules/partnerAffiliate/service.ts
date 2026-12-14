@@ -8,7 +8,7 @@ import {
   resolveItemToCanonicalCatalog,
   validateAndNormalizeGtin,
 } from '../../../src/shared/canonicalCatalog/engine.ts';
-import { resolveExplicitSecretFromChain } from '../../../src/shared/runtimeEnv.ts';
+import { resolveSecretWithKvFallback } from '../../../src/shared/runtimeEnv.ts';
 import type {
   CanonicalCatalogItem,
   CanonicalProductAlias,
@@ -159,37 +159,38 @@ export async function sha256HexString(raw: string): Promise<string> {
 }
 
 export async function resolvePartnerSigningSecret(env: Env): Promise<string> {
-  const configured = resolveExplicitSecretFromChain(
-    [
+  const kvKey = 'sys:partner_click_hmac_key';
+  return resolveSecretWithKvFallback({
+    chain: [
       { name: 'R2_SIGNING_SECRET', value: env.R2_SIGNING_SECRET },
       { name: 'MAZE_LICENSE_SECRET', value: env.MAZE_LICENSE_SECRET },
       { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
       { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
     ],
-    'R2_SIGNING_SECRET',
-    env
-  );
-  if (configured) return configured;
-
-  const kvKey = 'sys:partner_click_hmac_key';
-  const existing = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
-    .bind(kvKey)
-    .first<{ v: string }>()
-    .catch(() => null);
-  if (existing?.v) return existing.v;
-
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  const generated = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  await env.DB.prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
-    .bind(kvKey, generated)
-    .run()
-    .catch(() => undefined);
-  const stored = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
-    .bind(kvKey)
-    .first<{ v: string }>()
-    .catch(() => null);
-  return stored?.v || generated;
+    missingLabel: 'R2_SIGNING_SECRET',
+    input: env,
+    readExisting: async () => {
+      const existing = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
+        .bind(kvKey)
+        .first<{ v: string }>()
+        .catch(() => null);
+      return existing?.v;
+    },
+    generateAndStore: async () => {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      const generated = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      await env.DB.prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+        .bind(kvKey, generated)
+        .run()
+        .catch(() => undefined);
+      const stored = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
+        .bind(kvKey)
+        .first<{ v: string }>()
+        .catch(() => null);
+      return stored?.v || generated;
+    },
+  });
 }
 
 export async function loadEffectivePartnerConfig(

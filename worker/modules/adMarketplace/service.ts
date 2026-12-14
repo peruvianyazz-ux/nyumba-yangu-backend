@@ -1,5 +1,10 @@
 import type { CoaAccountPostable, PostingJournalInput } from '../../../src/shared/accounting/posting.ts';
-import { isSecuritySecretError, resolveExplicitSecretFromChain } from '../../../src/shared/runtimeEnv.ts';
+import {
+  isEnvironmentConfigError,
+  isSecuritySecretError,
+  isStrictSecretsEnvironment,
+  resolveSecretWithKvFallback,
+} from '../../../src/shared/runtimeEnv.ts';
 import {
   buildAdSpendJournalData,
   buildAdWalletRefundJournalData,
@@ -217,37 +222,38 @@ export async function getOrCreateAdWallet(
 }
 
 export async function resolveAdSigningSecret(env: Env): Promise<string> {
-  const configured = resolveExplicitSecretFromChain(
-    [
+  const kvKey = 'sys:ad_click_hmac_key';
+  return resolveSecretWithKvFallback({
+    chain: [
       { name: 'R2_SIGNING_SECRET', value: env.R2_SIGNING_SECRET },
       { name: 'MAZE_LICENSE_SECRET', value: env.MAZE_LICENSE_SECRET },
       { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
       { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
     ],
-    'R2_SIGNING_SECRET',
-    env
-  );
-  if (configured) return configured;
-
-  const kvKey = 'sys:ad_click_hmac_key';
-  const existing = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
-    .bind(kvKey)
-    .first<{ v: string }>()
-    .catch(() => null);
-  if (existing?.v) return existing.v;
-
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  const generated = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  await env.DB.prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
-    .bind(kvKey, generated)
-    .run()
-    .catch(() => undefined);
-  const stored = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
-    .bind(kvKey)
-    .first<{ v: string }>()
-    .catch(() => null);
-  return stored?.v || generated;
+    missingLabel: 'R2_SIGNING_SECRET',
+    input: env,
+    readExisting: async () => {
+      const existing = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
+        .bind(kvKey)
+        .first<{ v: string }>()
+        .catch(() => null);
+      return existing?.v;
+    },
+    generateAndStore: async () => {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      const generated = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      await env.DB.prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+        .bind(kvKey, generated)
+        .run()
+        .catch(() => undefined);
+      const stored = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
+        .bind(kvKey)
+        .first<{ v: string }>()
+        .catch(() => null);
+      return stored?.v || generated;
+    },
+  });
 }
 
 async function loadPlatformStkRuntime(env: Env): Promise<{
@@ -280,22 +286,36 @@ async function loadPlatformStkRuntime(env: Env): Promise<{
       storedMap = {};
     }
   }
-  const explicitKek = resolveExplicitSecretFromChain(
-    [
+  const kvKey = 'sys:daraja_kek';
+  const kekSecret = await resolveSecretWithKvFallback({
+    chain: [
       { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
       { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
     ],
-    'DARAJA_KEK_SECRET',
-    env
-  );
-  let kekSecret = explicitKek || '';
-  if (!kekSecret) {
-    const kvKek = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
-      .bind('sys:daraja_kek')
-      .first<{ v: string }>()
-      .catch(() => null);
-    kekSecret = String(kvKek?.v || '').trim();
-  }
+    missingLabel: 'DARAJA_KEK_SECRET',
+    input: env,
+    readExisting: async () => {
+      const kvKek = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
+        .bind(kvKey)
+        .first<{ v: string }>()
+        .catch(() => null);
+      return kvKek?.v;
+    },
+    generateAndStore: async () => {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      const generated = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      await env.DB.prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+        .bind(kvKey, generated)
+        .run()
+        .catch(() => undefined);
+      const stored = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
+        .bind(kvKey)
+        .first<{ v: string }>()
+        .catch(() => null);
+      return stored?.v || generated;
+    },
+  });
 
   const envFallback: PlatformStkEnvFallback = {
     MPESA_ENV: env.MPESA_ENV,
@@ -474,6 +494,7 @@ export async function initiateAdWalletTopupStk(opts: {
       purpose: 'ads',
       storedMap,
       kekSecret,
+      requireExplicitKek: isStrictSecretsEnvironment(opts.env),
       envFallback,
       baseUrl,
       callbackToken: cbToken,
@@ -482,7 +503,7 @@ export async function initiateAdWalletTopupStk(opts: {
       transactionDesc: `Maze Ad Wallet`.slice(0, 20),
     });
   } catch (err) {
-    if (isSecuritySecretError(err)) throw err;
+    if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
     const code = (err as { code?: string })?.code || 'MPESA_STK_FAILED';
     const status = (err as { status?: number })?.status || 502;
     const msg = err instanceof Error ? err.message : 'M-Pesa STK push failed.';
@@ -631,9 +652,13 @@ export async function confirmAdWalletTopupTx(opts: {
       purpose: 'ads',
       storedMap,
       kekSecret,
+      requireExplicitKek: isStrictSecretsEnvironment(opts.env),
       envFallback,
       checkoutRequestId: txRow.checkout_request_id,
-    }).catch(() => null);
+    }).catch((err) => {
+      if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+      return null;
+    });
     if (!statusRes || statusRes.pending || statusRes.resultCode === undefined) {
       return { wallet, transaction: publicTx, settled_now: false };
     }
@@ -1633,6 +1658,7 @@ export async function createPaidEventPromoOrder(opts: {
       purpose: 'events',
       storedMap,
       kekSecret,
+      requireExplicitKek: isStrictSecretsEnvironment(opts.env),
       envFallback,
       baseUrl,
       callbackToken: cbToken,
@@ -1641,7 +1667,7 @@ export async function createPaidEventPromoOrder(opts: {
       transactionDesc: `Maze Event Boost`.slice(0, 20),
     });
   } catch (err) {
-    if (isSecuritySecretError(err)) throw err;
+    if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
     const code = (err as { code?: string })?.code || 'MPESA_STK_FAILED';
     const status = (err as { status?: number })?.status || 502;
     throw new GuardError(status, code, err instanceof Error ? err.message : 'M-Pesa STK push failed.');
@@ -1757,9 +1783,13 @@ export async function confirmPaidEventPromoStk(opts: {
       purpose: 'events',
       storedMap,
       kekSecret,
+      requireExplicitKek: isStrictSecretsEnvironment(opts.env),
       envFallback,
       checkoutRequestId: row.checkout_request_id,
-    }).catch(() => null);
+    }).catch((err) => {
+      if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+      return null;
+    });
     if (!st || st.pending || st.resultCode === undefined) {
       return { promo: publicRow, activated_now: false };
     }

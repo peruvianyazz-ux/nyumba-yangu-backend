@@ -15,8 +15,10 @@ export type NodeEnvValue = (typeof SUPPORTED_NODE_ENVS)[number];
 export interface RuntimeEnvironmentInput {
   environment?: string | null;
   nodeEnv?: string | null;
+  vercel?: string | null;
   ENVIRONMENT?: string | null;
   NODE_ENV?: string | null;
+  VERCEL?: string | null;
 }
 
 export interface RuntimeEnvironmentClassification {
@@ -98,6 +100,7 @@ function readProcessRuntimeInput(): RuntimeEnvironmentInput {
   return {
     environment: process.env.ENVIRONMENT,
     nodeEnv: process.env.NODE_ENV,
+    vercel: process.env.VERCEL,
   };
 }
 
@@ -107,6 +110,7 @@ export function classifyRuntimeEnvironment(
   const source = input ?? readProcessRuntimeInput();
   const rawEnvironment = String(source.ENVIRONMENT ?? source.environment ?? '').trim();
   const rawNodeEnv = String(source.NODE_ENV ?? source.nodeEnv ?? '').trim();
+  const rawVercel = String(source.VERCEL ?? source.vercel ?? '').trim().toLowerCase();
 
   let nodeEnv: NodeEnvValue | null = null;
   if (rawNodeEnv) {
@@ -172,9 +176,11 @@ export function classifyRuntimeEnvironment(
     environment = 'unset';
   }
 
+  const isVercelStrict =
+    explicitEnvironment === null && Boolean(rawVercel && rawVercel !== '0' && rawVercel !== 'false');
   const isProduction = environment === 'production';
   const isStagingOrPreview = environment === 'staging' || environment === 'preview';
-  const isStrictSecrets = isProduction || isStagingOrPreview;
+  const isStrictSecrets = isProduction || isStagingOrPreview || isVercelStrict;
   const isLocalOrTest = !isStrictSecrets;
 
   return {
@@ -222,19 +228,47 @@ export function assertTestAccountProvisioningAllowed(
   return classified;
 }
 
-export function resolveExplicitSecretFromChain(
-  chain: ReadonlyArray<{ name: string; value?: string | null }>,
-  missingLabel: string,
-  input?: RuntimeEnvironmentInput
+export function findExplicitSecretInChain(
+  chain: ReadonlyArray<{ name: string; value?: string | null }>
 ): string | null {
   for (const entry of chain) {
     const clean = String(entry.value || '').trim();
     if (clean) return clean;
   }
+  return null;
+}
+
+export function resolveExplicitSecretFromChain(
+  chain: ReadonlyArray<{ name: string; value?: string | null }>,
+  missingLabel: string,
+  input?: RuntimeEnvironmentInput
+): string | null {
+  const configured = findExplicitSecretInChain(chain);
+  if (configured) return configured;
   if (isStrictSecretsEnvironment(input)) {
     throw new SecuritySecretError(missingLabel);
   }
   return null;
+}
+
+export async function resolveSecretWithKvFallback(opts: {
+  chain: ReadonlyArray<{ name: string; value?: string | null }>;
+  missingLabel: string;
+  input?: RuntimeEnvironmentInput;
+  readExisting: () => Promise<string | null | undefined>;
+  generateAndStore: () => Promise<string>;
+}): Promise<string> {
+  const configured = findExplicitSecretInChain(opts.chain);
+  if (configured) return configured;
+
+  const existing = String((await opts.readExisting()) || '').trim();
+  if (existing) return existing;
+
+  if (isStrictSecretsEnvironment(opts.input)) {
+    throw new SecuritySecretError(opts.missingLabel);
+  }
+
+  return opts.generateAndStore();
 }
 
 export function redactSecretValue(value: string): string {

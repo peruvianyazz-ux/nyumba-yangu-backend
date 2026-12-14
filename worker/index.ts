@@ -31,7 +31,7 @@ import {
   isEnvironmentConfigError,
   isSecuritySecretError,
   isTestAccountsDisabledError,
-  resolveExplicitSecretFromChain,
+  resolveSecretWithKvFallback,
 } from '../src/shared/runtimeEnv.ts';
 import {
   makeSafeFallbackUsername,
@@ -85,6 +85,7 @@ import {
 } from '../src/shared/subscriptionEntitlements.ts';
 import {
   doesCallbackPurposeMatchRow,
+  isPlatformStkConflictError,
   listPublicPlatformStkProfiles,
   normalizeStkPurposeKey,
   queryPlatformStkStatus,
@@ -2975,89 +2976,89 @@ function resolveWorkerBaseUrl(request: Request): string {
 }
 
 async function resolveWorkerDarajaKekSecret(env: Env): Promise<string> {
-  const configured = resolveExplicitSecretFromChain(
-    [
+  const kvKey = 'sys:daraja_kek';
+  return resolveSecretWithKvFallback({
+    chain: [
       { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
       { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
     ],
-    'DARAJA_KEK_SECRET',
-    env
-  );
-  if (configured) return configured;
-  const kvKey = 'sys:daraja_kek';
-  const existing = await kvGet(env.DB, kvKey);
-  if (existing) return existing;
-  const generated = randomHex(32);
-  await env.DB
-    .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
-    .bind(kvKey, generated)
-    .run();
-  return (await kvGet(env.DB, kvKey)) || generated;
+    missingLabel: 'DARAJA_KEK_SECRET',
+    input: env,
+    readExisting: () => kvGet(env.DB, kvKey),
+    generateAndStore: async () => {
+      const generated = randomHex(32);
+      await env.DB
+        .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+        .bind(kvKey, generated)
+        .run();
+      return (await kvGet(env.DB, kvKey)) || generated;
+    },
+  });
 }
 
 async function resolveWorkerCardKekSecret(env: Env): Promise<string> {
-  const configured = resolveExplicitSecretFromChain(
-    [
+  const kvKey = 'sys:card_ecr_kek';
+  return resolveSecretWithKvFallback({
+    chain: [
       { name: 'CARD_ECR_KEK_SECRET', value: env.CARD_ECR_KEK_SECRET },
       { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
       { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
     ],
-    'CARD_ECR_KEK_SECRET',
-    env
-  );
-  if (configured) return configured;
-  const kvKey = 'sys:card_ecr_kek';
-  const existing = await kvGet(env.DB, kvKey);
-  if (existing) return existing;
-  const generated = randomHex(32);
-  await env.DB
-    .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
-    .bind(kvKey, generated)
-    .run();
-  return (await kvGet(env.DB, kvKey)) || generated;
+    missingLabel: 'CARD_ECR_KEK_SECRET',
+    input: env,
+    readExisting: () => kvGet(env.DB, kvKey),
+    generateAndStore: async () => {
+      const generated = randomHex(32);
+      await env.DB
+        .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+        .bind(kvKey, generated)
+        .run();
+      return (await kvGet(env.DB, kvKey)) || generated;
+    },
+  });
 }
 
 async function resolveWorkerEtimsKekSecret(env: Env): Promise<string> {
-  const configured = resolveExplicitSecretFromChain(
-    [
+  const kvKey = 'sys:etims_kek';
+  return resolveSecretWithKvFallback({
+    chain: [
       { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
       { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
     ],
-    'ETIMS_KEK_SECRET',
-    env
-  );
-  if (configured) return configured;
-  const kvKey = 'sys:etims_kek';
-  const existing = await kvGet(env.DB, kvKey);
-  if (existing) return existing;
-  const generated = randomHex(32);
-  await env.DB
-    .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
-    .bind(kvKey, generated)
-    .run();
-  return (await kvGet(env.DB, kvKey)) || generated;
+    missingLabel: 'ETIMS_KEK_SECRET',
+    input: env,
+    readExisting: () => kvGet(env.DB, kvKey),
+    generateAndStore: async () => {
+      const generated = randomHex(32);
+      await env.DB
+        .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+        .bind(kvKey, generated)
+        .run();
+      return (await kvGet(env.DB, kvKey)) || generated;
+    },
+  });
 }
 
 async function resolveWorkerLicenseSecret(env: Env): Promise<string> {
-  const configured = resolveExplicitSecretFromChain(
-    [
+  const kvKey = 'sys:license_hmac_key';
+  return resolveSecretWithKvFallback({
+    chain: [
       { name: 'MAZE_LICENSE_SECRET', value: env.MAZE_LICENSE_SECRET },
       { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
       { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
     ],
-    'MAZE_LICENSE_SECRET',
-    env
-  );
-  if (configured) return configured;
-  const kvKey = 'sys:license_hmac_key';
-  const existing = await kvGet(env.DB, kvKey);
-  if (existing) return existing;
-  const generated = randomHex(32);
-  await env.DB
-    .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
-    .bind(kvKey, generated)
-    .run();
-  return (await kvGet(env.DB, kvKey)) || generated;
+    missingLabel: 'MAZE_LICENSE_SECRET',
+    input: env,
+    readExisting: () => kvGet(env.DB, kvKey),
+    generateAndStore: async () => {
+      const generated = randomHex(32);
+      await env.DB
+        .prepare('INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL)')
+        .bind(kvKey, generated)
+        .run();
+      return (await kvGet(env.DB, kvKey)) || generated;
+    },
+  });
 }
 
 function platformStkEnvFallbackEdge(env: Env): PlatformStkEnvFallback {
@@ -10328,6 +10329,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             : decryptDarajaSecrets(s.daraja_secrets_enc, darajaKek, {
                 requireExplicitKek: strictSecrets,
               });
+          if (!clearCreds && String(s.daraja_secrets_enc || '').trim() && existingSecrets === null) {
+            throw new EdgeApiError(
+              409,
+              'Stored M-Pesa Daraja credentials could not be decrypted with the current security key. Pass clear_credentials: true to replace them.',
+              'CREDENTIALS_DECRYPT_FAILED'
+            );
+          }
 
           const nextConsumerKey = clearCreds
             ? ''
@@ -11041,6 +11049,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             : decryptCardSecrets(s.card_secrets_enc, cardKek, {
                 requireExplicitKek: strictSecrets,
               });
+          if (!clearCreds && String(s.card_secrets_enc || '').trim() && existingSecrets === null) {
+            throw new EdgeApiError(
+              409,
+              'Stored Card ECR credentials could not be decrypted with the current security key. Pass clear_credentials: true to replace them.',
+              'CREDENTIALS_DECRYPT_FAILED'
+            );
+          }
           const nextApiKey = clearCreds
             ? ''
             : typeof body.api_key === 'string' && body.api_key.trim()
@@ -11680,17 +11695,39 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ? 'D'
             : normalizeKraTaxType(body.default_tax_ty_cd, 'B');
         const plainCmcKey = typeof body.cmc_key === 'string' ? body.cmc_key.trim() : '';
-        const etimsKek = plainCmcKey ? await resolveWorkerEtimsKekSecret(env) : '';
+        const clearCmc = body.clear_cmc_key === true || body.clear_credentials === true;
+        const curEtimsState = clearCmc ? null : await loadVendorState(env.DB, user.uid);
+        const hasExistingCmc = Boolean(String(curEtimsState?.etims_cmc_enc || '').trim());
+        const etimsKek =
+          plainCmcKey || (!clearCmc && hasExistingCmc)
+            ? await resolveWorkerEtimsKekSecret(env)
+            : '';
         const { state, result: nextCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           const prevCfg = s.etims_config || defaultEtimsConfig();
-          if (body.clear_cmc_key === true) {
+          if (clearCmc) {
             s.etims_cmc_enc = null;
             s.etims_cmc_masked = null;
-          } else if (plainCmcKey) {
-            s.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek, {
-              requireExplicitKek: strictSecrets,
-            });
-            s.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
+          } else {
+            if (String(s.etims_cmc_enc || '').trim()) {
+              const existingCmc = etimsKek
+                ? decryptEtimsCmcKey(s.etims_cmc_enc, etimsKek, {
+                    requireExplicitKek: strictSecrets,
+                  })
+                : null;
+              if (existingCmc === null) {
+                throw new EdgeApiError(
+                  409,
+                  'Stored KRA eTIMS CMC key could not be decrypted with the current security key. Pass clear_credentials: true to replace it.',
+                  'CREDENTIALS_DECRYPT_FAILED'
+                );
+              }
+            }
+            if (plainCmcKey) {
+              s.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek, {
+                requireExplicitKek: strictSecrets,
+              });
+              s.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
+            }
           }
           const cfgOut = sanitizePublicEtimsConfig(
             {
@@ -14808,13 +14845,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           loadPlatformStkMapEdge(env.DB),
           resolveWorkerDarajaKekSecret(env),
         ]);
-        const nextMap = upsertStoredPlatformStkProfile({
-          storedMap: curMap,
-          payload: body,
-          kekSecret: darajaKek,
-          requireExplicitKek: strictSecrets,
-          nowIso: nowUtcIso(),
-        });
+        let nextMap: Record<string, StoredPlatformStkProfile>;
+        try {
+          nextMap = upsertStoredPlatformStkProfile({
+            storedMap: curMap,
+            payload: body,
+            kekSecret: darajaKek,
+            requireExplicitKek: strictSecrets,
+            nowIso: nowUtcIso(),
+          });
+        } catch (err) {
+          if (isPlatformStkConflictError(err)) {
+            throw new EdgeApiError(err.status, err.message, err.code);
+          }
+          throw err;
+        }
         await savePlatformStkMapEdge(env.DB, nextMap);
         await appendAdminAuditLogEdge(env.DB, {
           id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,

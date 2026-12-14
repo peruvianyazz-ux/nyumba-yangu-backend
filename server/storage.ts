@@ -29,7 +29,7 @@ import {
   isEnvironmentConfigError,
   isSecuritySecretError,
   isStrictSecretsEnvironment,
-  resolveExplicitSecretFromChain,
+  resolveSecretWithKvFallback,
 } from '../src/shared/runtimeEnv.ts';
 import {
   dummyPasswordCheck,
@@ -84,6 +84,7 @@ import {
 } from '../src/shared/subscriptionEntitlements.ts';
 import {
   doesCallbackPurposeMatchRow,
+  isPlatformStkConflictError,
   listPublicPlatformStkProfiles,
   normalizeStkPurposeKey,
   queryPlatformStkStatus,
@@ -4170,7 +4171,10 @@ export class HouseholdStore {
         requireExplicitKek: isStrictSecretsEnvironment(),
         envFallback: this.platformStkEnvFallback(),
         checkoutRequestId: checkoutId,
-      }).catch(() => null);
+      }).catch((err) => {
+        if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+        return null;
+      });
       if (!qRes || qRes.pending || qRes.resultCode === undefined) {
         return { ResultCode: 0, ResultDesc: 'Accepted' };
       }
@@ -4206,7 +4210,10 @@ export class HouseholdStore {
         requireExplicitKek: isStrictSecretsEnvironment(),
         envFallback: this.platformStkEnvFallback(),
         checkoutRequestId: checkoutId,
-      }).catch(() => null);
+      }).catch((err) => {
+        if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
+        return null;
+      });
       if (!qRes || qRes.pending || qRes.resultCode === undefined) {
         return { ResultCode: 0, ResultDesc: 'Accepted' };
       }
@@ -8967,19 +8974,39 @@ export class HouseholdStore {
     const autoFiscalizePos =
       payload.auto_fiscalize_pos === undefined ? true : Boolean(payload.auto_fiscalize_pos);
     const plainCmcKey = typeof payload.cmc_key === 'string' ? payload.cmc_key.trim() : '';
-    const clearCmc = payload.clear_cmc_key === true;
-    const etimsKek = plainCmcKey ? await this.etimsKekSecret() : '';
+    const clearCmc = payload.clear_cmc_key === true || payload.clear_credentials === true;
+    const curState = clearCmc ? null : await this.loadVendorState(user.uid);
+    const hasExistingCmc = Boolean(String(curState?.etims_cmc_enc || '').trim());
+    const etimsKek =
+      plainCmcKey || (!clearCmc && hasExistingCmc) ? await this.etimsKekSecret() : '';
+    const strictSecrets = isStrictSecretsEnvironment();
 
     const saved = await this.mutateVendorState(user.uid, (doc) => {
       const prevCfg = doc.etims_config || defaultEtimsConfig();
       if (clearCmc) {
         doc.etims_cmc_enc = null;
         doc.etims_cmc_masked = null;
-      } else if (plainCmcKey) {
-        doc.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek, {
-          requireExplicitKek: isStrictSecretsEnvironment(),
-        });
-        doc.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
+      } else {
+        if (String(doc.etims_cmc_enc || '').trim()) {
+          const existingCmc = etimsKek
+            ? decryptEtimsCmcKey(doc.etims_cmc_enc, etimsKek, {
+                requireExplicitKek: strictSecrets,
+              })
+            : null;
+          if (existingCmc === null) {
+            throw new ApiError(
+              409,
+              'Stored KRA eTIMS CMC key could not be decrypted with the current security key. Pass clear_credentials: true to replace it.',
+              'CREDENTIALS_DECRYPT_FAILED'
+            );
+          }
+        }
+        if (plainCmcKey) {
+          doc.etims_cmc_enc = encryptEtimsCmcKey(plainCmcKey, etimsKek, {
+            requireExplicitKek: strictSecrets,
+          });
+          doc.etims_cmc_masked = maskEtimsCmcKey(plainCmcKey) || '••••••••';
+        }
       }
       const nextCfg = sanitizePublicEtimsConfig(
         {
@@ -10638,20 +10665,20 @@ export class HouseholdStore {
 
   // ---------- Multi-Tenant Per-Shop Daraja STK Push & M-Pesa QR ----------
   private async darajaKekSecret(): Promise<string> {
-    const envSecret = resolveExplicitSecretFromChain(
-      [
+    const kvKey = `${KEY_PREFIX}sys:daraja_kek`;
+    return resolveSecretWithKvFallback({
+      chain: [
         { name: 'DARAJA_KEK_SECRET', value: process.env.DARAJA_KEK_SECRET },
         { name: 'ETIMS_KEK_SECRET', value: process.env.ETIMS_KEK_SECRET },
       ],
-      'DARAJA_KEK_SECRET'
-    );
-    if (envSecret) return envSecret;
-    const kvKey = `${KEY_PREFIX}sys:daraja_kek`;
-    const existing = await this.kv.get(kvKey);
-    if (existing) return existing;
-    const generated = crypto.randomBytes(32).toString('hex');
-    await this.kv.set(kvKey, generated);
-    return (await this.kv.get(kvKey)) || generated;
+      missingLabel: 'DARAJA_KEK_SECRET',
+      readExisting: () => this.kv.get(kvKey),
+      generateAndStore: async () => {
+        const generated = crypto.randomBytes(32).toString('hex');
+        await this.kv.set(kvKey, generated);
+        return (await this.kv.get(kvKey)) || generated;
+      },
+    });
   }
 
   async getMerchantDarajaConfig(
@@ -10704,6 +10731,13 @@ export class HouseholdStore {
         : decryptDarajaSecrets(doc.daraja_secrets_enc, kek, {
             requireExplicitKek: strictSecrets,
           });
+      if (!clearCreds && String(doc.daraja_secrets_enc || '').trim() && existingSecrets === null) {
+        throw new ApiError(
+          409,
+          'Stored M-Pesa Daraja credentials could not be decrypted with the current security key. Pass clear_credentials: true to replace them.',
+          'CREDENTIALS_DECRYPT_FAILED'
+        );
+      }
       const nextConsumerKey = clearCreds
         ? ''
         : typeof payload.consumer_key === 'string' && payload.consumer_key.trim()
@@ -11343,21 +11377,21 @@ export class HouseholdStore {
   }
 
   private async cardEcrKekSecret(): Promise<string> {
-    const envSecret = resolveExplicitSecretFromChain(
-      [
+    const kvKey = `${KEY_PREFIX}sys:card_ecr_kek`;
+    return resolveSecretWithKvFallback({
+      chain: [
         { name: 'CARD_ECR_KEK_SECRET', value: process.env.CARD_ECR_KEK_SECRET },
         { name: 'DARAJA_KEK_SECRET', value: process.env.DARAJA_KEK_SECRET },
         { name: 'ETIMS_KEK_SECRET', value: process.env.ETIMS_KEK_SECRET },
       ],
-      'CARD_ECR_KEK_SECRET'
-    );
-    if (envSecret) return envSecret;
-    const kvKey = `${KEY_PREFIX}sys:card_ecr_kek`;
-    const existing = await this.kv.get(kvKey);
-    if (existing) return existing;
-    const generated = crypto.randomBytes(32).toString('hex');
-    await this.kv.set(kvKey, generated);
-    return (await this.kv.get(kvKey)) || generated;
+      missingLabel: 'CARD_ECR_KEK_SECRET',
+      readExisting: () => this.kv.get(kvKey),
+      generateAndStore: async () => {
+        const generated = crypto.randomBytes(32).toString('hex');
+        await this.kv.set(kvKey, generated);
+        return (await this.kv.get(kvKey)) || generated;
+      },
+    });
   }
 
   async getMerchantCardEcrConfig(
@@ -11420,6 +11454,13 @@ export class HouseholdStore {
         : decryptCardSecrets(doc.card_secrets_enc, kek, {
             requireExplicitKek: strictSecrets,
           });
+      if (!clearCreds && String(doc.card_secrets_enc || '').trim() && existingSecrets === null) {
+        throw new ApiError(
+          409,
+          'Stored Card ECR credentials could not be decrypted with the current security key. Pass clear_credentials: true to replace them.',
+          'CREDENTIALS_DECRYPT_FAILED'
+        );
+      }
       const nextApiKey = clearCreds
         ? ''
         : typeof payload.api_key === 'string' && payload.api_key.trim()
@@ -11754,38 +11795,38 @@ export class HouseholdStore {
 
   // ---------- Dynamic Admin Pricing, Signed Offline License, Compact Batch Sync & Basket Optimizer ----------
   private async licenseHmacSecret(): Promise<string> {
-    const envSecret = resolveExplicitSecretFromChain(
-      [
+    const kvKey = `${KEY_PREFIX}sys:license_hmac_key`;
+    return resolveSecretWithKvFallback({
+      chain: [
         { name: 'MAZE_LICENSE_SECRET', value: process.env.MAZE_LICENSE_SECRET },
         { name: 'DARAJA_KEK_SECRET', value: process.env.DARAJA_KEK_SECRET },
         { name: 'ETIMS_KEK_SECRET', value: process.env.ETIMS_KEK_SECRET },
       ],
-      'MAZE_LICENSE_SECRET'
-    );
-    if (envSecret) return envSecret;
-    const kvKey = `${KEY_PREFIX}sys:license_hmac_key`;
-    const existing = await this.kv.get(kvKey);
-    if (existing) return existing;
-    const generated = crypto.randomBytes(32).toString('hex');
-    await this.kv.set(kvKey, generated);
-    return (await this.kv.get(kvKey)) || generated;
+      missingLabel: 'MAZE_LICENSE_SECRET',
+      readExisting: () => this.kv.get(kvKey),
+      generateAndStore: async () => {
+        const generated = crypto.randomBytes(32).toString('hex');
+        await this.kv.set(kvKey, generated);
+        return (await this.kv.get(kvKey)) || generated;
+      },
+    });
   }
 
   private async etimsKekSecret(): Promise<string> {
-    const envSecret = resolveExplicitSecretFromChain(
-      [
+    const kvKey = `${KEY_PREFIX}sys:etims_kek`;
+    return resolveSecretWithKvFallback({
+      chain: [
         { name: 'ETIMS_KEK_SECRET', value: process.env.ETIMS_KEK_SECRET },
         { name: 'DARAJA_KEK_SECRET', value: process.env.DARAJA_KEK_SECRET },
       ],
-      'ETIMS_KEK_SECRET'
-    );
-    if (envSecret) return envSecret;
-    const kvKey = `${KEY_PREFIX}sys:etims_kek`;
-    const existing = await this.kv.get(kvKey);
-    if (existing) return existing;
-    const generated = crypto.randomBytes(32).toString('hex');
-    await this.kv.set(kvKey, generated);
-    return (await this.kv.get(kvKey)) || generated;
+      missingLabel: 'ETIMS_KEK_SECRET',
+      readExisting: () => this.kv.get(kvKey),
+      generateAndStore: async () => {
+        const generated = crypto.randomBytes(32).toString('hex');
+        await this.kv.set(kvKey, generated);
+        return (await this.kv.get(kvKey)) || generated;
+      },
+    });
   }
 
   private async platformDarajaKekSecretAsync(): Promise<string> {
@@ -12659,13 +12700,20 @@ export class HouseholdStore {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const raw = await this.kv.get(PLATFORM_STK_PROFILES_KEY);
       const cur = decodePayload<Record<string, StoredPlatformStkProfile>>(raw) || {};
-      updatedMap = upsertStoredPlatformStkProfile({
-        storedMap: cur,
-        payload,
-        kekSecret: darajaKek,
-        requireExplicitKek: strictSecrets,
-        nowIso: stamp,
-      });
+      try {
+        updatedMap = upsertStoredPlatformStkProfile({
+          storedMap: cur,
+          payload,
+          kekSecret: darajaKek,
+          requireExplicitKek: strictSecrets,
+          nowIso: stamp,
+        });
+      } catch (err) {
+        if (isPlatformStkConflictError(err)) {
+          throw new ApiError(err.status, err.message, err.code);
+        }
+        throw err;
+      }
       try {
         await this.kv.saveIfUnchanged(
           PLATFORM_STK_PROFILES_KEY,
