@@ -39,7 +39,6 @@ import type { Env } from '../../index.ts';
 import { loadBusinessCoaWithRoles } from '../accounting/coa.ts';
 import {
   assertAccountingPeriodOpen,
-  findExistingJournalId,
   prepareBalancedJournalRecordStatements,
 } from '../accounting/posting.ts';
 import {
@@ -52,7 +51,8 @@ import {
   type BusinessContext,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
-import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
+import type { AnalyticsAggregateEventInput } from '../../../src/shared/analytics/types.ts';
+import { enqueueAnalyticsAggregateJobsBatch } from '../analytics/aggregateJob.ts';
 
 const MAX_D1_BATCH_STATEMENTS = 100;
 const IDEMPOTENCY_TTL_SEC = 86_400;
@@ -960,20 +960,9 @@ async function ensureBusinessCoa(
   };
 }
 
-async function appendJournalStatements(
-  db: Env['DB'],
-  entry: JournalEntryRecord,
-  coaByCode: Map<string, CoaAccount>,
-  stmts: D1Statement[]
-): Promise<boolean> {
-  const existingId = await findExistingJournalId(db, entry);
-  if (existingId) return false;
-  const periodYm = entry.period_ym || periodYmFromDate(entry.entry_date);
-  await assertAccountingPeriodOpen(db, entry.business_id, periodYm);
-  const prepared = prepareBalancedJournalRecordStatements(db, entry, coaByCode);
-  stmts.push(...prepared.statements);
-  return true;
-}
+type SyncSaleLineWithCategoryRow = NormalizedSaleLineRow & {
+  sku_category?: string;
+};
 
 async function postFinancialJournalsForPush(opts: {
   db: Env['DB'];
@@ -981,29 +970,15 @@ async function postFinancialJournalsForPush(opts: {
   legalEntityId?: string;
   branchLegalEntityMap?: Record<string, string>;
   createdBy: string;
-  writes: Array<{
-    table: SyncTableName;
-    op: 'upsert' | 'delete';
-    normRow: AnyNormalizedRow;
-  }>;
+  saleIds: Set<string>;
+  restockIds: Set<string>;
+  saleHeadersMap: Map<string, NormalizedSaleRow>;
+  saleLinesMap: Map<string, SyncSaleLineWithCategoryRow[]>;
+  restockHeadersMap: Map<string, NormalizedRestockRow>;
+  restockLinesMap: Map<string, NormalizedRestockLineRow[]>;
+  checkedOpenPeriods?: Set<string>;
 }): Promise<string[]> {
-  const saleIds = new Set<string>();
-  const restockIds = new Set<string>();
-
-  for (const w of opts.writes) {
-    if (w.op !== 'upsert') continue;
-    if (w.table === 'vendor_sales') {
-      saleIds.add((w.normRow as NormalizedSaleRow).id);
-    } else if (w.table === 'vendor_sale_lines') {
-      saleIds.add((w.normRow as NormalizedSaleLineRow).sale_id);
-    } else if (w.table === 'vendor_restocks') {
-      restockIds.add((w.normRow as NormalizedRestockRow).id);
-    } else if (w.table === 'vendor_restock_lines') {
-      restockIds.add((w.normRow as NormalizedRestockLineRow).restock_id);
-    }
-  }
-
-  if (saleIds.size === 0 && restockIds.size === 0) {
+  if (opts.saleIds.size === 0 && opts.restockIds.size === 0) {
     return [];
   }
 
@@ -1011,31 +986,13 @@ async function postFinancialJournalsForPush(opts: {
     opts.db,
     opts.businessId
   );
-  const stmts: D1Statement[] = [];
-  const postedIds: string[] = [];
 
-  for (const saleId of saleIds) {
-    const [header, linesRes, dup] = await Promise.all([
-      opts.db
-        .prepare(
-          'SELECT * FROM vendor_sales WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        )
-        .bind(opts.businessId, saleId)
-        .first<NormalizedSaleRow>(),
-      opts.db
-        .prepare(
-          'SELECT * FROM vendor_sale_lines WHERE business_id = ? AND sale_id = ? AND deleted_at IS NULL LIMIT 100'
-        )
-        .bind(opts.businessId, saleId)
-        .all<NormalizedSaleLineRow>(),
-      opts.db
-        .prepare(
-          "SELECT id FROM journal_entries WHERE business_id = ? AND source_type = 'POS_SALE' AND source_id = ? LIMIT 1"
-        )
-        .bind(opts.businessId, saleId)
-        .first<{ id: string }>(),
-    ]);
-    if (dup || !header || !linesRes.results?.length) continue;
+  const candidateEntries: JournalEntryRecord[] = [];
+
+  for (const saleId of opts.saleIds) {
+    const header = opts.saleHeadersMap.get(saleId);
+    const lines = opts.saleLinesMap.get(saleId);
+    if (!header || !lines || lines.length === 0) continue;
 
     const { entry } = buildSalePostingFromNormalizedRows({
       journalId: `j_sync_sale_${saleId}`,
@@ -1046,57 +1003,102 @@ async function postFinancialJournalsForPush(opts: {
         opts.legalEntityId,
       businessType,
       saleHeader: header,
-      saleLines: linesRes.results,
+      saleLines: lines,
       createdBy: opts.createdBy,
       systemRoles,
       coa,
     });
-    if (!entry) continue;
-    if (await appendJournalStatements(opts.db, entry, coaByCode, stmts)) {
-      postedIds.push(entry.id);
-    }
+    if (entry) candidateEntries.push(entry);
   }
 
-  for (const restockId of restockIds) {
-    const [header, linesRes] = await Promise.all([
-      opts.db
-        .prepare(
-          'SELECT * FROM vendor_restocks WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        )
-        .bind(opts.businessId, restockId)
-        .first<NormalizedRestockRow>(),
-      opts.db
-        .prepare(
-          'SELECT * FROM vendor_restock_lines WHERE business_id = ? AND restock_id = ? AND deleted_at IS NULL LIMIT 100'
-        )
-        .bind(opts.businessId, restockId)
-        .all<NormalizedRestockLineRow>(),
-    ]);
-    if (!header || !linesRes.results?.length) continue;
+  for (const restockId of opts.restockIds) {
+    const header = opts.restockHeadersMap.get(restockId);
+    const lines = opts.restockLinesMap.get(restockId);
+    if (!header || !lines || lines.length === 0) continue;
 
     const { entry } = buildRestockPostingFromNormalizedRows({
       journalId: `j_sync_rst_${restockId}`,
       businessId: opts.businessId,
       legalEntityId: opts.branchLegalEntityMap?.[header.branch_id] || opts.legalEntityId,
       restockHeader: header,
-      restockLines: linesRes.results,
+      restockLines: lines,
       createdBy: opts.createdBy,
       systemRoles,
       coa,
     });
-    if (!entry) continue;
+    if (entry) candidateEntries.push(entry);
+  }
 
-    const dup = await opts.db
-      .prepare(
-        'SELECT id FROM journal_entries WHERE business_id = ? AND source_type = ? AND source_id = ? LIMIT 1'
-      )
-      .bind(opts.businessId, entry.source_type, entry.source_id || restockId)
-      .first<{ id: string }>();
-    if (dup) continue;
+  if (candidateEntries.length === 0) {
+    return [];
+  }
 
-    if (await appendJournalStatements(opts.db, entry, coaByCode, stmts)) {
-      postedIds.push(entry.id);
+  // Batch-check existing journal_entries (avoid N+1 per-entry SELECT)
+  const existingIds = new Set<string>();
+  const existingIdemKeys = new Set<string>();
+  const existingSources = new Set<string>();
+  const SYNC_IN_CHUNK_SIZE = 25;
+  for (let i = 0; i < candidateEntries.length; i += SYNC_IN_CHUNK_SIZE) {
+    const chunk = candidateEntries.slice(i, i + SYNC_IN_CHUNK_SIZE);
+    const entryIds = chunk.map((e) => e.id);
+    const sourceIds = Array.from(
+      new Set(chunk.map((e) => e.source_id).filter((v): v is string => Boolean(v)))
+    );
+    const idPlaceholders = entryIds.map(() => '?').join(', ');
+    let sql = `SELECT id, idempotency_key, source_type, source_id FROM journal_entries WHERE business_id = ? AND (id IN (${idPlaceholders}) OR idempotency_key IN (${idPlaceholders})`;
+    const params: unknown[] = [opts.businessId, ...entryIds, ...entryIds];
+    if (sourceIds.length > 0) {
+      const srcPlaceholders = sourceIds.map(() => '?').join(', ');
+      sql += ` OR source_id IN (${srcPlaceholders})`;
+      params.push(...sourceIds);
     }
+    sql += ')';
+    const existingRes = await opts.db
+      .prepare(sql)
+      .bind(...params)
+      .all<{
+        id: string;
+        idempotency_key: string | null;
+        source_type: string | null;
+        source_id: string | null;
+      }>()
+      .catch(() => ({ results: [] }));
+    for (const r of existingRes.results || []) {
+      if (r.id) existingIds.add(r.id);
+      if (r.idempotency_key) existingIdemKeys.add(r.idempotency_key);
+      if (r.source_type && r.source_id) {
+        existingSources.add(`${r.source_type}:${r.source_id}`);
+      }
+    }
+  }
+
+  const openPeriods = new Set<string>(opts.checkedOpenPeriods || []);
+  const stmts: D1Statement[] = [];
+  const postedIds: string[] = [];
+
+  for (const entry of candidateEntries) {
+    const sourceKey = entry.source_id
+      ? `${entry.source_type}:${entry.source_id}`
+      : null;
+    if (
+      existingIds.has(entry.id) ||
+      existingIdemKeys.has(entry.id) ||
+      (sourceKey && existingSources.has(sourceKey))
+    ) {
+      continue;
+    }
+
+    const periodYm = entry.period_ym || periodYmFromDate(entry.entry_date);
+    if (!openPeriods.has(periodYm)) {
+      await assertAccountingPeriodOpen(opts.db, entry.business_id, periodYm);
+      openPeriods.add(periodYm);
+    }
+
+    const prepared = prepareBalancedJournalRecordStatements(opts.db, entry, coaByCode);
+    stmts.push(...prepared.statements);
+    postedIds.push(entry.id);
+    existingIds.add(entry.id);
+    if (sourceKey) existingSources.add(sourceKey);
   }
 
   await executeD1Batches(opts.db, stmts);
@@ -1673,40 +1675,156 @@ export const businessSyncModule: WorkerModule = {
 
         await executeD1Batches(env.DB, batchStatements);
 
+        const pushedSaleIds = new Set<string>();
+        const pushedRestockIds = new Set<string>();
+        const saleHeadersMap = new Map<string, NormalizedSaleRow>();
+        const saleLinesMap = new Map<string, SyncSaleLineWithCategoryRow[]>();
+        const restockHeadersMap = new Map<string, NormalizedRestockRow>();
+        const restockLinesMap = new Map<string, NormalizedRestockLineRow[]>();
+
+        for (const w of writesToApply) {
+          if (w.mut.op !== 'upsert') continue;
+          if (w.mut.table === 'vendor_sales') {
+            const saleHdr = w.normRow as NormalizedSaleRow;
+            pushedSaleIds.add(saleHdr.id);
+            saleHeadersMap.set(saleHdr.id, saleHdr);
+          } else if (w.mut.table === 'vendor_sale_lines') {
+            pushedSaleIds.add((w.normRow as NormalizedSaleLineRow).sale_id);
+          } else if (w.mut.table === 'vendor_restocks') {
+            const rstHdr = w.normRow as NormalizedRestockRow;
+            pushedRestockIds.add(rstHdr.id);
+            restockHeadersMap.set(rstHdr.id, rstHdr);
+          } else if (w.mut.table === 'vendor_restock_lines') {
+            pushedRestockIds.add((w.normRow as NormalizedRestockLineRow).restock_id);
+          }
+        }
+
+        const SYNC_IN_CHUNK_SIZE = 50;
+        const allSaleIds = Array.from(pushedSaleIds);
+        const missingSaleHeaderIds = allSaleIds.filter((id) => !saleHeadersMap.has(id));
+        const allRestockIds = Array.from(pushedRestockIds);
+        const missingRestockHeaderIds = allRestockIds.filter((id) => !restockHeadersMap.has(id));
+
+        await Promise.all([
+          (async () => {
+            for (let i = 0; i < missingSaleHeaderIds.length; i += SYNC_IN_CHUNK_SIZE) {
+              const chunk = missingSaleHeaderIds.slice(i, i + SYNC_IN_CHUNK_SIZE);
+              const placeholders = chunk.map(() => '?').join(', ');
+              const hdrRes = await env.DB.prepare(
+                `SELECT business_id, id, legal_entity_id, branch_id, receipt_no, sale_uuid, channel, sale_date,
+                        created_at, shift_id, rcpt_ty_cd, rfd_rsn_cd, refund_restocked,
+                        credit_note_of_receipt_id, payment_method, capture_mode, c2b_trans_id,
+                        payment_provider, payment_reference, bank_rail, bank_account_id, settlement_status,
+                        cash_amount_minor, mpesa_amount_minor, card_amount_minor, wallet_amount_minor, bank_amount_minor,
+                        discount_amount_minor, taxable_amount_minor, tax_amount_minor, total_minor, profit_minor,
+                        customer_name, customer_phone, customer_kra_pin, paid, credit_due_date,
+                        credit_paid_amount_minor, credit_settled_at, credit_payments_json,
+                        cashier_id, cashier_name, note, etims_json, rev, updated_at, deleted_at
+                 FROM vendor_sales
+                 WHERE business_id = ? AND id IN (${placeholders}) AND deleted_at IS NULL`
+              )
+                .bind(businessId, ...chunk)
+                .all<NormalizedSaleRow>();
+              for (const row of hdrRes.results || []) {
+                saleHeadersMap.set(row.id, row);
+              }
+            }
+          })(),
+          (async () => {
+            for (let i = 0; i < allSaleIds.length; i += SYNC_IN_CHUNK_SIZE) {
+              const chunk = allSaleIds.slice(i, i + SYNC_IN_CHUNK_SIZE);
+              const placeholders = chunk.map(() => '?').join(', ');
+              const lnsRes = await env.DB.prepare(
+                `SELECT l.business_id, l.id, l.sale_id, l.legal_entity_id, l.branch_id, l.sku_id, l.sku_name,
+                        l.image_url, l.qty, l.unit_price_minor, l.catalog_unit_price_minor,
+                        l.discount_amount_minor, l.cost_price_minor, l.tax_ty_cd,
+                        l.taxable_amount_minor, l.tax_amount_minor, l.total_minor, l.profit_minor,
+                        l.credit_note_of_sale_id, l.rev, l.updated_at, l.deleted_at,
+                        COALESCE(k.category, 'General') AS sku_category
+                 FROM vendor_sale_lines l
+                 LEFT JOIN vendor_skus k ON k.business_id = l.business_id AND k.id = l.sku_id
+                 WHERE l.business_id = ? AND l.sale_id IN (${placeholders}) AND l.deleted_at IS NULL`
+              )
+                .bind(businessId, ...chunk)
+                .all<SyncSaleLineWithCategoryRow>();
+              for (const ln of lnsRes.results || []) {
+                const arr = saleLinesMap.get(ln.sale_id);
+                if (arr) {
+                  if (arr.length < 100) arr.push(ln);
+                } else {
+                  saleLinesMap.set(ln.sale_id, [ln]);
+                }
+              }
+            }
+          })(),
+          (async () => {
+            for (let i = 0; i < missingRestockHeaderIds.length; i += SYNC_IN_CHUNK_SIZE) {
+              const chunk = missingRestockHeaderIds.slice(i, i + SYNC_IN_CHUNK_SIZE);
+              const placeholders = chunk.map(() => '?').join(', ');
+              const hdrRes = await env.DB.prepare(
+                `SELECT business_id, id, branch_id, supplier, supplier_kra_pin, etims_cu_invc_no,
+                        b2b_order_id, po_number, expense_mode, payment_status, paid, vat_eligible,
+                        input_vat_amount_minor, total_cost_minor, restock_date, note,
+                        verified_by, verified_at, rev, updated_at, deleted_at
+                 FROM vendor_restocks
+                 WHERE business_id = ? AND id IN (${placeholders}) AND deleted_at IS NULL`
+              )
+                .bind(businessId, ...chunk)
+                .all<NormalizedRestockRow>();
+              for (const row of hdrRes.results || []) {
+                restockHeadersMap.set(row.id, row);
+              }
+            }
+          })(),
+          (async () => {
+            for (let i = 0; i < allRestockIds.length; i += SYNC_IN_CHUNK_SIZE) {
+              const chunk = allRestockIds.slice(i, i + SYNC_IN_CHUNK_SIZE);
+              const placeholders = chunk.map(() => '?').join(', ');
+              const lnsRes = await env.DB.prepare(
+                `SELECT business_id, id, restock_id, branch_id, sku_id, item_name, category, qty,
+                        ordered_qty, actual_qty_received, damaged_short_qty, unit_cost_minor,
+                        total_cost_minor, tax_ty_cd, vat_eligible, input_vat_amount_minor,
+                        batch_no, expiry_date, wac_before_minor, wac_after_minor,
+                        short_delivery_flagged, short_delivery_resolved, short_delivery_note,
+                        custom_fields_json, rev, updated_at, deleted_at
+                 FROM vendor_restock_lines
+                 WHERE business_id = ? AND restock_id IN (${placeholders}) AND deleted_at IS NULL`
+              )
+                .bind(businessId, ...chunk)
+                .all<NormalizedRestockLineRow>();
+              for (const ln of lnsRes.results || []) {
+                const arr = restockLinesMap.get(ln.restock_id);
+                if (arr) {
+                  if (arr.length < 100) arr.push(ln);
+                } else {
+                  restockLinesMap.set(ln.restock_id, [ln]);
+                }
+              }
+            }
+          })(),
+        ]);
+
         journalIds = await postFinancialJournalsForPush({
           db: env.DB,
           businessId,
           legalEntityId: ctx.legal_entity_id,
           branchLegalEntityMap: ctx.branch_legal_entity_map,
           createdBy: ctx.username || ctx.uid,
-          writes: writesToApply.map((w) => ({
-            table: w.mut.table,
-            op: w.mut.op,
-            normRow: w.normRow,
-          })),
+          saleIds: pushedSaleIds,
+          restockIds: pushedRestockIds,
+          saleHeadersMap,
+          saleLinesMap,
+          restockHeadersMap,
+          restockLinesMap,
+          checkedOpenPeriods: pushPeriods,
         });
 
-        const pushedSaleIds = new Set<string>();
-        const pushedRestockIds = new Set<string>();
-        for (const w of writesToApply) {
-          if (w.mut.op !== 'upsert') continue;
-          if (w.mut.table === 'vendor_sales') pushedSaleIds.add((w.normRow as NormalizedSaleRow).id);
-          if (w.mut.table === 'vendor_sale_lines') pushedSaleIds.add((w.normRow as NormalizedSaleLineRow).sale_id);
-          if (w.mut.table === 'vendor_restocks') pushedRestockIds.add((w.normRow as NormalizedRestockRow).id);
-          if (w.mut.table === 'vendor_restock_lines') pushedRestockIds.add((w.normRow as NormalizedRestockLineRow).restock_id);
-        }
+        const analyticsEvents: AnalyticsAggregateEventInput[] = [];
 
         for (const sId of pushedSaleIds) {
-          const [hdr, lns] = await Promise.all([
-            env.DB.prepare('SELECT * FROM vendor_sales WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1').bind(businessId, sId).first<NormalizedSaleRow>(),
-            env.DB.prepare(
-              `SELECT l.*, COALESCE(k.category, 'General') AS sku_category
-               FROM vendor_sale_lines l
-               LEFT JOIN vendor_skus k ON k.business_id = l.business_id AND k.id = l.sku_id
-               WHERE l.business_id = ? AND l.sale_id = ? AND l.deleted_at IS NULL LIMIT 100`
-            ).bind(businessId, sId).all<NormalizedSaleLineRow & { sku_category?: string }>(),
-          ]);
-          if (!hdr || !(lns.results?.length)) continue;
+          const hdr = saleHeadersMap.get(sId);
+          const lns = saleLinesMap.get(sId);
+          if (!hdr || !lns || lns.length === 0) continue;
           const totalMinor = Math.max(0, Number(hdr.total_minor || 0));
           const method = String(hdr.payment_method || 'cash').toLowerCase();
           const splitSum =
@@ -1715,13 +1833,13 @@ export const businessSyncModule: WorkerModule = {
             Number(hdr.card_amount_minor || 0) +
             Number(hdr.wallet_amount_minor || 0) +
             Number(hdr.bank_amount_minor || 0);
-          await enqueueAnalyticsAggregateJob(env.DB, {
+          analyticsEvents.push({
             event_type: 'SALE_POSTED',
             event_id: hdr.id,
             business_id: businessId,
             branch_id: hdr.branch_id || 'main',
             business_date: hdr.sale_date,
-            lines: lns.results.map((ln) => ({
+            lines: lns.map((ln) => ({
               sku_id: ln.sku_id,
               sku_name: ln.sku_name,
               category: ln.sku_category || 'General',
@@ -1754,20 +1872,18 @@ export const businessSyncModule: WorkerModule = {
         }
 
         for (const rId of pushedRestockIds) {
-          const [hdr, lns] = await Promise.all([
-            env.DB.prepare('SELECT * FROM vendor_restocks WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1').bind(businessId, rId).first<NormalizedRestockRow>(),
-            env.DB.prepare('SELECT * FROM vendor_restock_lines WHERE business_id = ? AND restock_id = ? AND deleted_at IS NULL LIMIT 100').bind(businessId, rId).all<NormalizedRestockLineRow>(),
-          ]);
-          if (!hdr || !(lns.results?.length)) continue;
+          const hdr = restockHeadersMap.get(rId);
+          const lns = restockLinesMap.get(rId);
+          if (!hdr || !lns || lns.length === 0) continue;
           const totalCost = Math.max(0, Number(hdr.total_cost_minor || 0));
           const isPaid = Boolean(hdr.paid);
-          await enqueueAnalyticsAggregateJob(env.DB, {
+          analyticsEvents.push({
             event_type: 'RESTOCK_POSTED',
             event_id: hdr.id,
             business_id: businessId,
             branch_id: hdr.branch_id || 'main',
             business_date: hdr.restock_date,
-            lines: lns.results.map((ln) => ({
+            lines: lns.map((ln) => ({
               sku_id: ln.sku_id || ln.item_name,
               sku_name: ln.item_name,
               category: ln.category || 'General',
@@ -1776,6 +1892,10 @@ export const businessSyncModule: WorkerModule = {
             })),
             cash: isPaid && totalCost > 0 ? { cash_out_minor: totalCost } : undefined,
           });
+        }
+
+        if (analyticsEvents.length > 0) {
+          await enqueueAnalyticsAggregateJobsBatch(env.DB, analyticsEvents);
         }
       }
 

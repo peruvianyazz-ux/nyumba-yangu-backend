@@ -19,18 +19,18 @@ import {
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
 
-export async function enqueueAnalyticsAggregateJob(
+export function buildEnqueueAnalyticsAggregateStatement(
   db: Env['DB'],
-  event: AnalyticsAggregateEventInput
-): Promise<void> {
-  if (!event.business_id || !event.event_id) return;
-  const nowIso = new Date().toISOString();
+  event: AnalyticsAggregateEventInput,
+  nowIso: string = new Date().toISOString()
+): D1Statement | null {
+  if (!event.business_id || !event.event_id) return null;
   const idempotencyKey = `agg:${event.event_type}:${event.event_id}`.slice(0, 128);
   const jobId = `job_agg_${event.event_type}_${event.event_id}`
     .replace(/[^a-zA-Z0-9_-]/g, '_')
     .slice(0, 96);
 
-  await db
+  return db
     .prepare(
       `INSERT OR IGNORE INTO jobs (
         id, business_id, branch_id, type, payload, status, attempts, max_attempts,
@@ -46,30 +46,57 @@ export async function enqueueAnalyticsAggregateJob(
       idempotencyKey,
       nowIso,
       nowIso
-    )
-    .run()
-    .catch((err) => {
-      console.error('[analytics/enqueue] failed to enqueue aggregate job', err);
-    });
+    );
+}
+
+export async function enqueueAnalyticsAggregateJob(
+  db: Env['DB'],
+  event: AnalyticsAggregateEventInput
+): Promise<void> {
+  const stmt = buildEnqueueAnalyticsAggregateStatement(db, event);
+  if (!stmt) return;
+  await stmt.run().catch((err) => {
+    console.error('[analytics/enqueue] failed to enqueue aggregate job', err);
+  });
+}
+
+export async function enqueueAnalyticsAggregateJobsBatch(
+  db: Env['DB'],
+  events: AnalyticsAggregateEventInput[]
+): Promise<void> {
+  if (events.length === 0) return;
+  const nowIso = new Date().toISOString();
+  const stmts: D1Statement[] = [];
+  for (const event of events) {
+    const stmt = buildEnqueueAnalyticsAggregateStatement(db, event, nowIso);
+    if (stmt) stmts.push(stmt);
+  }
+  if (stmts.length === 0) return;
+  await runBatches(db, stmts).catch((err) => {
+    console.error('[analytics/enqueue] failed to batch enqueue aggregate jobs', err);
+  });
 }
 
 export async function buildAnalyticsAggregateStatements(
   db: Env['DB'],
   event: AnalyticsAggregateEventInput,
-  nowIso: string
+  nowIso: string,
+  opts?: { skipAppliedCheck?: boolean }
 ): Promise<{ alreadyApplied: boolean; statements: D1Statement[] }> {
-  const existing = await db
-    .prepare(
-      `SELECT 1 AS ok FROM analytics_applied_events
-       WHERE business_id = ? AND event_type = ? AND event_id = ?
-       LIMIT 1`
-    )
-    .bind(event.business_id, event.event_type, event.event_id)
-    .first<{ ok: number }>()
-    .catch(() => null);
+  if (!opts?.skipAppliedCheck) {
+    const existing = await db
+      .prepare(
+        `SELECT 1 AS ok FROM analytics_applied_events
+         WHERE business_id = ? AND event_type = ? AND event_id = ?
+         LIMIT 1`
+      )
+      .bind(event.business_id, event.event_type, event.event_id)
+      .first<{ ok: number }>()
+      .catch(() => null);
 
-  if (existing) {
-    return { alreadyApplied: true, statements: [] };
+    if (existing) {
+      return { alreadyApplied: true, statements: [] };
+    }
   }
 
   const deltas = buildAggregateDeltas(event);
@@ -414,30 +441,101 @@ export async function applyPendingAnalyticsForBusiness(
   ]);
 
   const batchStmts: D1Statement[] = [];
+  const seenEventKeys = new Set<string>();
+  const ANALYTICS_IN_CHUNK_SIZE = 50;
 
-  for (const ord of unappliedOrders.results || []) {
-    const linesRes = await db
-      .prepare(
-        `SELECT sku_id, sku_name, category, qty, total_minor, cogs_minor,
-                (tier_discount_minor + promo_discount_minor) AS discount_minor, tax_minor, margin_minor
-         FROM commerce_order_lines
-         WHERE business_id = ? AND order_id = ?
-         LIMIT 50`
-      )
-      .bind(opts.businessId, ord.id)
-      .all<{
-        sku_id: string;
-        sku_name: string;
-        category: string;
-        qty: number;
-        total_minor: number;
-        cogs_minor: number;
-        discount_minor: number;
-        tax_minor: number;
-        margin_minor: number;
-      }>()
-      .catch(() => ({ results: [] }));
+  type OrderLineBackfillRow = {
+    order_id: string;
+    sku_id: string;
+    sku_name: string;
+    category: string;
+    qty: number;
+    total_minor: number;
+    cogs_minor: number;
+    discount_minor: number;
+    tax_minor: number;
+    margin_minor: number;
+  };
+  type SaleLineBackfillRow = {
+    sale_id: string;
+    sku_id: string;
+    sku_name: string;
+    category: string;
+    qty: number;
+    total_minor: number;
+    cogs_minor: number;
+    discount_amount_minor: number;
+    tax_amount_minor: number;
+    profit_minor: number;
+  };
 
+  const orderRows = unappliedOrders.results || [];
+  const saleRows = unappliedSales.results || [];
+  const orderIds = Array.from(new Set(orderRows.map((o) => o.id).filter(Boolean)));
+  const saleIds = Array.from(new Set(saleRows.map((s) => s.id).filter(Boolean)));
+
+  const orderLinesByOrderId = new Map<string, OrderLineBackfillRow[]>();
+  const saleLinesBySaleId = new Map<string, SaleLineBackfillRow[]>();
+
+  await Promise.all([
+    (async () => {
+      for (let i = 0; i < orderIds.length; i += ANALYTICS_IN_CHUNK_SIZE) {
+        const chunk = orderIds.slice(i, i + ANALYTICS_IN_CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const linesRes = await db
+          .prepare(
+            `SELECT order_id, sku_id, sku_name, category, qty, total_minor, cogs_minor,
+                    (tier_discount_minor + promo_discount_minor) AS discount_minor, tax_minor, margin_minor
+             FROM commerce_order_lines
+             WHERE business_id = ? AND order_id IN (${placeholders})`
+          )
+          .bind(opts.businessId, ...chunk)
+          .all<OrderLineBackfillRow>()
+          .catch(() => ({ results: [] as OrderLineBackfillRow[] }));
+        for (const ln of linesRes.results || []) {
+          const arr = orderLinesByOrderId.get(ln.order_id);
+          if (arr) {
+            if (arr.length < 50) arr.push(ln);
+          } else {
+            orderLinesByOrderId.set(ln.order_id, [ln]);
+          }
+        }
+      }
+    })(),
+    (async () => {
+      for (let i = 0; i < saleIds.length; i += ANALYTICS_IN_CHUNK_SIZE) {
+        const chunk = saleIds.slice(i, i + ANALYTICS_IN_CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const linesRes = await db
+          .prepare(
+            `SELECT l.sale_id, l.sku_id, l.sku_name, COALESCE(k.category, 'General') AS category,
+                    l.qty, l.total_minor, (l.cost_price_minor * l.qty) AS cogs_minor,
+                    l.discount_amount_minor, l.tax_amount_minor, l.profit_minor
+             FROM vendor_sale_lines l
+             LEFT JOIN vendor_skus k ON k.business_id = l.business_id AND k.id = l.sku_id
+             WHERE l.business_id = ? AND l.sale_id IN (${placeholders}) AND l.deleted_at IS NULL`
+          )
+          .bind(opts.businessId, ...chunk)
+          .all<SaleLineBackfillRow>()
+          .catch(() => ({ results: [] as SaleLineBackfillRow[] }));
+        for (const ln of linesRes.results || []) {
+          const arr = saleLinesBySaleId.get(ln.sale_id);
+          if (arr) {
+            if (arr.length < 50) arr.push(ln);
+          } else {
+            saleLinesBySaleId.set(ln.sale_id, [ln]);
+          }
+        }
+      }
+    })(),
+  ]);
+
+  for (const ord of orderRows) {
+    const key = `COMMERCE_ORDER_POSTED:${ord.id}`;
+    if (seenEventKeys.has(key)) continue;
+    seenEventKeys.add(key);
+
+    const ordLines = orderLinesByOrderId.get(ord.id) || [];
     const settled = Math.max(0, Number(ord.cash_settled_minor || ord.total_minor || 0));
     const method = String(ord.payment_method || 'cash').toLowerCase();
     const event: AnalyticsAggregateEventInput = {
@@ -446,7 +544,7 @@ export async function applyPendingAnalyticsForBusiness(
       business_id: opts.businessId,
       branch_id: ord.branch_id || 'main',
       business_date: ord.order_date,
-      lines: (linesRes.results || []).map((ln) => ({
+      lines: ordLines.map((ln) => ({
         sku_id: ln.sku_id,
         sku_name: ln.sku_name,
         category: ln.category,
@@ -466,38 +564,21 @@ export async function applyPendingAnalyticsForBusiness(
         credit_issued_minor: method === 'credit' ? Number(ord.total_minor || 0) : 0,
       },
     };
-    const built = await buildAnalyticsAggregateStatements(db, event, opts.nowIso);
+    const built = await buildAnalyticsAggregateStatements(db, event, opts.nowIso, {
+      skipAppliedCheck: true,
+    });
     if (!built.alreadyApplied) {
       batchStmts.push(...built.statements);
       eventsBackfilled += 1;
     }
   }
 
-  for (const s of unappliedSales.results || []) {
-    const linesRes = await db
-      .prepare(
-        `SELECT l.sku_id, l.sku_name, COALESCE(k.category, 'General') AS category,
-                l.qty, l.total_minor, (l.cost_price_minor * l.qty) AS cogs_minor,
-                l.discount_amount_minor, l.tax_amount_minor, l.profit_minor
-         FROM vendor_sale_lines l
-         LEFT JOIN vendor_skus k ON k.business_id = l.business_id AND k.id = l.sku_id
-         WHERE l.business_id = ? AND l.sale_id = ? AND l.deleted_at IS NULL
-         LIMIT 50`
-      )
-      .bind(opts.businessId, s.id)
-      .all<{
-        sku_id: string;
-        sku_name: string;
-        category: string;
-        qty: number;
-        total_minor: number;
-        cogs_minor: number;
-        discount_amount_minor: number;
-        tax_amount_minor: number;
-        profit_minor: number;
-      }>()
-      .catch(() => ({ results: [] }));
+  for (const s of saleRows) {
+    const key = `SALE_POSTED:${s.id}`;
+    if (seenEventKeys.has(key)) continue;
+    seenEventKeys.add(key);
 
+    const saleLines = saleLinesBySaleId.get(s.id) || [];
     const totalMinor = Math.max(0, Number(s.total_minor || 0));
     const method = String(s.payment_method || 'cash').toLowerCase();
     const cashSum =
@@ -513,7 +594,7 @@ export async function applyPendingAnalyticsForBusiness(
       business_id: opts.businessId,
       branch_id: s.branch_id || 'main',
       business_date: s.sale_date,
-      lines: (linesRes.results || []).map((ln) => ({
+      lines: saleLines.map((ln) => ({
         sku_id: ln.sku_id,
         sku_name: ln.sku_name,
         category: ln.category,
@@ -543,7 +624,9 @@ export async function applyPendingAnalyticsForBusiness(
               credit_issued_minor: method === 'credit' ? totalMinor : 0,
             },
     };
-    const built = await buildAnalyticsAggregateStatements(db, event, opts.nowIso);
+    const built = await buildAnalyticsAggregateStatements(db, event, opts.nowIso, {
+      skipAppliedCheck: true,
+    });
     if (!built.alreadyApplied) {
       batchStmts.push(...built.statements);
       eventsBackfilled += 1;
@@ -551,6 +634,10 @@ export async function applyPendingAnalyticsForBusiness(
   }
 
   for (const m of unappliedMovements.results || []) {
+    const key = `INVENTORY_MOVEMENT_POSTED:${m.id}`;
+    if (seenEventKeys.has(key)) continue;
+    seenEventKeys.add(key);
+
     const qtyDelta = Number(m.qty_delta || 0);
     const mvType = String(m.movement_type || '').toUpperCase();
     const line: AnalyticsEventLineItem = {
@@ -570,7 +657,9 @@ export async function applyPendingAnalyticsForBusiness(
       lines: [line],
       tx_count_delta: 0,
     };
-    const built = await buildAnalyticsAggregateStatements(db, event, opts.nowIso);
+    const built = await buildAnalyticsAggregateStatements(db, event, opts.nowIso, {
+      skipAppliedCheck: true,
+    });
     if (!built.alreadyApplied) {
       batchStmts.push(...built.statements);
       eventsBackfilled += 1;

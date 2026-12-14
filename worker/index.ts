@@ -1920,7 +1920,8 @@ async function syncTouchedVendorListingsEdge(
   user: DbUserRow,
   skus: VendorSku[],
   touchedIds: Set<string>,
-  upsertNew = false
+  upsertNew = false,
+  includeText = upsertNew
 ): Promise<number> {
   if (touchedIds.size === 0) return 0;
   await ensureExtendedTables(db);
@@ -1934,9 +1935,14 @@ async function syncTouchedVendorListingsEdge(
   const displayMode = profile!.stock_display_mode === 'relative' ? 'relative' : 'exact';
   const bizTypeDefault = normalizeBusinessVerticalId(profile?.business_type);
   const verifiedB2bFlag = profile?.verified_b2b_supplier ? 1 : 0;
+  const skuById = new Map<string, VendorSku>();
+  for (const s of skus) {
+    skuById.set(s.id, s);
+  }
   const stmts: D1PreparedStatement[] = [];
+  const ftsDeleteListingIds: string[] = [];
   for (const skuId of touchedIds) {
-    const sku = skus.find((s) => s.id === skuId);
+    const sku = skuById.get(skuId);
     const listingId = `${user.uid}:${skuId}`;
     if (!sku || sku.published === false) {
       stmts.push(
@@ -1944,6 +1950,7 @@ async function syncTouchedVendorListingsEdge(
           .prepare('DELETE FROM vendor_listings WHERE vendor_uid = ? AND id = ?')
           .bind(user.uid, listingId)
       );
+      ftsDeleteListingIds.push(listingId);
       continue;
     }
     const safetyBuffer =
@@ -2050,7 +2057,22 @@ async function syncTouchedVendorListingsEdge(
       await st.run();
     }
   }
-  await syncVendorListingsFtsEdge(db, user, skus, touchedIds).catch(() => undefined);
+  if (includeText) {
+    await syncVendorListingsFtsEdge(db, user, skus, touchedIds, skuById).catch(() => undefined);
+  } else if (ftsDeleteListingIds.length > 0) {
+    const ftsDeleteStmts = ftsDeleteListingIds.map((listingId) =>
+      db.prepare('DELETE FROM vendor_listings_fts WHERE listing_id = ?').bind(listingId)
+    );
+    if (typeof db.batch === 'function') {
+      for (let i = 0; i < ftsDeleteStmts.length; i += 40) {
+        await db.batch(ftsDeleteStmts.slice(i, i + 40)).catch(() => undefined);
+      }
+    } else {
+      for (const st of ftsDeleteStmts) {
+        await st.run().catch(() => undefined);
+      }
+    }
+  }
   return kvBump(db, 'vendor:rev');
 }
 
@@ -2058,14 +2080,16 @@ async function syncVendorListingsFtsEdge(
   db: D1Database,
   user: DbUserRow,
   skus: VendorSku[],
-  touchedIds: Set<string>
+  touchedIds: Set<string>,
+  skuByIdArg?: Map<string, VendorSku>
 ): Promise<void> {
   if (touchedIds.size === 0) return;
   const profile = parseVendorProfile(user.vendor_profile);
+  const skuById = skuByIdArg ?? new Map<string, VendorSku>(skus.map((s) => [s.id, s]));
   const stmts: D1PreparedStatement[] = [];
   for (const skuId of touchedIds) {
     const listingId = `${user.uid}:${skuId}`;
-    const sku = skus.find((s) => s.id === skuId);
+    const sku = skuById.get(skuId);
     stmts.push(db.prepare('DELETE FROM vendor_listings_fts WHERE listing_id = ?').bind(listingId));
     if (sku && sku.published !== false && profile?.county && profile?.town) {
       stmts.push(
@@ -6733,12 +6757,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             offlineLicense = state.license || null;
           }
         }
-        await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, {
-          skuCount: state.skus.length,
-          staffCount: currentStaff.filter((s) => s.active !== false).length,
-          managerCount: currentStaff.filter((s) => s.active !== false && s.role === 'manager').length,
-          paidUntil: entitlements.paid_until,
-        });
         const subscription_payments = (subPayRows.results || []).map(mapSubscriptionPaymentRow);
         return json({
           unchanged: false,
@@ -6983,36 +7001,52 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           return { changed: true, result: undefined };
         });
-        // Best-effort sync to normalized vendor_skus if business has normalized rows
+        // Best-effort batched sync to normalized vendor_skus if business has normalized rows
+        const skuById = new Map(state.skus.map((x) => [x.id, x]));
+        const normSyncStmts: D1PreparedStatement[] = [];
         for (const tid of touchedIds) {
-          const sku = state.skus.find((x) => x.id === tid);
+          const sku = skuById.get(tid);
           if (!sku) {
-            await env.DB.prepare('UPDATE vendor_skus SET deleted_at = ?, updated_at = ? WHERE business_id = ? AND id = ?')
-              .bind(stamp, stamp, user.uid, tid)
-              .run()
-              .catch(() => undefined);
+            normSyncStmts.push(
+              env.DB
+                .prepare('UPDATE vendor_skus SET deleted_at = ?, updated_at = ? WHERE business_id = ? AND id = ?')
+                .bind(stamp, stamp, user.uid, tid)
+            );
           } else {
-            await env.DB.prepare(
-              `UPDATE vendor_skus
-               SET sell_price_minor = ?, promo_price_minor = ?, promo_label = ?, image_url = ?, published = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            )
-              .bind(
-                kesToMinor(sku.sell_price),
-                sku.promo_price && sku.promo_price > 0 ? kesToMinor(sku.promo_price) : null,
-                sku.promo_label || null,
-                sku.image_url || null,
-                sku.published !== false ? 1 : 0,
-                stamp,
-                user.uid,
-                sku.id
-              )
-              .run()
-              .catch(() => undefined);
+            normSyncStmts.push(
+              env.DB
+                .prepare(
+                  `UPDATE vendor_skus
+                   SET sell_price_minor = ?, promo_price_minor = ?, promo_label = ?, image_url = ?, published = ?, updated_at = ?
+                   WHERE business_id = ? AND id = ?`
+                )
+                .bind(
+                  kesToMinor(sku.sell_price),
+                  sku.promo_price && sku.promo_price > 0 ? kesToMinor(sku.promo_price) : null,
+                  sku.promo_label || null,
+                  sku.image_url || null,
+                  sku.published !== false ? 1 : 0,
+                  stamp,
+                  user.uid,
+                  sku.id
+                )
+            );
+          }
+        }
+        if (normSyncStmts.length > 0) {
+          const CHUNK_SIZE = 50;
+          if (typeof env.DB.batch === 'function') {
+            for (let i = 0; i < normSyncStmts.length; i += CHUNK_SIZE) {
+              await env.DB.batch(normSyncStmts.slice(i, i + CHUNK_SIZE)).catch(() => undefined);
+            }
+          } else {
+            for (const st of normSyncStmts) {
+              await st.run().catch(() => undefined);
+            }
           }
         }
         await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
-        const vendor_rev = await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedIds, true);
+        const vendor_rev = await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedIds, true, true);
         return json({ skus: state.skus, vendor_rev, state_version: version });
       }
 
@@ -7052,8 +7086,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const restockProfile = parseVendorProfile(user.vendor_profile);
         await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(cleanDate));
         const touchedSkuIds = new Set<string>();
+        const newSkuIds = new Set<string>();
         const { state, version, result: restockResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
+          newSkuIds.clear();
           const entitlements = resolveEffectiveBusinessEntitlements({
             uid: user.uid,
             username: user.username,
@@ -7160,6 +7196,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 };
                 s.skus.unshift(newSku);
                 sku = newSku;
+                newSkuIds.add(newSku.id);
               }
               if (sku) touchedSkuIds.add(sku.id);
             }
@@ -7205,8 +7242,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           s.restocks = [...added, ...s.restocks];
           return { changed: added.length > 0, result: added };
         });
-        await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
-        await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, true);
+        if (touchedSkuIds.size > 0) {
+          if (newSkuIds.size > 0) {
+            await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
+          }
+          await syncTouchedVendorListingsEdge(
+            env.DB,
+            user,
+            state.skus,
+            touchedSkuIds,
+            true,
+            newSkuIds.size > 0
+          );
+        }
         if (Array.isArray(restockResult) && restockResult.length > 0) {
           const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, restockProfile?.business_type);
           const rstJournal = buildJournalForRestocksAndExpenses({
@@ -7724,9 +7772,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const profile = parseVendorProfile(user.vendor_profile);
         await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(receivedDate));
         const touchedSkuIds = new Set<string>();
+        const newSkuIds = new Set<string>();
 
         const { state, result: receiveResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
+          newSkuIds.clear();
           const entitlements = resolveEffectiveBusinessEntitlements({
             uid: user.uid,
             username: user.username,
@@ -7898,6 +7948,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 };
                 s.skus.unshift(newSku);
                 sku = newSku;
+                newSkuIds.add(newSku.id);
               }
               if (sku) touchedSkuIds.add(sku.id);
 
@@ -8007,8 +8058,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return { changed: true, result: { updatedOrder, addedRestocks, journalId } };
         });
 
-        await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
-        await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, true);
+        if (touchedSkuIds.size > 0) {
+          if (newSkuIds.size > 0) {
+            await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
+          }
+          await syncTouchedVendorListingsEdge(
+            env.DB,
+            user,
+            state.skus,
+            touchedSkuIds,
+            true,
+            newSkuIds.size > 0
+          );
+        }
         if (receiveResult.updatedOrder.supplier_business_id) {
           await syncOrderToBuyerAndSupplierEdge(receiveResult.updatedOrder);
         }
