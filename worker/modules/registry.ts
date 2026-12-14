@@ -6,6 +6,7 @@ import {
   isTestAccountsDisabledError,
 } from '../../src/shared/runtimeEnv.ts';
 import { GuardError, errorResponse } from './_shared/guards.ts';
+import { isSchemaNotReadyError } from './_shared/schemaReadiness.ts';
 import { ensureV2Schema } from './_shared/v2SchemaBootstrap.ts';
 import { accountingCoaModule } from './accounting/coa.ts';
 import { accountingPostingModule } from './accounting/posting.ts';
@@ -177,12 +178,15 @@ export class ModuleRouter {
     try {
       classifyRuntimeEnvironment(env);
       if (env?.DB && url.pathname !== '/api/v2/health') {
-        await ensureV2Schema(env.DB);
+        await ensureV2Schema(env.DB, env);
       }
       return await matchedHandler({ request, env, url, params });
     } catch (err) {
       if (err instanceof GuardError) {
         return err.toResponse();
+      }
+      if (isSchemaNotReadyError(err)) {
+        return errorResponse(err.status, err.code, err.message);
       }
       if (isSecuritySecretError(err)) {
         return errorResponse(503, err.code, err.message);

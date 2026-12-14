@@ -26,7 +26,9 @@ import {
   resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
+import { ensureModuleSchemaReady } from '../_shared/schemaReadiness.ts';
 import type { WorkerModule } from '../registry.ts';
+import type { RuntimeEnvironmentInput } from '../../../src/shared/runtimeEnv.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -71,104 +73,92 @@ async function executeD1Batches(db: Env['DB'], statements: D1Statement[]): Promi
   }
 }
 
-const ensuredCoaDbs = new WeakSet<Env['DB']>();
+export async function ensureCoaSchema(
+  db: Env['DB'],
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
+  await ensureModuleSchemaReady(db, env, {
+    moduleName: 'accounting_coa',
+    requiredTables: ['coa_accounts', 'coa_system_roles', 'sync_idempotency'],
+    requiredColumns: [
+      {
+        table: 'coa_accounts',
+        columns: ['normal_balance', 'parent_code', 'level', 'system_role', 'is_postable', 'updated_at'],
+      },
+    ],
+    localBootstrap: async (targetDb) => {
+      const baseTableSqls = [
+        `CREATE TABLE IF NOT EXISTS coa_accounts (
+          business_id TEXT NOT NULL,
+          account_code TEXT NOT NULL,
+          name TEXT NOT NULL,
+          account_type TEXT NOT NULL,
+          normal_side TEXT NOT NULL,
+          subtype TEXT,
+          vertical_tag TEXT,
+          is_system INTEGER NOT NULL DEFAULT 1,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (business_id, account_code)
+        )`,
+        `CREATE TABLE IF NOT EXISTS sync_idempotency (
+          business_id TEXT NOT NULL,
+          idempotency_key TEXT NOT NULL,
+          table_name TEXT NOT NULL,
+          row_key TEXT NOT NULL,
+          status TEXT NOT NULL,
+          result_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at INTEGER NOT NULL,
+          PRIMARY KEY (business_id, idempotency_key)
+        )`,
+      ];
+      for (const sql of baseTableSqls) {
+        try {
+          await targetDb.prepare(sql).run();
+        } catch {
+          // table already exists
+        }
+      }
 
-export async function ensureCoaSchema(db: Env['DB']): Promise<void> {
-  if (ensuredCoaDbs.has(db)) return;
-  try {
-    const row = await db
-      .prepare("SELECT v FROM kv_store WHERE k = 'schema:coa_v1' LIMIT 1")
-      .first<{ v: string }>()
-      .catch(() => null);
-    if (row?.v === '1') {
-      ensuredCoaDbs.add(db);
-      return;
-    }
-  } catch {
-    // proceed to idempotent DDL
-  }
+      const alterSqls = [
+        'ALTER TABLE coa_accounts ADD COLUMN normal_balance TEXT',
+        'ALTER TABLE coa_accounts ADD COLUMN parent_code TEXT',
+        'ALTER TABLE coa_accounts ADD COLUMN level INTEGER NOT NULL DEFAULT 3',
+        "ALTER TABLE coa_accounts ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+        'ALTER TABLE coa_accounts ADD COLUMN system_role TEXT',
+        'ALTER TABLE coa_accounts ADD COLUMN is_postable INTEGER NOT NULL DEFAULT 1',
+        'ALTER TABLE coa_accounts ADD COLUMN updated_at TEXT',
+      ];
+      for (const sql of alterSqls) {
+        try {
+          await targetDb.prepare(sql).run();
+        } catch {
+          // column already exists
+        }
+      }
 
-  const baseTableSqls = [
-    `CREATE TABLE IF NOT EXISTS coa_accounts (
-      business_id TEXT NOT NULL,
-      account_code TEXT NOT NULL,
-      name TEXT NOT NULL,
-      account_type TEXT NOT NULL,
-      normal_side TEXT NOT NULL,
-      subtype TEXT,
-      vertical_tag TEXT,
-      is_system INTEGER NOT NULL DEFAULT 1,
-      active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (business_id, account_code)
-    )`,
-    `CREATE TABLE IF NOT EXISTS sync_idempotency (
-      business_id TEXT NOT NULL,
-      idempotency_key TEXT NOT NULL,
-      table_name TEXT NOT NULL,
-      row_key TEXT NOT NULL,
-      status TEXT NOT NULL,
-      result_json TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      PRIMARY KEY (business_id, idempotency_key)
-    )`,
-  ];
-  for (const sql of baseTableSqls) {
-    try {
-      await db.prepare(sql).run();
-    } catch {
-      // table already exists
-    }
-  }
-
-  const alterSqls = [
-    'ALTER TABLE coa_accounts ADD COLUMN normal_balance TEXT',
-    'ALTER TABLE coa_accounts ADD COLUMN parent_code TEXT',
-    'ALTER TABLE coa_accounts ADD COLUMN level INTEGER NOT NULL DEFAULT 3',
-    "ALTER TABLE coa_accounts ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
-    'ALTER TABLE coa_accounts ADD COLUMN system_role TEXT',
-    'ALTER TABLE coa_accounts ADD COLUMN is_postable INTEGER NOT NULL DEFAULT 1',
-    'ALTER TABLE coa_accounts ADD COLUMN updated_at TEXT',
-  ];
-  for (const sql of alterSqls) {
-    try {
-      await db.prepare(sql).run();
-    } catch {
-      // column already exists
-    }
-  }
-
-  const ddlSqls = [
-    `CREATE TABLE IF NOT EXISTS coa_system_roles (
-      business_id TEXT NOT NULL,
-      role_key TEXT NOT NULL,
-      account_code TEXT NOT NULL,
-      verification_status TEXT NOT NULL DEFAULT 'VERIFIED',
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (business_id, role_key)
-    )`,
-    'CREATE INDEX IF NOT EXISTS idx_coa_accounts_biz_parent ON coa_accounts (business_id, parent_code, account_code)',
-    'CREATE INDEX IF NOT EXISTS idx_coa_system_roles_biz_acct ON coa_system_roles (business_id, account_code)',
-  ];
-  for (const sql of ddlSqls) {
-    try {
-      await db.prepare(sql).run();
-    } catch {
-      // table or index already exists
-    }
-  }
-
-  try {
-    await db
-      .prepare(
-        "INSERT INTO kv_store (k, v, expires_at) VALUES ('schema:coa_v1', '1', NULL) ON CONFLICT(k) DO UPDATE SET v = '1'"
-      )
-      .run();
-  } catch {
-    // non-fatal in mock D1 tests without kv_store
-  }
-  ensuredCoaDbs.add(db);
+      const ddlSqls = [
+        `CREATE TABLE IF NOT EXISTS coa_system_roles (
+          business_id TEXT NOT NULL,
+          role_key TEXT NOT NULL,
+          account_code TEXT NOT NULL,
+          verification_status TEXT NOT NULL DEFAULT 'VERIFIED',
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (business_id, role_key)
+        )`,
+        'CREATE INDEX IF NOT EXISTS idx_coa_accounts_biz_parent ON coa_accounts (business_id, parent_code, account_code)',
+        'CREATE INDEX IF NOT EXISTS idx_coa_system_roles_biz_acct ON coa_system_roles (business_id, account_code)',
+      ];
+      for (const sql of ddlSqls) {
+        try {
+          await targetDb.prepare(sql).run();
+        } catch {
+          // table or index already exists
+        }
+      }
+    },
+  });
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {

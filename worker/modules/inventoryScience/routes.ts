@@ -55,7 +55,9 @@ import {
   todayIsoDate,
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
+import type { RuntimeEnvironmentInput } from '../../../src/shared/runtimeEnv.ts';
 import { appendAuditEventD1 } from '../governance/enforce.ts';
+import { ensureModuleSchemaReady } from '../_shared/schemaReadiness.ts';
 import type { WorkerModule } from '../registry.ts';
 
 const RULE_UNIT_MAP: Record<InventoryScienceRuleKey, InventoryScienceRuleUnit> = {
@@ -132,24 +134,16 @@ const DEFAULT_SEED_SCIENCE_RULES: ReadonlyArray<{
   },
 ];
 
-const ensuredScienceDbs = new WeakSet<Env['DB']>();
-
-async function ensureInventoryScienceSchema(db: Env['DB']): Promise<void> {
-  if (ensuredScienceDbs.has(db)) return;
-  try {
-    const existing = await db
-      .prepare(
-        "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('inventory_science_rules', 'inventory_science_snapshots')"
-      )
-      .first<{ cnt: number }>()
-      .catch(() => null);
-    if (Number(existing?.cnt || 0) === 2) {
-      ensuredScienceDbs.add(db);
-      return;
-    }
-
-    const stmts = [
-      db.prepare(`CREATE TABLE IF NOT EXISTS inventory_science_rules (
+async function ensureInventoryScienceSchema(
+  db: Env['DB'],
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
+  await ensureModuleSchemaReady(db, env, {
+    moduleName: 'inventory_science',
+    requiredTables: ['inventory_science_rules', 'inventory_science_snapshots'],
+    localBootstrap: async (targetDb) => {
+      const stmts = [
+        targetDb.prepare(`CREATE TABLE IF NOT EXISTS inventory_science_rules (
         id TEXT PRIMARY KEY,
         business_id TEXT NOT NULL,
         branch_id TEXT NOT NULL DEFAULT '*',
@@ -179,11 +173,11 @@ async function ensureInventoryScienceSchema(db: Env['DB']): Promise<void> {
         updated_at TEXT NOT NULL,
         UNIQUE (business_id, branch_id, rule_key, effective_from)
       )`),
-      db.prepare(
+      targetDb.prepare(
         `CREATE INDEX IF NOT EXISTS idx_inv_science_rules_lookup
          ON inventory_science_rules (business_id, branch_id, rule_key, effective_from DESC)`
       ),
-      db.prepare(`CREATE TABLE IF NOT EXISTS inventory_science_snapshots (
+      targetDb.prepare(`CREATE TABLE IF NOT EXISTS inventory_science_snapshots (
         id TEXT PRIMARY KEY,
         business_id TEXT NOT NULL,
         branch_id TEXT NOT NULL DEFAULT 'main',
@@ -255,20 +249,18 @@ async function ensureInventoryScienceSchema(db: Env['DB']): Promise<void> {
         updated_at TEXT NOT NULL,
         UNIQUE (business_id, branch_id, warehouse_id, sku_id)
       )`),
-      db.prepare(
+      targetDb.prepare(
         `CREATE INDEX IF NOT EXISTS idx_inv_science_snap_lookup
          ON inventory_science_snapshots (business_id, branch_id, warehouse_id, stockout_prob_bps DESC, updated_at DESC)`
       ),
-      db.prepare(
+      targetDb.prepare(
         `CREATE INDEX IF NOT EXISTS idx_inv_science_snap_sku
          ON inventory_science_snapshots (business_id, sku_id, updated_at DESC)`
       ),
-    ];
-    await runBatches(db, stmts);
-    ensuredScienceDbs.add(db);
-  } catch {
-    // Allow callers to proceed if DDL already applied concurrently
-  }
+      ];
+      await runBatches(targetDb, stmts);
+    },
+  });
 }
 
 async function ensureDefaultScienceRulesSeeded(
@@ -423,7 +415,7 @@ export const inventoryScienceModule: WorkerModule = {
     router.get('/api/v2/inventory-science/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
-      await ensureInventoryScienceSchema(env.DB);
+      await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
@@ -453,7 +445,7 @@ export const inventoryScienceModule: WorkerModule = {
       const branchId =
         requestedBranch === '*' ? '*' : resolveBranchId(ctx, requestedBranch);
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
-      await ensureInventoryScienceSchema(env.DB);
+      await ensureInventoryScienceSchema(env.DB, env);
 
       const idempotencyKey = requireIdempotencyKey(request, body);
       const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -540,7 +532,7 @@ export const inventoryScienceModule: WorkerModule = {
     router.get('/api/v2/inventory-science/inputs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
-      await ensureInventoryScienceSchema(env.DB);
+      await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
@@ -834,7 +826,7 @@ export const inventoryScienceModule: WorkerModule = {
     router.get('/api/v2/inventory-science/snapshots', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
-      await ensureInventoryScienceSchema(env.DB);
+      await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
@@ -867,7 +859,7 @@ export const inventoryScienceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      await ensureInventoryScienceSchema(env.DB);
+      await ensureInventoryScienceSchema(env.DB, env);
 
       const idempotencyKey = requireIdempotencyKey(request, body);
       const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1093,7 +1085,7 @@ export const inventoryScienceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      await ensureInventoryScienceSchema(env.DB);
+      await ensureInventoryScienceSchema(env.DB, env);
 
       const idempotencyKey = requireIdempotencyKey(request, body);
       const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);

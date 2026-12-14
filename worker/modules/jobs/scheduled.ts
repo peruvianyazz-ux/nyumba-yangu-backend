@@ -268,7 +268,7 @@ export async function runScheduledJobsBatch(
   opts?: { maxJobs?: number; workerId?: string; nowIso?: string; forceNightlyIntegrity?: boolean }
 ): Promise<ScheduledJobsRunSummary> {
   if (env?.DB) {
-    await ensureV2Schema(env.DB);
+    await ensureV2Schema(env.DB, env);
   }
   const bus = new D1JobBus(env.DB);
   const handlers = createDefaultJobHandlers();

@@ -55,6 +55,8 @@ import {
   todayIsoDate,
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
+import type { RuntimeEnvironmentInput } from '../../../src/shared/runtimeEnv.ts';
+import { ensureModuleSchemaReady } from '../_shared/schemaReadiness.ts';
 import type { WorkerModule } from '../registry.ts';
 
 const VALID_RULE_KEYS = new Set<string>(Object.keys(HEALTH_RULE_UNITS));
@@ -72,11 +74,21 @@ const VALID_CHALLENGE_STATUSES = new Set<HealthChallengeStatus>([
   'DISMISSED',
 ]);
 
-let healthSchemaBootstrapped = false;
-
-async function ensureBusinessHealthSchema(db: Env['DB']): Promise<void> {
-  if (healthSchemaBootstrapped) return;
-  const ddl = [
+async function ensureBusinessHealthSchema(
+  db: Env['DB'],
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
+  await ensureModuleSchemaReady(db, env, {
+    moduleName: 'business_health',
+    requiredTables: [
+      'business_health_rules',
+      'business_health_snapshots',
+      'business_health_challenges',
+      'benchmark_consent_settings',
+      'benchmark_contributions',
+    ],
+    localBootstrap: async (targetDb) => {
+      const ddl = [
     `CREATE TABLE IF NOT EXISTS business_health_rules (
       id TEXT PRIMARY KEY,
       business_id TEXT NOT NULL,
@@ -183,14 +195,14 @@ async function ensureBusinessHealthSchema(db: Env['DB']): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS idx_benchmark_cohort_lookup
       ON benchmark_contributions (vertical_norm, county_norm, period_ym, opted_in)`,
-    `CREATE INDEX IF NOT EXISTS idx_benchmark_vertical_lookup
-      ON benchmark_contributions (vertical_norm, period_ym, opted_in)`,
-  ];
-
-  for (const sql of ddl) {
-    await db.prepare(sql).run().catch(() => undefined);
-  }
-  healthSchemaBootstrapped = true;
+      `CREATE INDEX IF NOT EXISTS idx_benchmark_vertical_lookup
+        ON benchmark_contributions (vertical_norm, period_ym, opted_in)`,
+      ];
+      for (const sql of ddl) {
+        await targetDb.prepare(sql).run().catch(() => undefined);
+      }
+    },
+  });
 }
 
 function resolveScopeBranch(ctx: BusinessContext, requested: unknown): string {
@@ -483,7 +495,7 @@ export const businessHealthModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const actor = effectiveActorUid(ctx);
 
@@ -498,7 +510,7 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -599,7 +611,7 @@ export const businessHealthModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const defaultYm = periodYmFromDate(asOfDate);
@@ -993,7 +1005,7 @@ export const businessHealthModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const res = await env.DB.prepare(
         `SELECT id, business_id, branch_id, as_of_date, period_ym,
@@ -1016,7 +1028,7 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/snapshots', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -1183,7 +1195,7 @@ export const businessHealthModule: WorkerModule = {
     router.get('/api/v2/health-index/challenges', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const res = await env.DB.prepare(
@@ -1203,7 +1215,7 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/challenges', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -1301,7 +1313,7 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/challenges/:id/resolve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -1370,7 +1382,7 @@ export const businessHealthModule: WorkerModule = {
     router.get('/api/v2/health-index/benchmark/consent', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const [row, profileMeta] = await Promise.all([
@@ -1423,7 +1435,7 @@ export const businessHealthModule: WorkerModule = {
     router.post('/api/v2/health-index/benchmark/consent', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'branches.manage');
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
@@ -1576,7 +1588,7 @@ export const businessHealthModule: WorkerModule = {
     router.get('/api/v2/health-index/benchmark', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
-      await ensureBusinessHealthSchema(env.DB);
+      await ensureBusinessHealthSchema(env.DB, env);
 
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const defaultYm = periodYmFromDate(todayIsoDate());

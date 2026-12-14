@@ -34,7 +34,14 @@ import {
   isSecuritySecretError,
   isTestAccountsDisabledError,
   resolveSecretWithKvFallback,
+  type RuntimeEnvironmentInput,
 } from '../src/shared/runtimeEnv.ts';
+import {
+  SchemaNotReadyError,
+  isSchemaNotReadyError,
+  isStrictSchemaEnvironment,
+  verifyExtendedSchemaReady,
+} from './modules/_shared/schemaReadiness.ts';
 import {
   makeSafeFallbackUsername,
   validateUsernamePolicy,
@@ -2223,21 +2230,41 @@ function withCors(req: Request, res: Response, env?: Env): Response {
 }
 
 const ensuredExtendedDbs = new WeakSet<D1Database>();
-async function ensureExtendedTables(db: D1Database): Promise<void> {
-  if (ensuredExtendedDbs.has(db)) return;
+const inflightExtendedDbs = new WeakMap<D1Database, Promise<void>>();
 
-  try {
-    const [schemaMarker, ledgerMarker] = await Promise.all([
-      kvGet(db, 'schema:extended_v15'),
-      kvGet(db, 'schema:extended_ledger_v1'),
-    ]);
-    if (schemaMarker === '1' && ledgerMarker === '1') {
+async function ensureExtendedTables(
+  db: D1Database,
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
+  if (ensuredExtendedDbs.has(db)) return;
+  const pending = inflightExtendedDbs.get(db);
+  if (pending) {
+    await pending;
+    return;
+  }
+
+  const runPromise = (async () => {
+    const check = await verifyExtendedSchemaReady(db);
+    if (check.ready) {
       ensuredExtendedDbs.add(db);
       return;
     }
-  } catch {
-    // Database may not have kv_store yet on first boot; proceed with idempotent DDLs
-  }
+
+    if (isStrictSchemaEnvironment(env)) {
+      throw new SchemaNotReadyError(check.missing);
+    }
+
+    await runExtendedTablesBootstrapLocalTest(db);
+    ensuredExtendedDbs.add(db);
+  })().finally(() => {
+    inflightExtendedDbs.delete(db);
+  });
+
+  inflightExtendedDbs.set(db, runPromise);
+  await runPromise;
+}
+
+async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void> {
 
   const createTableDdls = [
     'CREATE TABLE IF NOT EXISTS encrypted_vaults (user_id TEXT PRIMARY KEY, vault_salt TEXT NOT NULL, wrapped_dek_pw TEXT NOT NULL, wrapped_dek_recovery TEXT NOT NULL, vault_ciphertext TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)',
@@ -2471,13 +2498,6 @@ async function ensureExtendedTables(db: D1Database): Promise<void> {
     await purgeLegacyPitchDataEdge(db, false);
     await kvSet(db, 'migration:purge_legacy_pitch_v1', '1', null);
   }
-  try {
-    await kvSet(db, 'schema:extended_v15', '1', null);
-    await kvSet(db, 'schema:extended_ledger_v1', '1', null);
-  } catch {
-    // Non-fatal if kv_store write fails during bootstrap
-  }
-  ensuredExtendedDbs.add(db);
 }
 
 async function assertNotReadOnlyStaffEdge(
@@ -4289,7 +4309,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         );
       }
 
-    await ensureExtendedTables(env.DB);
+    await ensureExtendedTables(env.DB, env);
     // ---------- Public Info ----------
 
       if (pathname === '/api/policies' && request.method === 'GET') {
@@ -16700,6 +16720,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       return json({ error: 'Not found' }, 404);
     } catch (err) {
+      if (isSchemaNotReadyError(err)) {
+        return json({ error: err.message, code: err.code }, err.status);
+      }
       if (isSecuritySecretError(err)) {
         return json({ error: err.message, code: err.code }, err.status);
       }

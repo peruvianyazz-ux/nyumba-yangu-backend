@@ -222,6 +222,8 @@ function seedSkuWithStock(
     );
 
   if (published === 1) {
+    const listingId = `${opts.businessId}:${opts.skuId}`;
+    const shopName = `${opts.username} Wholesale & Retail`;
     sqlite
       .prepare(
         `INSERT INTO vendor_listings (
@@ -230,16 +232,23 @@ function seedSkuWithStock(
         ) VALUES (?, ?, ?, ?, 'Nairobi', 'Nairobi CBD', 'Main St', ?, ?, 'pcs', ?, ?, ?)`
       )
       .run(
-        `${opts.businessId}:${opts.skuId}`,
+        listingId,
         opts.businessId,
         opts.username,
-        `${opts.username} Wholesale & Retail`,
+        shopName,
         opts.name,
         opts.category,
         opts.sellMinor / 100,
         opts.qty,
         nowIso
       );
+    sqlite
+      .prepare(
+        `INSERT INTO vendor_listings_fts (
+          listing_id, product, brand, specs, shop_name, category, county, town
+        ) VALUES (?, ?, '', '', ?, ?, 'Nairobi', 'Nairobi CBD')`
+      )
+      .run(listingId, opts.name, shopName, opts.category);
   }
 }
 

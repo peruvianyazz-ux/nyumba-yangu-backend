@@ -54,6 +54,8 @@ import {
   todayIsoDate,
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
+import type { RuntimeEnvironmentInput } from '../../../src/shared/runtimeEnv.ts';
+import { ensureModuleSchemaReady } from '../_shared/schemaReadiness.ts';
 import type { WorkerModule } from '../registry.ts';
 
 const RULE_UNIT_MAP: Record<RiskRuleKey, RiskRuleUnit> = {
@@ -113,11 +115,15 @@ const DEFAULT_SEED_RISK_RULES: ReadonlyArray<{
   { key: 'DEFAULT_OUTFLOW_SURGE_BPS', valueInt: 1500, unit: 'bps', note: 'Default stress outflow surge (+15.00%).' },
 ];
 
-let riskSchemaBootstrapped = false;
-
-async function ensureRiskSchema(db: Env['DB']): Promise<void> {
-  if (riskSchemaBootstrapped) return;
-  const ddl = [
+async function ensureRiskSchema(
+  db: Env['DB'],
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
+  await ensureModuleSchemaReady(db, env, {
+    moduleName: 'risk',
+    requiredTables: ['risk_rules', 'risk_snapshots', 'risk_stress_scenarios'],
+    localBootstrap: async (targetDb) => {
+      const ddl = [
     `CREATE TABLE IF NOT EXISTS risk_rules (
       id TEXT PRIMARY KEY,
       business_id TEXT NOT NULL,
@@ -199,14 +205,14 @@ async function ensureRiskSchema(db: Env['DB']): Promise<void> {
       updated_at TEXT NOT NULL,
       UNIQUE (business_id, idempotency_key)
     )`,
-    `CREATE INDEX IF NOT EXISTS idx_risk_scenarios_lookup
-      ON risk_stress_scenarios (business_id, branch_id, updated_at DESC)`,
-  ];
-
-  for (const sql of ddl) {
-    await db.prepare(sql).run().catch(() => undefined);
-  }
-  riskSchemaBootstrapped = true;
+      `CREATE INDEX IF NOT EXISTS idx_risk_scenarios_lookup
+        ON risk_stress_scenarios (business_id, branch_id, updated_at DESC)`,
+      ];
+      for (const sql of ddl) {
+        await targetDb.prepare(sql).run().catch(() => undefined);
+      }
+    },
+  });
 }
 
 async function ensureDefaultRiskRulesSeeded(
@@ -293,7 +299,7 @@ export const riskModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-      await ensureRiskSchema(env.DB);
+      await ensureRiskSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
       const rules = await ensureDefaultRiskRulesSeeded(
@@ -319,7 +325,7 @@ export const riskModule: WorkerModule = {
 
     router.post('/api/v2/risk/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureRiskSchema(env.DB);
+      await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -425,7 +431,7 @@ export const riskModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-      await ensureRiskSchema(env.DB);
+      await ensureRiskSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const horizonDays = Math.max(
         30,
@@ -777,7 +783,7 @@ export const riskModule: WorkerModule = {
         ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
         : (resolveScopeBranch(ctx, null), null);
       requirePermission(ctx, 'reports.view', branchScope && branchScope !== '__consolidated__' ? branchScope : undefined);
-      await ensureRiskSchema(env.DB);
+      await ensureRiskSchema(env.DB, env);
 
       const res = await (branchScope
         ? env.DB.prepare(
@@ -855,7 +861,7 @@ export const riskModule: WorkerModule = {
 
     router.post('/api/v2/risk/snapshots', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureRiskSchema(env.DB);
+      await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -1009,7 +1015,7 @@ export const riskModule: WorkerModule = {
         ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
         : (resolveScopeBranch(ctx, null), null);
       requirePermission(ctx, 'reports.view', branchScope && branchScope !== '__consolidated__' ? branchScope : undefined);
-      await ensureRiskSchema(env.DB);
+      await ensureRiskSchema(env.DB, env);
 
       const res = await (branchScope
         ? env.DB.prepare(
@@ -1082,7 +1088,7 @@ export const riskModule: WorkerModule = {
 
     router.post('/api/v2/risk/scenarios', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureRiskSchema(env.DB);
+      await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -1186,7 +1192,7 @@ export const riskModule: WorkerModule = {
     router.post('/api/v2/risk/ecl-provision', async ({ request, env }) => {
       try {
         const ctx = await requireBusiness(request, env);
-        await ensureRiskSchema(env.DB);
+        await ensureRiskSchema(env.DB, env);
 
         const body = await readJsonBody(request);
         const idempotencyKey = requireIdempotencyKey(request, body);

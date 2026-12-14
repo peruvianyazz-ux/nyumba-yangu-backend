@@ -80,8 +80,13 @@ jobs:
         run: bun scripts/audit-deps.ts
 
       - name: Migration & Firestore rules verification
+        env:
+          TARGET: ${{ steps.resolve_target.outputs.target }}
         run: |
           npm run check:migrations
+          if [ "$TARGET" = "production" ]; then
+            bun scripts/check-migrations-deploy.ts --target "$TARGET" --dry-check
+          fi
           npx eslint firestore.rules
 
       - name: Typecheck & automated tests
@@ -213,6 +218,16 @@ jobs:
           bun install --frozen-lockfile
           npm run build
           rm -rf dist/src/assets
+
+      - name: Apply target D1 migrations (fail-closed before Worker deploy)
+        if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'
+        env:
+          TARGET: ${{ needs.validate.outputs.target }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROD_MIGRATIONS_RECONCILED: ${{ vars.PROD_MIGRATIONS_RECONCILED }}
+        run: |
+          bun scripts/check-migrations-deploy.ts --target "$TARGET" --apply
 
       - name: Deploy Worker via Wrangler
         if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'

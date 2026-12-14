@@ -5,6 +5,10 @@ type BootstrapStep =
   | { kind: 'batch'; statements: string[] }
   | { kind: 'alter'; alters: Array<{ table: string; column: string; sql: string }> }
   | { kind: 'vendor_sale_uuids_backfill' }
+  | { kind: 'coa_backfill' }
+  | { kind: 'forecasts_ensure' }
+  | { kind: 'runtime_gap_indexes' }
+  | { kind: 'plan_vertical_sku_caps_seed' }
   | { kind: 'jobs_final' };
 
 function splitSqlStatements(sql: string): string[] {
@@ -63,6 +67,19 @@ function isJobsEvolutionStatement(stmt: string): boolean {
   if (/^ALTER TABLE jobs_v[23456789] RENAME TO jobs\b/i.test(stmt)) return true;
   if (/^CREATE INDEX IF NOT EXISTS idx_jobs_/i.test(stmt)) return true;
   return false;
+}
+
+function isForecastsEvolutionStatement(stmt: string): boolean {
+  if (/^CREATE TABLE IF NOT EXISTS forecasts_v2\b/i.test(stmt)) return true;
+  if (/^INSERT OR IGNORE INTO forecasts_v2\b/i.test(stmt)) return true;
+  if (/^DROP TABLE forecasts\b/i.test(stmt)) return true;
+  if (/^ALTER TABLE forecasts_v2 RENAME TO forecasts\b/i.test(stmt)) return true;
+  if (/^CREATE INDEX IF NOT EXISTS idx_forecasts_(?:lookup|entity)\b/i.test(stmt)) return true;
+  return false;
+}
+
+function isCoaBackfillStatement(stmt: string): boolean {
+  return /^UPDATE\s+coa_accounts\b/i.test(stmt);
 }
 
 const CORE_BASE_DDL_STATEMENTS: string[] = [
@@ -133,6 +150,7 @@ const pushAlter = (table: string, column: string, sql: string) => {
 };
 
 let jobsFinalEmitted = false;
+let forecastsEnsureEmitted = false;
 
 for (const file of files) {
   const raw = fs.readFileSync(path.join(migDir, file), 'utf8');
@@ -143,6 +161,19 @@ for (const file of files) {
         steps.push({ kind: 'jobs_final' });
         jobsFinalEmitted = true;
       }
+      continue;
+    }
+
+    if (file.startsWith('0068_') && isForecastsEvolutionStatement(stmt)) {
+      if (!forecastsEnsureEmitted) {
+        steps.push({ kind: 'forecasts_ensure' });
+        forecastsEnsureEmitted = true;
+      }
+      continue;
+    }
+
+    if (file.startsWith('0028_') && isCoaBackfillStatement(stmt)) {
+      steps.push({ kind: 'coa_backfill' });
       continue;
     }
 
@@ -159,27 +190,58 @@ for (const file of files) {
       continue;
     }
 
+    if (
+      file.startsWith('0086_') &&
+      /^CREATE INDEX IF NOT EXISTS (?:idx_users_phone|idx_daily_branch_summary_uid_summary_date|idx_vendor_sale_uuids_owner_created)\b/i.test(
+        stmt
+      )
+    ) {
+      if (steps[steps.length - 1]?.kind !== 'runtime_gap_indexes') {
+        steps.push({ kind: 'runtime_gap_indexes' });
+      }
+      continue;
+    }
+
+    if (
+      file.startsWith('0084_') &&
+      /^INSERT OR IGNORE INTO plan_vertical_sku_caps\b/i.test(stmt) &&
+      /\bFROM business_type_configs\b/i.test(stmt)
+    ) {
+      steps.push({ kind: 'plan_vertical_sku_caps_seed' });
+      continue;
+    }
+
     pushBatchStmt(stmt);
   }
 }
 
 const outPath = path.resolve(process.cwd(), 'worker/modules/_shared/v2SchemaBootstrap.ts');
 const content = `/* eslint-disable */
-// AUTO-GENERATED from migrations/0020..0066 by scripts/generate-v2-schema-bootstrap.ts.
-// Ensures Cloudflare D1 databases missing recent migrations automatically bootstrap
-// all ERP, Ledger, and Business v2 tables, columns, indexes, triggers, and seed rules
-// idempotently on first worker module request.
+// AUTO-GENERATED from migrations/0020..0086 by scripts/generate-v2-schema-bootstrap.ts.
+// In strict environments (production, staging, preview), ensureV2Schema performs a fast,
+// read-only structural verification and fails closed with 503 SCHEMA_MIGRATION_REQUIRED if
+// migrations are missing (zero runtime DDL replay).
+// In local/test environments only, unmigrated SQLite databases can bootstrap safely once per DB binding.
 
+import type { RuntimeEnvironmentInput } from '../../../src/shared/runtimeEnv.ts';
 import type { Env } from '../../index.ts';
+import {
+  SchemaNotReadyError,
+  isStrictSchemaEnvironment,
+  verifyV2SchemaReady,
+} from './schemaReadiness.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 type BootstrapStep =
   | { kind: 'batch'; statements: string[] }
   | { kind: 'alter'; alters: Array<{ table: string; column: string; sql: string }> }
   | { kind: 'vendor_sale_uuids_backfill' }
+  | { kind: 'coa_backfill' }
+  | { kind: 'forecasts_ensure' }
+  | { kind: 'runtime_gap_indexes' }
+  | { kind: 'plan_vertical_sku_caps_seed' }
   | { kind: 'jobs_final' };
 
-const V2_SCHEMA_KV_KEY = 'schema:v2_erp_all_v23';
 const MAX_D1_BATCH_STATEMENTS = 80;
 
 const CORE_BASE_DDL_STATEMENTS: readonly string[] = ${JSON.stringify(CORE_BASE_DDL_STATEMENTS, null, 2)};
@@ -353,87 +415,331 @@ async function ensureJobsFinalTable(db: Env['DB']): Promise<void> {
   ]);
 }
 
-async function runV2Bootstrap(db: Env['DB']): Promise<void> {
-  try {
-    const marker = await db
-      .prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
-      .bind(V2_SCHEMA_KV_KEY)
-      .first<{ v: string }>()
-      .catch(() => null);
-    if (marker?.v === '1') {
-      ensuredV2Dbs.add(db);
-      return;
-    }
-  } catch {
-    // kv_store may not exist yet; proceed with bootstrap
+const FORECASTS_FINAL_CREATE_SQL = \`CREATE TABLE IF NOT EXISTS forecasts (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL DEFAULT 'main',
+  entity_type TEXT NOT NULL
+    CHECK (entity_type IN ('sku', 'category', 'branch', 'cash_branch', 'business')),
+  entity_id TEXT NOT NULL,
+  granularity TEXT NOT NULL DEFAULT 'day'
+    CHECK (granularity IN ('day', 'week', 'month')),
+  horizon INTEGER NOT NULL CHECK (horizon > 0 AND horizon <= 365),
+  forecast_date TEXT NOT NULL,
+  p10 REAL NOT NULL,
+  p50 REAL NOT NULL,
+  p90 REAL NOT NULL,
+  model_id TEXT NOT NULL,
+  model_version TEXT NOT NULL,
+  selected_model TEXT,
+  backtest_mape REAL,
+  backtest_wape REAL,
+  stockout_days_corrected INTEGER NOT NULL DEFAULT 0,
+  generated_at TEXT NOT NULL,
+  CHECK (p10 <= p50 AND p50 <= p90),
+  UNIQUE (business_id, branch_id, entity_type, entity_id, granularity, horizon, forecast_date, model_version)
+)\`;
+
+const FORECASTS_INDEX_SQLS: readonly string[] = [
+  'CREATE INDEX IF NOT EXISTS idx_forecasts_lookup ON forecasts (business_id, branch_id, entity_type, granularity, horizon, generated_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_forecasts_entity ON forecasts (business_id, entity_type, entity_id, granularity, forecast_date DESC)',
+];
+
+async function ensureForecastsSchemaSafe(
+  db: Env['DB'],
+  tableColsCache: Map<string, Set<string>>
+): Promise<void> {
+  const existing = await db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'forecasts' LIMIT 1")
+    .first<{ name: string }>()
+    .catch(() => null);
+
+  if (!existing) {
+    await executeD1Batch(db, [FORECASTS_FINAL_CREATE_SQL, ...FORECASTS_INDEX_SQLS]);
+    tableColsCache.delete('forecasts');
+    return;
   }
 
-  try {
-    const [tablesRow, jobsRow, approvalCols, expenseCols, pfTxCols, adWalletTxCols] = await Promise.all([
-      db
-        .prepare(
-          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('ar_customers', 'salon_services', 'fleet_vehicles', 'workflow_definitions', 'produce_sourcing_batches', 'approvals', 'hw_contractors', 'warranty_registrations', 'repair_orders', 'fashion_collections', 'linen_fabric_rolls', 'kitchen_set_definitions', 'furniture_custom_orders', 'bookshop_isbn_catalogue', 'bookshop_school_orders', 'erp_events', 'event_qr_tickets', 'rental_equipment', 'rental_contracts', 're_properties', 're_leases', 'isp_plans', 'isp_subscribers', 'energy_solar_quotes', 'energy_payg_plans', 'agrovet_products', 'agrovet_batches', 'pharmacy_medicines', 'pharmacy_batches', 'pharmacy_drug_interactions', 'regulatory_rules', 'daily_sku_branch_summary', 'daily_category_summary', 'daily_cash_summary', 'model_registry', 'forecasts', 'analytics_api_keys', 'model_governance_rules', 'model_governance_profiles', 'analytic_figure_provenance', 'analytic_figure_overrides', 'model_backtest_runs', 'price_intelligence_rules', 'canonical_price_history', 'canonical_product_substitutes', 'price_alerts', 'price_alert_deliveries', 'pf_project_plans', 'pf_project_plan_items', 'pf_project_plan_rules', 'partners', 'partner_rules', 'partner_commission_schedules', 'partner_feed_runs', 'partner_catalog_items', 'partner_clicks', 'partner_conversions', 'partner_reconciliations', 'partner_reconciliation_lines', 'ad_pricing_rules', 'ad_wallets', 'ad_wallet_transactions', 'ad_campaigns', 'ad_dedup_buckets', 'ad_telemetry_events', 'ad_daily_metrics', 'ad_conversions', 'ad_paid_event_promos')"
+  // Non-destructive evolution only: NEVER DROP TABLE forecasts or RENAME forecasts_v2.
+  const cols = await getTableColumns(db, tableColsCache, 'forecasts');
+  const additiveCols: Array<{ col: string; sql: string }> = [
+    {
+      col: 'granularity',
+      sql: "ALTER TABLE forecasts ADD COLUMN granularity TEXT NOT NULL DEFAULT 'day'",
+    },
+    { col: 'selected_model', sql: 'ALTER TABLE forecasts ADD COLUMN selected_model TEXT' },
+    { col: 'backtest_mape', sql: 'ALTER TABLE forecasts ADD COLUMN backtest_mape REAL' },
+    { col: 'backtest_wape', sql: 'ALTER TABLE forecasts ADD COLUMN backtest_wape REAL' },
+    {
+      col: 'stockout_days_corrected',
+      sql: 'ALTER TABLE forecasts ADD COLUMN stockout_days_corrected INTEGER NOT NULL DEFAULT 0',
+    },
+  ];
+  for (const item of additiveCols) {
+    if (cols.has(item.col)) continue;
+    try {
+      await db.prepare(item.sql).run();
+      cols.add(item.col);
+    } catch {
+      cols.add(item.col);
+    }
+  }
+  await executeD1Batch(db, FORECASTS_INDEX_SQLS);
+}
+
+async function ensureCoaBackfillSafe(db: Env['DB']): Promise<void> {
+  // Only backfill rows whose normal_balance is still NULL (legacy pre-0028 rows).
+  // Never overwrite existing tenant COA names, parent_code, level, normal_balance, or system_role.
+  const missingRow = await db
+    .prepare(
+      "SELECT 1 AS needs_backfill FROM coa_accounts WHERE business_id IS NOT NULL AND (normal_balance IS NULL OR TRIM(COALESCE(normal_balance, '')) = '') LIMIT 1"
+    )
+    .first<{ needs_backfill: number }>()
+    .catch(() => null);
+
+  if (!missingRow) {
+    return;
+  }
+
+  await db
+    .prepare(
+      \`UPDATE coa_accounts
+       SET
+         normal_balance = CASE
+           WHEN UPPER(COALESCE(normal_side, '')) IN ('DEBIT', 'CREDIT') THEN UPPER(normal_side)
+           WHEN UPPER(account_type) IN ('ASSET', 'EXPENSE') THEN 'DEBIT'
+           ELSE 'CREDIT'
+         END,
+         parent_code = COALESCE(
+           parent_code,
+           CASE
+             WHEN account_code IN ('1000', '2000', '3000', '4000', '5000') THEN NULL
+             WHEN account_code IN ('1005', '1105', '1200', '1340', '1490') THEN '1000'
+             WHEN account_code IN ('1010', '1020', '1030') THEN '1005'
+             WHEN account_code IN ('1100', '1150', '1190') THEN '1105'
+             WHEN account_code = '1120' THEN '1100'
+             WHEN account_code = '1300' THEN '1200'
+             WHEN account_code = '1210' THEN '1300'
+             WHEN account_code = '1350' THEN '1340'
+             WHEN account_code IN ('1500', '1510') THEN '1490'
+             WHEN account_code = '1520' THEN '1500'
+             WHEN account_code IN ('2005', '2095', '2295') THEN '2000'
+             WHEN account_code IN ('2010', '2190', '2990') THEN '2005'
+             WHEN account_code IN ('2100', '2200') THEN '2095'
+             WHEN account_code IN ('2300', '2400') THEN '2295'
+             WHEN account_code = '2310' THEN '2300'
+             WHEN account_code = '3005' THEN '3000'
+             WHEN account_code IN ('3010', '3020', '3100') THEN '3005'
+             WHEN account_code = '4005' THEN '4000'
+             WHEN account_code IN ('4010', '4020', '4030', '4100') THEN '4005'
+             WHEN account_code = '4015' THEN '4010'
+             WHEN account_code = '4025' THEN '4020'
+             WHEN account_code = '4035' THEN '4030'
+             WHEN account_code IN ('5005', '5205') THEN '5000'
+             WHEN account_code IN ('5010', '5105') THEN '5005'
+             WHEN account_code = '5015' THEN '5010'
+             WHEN account_code = '5106' THEN '5105'
+             WHEN account_code IN ('5210', '5220', '5230', '5240', '5250', '5260') THEN '5205'
+             WHEN account_code = '5215' THEN '5210'
+             WHEN account_code = '5225' THEN '5220'
+             WHEN account_code = '5235' THEN '5230'
+             ELSE NULL
+           END
+         ),
+         system_role = COALESCE(
+           system_role,
+           CASE account_code
+             WHEN '1010' THEN 'cash'
+             WHEN '1020' THEN 'mpesa'
+             WHEN '1030' THEN 'bank'
+             WHEN '1100' THEN 'receivables'
+             WHEN '1120' THEN 'installment_receivables'
+             WHEN '1150' THEN 'ecl_allowance'
+             WHEN '1190' THEN 'inter_branch_due_from'
+             WHEN '1300' THEN 'inventory'
+             WHEN '1350' THEN 'vat_input'
+             WHEN '1500' THEN 'fixed_assets'
+             WHEN '1510' THEN 'accumulated_depreciation'
+             WHEN '2010' THEN 'payables'
+             WHEN '2100' THEN 'vat_output'
+             WHEN '2190' THEN 'inter_branch_due_to'
+             WHEN '2200' THEN 'payroll_liability'
+             WHEN '2300' THEN 'deferred_revenue'
+             WHEN '2310' THEN 'security_deposits'
+             WHEN '2400' THEN 'warranty_reserve'
+             WHEN '2990' THEN 'suspense'
+             WHEN '3010' THEN 'capital'
+             WHEN '3020' THEN 'retained_earnings'
+             WHEN '3100' THEN 'drawings'
+             WHEN '4010' THEN 'sales'
+             WHEN '4020' THEN 'service_revenue'
+             WHEN '4030' THEN 'sales_returns'
+             WHEN '4100' THEN 'fx_gain_loss'
+             WHEN '5010' THEN 'cogs'
+             WHEN '5105' THEN 'shrinkage'
+             WHEN '5210' THEN 'payroll_expense'
+             WHEN '5215' THEN 'commission_expense'
+             WHEN '5220' THEN 'fleet_expense'
+             WHEN '5230' THEN 'operating_expense'
+             WHEN '5240' THEN 'depreciation_expense'
+             WHEN '5250' THEN 'bad_debt_expense'
+             WHEN '5260' THEN 'affiliate_expense'
+             ELSE NULL
+           END
+         )
+       WHERE business_id IS NOT NULL AND (normal_balance IS NULL OR TRIM(COALESCE(normal_balance, '')) = '')\`
+    )
+    .run();
+}
+
+async function ensureRuntimeGapIndexesSafe(
+  db: Env['DB'],
+  tableColsCache: Map<string, Set<string>>
+): Promise<void> {
+  const userCols = await getTableColumns(db, tableColsCache, 'users');
+  if (userCols.size > 0) {
+    const missingUserCols: Array<{ col: string; sql: string }> = [
+      { col: 'firebase_uid', sql: 'ALTER TABLE users ADD COLUMN firebase_uid TEXT' },
+      { col: 'phone_number', sql: 'ALTER TABLE users ADD COLUMN phone_number TEXT' },
+      {
+        col: 'auth_provider',
+        sql: "ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'",
+      },
+      {
+        col: 'has_local_password',
+        sql: 'ALTER TABLE users ADD COLUMN has_local_password INTEGER NOT NULL DEFAULT 1',
+      },
+    ];
+    for (const item of missingUserCols) {
+      if (userCols.has(item.col)) continue;
+      try {
+        await db.prepare(item.sql).run();
+        userCols.add(item.col);
+      } catch {
+        userCols.add(item.col);
+      }
+    }
+    if (userCols.has('phone_number')) {
+      await db.prepare('CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number)').run();
+    }
+  }
+
+  const dailyCols = await getTableColumns(db, tableColsCache, 'daily_branch_summary');
+  if (dailyCols.has('summary_date')) {
+    await db
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_daily_branch_summary_uid_summary_date ON daily_branch_summary (uid, summary_date DESC)'
+      )
+      .run();
+  } else if (dailyCols.has('business_date')) {
+    await db
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_daily_branch_summary_uid_date ON daily_branch_summary (uid, business_date DESC)'
+      )
+      .run();
+  }
+
+  const uuidCols = await getTableColumns(db, tableColsCache, 'vendor_sale_uuids');
+  if (uuidCols.has('owner_uid')) {
+    await db
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_owner_created ON vendor_sale_uuids (owner_uid, created_at DESC)'
+      )
+      .run();
+  } else if (uuidCols.has('uid')) {
+    await db
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_uid ON vendor_sale_uuids (uid, created_at DESC)'
+      )
+      .run();
+  }
+}
+
+async function ensurePlanVerticalSkuCapsSeedSafe(
+  db: Env['DB'],
+  tableColsCache: Map<string, Set<string>>
+): Promise<void> {
+  const btcCols = await getTableColumns(db, tableColsCache, 'business_type_configs');
+  if (btcCols.has('tier') && btcCols.has('max_skus')) {
+    await db
+      .prepare(
+        \`INSERT OR IGNORE INTO plan_vertical_sku_caps (
+          id, plan_code, business_type, max_skus, effective_from, effective_to, active, updated_at
         )
-        .first<{ cnt: number }>()
-        .catch(() => null),
-      db
-        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs' LIMIT 1")
-        .first<{ sql: string | null }>()
-        .catch(() => null),
-      db
-        .prepare('PRAGMA table_info("approvals")')
-        .all<{ name: string }>()
-        .catch(() => ({ results: [] as Array<{ name: string }> })),
-      db
-        .prepare('PRAGMA table_info("event_expenses")')
-        .all<{ name: string }>()
-        .catch(() => ({ results: [] as Array<{ name: string }> })),
-      db
-        .prepare('PRAGMA table_info("pf_transactions")')
-        .all<{ name: string }>()
-        .catch(() => ({ results: [] as Array<{ name: string }> })),
-      db
-        .prepare('PRAGMA table_info("ad_wallet_transactions")')
-        .all<{ name: string }>()
-        .catch(() => ({ results: [] as Array<{ name: string }> })),
-    ]);
-    const hasApprovalWf = (approvalCols.results || []).some(
-      (c) => String(c.name).toLowerCase() === 'workflow_instance_id'
-    );
-    const hasExpenseStage = (expenseCols.results || []).some(
-      (c) => String(c.name).toLowerCase() === 'expense_stage'
-    );
-    const hasPfPlanLink = (pfTxCols.results || []).some(
-      (c) => String(c.name).toLowerCase() === 'project_plan_id'
-    );
-    const hasAdWalletCbHash = (adWalletTxCols.results || []).some(
-      (c) => String(c.name).toLowerCase() === 'callback_token_hash'
-    );
-    if (
-      Number(tablesRow?.cnt || 0) === 68 &&
-      Boolean(jobsRow?.sql && jobsRow.sql.includes('partner_image_sync')) &&
-      hasApprovalWf &&
-      hasExpenseStage &&
-      hasPfPlanLink &&
-      hasAdWalletCbHash
-    ) {
+        SELECT
+          'pvsc_' || btc.tier || '_' || REPLACE(LOWER(btc.business_type), ' ', '_'),
+          btc.tier,
+          btc.business_type,
+          btc.max_skus,
+          '2025-01-01',
+          NULL,
+          1,
+          btc.updated_at
+        FROM business_type_configs btc\`
+      )
+      .run();
+    return;
+  }
+
+  if (btcCols.has('free_max_skus')) {
+    const tierPairs = [
+      ['free', 'free_max_skus'],
+      ['starter', 'starter_max_skus'],
+      ['growth', 'growth_max_skus'],
+      ['business', 'business_max_skus'],
+      ['enterprise', 'enterprise_max_skus'],
+    ] as const;
+    for (const [tier, col] of tierPairs) {
+      if (!btcCols.has(col)) continue;
       await db
         .prepare(
-          'INSERT INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL) ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = NULL'
+          \`INSERT OR IGNORE INTO plan_vertical_sku_caps (
+            id, plan_code, business_type, max_skus, effective_from, effective_to, active, updated_at
+          )
+          SELECT
+            'pvsc_\${tier}_' || REPLACE(LOWER(btc.business_type), ' ', '_'),
+            '\${tier}',
+            btc.business_type,
+            btc.\${col},
+            '2025-01-01',
+            NULL,
+            1,
+            btc.updated_at
+          FROM business_type_configs btc\`
         )
-        .bind(V2_SCHEMA_KV_KEY, '1')
-        .run()
-        .catch(() => {});
-      ensuredV2Dbs.add(db);
-      return;
+        .run();
     }
-  } catch {
-    // Proceed with full idempotent bootstrap
   }
+}
 
+async function runV2BootstrapLocalTest(db: Env['DB']): Promise<void> {
   await executeD1Batch(db, CORE_BASE_DDL_STATEMENTS);
 
   const tableColsCache = new Map<string, Set<string>>();
+
+  const pre0020UserCols = await getTableColumns(db, tableColsCache, 'users');
+  if (pre0020UserCols.size > 0) {
+    for (const item of [
+      { col: 'firebase_uid', sql: 'ALTER TABLE users ADD COLUMN firebase_uid TEXT' },
+      { col: 'phone_number', sql: 'ALTER TABLE users ADD COLUMN phone_number TEXT' },
+      {
+        col: 'auth_provider',
+        sql: "ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'",
+      },
+      {
+        col: 'has_local_password',
+        sql: 'ALTER TABLE users ADD COLUMN has_local_password INTEGER NOT NULL DEFAULT 1',
+      },
+    ]) {
+      if (pre0020UserCols.has(item.col)) continue;
+      try {
+        await db.prepare(item.sql).run();
+        pre0020UserCols.add(item.col);
+      } catch {
+        pre0020UserCols.add(item.col);
+      }
+    }
+  }
 
   for (const step of V2_BOOTSTRAP_STEPS) {
     if (step.kind === 'batch') {
@@ -450,7 +756,7 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
           await db.prepare(alt.sql).run();
           cols.add(colKey);
         } catch {
-          // Column may already exist from a concurrent isolate or earlier partial migration
+          // Column may already exist from a concurrent caller or partial migration
           cols.add(colKey);
         }
       }
@@ -470,33 +776,70 @@ async function runV2Bootstrap(db: Env['DB']): Promise<void> {
       continue;
     }
 
+    if (step.kind === 'coa_backfill') {
+      await ensureCoaBackfillSafe(db);
+      continue;
+    }
+
+    if (step.kind === 'forecasts_ensure') {
+      await ensureForecastsSchemaSafe(db, tableColsCache);
+      continue;
+    }
+
+    if (step.kind === 'runtime_gap_indexes') {
+      await ensureRuntimeGapIndexesSafe(db, tableColsCache);
+      continue;
+    }
+
+    if (step.kind === 'plan_vertical_sku_caps_seed') {
+      await ensurePlanVerticalSkuCapsSeedSafe(db, tableColsCache);
+      continue;
+    }
+
     if (step.kind === 'jobs_final') {
       await ensureJobsFinalTable(db);
     }
   }
+}
 
-  try {
-    await db
-      .prepare(
-        'INSERT INTO kv_store (k, v, expires_at) VALUES (?, ?, NULL) ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = NULL'
-      )
-      .bind(V2_SCHEMA_KV_KEY, '1')
-      .run();
-  } catch {
-    // Non-fatal if kv_store write fails
+async function verifyOrBootstrapV2Schema(
+  db: Env['DB'],
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
+  const initialCheck = await verifyV2SchemaReady(db);
+  if (initialCheck.ready) {
+    ensuredV2Dbs.add(db);
+    return;
+  }
+
+  if (isStrictSchemaEnvironment(env)) {
+    throw new SchemaNotReadyError(initialCheck.missing);
+  }
+
+  await runV2BootstrapLocalTest(db);
+
+  const postCheck = await verifyV2SchemaReady(db);
+  if (!postCheck.ready) {
+    throw new SchemaNotReadyError(
+      postCheck.missing,
+      'Local/test schema bootstrap completed but required v2 schema objects are still missing.'
+    );
   }
 
   ensuredV2Dbs.add(db);
 }
 
-export async function ensureV2Schema(db: Env['DB']): Promise<void> {
+export async function ensureV2Schema(
+  db: Env['DB'],
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
   if (ensuredV2Dbs.has(db)) return;
   const pending = inflightV2Dbs.get(db);
   if (pending) {
     await pending;
     return;
   }
-  const runPromise = runV2Bootstrap(db).finally(() => {
+  const runPromise = verifyOrBootstrapV2Schema(db, env).finally(() => {
     inflightV2Dbs.delete(db);
   });
   inflightV2Dbs.set(db, runPromise);

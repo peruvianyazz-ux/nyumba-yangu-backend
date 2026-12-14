@@ -54,6 +54,8 @@ import {
   todayIsoDate,
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
+import type { RuntimeEnvironmentInput } from '../../../src/shared/runtimeEnv.ts';
+import { ensureModuleSchemaReady } from '../_shared/schemaReadiness.ts';
 import type { WorkerModule } from '../registry.ts';
 
 const RULE_UNIT_MAP: Record<CashFlowRuleKey, CashFlowRuleUnit> = {
@@ -179,11 +181,15 @@ const VALID_CADENCES = new Set<CashFlowCadence>([
   'QUARTERLY',
 ]);
 
-let cashFlowSchemaBootstrapped = false;
-
-async function ensureCashFlowSchema(db: Env['DB']): Promise<void> {
-  if (cashFlowSchemaBootstrapped) return;
-  const ddl = [
+async function ensureCashFlowSchema(
+  db: Env['DB'],
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
+  await ensureModuleSchemaReady(db, env, {
+    moduleName: 'cash_flow',
+    requiredTables: ['cash_flow_rules', 'cash_flow_commitments', 'cash_flow_snapshots'],
+    localBootstrap: async (targetDb) => {
+      const ddl = [
     `CREATE TABLE IF NOT EXISTS cash_flow_rules (
       id TEXT PRIMARY KEY,
       business_id TEXT NOT NULL,
@@ -293,14 +299,14 @@ async function ensureCashFlowSchema(db: Env['DB']): Promise<void> {
       updated_at TEXT NOT NULL,
       UNIQUE (business_id, branch_id)
     )`,
-    `CREATE INDEX IF NOT EXISTS idx_cash_flow_snapshots_lookup
-      ON cash_flow_snapshots (business_id, branch_id, as_of_date DESC, updated_at DESC)`,
-  ];
-
-  for (const sql of ddl) {
-    await db.prepare(sql).run().catch(() => undefined);
-  }
-  cashFlowSchemaBootstrapped = true;
+      `CREATE INDEX IF NOT EXISTS idx_cf_snapshots_lookup
+        ON cash_flow_snapshots (business_id, branch_id, as_of_date DESC, updated_at DESC)`,
+      ];
+      for (const sql of ddl) {
+        await targetDb.prepare(sql).run().catch(() => undefined);
+      }
+    },
+  });
 }
 
 async function ensureDefaultCashFlowRulesSeeded(
@@ -380,7 +386,7 @@ export const cashFlowModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-      await ensureCashFlowSchema(env.DB);
+      await ensureCashFlowSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
       const rules = await ensureDefaultCashFlowRulesSeeded(
@@ -405,7 +411,7 @@ export const cashFlowModule: WorkerModule = {
 
     router.post('/api/v2/cash-flow/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureCashFlowSchema(env.DB);
+      await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -506,7 +512,7 @@ export const cashFlowModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-      await ensureCashFlowSchema(env.DB);
+      await ensureCashFlowSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const horizonDays = Math.max(
         30,
@@ -1025,7 +1031,7 @@ export const cashFlowModule: WorkerModule = {
         'reports.view',
         branchScope && branchScope !== '__consolidated__' ? branchScope : undefined
       );
-      await ensureCashFlowSchema(env.DB);
+      await ensureCashFlowSchema(env.DB, env);
 
       const res = await (branchScope
         ? env.DB.prepare(
@@ -1117,7 +1123,7 @@ export const cashFlowModule: WorkerModule = {
 
     router.post('/api/v2/cash-flow/snapshots', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureCashFlowSchema(env.DB);
+      await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -1254,7 +1260,7 @@ export const cashFlowModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-      await ensureCashFlowSchema(env.DB);
+      await ensureCashFlowSchema(env.DB, env);
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
 
       const res = await (singleBranch
@@ -1285,7 +1291,7 @@ export const cashFlowModule: WorkerModule = {
 
     router.post('/api/v2/cash-flow/commitments', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      await ensureCashFlowSchema(env.DB);
+      await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -1443,7 +1449,7 @@ export const cashFlowModule: WorkerModule = {
     router.post('/api/v2/cash-flow/commitments/:id/settle', async ({ request, env, params }) => {
       try {
         const ctx = await requireBusiness(request, env);
-        await ensureCashFlowSchema(env.DB);
+        await ensureCashFlowSchema(env.DB, env);
 
         const body = await readJsonBody(request);
         const idempotencyKey = requireIdempotencyKey(request, body);

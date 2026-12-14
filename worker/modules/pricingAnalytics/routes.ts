@@ -42,6 +42,8 @@ import {
   todayIsoDate,
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
+import type { RuntimeEnvironmentInput } from '../../../src/shared/runtimeEnv.ts';
+import { ensureModuleSchemaReady } from '../_shared/schemaReadiness.ts';
 import type { WorkerModule } from '../registry.ts';
 
 const RULE_UNIT_MAP: Record<PricingAnalyticsRuleKey, PricingAnalyticsRuleUnit> = Object.fromEntries(
@@ -60,11 +62,25 @@ const VALID_SUGGESTION_TYPES = new Set<PricingSuggestionType>([
   'CUSTOMER_ACTION',
 ]);
 
-const ensuredPricingDbs = new WeakSet<Env['DB']>();
-
-async function ensurePricingAnalyticsSchema(db: Env['DB']): Promise<void> {
-  if (ensuredPricingDbs.has(db)) return;
-  const ddls = [
+async function ensurePricingAnalyticsSchema(
+  db: Env['DB'],
+  env?: RuntimeEnvironmentInput
+): Promise<void> {
+  await ensureModuleSchemaReady(db, env, {
+    moduleName: 'pricing_analytics',
+    requiredTables: [
+      'pricing_analytics_rules',
+      'daily_sku_price_points',
+      'sku_basket_pairs',
+      'sku_basket_sku_counts',
+      'pricing_basket_totals',
+      'customer_analytics_snapshots',
+      'pricing_analytics_applied_tx',
+      'sku_bundles',
+      'pricing_suggestion_decisions',
+    ],
+    localBootstrap: async (targetDb) => {
+      const ddls = [
     `CREATE TABLE IF NOT EXISTS pricing_analytics_rules (
       id TEXT PRIMARY KEY,
       business_id TEXT NOT NULL,
@@ -214,14 +230,14 @@ async function ensurePricingAnalyticsSchema(db: Env['DB']): Promise<void> {
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_pricing_decisions_idem
       ON pricing_suggestion_decisions (business_id, idempotency_key)`,
-    `CREATE INDEX IF NOT EXISTS idx_pricing_decisions_lookup
-      ON pricing_suggestion_decisions (business_id, created_at DESC)`,
-  ];
-
-  for (const sql of ddls) {
-    await db.prepare(sql).run().catch(() => undefined);
-  }
-  ensuredPricingDbs.add(db);
+      `CREATE INDEX IF NOT EXISTS idx_pricing_decisions_lookup
+        ON pricing_suggestion_decisions (business_id, created_at DESC)`,
+      ];
+      for (const sql of ddls) {
+        await targetDb.prepare(sql).run().catch(() => undefined);
+      }
+    },
+  });
 }
 
 async function ensureDefaultPricingAnalyticsRulesSeeded(
@@ -346,7 +362,7 @@ export const pricingAnalyticsModule: WorkerModule = {
     // GET /api/v2/pricing-analytics/rules
     // -------------------------------------------------------------------------
     router.get('/api/v2/pricing-analytics/rules', async ({ request, env, url }) => {
-      await ensurePricingAnalyticsSchema(env.DB);
+      await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -366,7 +382,7 @@ export const pricingAnalyticsModule: WorkerModule = {
     // POST /api/v2/pricing-analytics/rules (effective-dated rule upsert)
     // -------------------------------------------------------------------------
     router.post('/api/v2/pricing-analytics/rules', async ({ request, env }) => {
-      await ensurePricingAnalyticsSchema(env.DB);
+      await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
@@ -481,7 +497,7 @@ export const pricingAnalyticsModule: WorkerModule = {
     // commerce orders into daily price points, basket pairs & customer snapshots.
     // -------------------------------------------------------------------------
     router.post('/api/v2/pricing-analytics/refresh', async ({ request, env }) => {
-      await ensurePricingAnalyticsSchema(env.DB);
+      await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const body = await readJsonBody(request);
@@ -1242,7 +1258,7 @@ export const pricingAnalyticsModule: WorkerModule = {
     // Bounded D1 reads only — all heavy statistical maths run in the client Web Worker.
     // -------------------------------------------------------------------------
     router.get('/api/v2/pricing-analytics/inputs', async ({ request, env, url }) => {
-      await ensurePricingAnalyticsSchema(env.DB);
+      await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
 
@@ -1499,7 +1515,7 @@ export const pricingAnalyticsModule: WorkerModule = {
     // confidence_level, idempotency key, and audit trail.
     // -------------------------------------------------------------------------
     router.post('/api/v2/pricing-analytics/decisions', async ({ request, env }) => {
-      await ensurePricingAnalyticsSchema(env.DB);
+      await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
 
       if (ctx.role === 'auditor' || ctx.role === 'cashier') {
@@ -1793,7 +1809,7 @@ export const pricingAnalyticsModule: WorkerModule = {
     // GET /api/v2/pricing-analytics/decisions & /bundles
     // -------------------------------------------------------------------------
     router.get('/api/v2/pricing-analytics/decisions', async ({ request, env, url }) => {
-      await ensurePricingAnalyticsSchema(env.DB);
+      await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
@@ -1814,7 +1830,7 @@ export const pricingAnalyticsModule: WorkerModule = {
     });
 
     router.get('/api/v2/pricing-analytics/bundles', async ({ request, env, url }) => {
-      await ensurePricingAnalyticsSchema(env.DB);
+      await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
