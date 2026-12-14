@@ -302,7 +302,7 @@ export function validateFrontendBuildEnv(
   }
   if (opts.requireAppEnv && config.appEnv === 'unset') {
     errors.push(
-      'MISSING_FRONTEND_APP_ENV: VITE_APP_ENV must be explicitly set (local, test, staging, preview, or production).'
+      'MISSING_FRONTEND_APP_ENV: VITE_APP_ENV must be explicitly set (local, test, staging, preview, or production), e.g. VITE_APP_ENV=production npm run build.'
     );
   }
 

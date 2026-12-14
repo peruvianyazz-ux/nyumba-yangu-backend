@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,8 +25,10 @@ import {
   PRODUCTION_FIREBASE_PROJECT_ID,
   PRODUCTION_WORKER_URL,
   resolveFrontendRuntimeConfig,
+  SUPPORTED_APP_ENVS,
   validateFrontendBuildEnv,
 } from '../src/shared/frontendEnv.ts';
+import viteConfig from '../vite.config.ts';
 import { encryptDarajaSecrets, decryptDarajaSecrets } from '../src/shared/darajaCrypto.ts';
 import { decryptCardSecrets, encryptCardSecrets } from '../src/shared/cardEcr.ts';
 import { encryptEtimsCmcKey, decryptEtimsCmcKey } from '../src/shared/etimsCrypto.ts';
@@ -867,5 +870,110 @@ test('H5: toolchain versions, pinned wrangler/capacitor, and local lockfile hygi
   const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
   assert.ok(gitignore.split(/\r?\n/).some((line) => line.trim() === '.wrangler/'));
   assert.equal(fs.existsSync(path.join(root, 'package-lock.json')), false);
+});
+
+test('H6: vite build requires explicit VITE_APP_ENV while dev/test stay unchanged, and build scripts/workflows set it', () => {
+  const prevViteAppEnv = process.env.VITE_APP_ENV;
+  const prevMazeAppEnv = process.env.MAZE_APP_ENV;
+  const prevViteApiBaseUrl = process.env.VITE_API_BASE_URL;
+
+  const restoreEnv = () => {
+    if (prevViteAppEnv === undefined) delete process.env.VITE_APP_ENV;
+    else process.env.VITE_APP_ENV = prevViteAppEnv;
+    if (prevMazeAppEnv === undefined) delete process.env.MAZE_APP_ENV;
+    else process.env.MAZE_APP_ENV = prevMazeAppEnv;
+    if (prevViteApiBaseUrl === undefined) delete process.env.VITE_API_BASE_URL;
+    else process.env.VITE_API_BASE_URL = prevViteApiBaseUrl;
+  };
+
+  try {
+    delete process.env.VITE_APP_ENV;
+    delete process.env.MAZE_APP_ENV;
+    delete process.env.VITE_API_BASE_URL;
+
+    // Missing VITE_APP_ENV fails vite build with clear message
+    assert.throws(
+      () => viteConfig({ command: 'build', mode: 'production' }),
+      /MISSING_FRONTEND_APP_ENV[\s\S]*VITE_APP_ENV/
+    );
+
+    // Whitespace VITE_APP_ENV also fails vite build
+    process.env.VITE_APP_ENV = '   ';
+    assert.throws(
+      () => viteConfig({ command: 'build', mode: 'production' }),
+      /MISSING_FRONTEND_APP_ENV/
+    );
+    delete process.env.VITE_APP_ENV;
+
+    // MAZE_APP_ENV alone does not populate import.meta.env.VITE_APP_ENV, so vite build still fails
+    process.env.MAZE_APP_ENV = 'production';
+    assert.throws(
+      () => viteConfig({ command: 'build', mode: 'production' }),
+      /MISSING_FRONTEND_APP_ENV/
+    );
+    delete process.env.MAZE_APP_ENV;
+
+    // Unsupported VITE_APP_ENV fails clearly
+    process.env.VITE_APP_ENV = 'qa';
+    assert.throws(
+      () => viteConfig({ command: 'build', mode: 'production' }),
+      /INVALID_FRONTEND_APP_ENV/
+    );
+    delete process.env.VITE_APP_ENV;
+
+    // Dev (serve) and test modes remain unchanged when VITE_APP_ENV is missing
+    assert.doesNotThrow(() => viteConfig({ command: 'serve', mode: 'development' }));
+    assert.doesNotThrow(() => viteConfig({ command: 'serve', mode: 'test' }));
+    assert.doesNotThrow(() => viteConfig({ command: 'build', mode: 'test' }));
+
+    // Every valid VITE_APP_ENV value succeeds for vite build
+    for (const validEnv of SUPPORTED_APP_ENVS) {
+      process.env.VITE_APP_ENV = validEnv;
+      assert.doesNotThrow(
+        () => viteConfig({ command: 'build', mode: 'production' }),
+        `Expected vite build config to succeed for VITE_APP_ENV=${validEnv}`
+      );
+    }
+  } finally {
+    restoreEnv();
+  }
+
+  // Real CLI `vite build` fails without VITE_APP_ENV
+  const cliEnv = { ...process.env };
+  delete cliEnv.VITE_APP_ENV;
+  delete cliEnv.MAZE_APP_ENV;
+  const cliRes = spawnSync(
+    process.execPath,
+    [path.join(process.cwd(), 'node_modules', 'vite', 'bin', 'vite.js'), 'build'],
+    { encoding: 'utf8', env: cliEnv }
+  );
+  assert.notEqual(cliRes.status, 0);
+  const combinedOutput = `${cliRes.stdout || ''}\n${cliRes.stderr || ''}`;
+  assert.match(combinedOutput, /MISSING_FRONTEND_APP_ENV/);
+  assert.match(combinedOutput, /VITE_APP_ENV/);
+
+  // Every build wrapper script and CI/packaging workflow sets VITE_APP_ENV
+  const root = process.cwd();
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>;
+  };
+  assert.equal(pkg.scripts?.build, 'vite build');
+  for (const scriptName of ['cf:build', 'cf:dry-run', 'cf:deploy'] as const) {
+    const script = pkg.scripts?.[scriptName] || '';
+    assert.ok(
+      script.includes('VITE_APP_ENV='),
+      `package.json script "${scriptName}" must set VITE_APP_ENV before running build`
+    );
+  }
+
+  const workflowDir = path.join(root, '.github', 'workflows');
+  for (const wf of [
+    'stabilisation-validation.yml',
+    'deploy-cloudflare.yml',
+    'build-apps.yml',
+  ]) {
+    const text = fs.readFileSync(path.join(workflowDir, wf), 'utf8');
+    assert.ok(text.includes('VITE_APP_ENV:'), `${wf} must set VITE_APP_ENV for build steps`);
+  }
 });
 

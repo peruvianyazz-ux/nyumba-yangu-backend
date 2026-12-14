@@ -3,15 +3,24 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import { validateFrontendBuildEnv } from './src/shared/frontendEnv.ts';
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(({ command, mode }) => {
-  const buildCheck = validateFrontendBuildEnv(process.env, {
-    isDev: command === 'serve',
-    isTest: mode === 'test',
+  const isDev = command === 'serve';
+  const isTest = mode === 'test';
+  const loadedViteEnv = loadEnv(mode, ROOT_DIR, 'VITE_');
+  const buildEnv: Record<string, string | undefined> = {
+    ...loadedViteEnv,
+    ...process.env,
+    MAZE_APP_ENV: undefined,
+  };
+  const buildCheck = validateFrontendBuildEnv(buildEnv, {
+    requireAppEnv: command === 'build' && !isTest,
+    isDev,
+    isTest,
   });
   if (!buildCheck.ok) {
     throw new Error(`Invalid frontend build configuration:\n${buildCheck.errors.join('\n')}`);
