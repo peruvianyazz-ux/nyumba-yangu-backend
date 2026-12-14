@@ -106,8 +106,8 @@ function createMigratedWorkerEnv(extraEnv: Record<string, unknown> = {}) {
     MPESA_ENV: 'sandbox',
     MPESA_SHORTCODE: '174379',
     MPESA_CONSUMER_KEY: 'plat_key',
-    MPESA_CONSUMER_SECRET: 'plat_secret',
-    MPESA_PASSKEY: 'plat_passkey',
+    MPESA_CONSUMER_SECRET: 'test_h1_mpesa_consumer_secret',
+    MPESA_PASSKEY: 'test_h1_mpesa_passkey',
     ...extraEnv,
   } as unknown as Parameters<typeof workerApp.fetch>[1];
   return { sqlite, env };
