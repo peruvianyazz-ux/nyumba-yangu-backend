@@ -30,7 +30,7 @@ ALTER TABLE vendor_etims_billing ADD COLUMN etims_override_reason TEXT;
 
 -- 4) Runtime-added non-destructive indexes
 CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number);
-CREATE INDEX IF NOT EXISTS idx_daily_branch_summary_uid_summary_date
-  ON daily_branch_summary (uid, summary_date DESC);
-CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_owner_created
-  ON vendor_sale_uuids (owner_uid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_daily_branch_summary_uid_date
+  ON daily_branch_summary (uid, business_date DESC);
+CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_uid
+  ON vendor_sale_uuids (uid, created_at DESC);

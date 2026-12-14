@@ -12,38 +12,46 @@ CREATE TABLE IF NOT EXISTS platform_config (
 CREATE TABLE IF NOT EXISTS daily_branch_summary (
   uid TEXT NOT NULL,
   branch_id TEXT NOT NULL DEFAULT 'main',
-  summary_date TEXT NOT NULL,
+  business_date TEXT NOT NULL,
   receipt_count INTEGER NOT NULL DEFAULT 0,
-  gross_sales_kes REAL NOT NULL DEFAULT 0,
-  net_sales_kes REAL NOT NULL DEFAULT 0,
-  tax_total_kes REAL NOT NULL DEFAULT 0,
-  cogs_total_kes REAL NOT NULL DEFAULT 0,
-  updated TEXT NOT NULL,
-  PRIMARY KEY (uid, branch_id, summary_date)
+  revenue_kes REAL NOT NULL DEFAULT 0,
+  cost_kes REAL NOT NULL DEFAULT 0,
+  profit_kes REAL NOT NULL DEFAULT 0,
+  cash_kes REAL NOT NULL DEFAULT 0,
+  mpesa_kes REAL NOT NULL DEFAULT 0,
+  card_kes REAL NOT NULL DEFAULT 0,
+  credit_kes REAL NOT NULL DEFAULT 0,
+  tax_kes REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (uid, branch_id, business_date)
 );
+
+CREATE INDEX IF NOT EXISTS idx_daily_branch_summary_uid_date
+  ON daily_branch_summary (uid, business_date DESC);
 
 CREATE TABLE IF NOT EXISTS pos_receipt_batches (
   batch_id TEXT PRIMARY KEY,
   uid TEXT NOT NULL,
-  branch_id TEXT NOT NULL DEFAULT 'main',
-  batch_date TEXT NOT NULL,
-  receipt_count INTEGER NOT NULL DEFAULT 0,
-  total_kes REAL NOT NULL DEFAULT 0,
+  branch_id TEXT NOT NULL,
+  business_date TEXT NOT NULL,
+  line_count INTEGER NOT NULL,
+  gross_total_kes REAL NOT NULL,
   items_gz BLOB NOT NULL,
-  created TEXT NOT NULL
+  created_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_pos_receipt_batches_uid_date
-  ON pos_receipt_batches (uid, batch_date DESC);
+  ON pos_receipt_batches (uid, business_date DESC);
 
 CREATE TABLE IF NOT EXISTS business_licenses (
   uid TEXT PRIMARY KEY,
-  tier TEXT NOT NULL,
-  billing_cycle TEXT NOT NULL DEFAULT 'monthly',
-  signed_license_json TEXT NOT NULL,
+  tier_id TEXT NOT NULL,
+  billing TEXT NOT NULL,
+  issued_at_ms INTEGER NOT NULL,
   expires_at_ms INTEGER NOT NULL,
-  grace_days INTEGER NOT NULL DEFAULT 5,
-  updated TEXT NOT NULL
+  grace_days INTEGER NOT NULL DEFAULT 3,
+  license_token TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS vendor_listings_fts USING fts5(

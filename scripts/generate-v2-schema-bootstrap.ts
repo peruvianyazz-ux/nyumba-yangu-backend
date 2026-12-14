@@ -192,7 +192,7 @@ for (const file of files) {
 
     if (
       file.startsWith('0086_') &&
-      /^CREATE INDEX IF NOT EXISTS (?:idx_users_phone|idx_daily_branch_summary_uid_summary_date|idx_vendor_sale_uuids_owner_created)\b/i.test(
+      /^CREATE INDEX IF NOT EXISTS (?:idx_users_phone|idx_daily_branch_summary_uid_summary_date|idx_daily_branch_summary_uid_date|idx_vendor_sale_uuids_owner_created|idx_vendor_sale_uuids_uid)\b/i.test(
         stmt
       )
     ) {

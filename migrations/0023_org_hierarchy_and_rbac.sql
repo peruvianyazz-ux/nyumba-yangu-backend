@@ -503,7 +503,7 @@ WHERE legal_entity_id IS NULL;
 
 UPDATE vendor_sale_uuids
 SET
-  legal_entity_id = COALESCE(legal_entity_id, 'ent_' || owner_uid),
+  legal_entity_id = COALESCE(legal_entity_id, 'ent_' || uid),
   branch_id = COALESCE(NULLIF(branch_id, ''), 'main')
 WHERE legal_entity_id IS NULL OR branch_id IS NULL;
 

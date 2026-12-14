@@ -11,15 +11,16 @@ CREATE TABLE IF NOT EXISTS business_type_configs (
 );
 
 CREATE TABLE IF NOT EXISTS vendor_sale_uuids (
-  owner_uid TEXT NOT NULL,
+  uid TEXT NOT NULL,
   sale_uuid TEXT NOT NULL,
   receipt_id TEXT NOT NULL,
-  receipt_no TEXT NOT NULL,
+  receipt_no TEXT,
   created_at TEXT NOT NULL,
-  PRIMARY KEY (owner_uid, sale_uuid)
+  PRIMARY KEY (uid, sale_uuid)
 );
 
-CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_receipt ON vendor_sale_uuids (owner_uid, receipt_id);
+CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_receipt ON vendor_sale_uuids (uid, receipt_id);
+CREATE INDEX IF NOT EXISTS idx_vendor_sale_uuids_uid ON vendor_sale_uuids (uid, created_at DESC);
 
 -- Extend vendor_billing_state / vendor_subscription_overrides kv mirrors & columns where SQL tables exist
 CREATE TABLE IF NOT EXISTS vendor_etims_billing (

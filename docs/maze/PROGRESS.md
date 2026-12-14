@@ -61,3 +61,20 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 implemented. WP04 p
   - Owner one-time local keystore creation, encrypted backup, and GitHub Secrets population (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) per `docs/ANDROID_RELEASE_SIGNING.md`.
   - Full Android Gradle (`./gradlew assembleRelease` / `assembleDebug`) & `apksigner` execution on GitHub Actions `ubuntu-latest`.
 
+## TASK M1 — Reconcile Migration Schemas with `v2SchemaBootstrap.ts`
+- Done:
+  - Updated `daily_branch_summary`, `pos_receipt_batches`, and `business_licenses` (plus `idx_daily_branch_summary_uid_date` and `idx_pos_receipt_batches_uid_date`) in `migrations/0015_pricing_tax_batch_fts.sql` to match `worker/modules/_shared/v2SchemaBootstrap.ts` (`NOT NULL`, defaults, and primary keys).
+  - Updated `vendor_sale_uuids`, `idx_vendor_sale_uuids_receipt`, and `idx_vendor_sale_uuids_uid` in `migrations/0018_business_type_configs_etims_addon_offline_uuid.sql` to match `v2SchemaBootstrap.ts` (`uid`, nullable `receipt_no`, PK `(uid, sale_uuid)`).
+  - Updated `migrations/0023_org_hierarchy_and_rbac.sql` (`vendor_sale_uuids` backfill using `uid` instead of `owner_uid`), `migrations/0086_reconcile_runtime_schema_gaps.sql` (`idx_daily_branch_summary_uid_date`, `idx_vendor_sale_uuids_uid`), and `scripts/generate-v2-schema-bootstrap.ts` (`runtime_gap_indexes` filter), and regenerated `worker/modules/_shared/v2SchemaBootstrap.ts`.
+  - Preserved columns added by later migrations (`0023` `legal_entity_id` / `branch_id`; `0026` `r2_key` / `document_id`) with zero new migration files and without touching any live database.
+  - Added `tests/task-m1-migrations-schema-parity.test.ts` verifying full column/PK/default/index parity, executing every Worker `INSERT` for all four tables against an empty database built solely from `migrations/` in `production` mode (zero runtime DDL, zero SQL errors), and testing negative constraints.
+- Files: `migrations/0015_pricing_tax_batch_fts.sql`, `migrations/0018_business_type_configs_etims_addon_offline_uuid.sql`, `migrations/0023_org_hierarchy_and_rbac.sql`, `migrations/0086_reconcile_runtime_schema_gaps.sql`, `scripts/generate-v2-schema-bootstrap.ts`, `worker/modules/_shared/v2SchemaBootstrap.ts`, `tests/task-m1-migrations-schema-parity.test.ts`, `docs/maze/PROGRESS.md`.
+- Command results:
+  - `npm run check:migrations`: PASS (`88 sequential files (0001..0087)`).
+  - `npm run lint`: PASS (`tsc --noEmit`).
+  - `bun scripts/scan-secrets.ts`: PASS (`761 files scanned, 0 hardcoded secrets detected`).
+  - `npx tsx --test tests/task-m1-migrations-schema-parity.test.ts`: PASS (3/3).
+  - `npm test`: 502/503 PASS (all M1, migration, and schema bootstrap tests PASS; 1 pre-existing failure on `H5` in `tests/wp03-environment-hardening.test.ts:820` because imported `package.json` omits `"packageManager": "bun@1.4.5"`).
+- Open / NOT RUN:
+  - No live Cloudflare D1 database touched (per TASK M1 constraint).
+
