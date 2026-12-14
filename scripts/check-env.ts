@@ -244,6 +244,100 @@ export function validateWranglerConfig(tomlText: string): string[] {
   return errors;
 }
 
+const TURSO_FORBIDDEN_IMPORT_RE =
+  /(?:import\s+(?:type\s+)?[\s\S]*?\bfrom\s+['"](?:@libsql\/[^'"]+|libsql)['"]|import\s*\(\s*['"](?:@libsql\/[^'"]+|libsql)['"]\s*\)|require\s*\(\s*['"](?:@libsql\/[^'"]+|libsql)['"]\s*\)|['"](?:[^'"]*\/)?tursoD1Adapter(?:\.ts)?['"]|['"](?:[^'"]*\/)?tests\/helpers\/testDb(?:\.ts)?['"])/i;
+
+const EXACT_SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+export function checkTursoIsolationAndBoundaries(
+  rootDir: string,
+  env: Record<string, string | undefined> = {}
+): string[] {
+  const errors: string[] = [];
+
+  const runtimeDirs = ['src', 'worker'];
+  const codeExts = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']);
+  const walkDir = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') {
+        continue;
+      }
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkDir(full);
+        continue;
+      }
+      if (!entry.isFile() || !codeExts.has(path.extname(entry.name).toLowerCase())) {
+        continue;
+      }
+      const text = fs.readFileSync(full, 'utf8');
+      if (TURSO_FORBIDDEN_IMPORT_RE.test(text)) {
+        const rel = path.relative(rootDir, full).split(path.sep).join('/');
+        errors.push(
+          `Runtime import boundary violation: "${rel}" must never import @libsql/client, libsql, or test Turso adapters.`
+        );
+      }
+    }
+  };
+
+  for (const relDir of runtimeDirs) {
+    const absDir = path.join(rootDir, relDir);
+    if (fs.existsSync(absDir) && fs.statSync(absDir).isDirectory()) {
+      walkDir(absDir);
+    }
+  }
+
+  const pkgPath = path.join(rootDir, 'package.json');
+  if (fs.existsSync(pkgPath) && fs.statSync(pkgPath).isFile()) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      for (const depName of Object.keys(pkg.dependencies || {})) {
+        if (depName === 'libsql' || depName.startsWith('@libsql/')) {
+          errors.push(
+            `package.json violation: "${depName}" must NEVER appear in runtime "dependencies" (use exact devDependencies only).`
+          );
+        }
+      }
+      const libsqlSpec = pkg.devDependencies?.['@libsql/client'];
+      if (libsqlSpec !== undefined && !EXACT_SEMVER_RE.test(libsqlSpec.trim())) {
+        errors.push(
+          `package.json violation: devDependencies["@libsql/client"] must be pinned to an exact version, found "${libsqlSpec}".`
+        );
+      }
+    } catch (err) {
+      errors.push(
+        `Failed to parse package.json for Turso boundary check: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  try {
+    const classified = classifyRuntimeEnvironment(env);
+    if (classified.isStrictSecrets) {
+      for (const key of [
+        'MAZE_TEST_DB_PROVIDER',
+        'TURSO_TEST_URL',
+        'TURSO_TEST_AUTH_TOKEN',
+        'TURSO_DEV_URL',
+        'TURSO_DEV_AUTH_TOKEN',
+      ]) {
+        if (String(env[key] ?? '').trim()) {
+          errors.push(
+            `Turso configuration variable "${key}" is forbidden in "${classified.environment}" environment.`
+          );
+        }
+      }
+    }
+  } catch {
+    // Environment classification errors are reported by runEnvironmentChecks.
+  }
+
+  return errors;
+}
+
 export function runEnvironmentChecks(opts: {
   rootDir?: string;
   env?: Record<string, string | undefined>;
@@ -275,6 +369,8 @@ export function runEnvironmentChecks(opts: {
   if (!frontendCheck.ok) {
     errors.push(...frontendCheck.errors);
   }
+
+  errors.push(...checkTursoIsolationAndBoundaries(rootDir, env));
 
   return {
     ok: errors.length === 0,
