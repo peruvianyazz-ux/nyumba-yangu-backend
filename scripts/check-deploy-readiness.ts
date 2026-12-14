@@ -297,6 +297,17 @@ export function evaluateDeployReadiness(
   };
 }
 
+export function buildWranglerSecretListCommand(target: DeployTarget): {
+  command: string;
+  args: string[];
+} {
+  const args = ['--no-install', 'wrangler', 'secret', 'list', '--format', 'json'];
+  if (target !== 'production') {
+    args.push('--env', target);
+  }
+  return { command: 'npx', args };
+}
+
 function listWorkerSecretNames(target: DeployTarget): {
   verified: boolean;
   names: string[] | null;
@@ -311,12 +322,8 @@ function listWorkerSecretNames(target: DeployTarget): {
     };
   }
 
-  const args = ['--yes', 'wrangler@4', 'secret', 'list', '--format', 'json'];
-  if (target !== 'production') {
-    args.push('--env', target);
-  }
-
-  const proc = spawnSync('npx', args, {
+  const cmd = buildWranglerSecretListCommand(target);
+  const proc = spawnSync(cmd.command, cmd.args, {
     encoding: 'utf8',
     env: process.env,
   });

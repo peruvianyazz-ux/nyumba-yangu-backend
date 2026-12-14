@@ -3,8 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "packageManager": "bun@1.4.5",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=24.12.0"
   },
   "scripts": {
     "dev": "tsx server.ts",
@@ -14,12 +15,12 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test": "tsx --test \"firestore.rules.test.ts\" \"src/**/*.test.ts\" \"tests/**/*.test.ts\"",
-    "dev:worker": "npx --yes wrangler@4 dev --persist-to .wrangler/state",
-    "migrate:local": "npx --yes wrangler@4 d1 migrations apply maze-db --local --persist-to .wrangler/state",
+    "dev:worker": "wrangler dev --persist-to .wrangler/state",
+    "migrate:local": "wrangler d1 migrations apply maze-db --local --persist-to .wrangler/state",
     "check:migrations": "tsx scripts/check-migrations.ts",
     "cf:build": "npm run lint && npm run build",
-    "cf:dry-run": "npm run build && npx --yes wrangler@4 deploy --dry-run",
-    "cf:deploy": "npm run build && npx --yes wrangler@4 deploy"
+    "cf:dry-run": "npm run build && wrangler deploy --dry-run",
+    "cf:deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -58,6 +59,7 @@
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "wrangler": "4.173.1"
   }
 }

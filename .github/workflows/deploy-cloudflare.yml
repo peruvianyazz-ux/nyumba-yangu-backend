@@ -53,7 +53,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.13.0'
+          node-version: '24.24.0'
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -133,7 +133,7 @@ jobs:
       - name: Cloudflare Worker dry run (production config check)
         if: steps.resolve_target.outputs.target == 'production'
         run: |
-          npx --yes wrangler@4 deploy --dry-run --env="" --outdir /tmp/wp03-wrangler-check
+          npx --no-install wrangler deploy --dry-run --env="" --outdir /tmp/wp03-wrangler-check
           rm -rf /tmp/wp03-wrangler-check
 
   readiness:
@@ -146,7 +146,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.13.0'
+          node-version: '24.24.0'
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -202,7 +202,7 @@ jobs:
         if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'
         uses: actions/setup-node@v4
         with:
-          node-version: '22.13.0'
+          node-version: '24.24.0'
 
       - name: Set up Bun (pinned 1.4.5)
         if: needs.readiness.outputs.deploy_mode == 'wrangler_cli'
@@ -237,7 +237,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ "$TARGET" = "production" ]; then
-            npx --yes wrangler@4 deploy --env=""
+            npx --no-install wrangler deploy --env=""
           else
-            npx --yes wrangler@4 deploy --env "$TARGET"
+            npx --no-install wrangler deploy --env "$TARGET"
           fi

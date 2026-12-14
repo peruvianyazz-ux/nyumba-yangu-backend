@@ -15,7 +15,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.12.0'
+          node-version: '24.24.0'
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -29,7 +29,7 @@ jobs:
       - name: Install Dependencies & Capacitor CLI
         run: |
           bun install --frozen-lockfile
-          npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android @capacitor/geolocation
+          npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core@8.7.1 @capacitor/cli@8.7.1 @capacitor/android@8.7.1 @capacitor/geolocation@8.2.6
 
       - name: Install Image Optimizer (Pillow)
         run: |
@@ -202,7 +202,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.12.0'
+          node-version: '24.24.0'
 
       - uses: oven-sh/setup-bun@v2
         with:

@@ -33,7 +33,10 @@ import { TEST_ACCOUNT_DEFAULT_PASSWORD } from '../src/shared/testAccounts.ts';
 import { validateWranglerConfig } from '../scripts/check-env.ts';
 import { evaluateBunAuditJson } from '../scripts/audit-deps.ts';
 import { redactSecretMatch, scanTextForSecrets } from '../scripts/scan-secrets.ts';
-import { evaluateDeployReadiness } from '../scripts/check-deploy-readiness.ts';
+import {
+  buildWranglerSecretListCommand,
+  evaluateDeployReadiness,
+} from '../scripts/check-deploy-readiness.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -798,3 +801,71 @@ test('J: deployment readiness fails closed on unknown targets, unprovisioned sta
   assert.equal(prodPushFallback.ready, false);
   assert.equal(prodPushFallback.dashboardGitFallbackEligible, true);
 });
+
+test('H5: toolchain versions, pinned wrangler/capacitor, and local lockfile hygiene', () => {
+  const root = process.cwd();
+  const nodeVersion = fs.readFileSync(path.join(root, '.node-version'), 'utf8').trim();
+  assert.equal(nodeVersion, '24.24.0');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+    packageManager?: string;
+    engines?: Record<string, string>;
+    scripts?: Record<string, string>;
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  assert.equal(pkg.packageManager, 'bun@1.4.5');
+  assert.equal(pkg.engines?.node, '>=24.12.0');
+  assert.equal(pkg.devDependencies?.wrangler, '4.173.1');
+  assert.equal(pkg.dependencies?.firebase, '^13.5.0');
+
+  for (const [name, script] of Object.entries(pkg.scripts || {})) {
+    assert.equal(
+      script.includes('npx --yes wrangler@4'),
+      false,
+      `package.json script "${name}" must not invoke npx --yes wrangler@4`
+    );
+  }
+
+  for (const target of ['production', 'staging', 'preview'] as const) {
+    const cmd = buildWranglerSecretListCommand(target);
+    assert.equal(cmd.command, 'npx');
+    assert.ok(cmd.args.includes('--no-install'));
+    assert.ok(cmd.args.includes('wrangler'));
+    assert.equal(cmd.args.includes('--yes'), false);
+    assert.equal(cmd.args.includes('wrangler@4'), false);
+    if (target === 'production') {
+      assert.equal(cmd.args.includes('--env'), false);
+    } else {
+      assert.ok(cmd.args.includes('--env'));
+      assert.ok(cmd.args.includes(target));
+    }
+  }
+
+  const workflowDir = path.join(root, '.github', 'workflows');
+  for (const file of fs.readdirSync(workflowDir)) {
+    if (!file.endsWith('.yml')) continue;
+    const text = fs.readFileSync(path.join(workflowDir, file), 'utf8');
+    assert.equal(text.includes('npx --yes wrangler@4'), false, `${file} must not use npx --yes wrangler@4`);
+    assert.equal(text.includes('22.12.0'), false, `${file} must not use Node 22.12.0`);
+    assert.equal(text.includes('22.13.0'), false, `${file} must not use Node 22.13.0`);
+    if (text.includes('actions/setup-node')) {
+      assert.ok(text.includes("node-version: '24.24.0'"), `${file} must pin Node 24.24.0`);
+    }
+  }
+
+  const buildApps = fs.readFileSync(path.join(workflowDir, 'build-apps.yml'), 'utf8');
+  for (const pinned of [
+    '@capacitor/core@8.7.1',
+    '@capacitor/cli@8.7.1',
+    '@capacitor/android@8.7.1',
+    '@capacitor/geolocation@8.2.6',
+  ]) {
+    assert.ok(buildApps.includes(pinned), `build-apps.yml must pin ${pinned}`);
+  }
+
+  const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+  assert.ok(gitignore.split(/\r?\n/).some((line) => line.trim() === '.wrangler/'));
+  assert.equal(fs.existsSync(path.join(root, 'package-lock.json')), false);
+});
+

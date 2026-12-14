@@ -22,7 +22,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22.13.0'
+          node-version: '24.24.0'
 
       - name: Set up Bun (pinned 1.4.5)
         uses: oven-sh/setup-bun@v2
@@ -75,5 +75,5 @@ jobs:
 
       - name: Cloudflare Worker dry run (no deployment)
         run: |
-          npx --yes wrangler@4 deploy --dry-run --env="" --outdir /tmp/wp03-wrangler-check
+          npx --no-install wrangler deploy --dry-run --env="" --outdir /tmp/wp03-wrangler-check
           rm -rf /tmp/wp03-wrangler-check

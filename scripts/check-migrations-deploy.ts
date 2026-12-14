@@ -175,8 +175,8 @@ export function evaluateMigrationDeploymentPlan(opts: {
       : ['--env', targetConfig.target];
 
   const wranglerListArgs = [
-    '--yes',
-    'wrangler@4',
+    '--no-install',
+    'wrangler',
     'd1',
     'migrations',
     'list',
@@ -185,8 +185,8 @@ export function evaluateMigrationDeploymentPlan(opts: {
     ...envArgs,
   ];
   const wranglerApplyArgs = [
-    '--yes',
-    'wrangler@4',
+    '--no-install',
+    'wrangler',
     'd1',
     'migrations',
     'apply',
@@ -286,8 +286,8 @@ if (isCliEntry()) {
   const listProc = spawnSync(
     'npx',
     [
-      '--yes',
-      'wrangler@4',
+      '--no-install',
+      'wrangler',
       'd1',
       'migrations',
       'list',

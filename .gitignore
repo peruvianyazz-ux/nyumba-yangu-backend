@@ -10,3 +10,4 @@ coverage/
 .maze-local-kv/
 android/
 release-desktop/
+.wrangler/
