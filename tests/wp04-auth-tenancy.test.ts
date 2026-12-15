@@ -1041,4 +1041,31 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.equal(await repoWest.findScopedById('partners', 'pa_cbd'), null);
   assert.equal(await repoWest.updateScopedById('partners', 'pa_cbd', { name: 'cross-branch' }), 0);
   assert.equal(await repoWest.deleteScopedById('partners', 'pa_cbd'), 0);
+
+  const addFeedRun = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_feed_runs (
+      id, business_id, branch_id, partner_id, format, trigger_kind, status, started_at
+    ) VALUES (?, ?, ?, ?, 'JSON', 'MANUAL_UPLOAD', 'COMPLETED', ?)`)
+      .run(id, businessId, branchId, partnerId, now);
+  };
+  addFeedRun('run_a_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addFeedRun('run_a_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addFeedRun('run_b_west', 'biz_scope_b', 'br_west', 'pb_west');
+
+  assert.equal(
+    (await repoA.findRelatedScopedById('partner_feed_runs', 'run_a_west', 'partners', 'pa_west', 'partner_id'))?.id,
+    'run_a_west'
+  );
+  assert.equal(
+    await repoA.findRelatedScopedById('partner_feed_runs', 'run_b_west', 'partners', 'pb_west', 'partner_id'),
+    null
+  );
+  assert.equal(
+    await repoWest.findRelatedScopedById('partner_feed_runs', 'run_a_cbd', 'partners', 'pa_cbd', 'partner_id'),
+    null
+  );
+  await assert.rejects(
+    () => repoA.listScoped('users'),
+    (err: unknown) => err instanceof Error && /not registered for tenant-scoped access/i.test(err.message)
+  );
 });
