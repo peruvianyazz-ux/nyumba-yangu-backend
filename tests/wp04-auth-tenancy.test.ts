@@ -625,11 +625,16 @@ test('WP04: Cross-branch access and main/consolidated bypasses are rejected for 
   assert.equal(denyFakeBranch.status, 403);
 
   // Unit & repository level verification of branch scope
+  const ctxWestToken = await signStaffToken(sha256Hex('tok_br_owner'), {
+    sid: 'stf_mgr_west',
+    uid: 'biz_br',
+    exp: Math.floor(Date.now() / 1000) + 600,
+  });
   const ctxWest = await requireBusiness(
     new Request('https://wp04.test/api/v2/ads/rules', {
       headers: {
         Authorization: 'Bearer tok_br_owner',
-        'x-staff-id': 'stf_mgr_west',
+        'x-staff-token': ctxWestToken,
       },
     }),
     env
