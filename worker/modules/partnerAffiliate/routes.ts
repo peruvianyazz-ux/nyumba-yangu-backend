@@ -1084,18 +1084,18 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/reconciliations/:id', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const recon = await createTenantRepository(env, ctx, businessId)
+        .requireScopedById<PartnerReconciliationRecord>('partner_reconciliations', params.id, {
+          branchId: requestedBranchId || undefined,
+          notFoundCode: 'RECONCILIATION_NOT_FOUND',
+          notFoundMessage: 'Partner reconciliation not found.',
+        });
 
-      const recon = await env.DB.prepare(
-        'SELECT * FROM partner_reconciliations WHERE id = ? AND business_id = ? LIMIT 1'
-      )
-        .bind(params.id, businessId)
-        .first<PartnerReconciliationRecord>();
-      if (!recon) {
-        throw new GuardError(404, 'RECONCILIATION_NOT_FOUND', 'Partner reconciliation not found.');
-      }
-
+      // Child table has no branch_id; parent ownership and branch are verified first,
+      // then child rows are constrained by both tenant and parent ID.
       const linesRes = await env.DB.prepare(
         `SELECT * FROM partner_reconciliation_lines
          WHERE reconciliation_id = ? AND business_id = ?
