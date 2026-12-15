@@ -629,17 +629,22 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/:id/feeds/runs', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      await getPartnerByIdScoped(env.DB, businessId, params.id);
+      const tenantRepo = createTenantRepository(env, ctx, businessId);
+      const partner = await tenantRepo.requireScopedById('partners', params.id, {
+        branchId: requestedBranchId || undefined,
+      });
+      const runs = await tenantRepo.listScoped<PartnerFeedRunRecord>('partner_feed_runs', {
+        branchId: requestedBranchId || undefined,
+        filters: { partner_id: String(partner.id) },
+        orderBy: 'started_at',
+        direction: 'DESC',
+        limit: 30,
+      });
 
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_feed_runs WHERE business_id = ? AND partner_id = ? ORDER BY started_at DESC LIMIT 30`
-      )
-        .bind(businessId, params.id)
-        .all<PartnerFeedRunRecord>();
-
-      return jsonResponse({ ok: true, runs: res.results || [] });
+      return jsonResponse({ ok: true, runs });
     });
 
     router.post('/api/v2/partners/:id/images/sync', async ({ request, env, params }) => {
