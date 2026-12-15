@@ -31,6 +31,7 @@ import {
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
+  type PlatformAdminContext,
 } from './guards.ts';
 import { buildPostingD1Statements, ensureBusinessCoa } from '../accounting/posting.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -70,7 +71,9 @@ export function resolveLegalEntityId(ctx: BusinessContext, branchId: string): st
   return ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id;
 }
 
-export function effectiveActorUid(ctx: BusinessContext): string {
+export function effectiveActorUid(
+  ctx: Pick<BusinessContext, 'uid' | 'staff_id'> | Pick<PlatformAdminContext, 'uid' | 'staff_id'>
+): string {
   return ctx.staff_id || ctx.uid;
 }
 

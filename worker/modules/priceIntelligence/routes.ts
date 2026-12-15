@@ -33,7 +33,9 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  requirePlatformAdmin,
   requireSessionIdentity,
+  resolvePlatformTargetBusinessId,
   type SessionIdentity,
 } from '../_shared/guards.ts';
 import {
@@ -398,8 +400,14 @@ export const priceIntelligenceModule: WorkerModule = {
   name: 'price_intelligence',
   register(router) {
     // 1. Effective-dated Rules (Read)
-    router.get('/api/v2/price-intelligence/rules', async ({ env, url }) => {
-      const businessId = cleanText(url.searchParams.get('business_id'), 96) || '*';
+    router.get('/api/v2/price-intelligence/rules', async ({ request, env, url }) => {
+      const requestedBiz = cleanText(url.searchParams.get('business_id'), 96);
+      let businessId = '*';
+      if (requestedBiz && requestedBiz !== '*') {
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'sales.read');
+        businessId = resolveBusinessId(ctx, requestedBiz);
+      }
       const branchId = cleanText(url.searchParams.get('branch_id'), 48) || '*';
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 16) || todayIsoDate();
       const rows = await loadActivePriceIntelligenceRules(env.DB, businessId);
@@ -413,18 +421,33 @@ export const priceIntelligenceModule: WorkerModule = {
 
     // 2. Effective-dated Rules (Upsert - admin or business manager)
     router.post('/api/v2/price-intelligence/rules', async ({ request, env }) => {
-      const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
+      const identity = await requireSessionIdentity(request, env);
       const body = await readJsonBody(request);
       const requestedBiz = cleanText(body.business_id, 96);
-      const businessId =
-        requestedBiz === '*' && ctx.is_platform_admin
-          ? '*'
-          : resolveBusinessId(ctx, requestedBiz);
-      const branchId =
-        cleanText(body.branch_id, 48) === '*' && (ctx.is_platform_admin || businessId === ctx.business_id)
-          ? '*'
-          : resolveBranchId(ctx, body.branch_id);
+
+      let businessId: string;
+      let branchId: string;
+      let actorUid: string;
+
+      if (identity.is_platform_admin) {
+        const adminCtx = await requirePlatformAdmin(request, env);
+        businessId =
+          requestedBiz === '*' ? '*' : resolvePlatformTargetBusinessId(adminCtx, requestedBiz);
+        branchId =
+          cleanText(body.branch_id, 48) === '*'
+            ? '*'
+            : cleanText(body.branch_id, 48) || 'main';
+        actorUid = effectiveActorUid(adminCtx);
+      } else {
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'branches.manage');
+        businessId = resolveBusinessId(ctx, requestedBiz);
+        branchId =
+          cleanText(body.branch_id, 48) === '*'
+            ? '*'
+            : resolveBranchId(ctx, body.branch_id);
+        actorUid = effectiveActorUid(ctx);
+      }
 
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);

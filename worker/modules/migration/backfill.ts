@@ -18,6 +18,9 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  requirePlatformAdmin,
+  requireSessionIdentity,
+  resolvePlatformTargetBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -1096,13 +1099,35 @@ export const migrationBackfillModule: WorkerModule = {
   name: 'migration_backfill',
   register(router) {
     router.post('/api/v2/migration/backfill', async ({ request, env }) => {
-      const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'owner:migration:write');
+      const identity = await requireSessionIdentity(request, env);
       const body = await readJsonBody(request);
-      const targetBiz = resolveTargetBusinessId(ctx, body.business_id);
+      let targetBiz: string | null = null;
+      let scopeBusinessId: string;
+      let branchId: string;
+      if (identity.is_platform_admin) {
+        const adminCtx = await requirePlatformAdmin(request, env);
+        targetBiz = typeof body.business_id === 'string' && body.business_id.trim() ? body.business_id.trim() : null;
+        scopeBusinessId = targetBiz || adminCtx.uid;
+        branchId =
+          typeof body.branch_id === 'string' && body.branch_id.trim()
+            ? body.branch_id.trim().slice(0, 48)
+            : 'main';
+      } else {
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'owner:migration:write');
+        targetBiz = resolveTargetBusinessId(ctx, body.business_id);
+        scopeBusinessId = targetBiz || ctx.business_id;
+        branchId =
+          typeof body.branch_id === 'string' && body.branch_id.trim()
+            ? body.branch_id.trim().slice(0, 48)
+            : ctx.branch_ids[0] || 'main';
+        if (!ctx.branch_ids.includes(branchId) && branchId !== 'main') {
+          throw new GuardError(403, 'FORBIDDEN', 'Branch does not belong to this business.');
+        }
+      }
       const idemKey = extractIdempotencyKey(request, body);
       const idemScope = idemKey
-        ? `idem:mig:${targetBiz || ctx.business_id}:backfill:${idemKey}`
+        ? `idem:mig:${scopeBusinessId}:backfill:${idemKey}`
         : null;
 
       if (idemScope) {
@@ -1110,15 +1135,6 @@ export const migrationBackfillModule: WorkerModule = {
         if (cached) {
           return jsonResponse({ ...cached, idempotent_replay: true });
         }
-      }
-
-      const branchId =
-        typeof body.branch_id === 'string' && body.branch_id.trim()
-          ? body.branch_id.trim().slice(0, 48)
-          : ctx.branch_ids[0] || 'main';
-
-      if (ctx.role !== 'admin' && !ctx.branch_ids.includes(branchId) && branchId !== 'main') {
-        throw new GuardError(403, 'FORBIDDEN', 'Branch does not belong to this business.');
       }
 
       const maxBatches =
@@ -1138,11 +1154,18 @@ export const migrationBackfillModule: WorkerModule = {
     });
 
     router.get('/api/v2/migration/status', async ({ request, env, url }) => {
-      const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'migration:read');
-      const targetBiz =
-        resolveTargetBusinessId(ctx, url.searchParams.get('business_id')) ||
-        ctx.business_id;
+      const identity = await requireSessionIdentity(request, env);
+      let targetBiz: string;
+      if (identity.is_platform_admin) {
+        const adminCtx = await requirePlatformAdmin(request, env);
+        targetBiz = resolvePlatformTargetBusinessId(adminCtx, url.searchParams.get('business_id'));
+      } else {
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'migration:read');
+        targetBiz =
+          resolveTargetBusinessId(ctx, url.searchParams.get('business_id')) ||
+          ctx.business_id;
+      }
 
       const [progress, vs] = await Promise.all([
         env.DB.prepare('SELECT * FROM migration_progress WHERE business_id = ?')

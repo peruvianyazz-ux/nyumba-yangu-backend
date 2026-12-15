@@ -323,12 +323,16 @@ async function resolvePlannerContext(
   if (!cleanRequested) {
     const household = await ensureDefaultHouseholdAndWallets(env.DB, user);
     const membership = await env.DB.prepare(
-      `SELECT role FROM pf_household_members
-       WHERE household_id = ? AND member_uid = ? AND active = 1
+      `SELECT role, active FROM pf_household_members
+       WHERE household_id = ? AND member_uid = ?
        LIMIT 1`
     )
       .bind(household.id, user.uid)
-      .first<{ role: HouseholdRole }>();
+      .first<{ role: HouseholdRole; active: number }>();
+
+    if (membership && Number(membership.active) !== 1) {
+      throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Household membership has been revoked.');
+    }
 
     return {
       user,

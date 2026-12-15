@@ -6679,6 +6679,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       // ---------- Maze Business & POS Endpoints ----------
       if (pathname === '/api/business/state' && request.method === 'GET') {
         const { user } = await requireSession(request, env);
+        if (user.role !== 'vendor') {
+          return json({ error: 'Business account required' }, 403);
+        }
         const since = String(url.searchParams.get('since') || '').trim();
         if (since) {
           const verRow = await env.DB
@@ -9855,12 +9858,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/staff' && request.method === 'GET') {
         const { user } = await requireSession(request, env);
+        if (user.role !== 'vendor') {
+          return json({ error: 'Business account required' }, 403);
+        }
         return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
       }
 
       if (pathname === '/api/business/staff/save' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        if (user.role !== 'vendor' && !user.admin) {
+        if (user.role !== 'vendor') {
           return json({ error: 'Business account required' }, 403);
         }
         const staffActor = await resolveStaffActorForBusiness(
@@ -10041,6 +10047,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         // Owner counter locks the till to a lower-privilege staff member without a PIN.
         // Never issues manager/owner tokens, and refuses requests that already carry staff identity.
         const { user, token } = await requireSession(request, env, body);
+        if (user.role !== 'vendor') {
+          return json({ error: 'Business account required' }, 403);
+        }
         if (
           request.headers.get('x-staff-token') ||
           request.headers.get('x-staff-id') ||
