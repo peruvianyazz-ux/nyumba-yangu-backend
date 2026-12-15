@@ -16,9 +16,11 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 
 
 ## TASK 04B (in progress; not complete)
-- Done: rejected unsigned `x-staff-id` / `x-staff-role` identity claims in the Worker regardless of `REQUIRE_STAFF_TOKEN`; added generic tenant-bound list/insert/update/delete/direct-ID/parent-child repository operations with bound values, validated identifiers, tenant predicates, and automatic assigned-branch filtering.
-- Done: added tenant repository regression tests for same-tenant reads, cross-tenant direct-ID/update/delete denial, tenant ownership override on insert, and branch-scoped list/direct-ID/update/delete denial.
-- Done: generated `docs/maze/authz-routes.md` from all **923** route policy entries (**908 protected**, **15 public**). Unverified resource-level tests remain explicitly TODO.
-- Files: `worker/modules/_shared/guards.ts`, `tests/wp04-auth-tenancy.test.ts`, `tests/task-04a1-staff-token.test.ts`, `docs/maze/authz-routes.md`, `docs/maze/PROGRESS.md`.
-- Validation: NOT RUN in this GitHub-only environment. CI has not yet run. No migrations, production database changes, UI changes, or deployment.
-- Open: verify legacy Express staff-token enforcement; enumerate and tenant-scope every route handler/service including nested records, direct IDs, exports and related records; add per-resource positive and cross-tenant/cross-branch tests; remove all remaining client-header trust; eliminate every TODO from the coverage table; run required lint/tests and inspect `git status --short`.
+- Done: rejected unsigned Worker `x-staff-id` / `x-staff-role` identity claims regardless of `REQUIRE_STAFF_TOKEN`.
+- Done: added allowlisted tenant-bound repository operations for list/insert/update/delete/direct-ID/parent-child access, with bound values, tenant predicates, and automatic assigned-branch filtering. Initial allowlist is limited to partner and advertising tables with verified ownership columns.
+- Done: migrated `GET /api/v2/partners` to the repository; its policy declares consolidated scope, owners retain consolidated access, and branch-restricted staff default to their assigned branch. Explicit cross-branch requests remain denied.
+- Done: added repository and route tests for same-tenant reads, cross-tenant direct-ID/update/delete denial, forced tenant/branch ownership on inserts, nested partner-feed ownership, table allowlisting, and cross-branch list/direct-ID/update/delete denial.
+- Done: generated `docs/maze/authz-routes.md` from all **923** route policy entries (**908 protected**, **15 public**); the partner listing route is marked covered and unverified routes remain TODO.
+- Files: `worker/modules/_shared/guards.ts`, `worker/modules/_shared/routePolicies.ts`, `worker/modules/partnerAffiliate/routes.ts`, `tests/wp04-auth-tenancy.test.ts`, `tests/task-04a1-staff-token.test.ts`, `docs/maze/authz-routes.md`, `docs/maze/PROGRESS.md`.
+- Validation: NOT RUN in this GitHub-only environment. CI has not run. No migrations, production database changes, UI changes, or deployment.
+- Open: legacy Express `server.ts` still has a header-only fallback when `REQUIRE_STAFF_TOKEN` is false; repository tooling only supports whole-file replacement, while `RULES.md` prohibits reading that large file whole. Do not bypass that rule. Remaining route handlers/services, nested records, direct IDs, exports and related records still require per-resource scoping/tests; remove all remaining client-header trust; eliminate every TODO; run required lint/tests and inspect `git status --short`.
