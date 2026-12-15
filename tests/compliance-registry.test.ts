@@ -336,6 +336,17 @@ test('worker compliance endpoints seed NEEDS_VERIFICATION packs, enforce verific
     county: 'Mombasa',
   });
 
+  // Seed real staff identities; authorization derives roles from these rows, not role headers.
+  const createdAt = new Date().toISOString();
+  const seedComplianceStaff = (id: string, name: string, role: string) => {
+    sqlite.prepare(
+      "INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created) VALUES (?, ?, ?, ?, 'test-salt', 'test-hash', 1, 'active', ?)"
+    ).run(id, 'biz_comp_a', name, role, createdAt);
+  };
+  seedComplianceStaff('stf_comp_cashier', 'Compliance Cashier', 'cashier');
+  seedComplianceStaff('stf_comp_auditor', 'Compliance Auditor', 'auditor');
+  seedComplianceStaff('stf_comp_accountant', 'Compliance Accountant', 'accountant');
+
   // 1. Overview seeds 11 NEEDS_VERIFICATION rules with zero invented fees/due dates and non-compliance disclaimer
   const ovRes = await apiReq(
     env,
@@ -355,12 +366,12 @@ test('worker compliance endpoints seed NEEDS_VERIFICATION packs, enforce verific
 
   // 2. Cashier blocked (403); Auditor read-only (200 GET, 403 mutation); Accountant restricted to statutory packs
   const cashierRes = await apiReq(env, 'GET', '/api/v2/compliance/overview', 'tok_comp_a', undefined, {
-    'x-staff-role': 'cashier',
+    'x-staff-id': 'stf_comp_cashier',
   });
   assert.equal(cashierRes.status, 403);
 
   const auditorGet = await apiReq(env, 'GET', '/api/v2/compliance/overview', 'tok_comp_a', undefined, {
-    'x-staff-role': 'auditor',
+    'x-staff-id': 'stf_comp_auditor',
   });
   assert.equal(auditorGet.status, 200);
 
@@ -375,7 +386,7 @@ test('worker compliance endpoints seed NEEDS_VERIFICATION packs, enforce verific
     `/api/v2/compliance/packs/${countyPack.id}`,
     'tok_comp_a',
     { licence_status: 'ACTIVE' },
-    { 'x-staff-role': 'auditor' }
+    { 'x-staff-id': 'stf_comp_auditor' }
   );
   assert.equal(auditorMut.status, 403);
 
@@ -385,7 +396,7 @@ test('worker compliance endpoints seed NEEDS_VERIFICATION packs, enforce verific
     `/api/v2/compliance/packs/${countyPack.id}`,
     'tok_comp_a',
     { licence_status: 'ACTIVE' },
-    { 'x-staff-role': 'accountant' }
+    { 'x-staff-id': 'stf_comp_accountant' }
   );
   assert.equal(acctCountyMut.status, 403);
 
@@ -399,7 +410,7 @@ test('worker compliance endpoints seed NEEDS_VERIFICATION packs, enforce verific
       registration_no: 'P000123456Z',
       declared_data: { tax_obligation_scope: 'VAT, PAYE, Income Tax' },
     },
-    { 'x-staff-role': 'accountant' }
+    { 'x-staff-id': 'stf_comp_accountant' }
   );
   assert.equal(acctKraMut.status, 200);
 
