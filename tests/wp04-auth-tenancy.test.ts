@@ -972,3 +972,73 @@ test('WP04: Platform-staff and tenant privileges cannot be confused, while autho
   assert.equal(owned.id, okCampaignId);
   assert.equal(owned.business_id, 'biz_live');
 });
+
+
+test('04B: tenant repository scopes list, insert, update, delete and branch reads', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedAccount(sqlite, { uid: 'biz_scope_a', username: 'scope_a', token: 'tok_scope_a', branches: ['main', 'br_west', 'br_cbd'] });
+  seedAccount(sqlite, { uid: 'biz_scope_b', username: 'scope_b', token: 'tok_scope_b', branches: ['main', 'br_west', 'br_cbd'] });
+
+  const now = new Date().toISOString();
+  const addPartner = (id: string, businessId: string, branchId: string, code: string) => {
+    sqlite.prepare(`INSERT INTO partners (
+      id, business_id, branch_id, partner_code, name, listing_type, status, feed_format, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'partner', 'ACTIVE', 'NONE', ?, ?)`)
+      .run(id, businessId, branchId, code, code, now, now);
+  };
+  addPartner('pa_west', 'biz_scope_a', 'br_west', 'A_WEST');
+  addPartner('pa_cbd', 'biz_scope_a', 'br_cbd', 'A_CBD');
+  addPartner('pb_west', 'biz_scope_b', 'br_west', 'B_WEST');
+
+  const ctxA = await requireBusiness(
+    new Request('https://wp04.test/api/v2/partners', { headers: { Authorization: 'Bearer tok_scope_a' } }),
+    env
+  );
+  const repoA = createTenantRepository(env, ctxA);
+
+  assert.deepEqual((await repoA.listScoped<{ id: string }>('partners')).map((r) => r.id).sort(), ['pa_cbd', 'pa_west']);
+  assert.equal(await repoA.findScopedById('partners', 'pb_west'), null);
+  assert.equal(await repoA.updateScopedById('partners', 'pb_west', { name: 'forged' }), 0);
+  assert.equal(await repoA.deleteScopedById('partners', 'pb_west'), 0);
+
+  await repoA.insertScoped('partners', {
+    id: 'pa_inserted',
+    business_id: 'biz_scope_b',
+    branch_id: 'br_cbd',
+    partner_code: 'A_INSERTED',
+    name: 'Inserted for A',
+    listing_type: 'partner',
+    status: 'ACTIVE',
+    feed_format: 'NONE',
+    created_at: now,
+    updated_at: now,
+  }, { branchId: 'br_west' });
+  const inserted = await repoA.findScopedById<{ business_id: string; branch_id: string }>('partners', 'pa_inserted');
+  assert.equal(inserted?.business_id, 'biz_scope_a');
+  assert.equal(inserted?.branch_id, 'br_west');
+
+  seedStaff(sqlite, {
+    businessId: 'biz_scope_a',
+    staffId: 'stf_scope_west',
+    name: 'West branch manager',
+    role: 'manager',
+    scopeType: 'branch',
+    scopeId: 'br_west',
+  });
+  const staffToken = await signStaffToken(sha256Hex('tok_scope_a'), {
+    sid: 'stf_scope_west',
+    uid: 'biz_scope_a',
+    exp: Math.floor(Date.now() / 1000) + 600,
+  });
+  const ctxWest = await requireBusiness(
+    new Request('https://wp04.test/api/v2/partners', {
+      headers: { Authorization: 'Bearer tok_scope_a', 'x-staff-token': staffToken },
+    }),
+    env
+  );
+  const repoWest = createTenantRepository(env, ctxWest);
+  assert.deepEqual((await repoWest.listScoped<{ id: string }>('partners')).map((r) => r.id).sort(), ['pa_inserted', 'pa_west']);
+  assert.equal(await repoWest.findScopedById('partners', 'pa_cbd'), null);
+  assert.equal(await repoWest.updateScopedById('partners', 'pa_cbd', { name: 'cross-branch' }), 0);
+  assert.equal(await repoWest.deleteScopedById('partners', 'pa_cbd'), 0);
+});
