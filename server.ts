@@ -2391,7 +2391,7 @@ async function assertNotReadOnlyStaffNode(
   }
 
   if (roleHdr && !ALLOWED_STAFF_ROLES_NODE.has(roleHdr)) {
-    throw new ApiError(403, 'Invalid or disallowed staff role header.', 'FORBIDDEN');
+    throw new ApiError(403, 'Invalid or disallowed staff role header.', 'ROLE_ESCALATION_DENIED');
   }
 
   if (staffIdHdr) {
