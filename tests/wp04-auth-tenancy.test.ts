@@ -1015,6 +1015,7 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   addCatalogItem('ia_west', 'biz_scope_a', 'br_west', 'pa_west');
   addCatalogItem('ia_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
   addCatalogItem('ib_west', 'biz_scope_b', 'br_west', 'pb_west');
+  addCatalogItem('ia_wrong_branch', 'biz_scope_a', 'br_cbd', 'pa_west');
 
   const ctxA = await requireBusiness(
     new Request('https://wp04.test/api/v2/partners', { headers: { Authorization: 'Bearer tok_scope_a' } }),
@@ -1058,6 +1059,7 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.ok(ownerCatalog.some((row) => row.id === 'ia_west'));
   assert.ok(ownerCatalog.some((row) => row.id === 'ia_cbd'));
   assert.ok(!ownerCatalog.some((row) => row.id === 'ib_west'));
+  assert.ok(!ownerCatalog.some((row) => row.id === 'ia_wrong_branch'));
 
   await repoA.insertScoped('partners', {
     id: 'pa_inserted',
