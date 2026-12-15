@@ -882,7 +882,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/partners": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/partners": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "PATCH /api/v2/partners/:id": {"kind":"business","permission":"branches.manage","branchScope":"none"},
-  "GET /api/v2/partners/schedules": {"kind":"business","permission":"reports.view","branchScope":"none"},
+  "GET /api/v2/partners/schedules": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/partners/schedules": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "POST /api/v2/partners/:id/feeds/import": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/partners/:id/feeds/enqueue-sync": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
