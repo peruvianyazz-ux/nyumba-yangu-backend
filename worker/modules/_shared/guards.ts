@@ -7,6 +7,11 @@ import {
 } from '../../../src/shared/orgRbac/permissions.ts';
 import { assertTestAccountEnabledForAuth } from '../../../src/shared/testAccounts.ts';
 import type { Env } from '../../index.ts';
+import {
+  getRoutePolicy,
+  ROUTE_POLICIES,
+  type RoutePolicy,
+} from './routePolicies.ts';
 import { verifyStaffToken } from './staffToken.ts';
 
 const SESSION_COOKIE = 'maze_session';
@@ -366,7 +371,8 @@ export async function requirePlatformAdmin(
   }
   const staffIdHdr = String(request.headers.get('x-staff-id') || '').trim();
   const staffRoleHdr = String(request.headers.get('x-staff-role') || '').trim();
-  if (staffIdHdr || staffRoleHdr) {
+  const staffTokenHdr = String(request.headers.get('x-staff-token') || '').trim();
+  if (staffIdHdr || staffRoleHdr || staffTokenHdr) {
     throw new GuardError(
       403,
       'FORBIDDEN',
@@ -1003,4 +1009,226 @@ export function createTenantRepository(
   requestedBusinessId?: unknown
 ): TenantRepository {
   return new TenantRepository(env.DB, ctx, requestedBusinessId);
+}
+
+export type RouteAuthorizationResult =
+  | { kind: 'public'; policy: RoutePolicy }
+  | { kind: 'session'; policy: RoutePolicy; identity: SessionIdentity }
+  | { kind: 'platform_admin'; policy: RoutePolicy; admin: PlatformAdminContext }
+  | { kind: 'delegated'; policy: RoutePolicy }
+  | { kind: 'business'; policy: RoutePolicy; business: BusinessContext; branchId?: string };
+
+function asPlainRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+async function peekJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD') {
+    return null;
+  }
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  if (contentType && !contentType.includes('json') && !contentType.includes('text/')) {
+    return null;
+  }
+  try {
+    const raw = await request.clone().text();
+    if (!raw || !raw.trim()) return null;
+    return asPlainRecord(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function hasDelegatedAltAuth(request: Request, altAuth: RoutePolicy['altAuth']): boolean {
+  if (altAuth === 'analytics_api_key') {
+    if (String(request.headers.get('x-analytics-key') || '').trim()) {
+      return true;
+    }
+    const auth = String(request.headers.get('authorization') || '').trim();
+    if (auth.toLowerCase().startsWith('bearer ') && auth.slice(7).trim().startsWith('mza_')) {
+      return true;
+    }
+    return false;
+  }
+  if (altAuth === 'partner_postback') {
+    return Boolean(
+      String(request.headers.get('x-partner-signature') || '').trim() ||
+        String(request.headers.get('x-partner-secret') || '').trim()
+    );
+  }
+  return false;
+}
+
+export function assertRoutePolicyConfigured(
+  method: string,
+  path: string,
+  policies: Record<string, RoutePolicy> = ROUTE_POLICIES
+): RoutePolicy {
+  const policy = getRoutePolicy(method, path, policies);
+  if (!policy) {
+    throw new GuardError(
+      403,
+      'AUTHZ_POLICY_MISSING',
+      `Route '${method.toUpperCase()} ${path}' has no declared authorization policy.`
+    );
+  }
+  if (policy.kind === 'business') {
+    const single = typeof policy.permission === 'string' ? policy.permission.trim() : '';
+    const anyPerms = Array.isArray(policy.anyPermission)
+      ? policy.anyPermission.map((p) => String(p || '').trim()).filter(Boolean)
+      : [];
+    const allPerms = Array.isArray(policy.allPermissions)
+      ? policy.allPermissions.map((p) => String(p || '').trim()).filter(Boolean)
+      : [];
+    if (!single && anyPerms.length === 0 && allPerms.length === 0) {
+      throw new GuardError(
+        403,
+        'AUTHZ_PERMISSION_REQUIRED',
+        `Business route '${method.toUpperCase()} ${path}' must declare a required permission.`
+      );
+    }
+  }
+  return policy;
+}
+
+export async function authorizeRoute(
+  request: Request,
+  env: Env,
+  route: { method: string; path: string; url?: URL },
+  policies: Record<string, RoutePolicy> = ROUTE_POLICIES
+): Promise<RouteAuthorizationResult> {
+  const policy = assertRoutePolicyConfigured(route.method, route.path, policies);
+
+  if (policy.kind === 'public') {
+    return { kind: 'public', policy };
+  }
+
+  if (policy.kind === 'session') {
+    const identity = await requireSessionIdentity(request, env);
+    return { kind: 'session', policy, identity };
+  }
+
+  if (policy.kind === 'platform_admin') {
+    const admin = await requirePlatformAdmin(request, env);
+    return { kind: 'platform_admin', policy, admin };
+  }
+
+  if (policy.kind !== 'business') {
+    throw new GuardError(
+      403,
+      'AUTHZ_POLICY_MISSING',
+      `Route '${route.method.toUpperCase()} ${route.path}' has invalid authorization policy kind.`
+    );
+  }
+
+  if (policy.altAuth && hasDelegatedAltAuth(request, policy.altAuth)) {
+    return { kind: 'delegated', policy };
+  }
+
+  const ctx = await requireBusiness(request, env);
+  const url = route.url ?? new URL(request.url);
+  const body = await peekJsonObject(request);
+
+  const requestedBusinessId = url.searchParams.get('business_id') ?? body?.business_id;
+  if (policy.allowGlobalBusinessWildcard === 'star') {
+    const cleanReq = typeof requestedBusinessId === 'string' ? requestedBusinessId.trim() : '';
+    if (cleanReq === '*') {
+      if (!ctx.is_platform_admin) {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          'Only Platform Admins can access platform-wide (*) scope.'
+        );
+      }
+    } else {
+      resolveTenantBusinessId(ctx, requestedBusinessId);
+    }
+  } else if (policy.allowGlobalBusinessWildcard === 'any_for_admin') {
+    if (!ctx.is_platform_admin) {
+      resolveTenantBusinessId(ctx, requestedBusinessId);
+    }
+  } else {
+    resolveTenantBusinessId(ctx, requestedBusinessId);
+  }
+
+  const rawBranch =
+    url.searchParams.get('branch_id') ??
+    body?.branch_id ??
+    asPlainRecord(body?.assessment)?.branch_id ??
+    asPlainRecord(body?.result)?.branch_id ??
+    asPlainRecord(body?.twin)?.branch_id;
+  const cleanRawBranch = typeof rawBranch === 'string' ? rawBranch.trim() : '';
+  const isAdminStarBiz =
+    policy.allowGlobalBusinessWildcard === 'star' &&
+    typeof requestedBusinessId === 'string' &&
+    requestedBusinessId.trim() === '*' &&
+    ctx.is_platform_admin;
+
+  let resolvedBranchId: string | undefined;
+  let permBranchId: string | undefined;
+
+  if (isAdminStarBiz && !cleanRawBranch) {
+    resolvedBranchId = undefined;
+    permBranchId = undefined;
+  } else if (policy.branchScope === 'consolidated') {
+    const scope = resolveConsolidatedOrBranchScope(ctx, rawBranch, {
+      allowStar: Boolean(policy.allowStarBranch),
+    });
+    resolvedBranchId = scope;
+    permBranchId = scope === '__consolidated__' ? undefined : scope;
+  } else if (policy.branchScope === 'branch') {
+    if (policy.allowStarBranch && cleanRawBranch === '*') {
+      resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
+      resolvedBranchId = '*';
+      permBranchId = undefined;
+    } else {
+      const branchId = resolveTenantBranchId(ctx, rawBranch);
+      resolvedBranchId = branchId;
+      permBranchId = branchId;
+    }
+  } else if (cleanRawBranch) {
+    if (policy.allowStarBranch && cleanRawBranch === '*') {
+      resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
+      resolvedBranchId = '*';
+      permBranchId = undefined;
+    } else {
+      const branchId = resolveTenantBranchId(ctx, cleanRawBranch);
+      resolvedBranchId = branchId;
+      permBranchId = branchId;
+    }
+  }
+
+  const allPerms = Array.isArray(policy.allPermissions) ? policy.allPermissions : [];
+  for (const perm of allPerms) {
+    requirePermission(ctx, perm, permBranchId);
+  }
+
+  const anyPerms = Array.isArray(policy.anyPermission) ? policy.anyPermission : [];
+  if (anyPerms.length > 0) {
+    const allowed = anyPerms.some(
+      (perm) => evaluatePermission(ctx, perm, permBranchId).allowed
+    );
+    if (!allowed) {
+      throw new GuardError(
+        403,
+        'FORBIDDEN',
+        `Role '${ctx.role}' lacks required permission (${anyPerms.join(' or ')})`
+      );
+    }
+  }
+
+  if (policy.permission) {
+    requirePermission(ctx, policy.permission, permBranchId);
+  }
+
+  return {
+    kind: 'business',
+    policy,
+    business: ctx,
+    branchId: resolvedBranchId,
+  };
 }

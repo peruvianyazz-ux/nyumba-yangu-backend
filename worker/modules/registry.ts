@@ -5,7 +5,13 @@ import {
   isSecuritySecretError,
   isTestAccountsDisabledError,
 } from '../../src/shared/runtimeEnv.ts';
-import { GuardError, errorResponse } from './_shared/guards.ts';
+import {
+  GuardError,
+  assertRoutePolicyConfigured,
+  authorizeRoute,
+  errorResponse,
+} from './_shared/guards.ts';
+import { ROUTE_POLICIES, type RoutePolicy } from './_shared/routePolicies.ts';
 import { isSchemaNotReadyError } from './_shared/schemaReadiness.ts';
 import { ensureV2Schema } from './_shared/v2SchemaBootstrap.ts';
 import { accountingCoaModule } from './accounting/coa.ts';
@@ -99,14 +105,29 @@ interface CompiledRoute {
   handler: ModuleRouteHandler;
 }
 
+interface StaticRoute {
+  method: string;
+  path: string;
+  handler: ModuleRouteHandler;
+}
+
 export class ModuleRouter {
-  private readonly staticRoutes = new Map<string, ModuleRouteHandler>();
+  private readonly staticRoutes = new Map<string, StaticRoute>();
   private readonly paramRoutes: CompiledRoute[] = [];
+  private readonly policies: Record<string, RoutePolicy>;
+
+  constructor(policies: Record<string, RoutePolicy> = ROUTE_POLICIES) {
+    this.policies = policies;
+  }
 
   on(method: string, path: string, handler: ModuleRouteHandler): void {
     const upperMethod = method.toUpperCase();
     if (!path.includes(':')) {
-      this.staticRoutes.set(`${upperMethod}:${path}`, handler);
+      this.staticRoutes.set(`${upperMethod}:${path}`, {
+        method: upperMethod,
+        path,
+        handler,
+      });
       return;
     }
     this.paramRoutes.push({
@@ -137,12 +158,24 @@ export class ModuleRouter {
     this.on('DELETE', path, handler);
   }
 
+  listRoutes(): Array<{ method: string; path: string }> {
+    const out: Array<{ method: string; path: string }> = [];
+    for (const r of this.staticRoutes.values()) {
+      out.push({ method: r.method, path: r.path });
+    }
+    for (const r of this.paramRoutes) {
+      out.push({ method: r.method, path: r.path });
+    }
+    return out;
+  }
+
   async handle(request: Request, env: Env): Promise<Response | null> {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
-    const staticHandler = this.staticRoutes.get(`${method}:${url.pathname}`);
+    const staticRoute = this.staticRoutes.get(`${method}:${url.pathname}`);
 
-    let matchedHandler: ModuleRouteHandler | null = staticHandler ?? null;
+    let matchedHandler: ModuleRouteHandler | null = staticRoute?.handler ?? null;
+    let matchedPath: string | null = staticRoute?.path ?? null;
     let params: Record<string, string> = {};
 
     if (!matchedHandler && this.paramRoutes.length > 0) {
@@ -165,21 +198,29 @@ export class ModuleRouter {
         }
         if (isMatch) {
           matchedHandler = route.handler;
+          matchedPath = route.path;
           params = candidate;
           break;
         }
       }
     }
 
-    if (!matchedHandler) {
+    if (!matchedHandler || !matchedPath) {
       return null;
     }
 
     try {
       classifyRuntimeEnvironment(env);
-      if (env?.DB && url.pathname !== '/api/v2/health') {
+      const policy = assertRoutePolicyConfigured(method, matchedPath, this.policies);
+      if (env?.DB && policy.kind !== 'public') {
         await ensureV2Schema(env.DB, env);
       }
+      await authorizeRoute(
+        request,
+        env,
+        { method, path: matchedPath, url },
+        this.policies
+      );
       return await matchedHandler({ request, env, url, params });
     } catch (err) {
       if (err instanceof GuardError) {
@@ -216,8 +257,10 @@ export function registerModule(mod: WorkerModule): void {
 
 let cachedModuleRouter: ModuleRouter | null = null;
 
-export function createModuleRouter(): ModuleRouter {
-  return new ModuleRouter();
+export function createModuleRouter(
+  policies: Record<string, RoutePolicy> = ROUTE_POLICIES
+): ModuleRouter {
+  return new ModuleRouter(policies);
 }
 
 export function mountModules(router: ModuleRouter, env: Env): void {
