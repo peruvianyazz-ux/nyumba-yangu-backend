@@ -1076,6 +1076,7 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   addFeedRun('run_a_west', 'biz_scope_a', 'br_west', 'pa_west');
   addFeedRun('run_a_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
   addFeedRun('run_b_west', 'biz_scope_b', 'br_west', 'pb_west');
+  addFeedRun('run_a_wrong_branch', 'biz_scope_a', 'br_cbd', 'pa_west');
 
   assert.equal(
     (await repoA.findRelatedScopedById('partner_feed_runs', 'run_a_west', 'partners', 'pa_west', 'partner_id'))?.id,
@@ -1083,6 +1084,10 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   );
   assert.equal(
     await repoA.findRelatedScopedById('partner_feed_runs', 'run_b_west', 'partners', 'pb_west', 'partner_id'),
+    null
+  );
+  assert.equal(
+    await repoA.findRelatedScopedById('partner_feed_runs', 'run_a_wrong_branch', 'partners', 'pa_west', 'partner_id'),
     null
   );
   assert.equal(
