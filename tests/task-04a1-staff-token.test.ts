@@ -439,3 +439,24 @@ test('04A-2: a rejected staff token reports a STAFF_TOKEN_* code the till can te
   });
   assert.equal((headerOnly.json.error as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
 });
+
+
+test('04B: unsigned staff identity and role headers are rejected regardless of environment flag', async () => {
+  const { sqlite, env } = createEnv({ REQUIRE_STAFF_TOKEN: 'false' });
+  seedAccount(sqlite, { uid: 'biz_legacy', username: 'legacy_owner', token: 'tok_legacy' });
+
+  for (const headers of [
+    { 'x-staff-id': 'stf_forged' },
+    { 'x-staff-role': 'owner' },
+    { 'x-staff-id': 'stf_forged', 'x-staff-role': 'owner' },
+  ]) {
+    const response = await apiReq(env, {
+      method: 'GET',
+      path: '/api/v2/ads/rules',
+      token: 'tok_legacy',
+      headers,
+    });
+    assert.equal(response.status, 401);
+    assert.equal((response.json.error as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
+  }
+});
