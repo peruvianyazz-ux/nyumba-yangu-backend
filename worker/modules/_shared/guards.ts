@@ -952,7 +952,13 @@ export function resolveConsolidatedOrBranchScope(
  * and positive/cross-tenant/cross-branch tests. Never use this repository for
  * global, user-owned, or platform tables.
  */
-const TENANT_SCOPED_TABLES = new Set(['partners', 'ad_campaigns']);
+const TENANT_SCOPED_TABLES = new Set([
+  'partners',
+  'ad_campaigns',
+  'partner_feed_runs',
+  'partner_commission_schedules',
+  'partner_catalog_items',
+]);
 
 /**
  * Central tenant-scoped repository enforcing business_id & branch scope on every query.
