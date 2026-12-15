@@ -1025,6 +1025,139 @@ export class TenantRepository {
     }
     return row;
   }
+
+  /**
+   * Lists only rows owned by this tenant. Pass branchId for branch-specific resources.
+   * Identifiers are code-owned constants; values are always bound parameters.
+   */
+  async listScoped<T extends Record<string, unknown>>(
+    table: string,
+    opts?: { branchId?: string; limit?: number; orderBy?: string; direction?: 'ASC' | 'DESC' }
+  ): Promise<T[]> {
+    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
+      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
+    }
+    const limit = Math.max(1, Math.min(500, Math.trunc(opts?.limit ?? 100)));
+    const orderBy = opts?.orderBy || 'id';
+    if (!/^[a-z_][a-z0-9_]*$/i.test(orderBy)) {
+      throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository sort column.');
+    }
+    const direction = opts?.direction === 'DESC' ? 'DESC' : 'ASC';
+    if (opts?.branchId) {
+      const branch = this.resolveBranch(opts.branchId);
+      const result = await this.db.prepare(
+        `SELECT * FROM ${table} WHERE business_id = ? AND branch_id = ? ORDER BY ${orderBy} ${direction} LIMIT ?`
+      ).bind(this.businessId, branch, limit).all<T>();
+      return result.results || [];
+    }
+    const result = await this.db.prepare(
+      `SELECT * FROM ${table} WHERE business_id = ? ORDER BY ${orderBy} ${direction} LIMIT ?`
+    ).bind(this.businessId, limit).all<T>();
+    return result.results || [];
+  }
+
+  /** Inserts a row while forcibly binding ownership to this tenant. */
+  async insertScoped(
+    table: string,
+    values: Record<string, unknown>,
+    opts?: { branchId?: string }
+  ): Promise<void> {
+    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
+      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
+    }
+    const entries = Object.entries(values).filter(([key]) => key !== 'business_id' && key !== 'branch_id');
+    if (!entries.length || entries.some(([key]) => !/^[a-z_][a-z0-9_]*$/i.test(key))) {
+      throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository insert columns.');
+    }
+    const branch = opts?.branchId ? this.resolveBranch(opts.branchId) : undefined;
+    const columns = ['business_id', ...(branch ? ['branch_id'] : []), ...entries.map(([key]) => key)];
+    const bindings = [this.businessId, ...(branch ? [branch] : []), ...entries.map(([, value]) => value)];
+    const placeholders = columns.map(() => '?').join(', ');
+    await this.db.prepare(
+      `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})`
+    ).bind(...bindings).run();
+  }
+
+  /** Updates only a row owned by this tenant; tenant and branch ownership cannot be changed. */
+  async updateScopedById(
+    table: string,
+    id: string,
+    patch: Record<string, unknown>,
+    opts?: { idColumn?: string; branchId?: string }
+  ): Promise<number> {
+    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
+      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
+    }
+    const idColumn = opts?.idColumn || 'id';
+    if (!/^[a-z_][a-z0-9_]*$/i.test(idColumn)) {
+      throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository ID column.');
+    }
+    const entries = Object.entries(patch).filter(([key]) => !['id', idColumn, 'business_id', 'branch_id'].includes(key));
+    if (!entries.length || entries.some(([key]) => !/^[a-z_][a-z0-9_]*$/i.test(key))) {
+      throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository update columns.');
+    }
+    const where = opts?.branchId
+      ? 'business_id = ? AND branch_id = ? AND ' + idColumn + ' = ?'
+      : 'business_id = ? AND ' + idColumn + ' = ?';
+    const bindings = [...entries.map(([, value]) => value), this.businessId];
+    if (opts?.branchId) bindings.push(this.resolveBranch(opts.branchId));
+    bindings.push(String(id || '').trim());
+    const result = await this.db.prepare(
+      `UPDATE ${table} SET ${entries.map(([key]) => key + ' = ?').join(', ')} WHERE ${where}`
+    ).bind(...bindings).run();
+    return Number(result.meta?.changes || 0);
+  }
+
+  /** Deletes only a row owned by this tenant; optional branch scope is mandatory when supplied. */
+  async deleteScopedById(
+    table: string,
+    id: string,
+    opts?: { idColumn?: string; branchId?: string }
+  ): Promise<number> {
+    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
+      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
+    }
+    const idColumn = opts?.idColumn || 'id';
+    if (!/^[a-z_][a-z0-9_]*$/i.test(idColumn)) {
+      throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository ID column.');
+    }
+    const where = opts?.branchId
+      ? `business_id = ? AND branch_id = ? AND ${idColumn} = ?`
+      : `business_id = ? AND ${idColumn} = ?`;
+    const bindings = opts?.branchId
+      ? [this.businessId, this.resolveBranch(opts.branchId), String(id || '').trim()]
+      : [this.businessId, String(id || '').trim()];
+    const result = await this.db.prepare(`DELETE FROM ${table} WHERE ${where}`).bind(...bindings).run();
+    return Number(result.meta?.changes || 0);
+  }
+
+  /** Resolves a child only when both it and its parent belong to this tenant. */
+  async findRelatedScopedById<T extends Record<string, unknown>>(
+    childTable: string,
+    childId: string,
+    parentTable: string,
+    parentId: string,
+    parentForeignKey: string,
+    opts?: { idColumn?: string; parentIdColumn?: string; branchId?: string }
+  ): Promise<T | null> {
+    for (const identifier of [childTable, parentTable, parentForeignKey, opts?.idColumn || 'id', opts?.parentIdColumn || 'id']) {
+      if (!/^[a-z_][a-z0-9_]*$/i.test(identifier)) {
+        throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository relation identifier.');
+      }
+    }
+    const parent = await this.findScopedById(parentTable, parentId, {
+      idColumn: opts?.parentIdColumn || 'id',
+      branchId: opts?.branchId,
+    });
+    if (!parent) return null;
+    const branchClause = opts?.branchId ? ' AND branch_id = ?' : '';
+    const bindings = opts?.branchId
+      ? [this.businessId, parentId, this.resolveBranch(opts.branchId), childId]
+      : [this.businessId, parentId, childId];
+    return this.db.prepare(
+      `SELECT * FROM ${childTable} WHERE business_id = ? AND ${parentForeignKey} = ?${branchClause} AND ${opts?.idColumn || 'id'} = ? LIMIT 1`
+    ).bind(...bindings).first<T>();
+  }
 }
 
 export function createTenantRepository(
