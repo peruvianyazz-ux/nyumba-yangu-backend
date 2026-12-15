@@ -869,7 +869,7 @@ This is the route-policy inventory, not proof that each handler's SQL is tenant-
 | `POST /api/v2/price-intelligence/basket-optimize` | public | — | public | N/A — public route |
 | `GET /api/v2/partners/rules` | business | reports.view | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `POST /api/v2/partners/rules` | business | branches.manage | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
-| `GET /api/v2/partners` | business | reports.view | none (handler applies assigned-branch scope) | `tests/wp04-auth-tenancy.test.ts` — same-tenant allowed; cross-tenant business override denied; assigned branch allowed; other branch denied |
+| `GET /api/v2/partners` | business | reports.view | consolidated | `tests/wp04-auth-tenancy.test.ts` — same-tenant allowed; cross-tenant business override denied; assigned-branch default allowed; other branch denied |
 | `POST /api/v2/partners` | business | branches.manage | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `PATCH /api/v2/partners/:id` | business | branches.manage | none | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `GET /api/v2/partners/schedules` | business | reports.view | none | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
