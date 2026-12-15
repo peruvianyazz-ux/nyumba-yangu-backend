@@ -1390,52 +1390,50 @@ export const partnerAffiliateModule: WorkerModule = {
     // 8. Partner Performance Reports
     router.get('/api/v2/partners/reports/performance', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      const branchId = resolveBranchId(ctx, requestedBranchId);
+      requirePermission(ctx, 'reports.view', branchId);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
       const nowIso = cleanText(url.searchParams.get('as_of_iso'), 40) || new Date().toISOString();
+      const tenantRepo = createTenantRepository(env, ctx, businessId);
+      const filters = partnerId ? { partner_id: partnerId } : undefined;
 
-      const [partnersRes, itemsRes, clicksRes, convsRes, cfgRes] = await Promise.all([
-        env.DB.prepare(
-          `SELECT * FROM partners
-           WHERE business_id = ?
-             ${partnerId ? 'AND id = ?' : ''}
-           ORDER BY name ASC LIMIT 100`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<Parameters<typeof hydratePartnerRow>[0]>(),
-        env.DB.prepare(
-          `SELECT * FROM partner_catalog_items
-           WHERE business_id = ?
-             ${partnerId ? 'AND partner_id = ?' : ''}
-           LIMIT 300`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<PartnerCatalogItemRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM partner_clicks
-           WHERE business_id = ?
-             ${partnerId ? 'AND partner_id = ?' : ''}
-           LIMIT 300`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<PartnerClickRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM partner_conversions
-           WHERE business_id = ?
-             ${partnerId ? 'AND partner_id = ?' : ''}
-           LIMIT 300`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<PartnerConversionRecord>(),
-        loadEffectivePartnerConfig(env.DB, businessId, 'main', nowIso.slice(0, 10)),
+      const [partners, catalogItems, clicks, conversions, cfgRes] = await Promise.all([
+        tenantRepo.listScoped<Parameters<typeof hydratePartnerRow>[0]>('partners', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { id: partnerId } : undefined,
+          orderBy: 'name ASC',
+          limit: 100,
+        }),
+        tenantRepo.listScoped<PartnerCatalogItemRecord>('partner_catalog_items', {
+          branchId: requestedBranchId || undefined, filters, limit: 300,
+        }),
+        tenantRepo.listScoped<PartnerClickRecord>('partner_clicks', {
+          branchId: requestedBranchId || undefined, filters, limit: 300,
+        }),
+        tenantRepo.listScoped<PartnerConversionRecord>('partner_conversions', {
+          branchId: requestedBranchId || undefined, filters, limit: 300,
+        }),
+        loadEffectivePartnerConfig(env.DB, businessId, branchId, nowIso.slice(0, 10)),
       ]);
 
+      const partnerMap = new Map(partners.map((p) => [p.id, p]));
+      const relatedCatalogItems = catalogItems.filter((item) =>
+        partnerMap.get(item.partner_id)?.branch_id === item.branch_id
+      );
+      const relatedClicks = clicks.filter((click) =>
+        partnerMap.get(click.partner_id)?.branch_id === click.branch_id
+      );
+      const relatedConversions = conversions.filter((conversion) =>
+        partnerMap.get(conversion.partner_id)?.branch_id === conversion.branch_id
+      );
+
       const report = aggregatePartnerPerformance({
-        partners: (partnersRes.results || []).map(hydratePartnerRow),
-        catalogItems: itemsRes.results || [],
-        clicks: clicksRes.results || [],
-        conversions: convsRes.results || [],
+        partners: partners.map(hydratePartnerRow),
+        catalogItems: relatedCatalogItems,
+        clicks: relatedClicks,
+        conversions: relatedConversions,
         config: cfgRes.config,
         nowIso,
       });
