@@ -6,6 +6,7 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { evaluatePermission, type PermissionEvaluationContext } from '../src/shared/orgRbac/permissions.ts';
 import { createTenantRepository, requireBusiness } from '../worker/modules/_shared/guards.ts';
+import { signStaffToken } from '../worker/modules/_shared/staffToken.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -269,6 +270,20 @@ async function apiReq(
     ...(opts.headers || {}),
   };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  // Model the real client: staff identity is carried by a signed PIN-issued token,
+  // never by the editable x-staff-id / x-staff-role headers.
+  if (opts.token && headers['x-staff-id'] && !headers['x-staff-token']) {
+    const session = await env.DB.prepare('SELECT uid FROM sessions WHERE digest = ? LIMIT 1')
+      .bind(sha256Hex(opts.token))
+      .first<{ uid: string }>();
+    if (session?.uid) {
+      headers['x-staff-token'] = await signStaffToken(sha256Hex(opts.token), {
+        sid: String(headers['x-staff-id']),
+        uid: session.uid,
+        exp: Math.floor(Date.now() / 1000) + 600,
+      });
+    }
+  }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   const req = new Request(`https://wp04.test${opts.path}`, {
