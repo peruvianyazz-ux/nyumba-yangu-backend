@@ -723,7 +723,7 @@ export const partnerAffiliateModule: WorkerModule = {
         };
       });
 
-      return jsonResponse({ ok: true, as_of_iso: nowIso, items });
+      return jsonResponse({ ok: true, as_of_iso: nowIso, items: itemsWithPartner });
     });
 
     // 5. Deep Links & Signed Click Tracking
