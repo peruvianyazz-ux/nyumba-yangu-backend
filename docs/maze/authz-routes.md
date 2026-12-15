@@ -872,7 +872,7 @@ This is the route-policy inventory, not proof that each handler's SQL is tenant-
 | `GET /api/v2/partners` | business | reports.view | consolidated | `tests/wp04-auth-tenancy.test.ts` — same-tenant allowed; cross-tenant business override denied; assigned-branch default allowed; other branch denied |
 | `POST /api/v2/partners` | business | branches.manage | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `PATCH /api/v2/partners/:id` | business | branches.manage | none | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
-| `GET /api/v2/partners/schedules` | business | reports.view | none | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
+| `GET /api/v2/partners/schedules` | business | reports.view | consolidated | `tests/wp04-auth-tenancy.test.ts` — owner consolidated; branch-assigned staff restricted; cross-tenant and cross-branch denied |
 | `POST /api/v2/partners/schedules` | business | branches.manage | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `POST /api/v2/partners/:id/feeds/import` | business | inventory.adjust | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `POST /api/v2/partners/:id/feeds/enqueue-sync` | business | inventory.adjust | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
