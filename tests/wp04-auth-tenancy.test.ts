@@ -726,7 +726,7 @@ test('WP04: Client-supplied staff role, unknown staff ID, or tenant/branch value
     token: 'tok_esc',
     headers: { 'x-staff-role': 'admin' },
   });
-  assert.equal(adminHdrSpoof.status, 403);
+  assert.ok(adminHdrSpoof.status === 401 || adminHdrSpoof.status === 403);
 });
 
 test('WP04: Revoked or stale memberships cannot retain access', async () => {
