@@ -1192,14 +1192,17 @@ export class TenantRepository {
       }
     }
     const effectiveBranch = this.effectiveBranch(opts?.branchId);
-    const parent = await this.findScopedById(parentTable, parentId, {
+    const parent = await this.findScopedById<Record<string, unknown>>(parentTable, parentId, {
       idColumn: opts?.parentIdColumn || 'id',
       branchId: effectiveBranch,
     });
     if (!parent) return null;
-    const branchClause = effectiveBranch ? ' AND branch_id = ?' : '';
-    const bindings = effectiveBranch
-      ? [this.businessId, parentId, effectiveBranch, childId]
+    const parentBranch =
+      effectiveBranch ||
+      (typeof parent.branch_id === 'string' && parent.branch_id.trim() ? parent.branch_id : undefined);
+    const branchClause = parentBranch ? ' AND branch_id = ?' : '';
+    const bindings = parentBranch
+      ? [this.businessId, parentId, parentBranch, childId]
       : [this.businessId, parentId, childId];
     return this.db.prepare(
       `SELECT * FROM ${childTable} WHERE business_id = ? AND ${parentForeignKey} = ?${branchClause} AND ${opts?.idColumn || 'id'} = ? LIMIT 1`
