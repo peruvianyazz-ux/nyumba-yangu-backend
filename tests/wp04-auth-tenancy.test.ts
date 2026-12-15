@@ -1045,6 +1045,15 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   addReconciliation('ra_west', 'biz_scope_a', 'br_west', 'pa_west');
   addReconciliation('ra_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
   addReconciliation('rb_west', 'biz_scope_b', 'br_west', 'pb_west');
+  const addReconLine = (id: string, reconId: string, businessId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_reconciliation_lines (
+      id, reconciliation_id, business_id, partner_id, external_order_id, match_status, created_at
+    ) VALUES (?, ?, ?, ?, ?, 'MATCHED', ?)`)
+      .run(id, reconId, businessId, partnerId, id, now);
+  };
+  addReconLine('line_ra_west', 'ra_west', 'biz_scope_a', 'pa_west');
+  addReconLine('line_ra_cbd', 'ra_cbd', 'biz_scope_a', 'pa_cbd');
+  addReconLine('line_rb_west', 'rb_west', 'biz_scope_b', 'pb_west');
 
   const ctxA = await requireBusiness(
     new Request('https://wp04.test/api/v2/partners', { headers: { Authorization: 'Bearer tok_scope_a' } }),
@@ -1102,6 +1111,24 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
     assert.ok(rows.some((row) => row.id === allowedB), path);
     assert.ok(!rows.some((row) => row.id === foreign), path);
   }
+
+  const ownerReconDetail = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reconciliations/ra_west',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerReconDetail.status, 200);
+  assert.equal((ownerReconDetail.json.reconciliation as { id: string }).id, 'ra_west');
+  assert.deepEqual(
+    (ownerReconDetail.json.lines as Array<{ id: string }>).map((row) => row.id),
+    ['line_ra_west']
+  );
+  const foreignReconDetail = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reconciliations/rb_west',
+    token: 'tok_scope_a',
+  });
+  assert.equal(foreignReconDetail.status, 404);
 
   await repoA.insertScoped('partners', {
     id: 'pa_inserted',
@@ -1176,6 +1203,21 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   const westCatalog = staffCatalogRoute.json.items as Array<{ id: string }>;
   assert.ok(westCatalog.some((row) => row.id === 'ia_west'));
   assert.ok(!westCatalog.some((row) => row.id === 'ia_cbd'));
+
+  const staffReconDetail = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reconciliations/ra_west',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(staffReconDetail.status, 200);
+  const deniedStaffReconDetail = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reconciliations/ra_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedStaffReconDetail.status, 404);
 
   for (const [path, key, allowedId, deniedId] of [
     ['/api/v2/partners/clicks', 'clicks', 'ca_west', 'ca_cbd'],
