@@ -7,7 +7,7 @@ This is the route-policy inventory, not proof that each handler's SQL is tenant-
 - Registered policy entries: **923**
 - Protected routes: **908**
 - Public routes: **15**
-- Resource-level coverage: **in progress**.
+- Resource-level coverage: **9 protected routes covered**, **899 protected routes still TODO**.
 
 | Route | Policy kind | Permission | Declared scope | Resource-level test |
 |---|---|---|---|---|
