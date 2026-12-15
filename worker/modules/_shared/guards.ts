@@ -432,7 +432,11 @@ export async function resolveStaffActorForBusiness(
       });
 
     if (!shopStaffRow) {
-      throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership no longer exists.');
+      throw new GuardError(
+        403,
+        'STAFF_NOT_FOUND',
+        'Staff member is not active or does not belong to this business.'
+      );
     }
     if (
       Number(shopStaffRow.active) !== 1 ||
