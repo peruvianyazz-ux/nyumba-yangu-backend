@@ -13,3 +13,10 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Files: `worker/modules/_shared/guards.ts`, `tests/task-04a4a-route-authz.test.ts`, `docs/maze/AUTHZ_MODEL.md`, `docs/maze/PROGRESS.md`.
 - Validation: NOT RUN in this GitHub-only environment. Must run `npm run lint` and `npx tsx --test tests/task-04a4a-route-authz.test.ts`; then `git status --short`.
 - Open: review test results and confirm legacy Express backend coverage before marking full WP04 authorization complete. No migration required or created.
+
+## TASK 04B (Express staff-header trust fix)
+- Done: Updated `assertNotReadOnlyStaffNode` in `server.ts` to reject any `x-staff-id` or `x-staff-role` header without a valid `x-staff-token` with `401 STAFF_TOKEN_REQUIRED` regardless of `REQUIRE_STAFF_TOKEN`, preserving signed-token verification, role/membership checks, and error behavior; updated `tests/task-04a3-server-staff-token.test.ts` with `401 STAFF_TOKEN_REQUIRED` expectations for unsigned headers, explicit forged cashier-ID-only and manager-role-only cases, Worker/Express parity checks, and signed cashier + manager workflow checks.
+- Files: `server.ts`, `tests/task-04a3-server-staff-token.test.ts`, `docs/maze/PROGRESS.md`.
+- Results: `npm run lint` PASS; `node --experimental-strip-types --test tests/task-04a3-server-staff-token.test.ts` PASS (1/1).
+- Open items: Worker `REQUIRE_STAFF_TOKEN` transition remains controlled by `env.REQUIRE_STAFF_TOKEN` as before; no commit, push, or deploy performed.
+
