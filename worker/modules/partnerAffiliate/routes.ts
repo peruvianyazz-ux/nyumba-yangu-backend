@@ -170,14 +170,15 @@ export const partnerAffiliateModule: WorkerModule = {
     // 2. Partner Onboarding CRUD
     router.get('/api/v2/partners', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const status = cleanText(url.searchParams.get('status'), 24);
       const nowIso = new Date().toISOString();
 
       const tenantRepo = createTenantRepository(env, ctx, businessId);
       const rows = await tenantRepo.listScoped<Parameters<typeof hydratePartnerRow>[0]>('partners', {
-        branchId: url.searchParams.get('branch_id') || undefined,
+        branchId: requestedBranchId || undefined,
         filters: status ? { status } : undefined,
         orderBy: 'updated_at',
         direction: 'DESC',
