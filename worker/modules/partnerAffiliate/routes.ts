@@ -760,21 +760,19 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/clicks', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
-
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_clicks
-         WHERE business_id = ?
-           ${partnerId ? 'AND partner_id = ?' : ''}
-         ORDER BY clicked_at DESC
-         LIMIT 100`
-      )
-        .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-        .all<PartnerClickRecord>();
-
-      return jsonResponse({ ok: true, clicks: res.results || [] });
+      const clicks = await createTenantRepository(env, ctx, businessId)
+        .listScoped<PartnerClickRecord>('partner_clicks', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'clicked_at',
+          direction: 'DESC',
+          limit: 100,
+        });
+      return jsonResponse({ ok: true, clicks });
     });
 
     // Public Signed Click Tracking Resolver / Redirect
@@ -969,21 +967,19 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/conversions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
-
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_conversions
-         WHERE business_id = ?
-           ${partnerId ? 'AND partner_id = ?' : ''}
-         ORDER BY converted_at DESC
-         LIMIT 120`
-      )
-        .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-        .all<PartnerConversionRecord>();
-
-      return jsonResponse({ ok: true, conversions: res.results || [] });
+      const conversions = await createTenantRepository(env, ctx, businessId)
+        .listScoped<PartnerConversionRecord>('partner_conversions', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'converted_at',
+          direction: 'DESC',
+          limit: 120,
+        });
+      return jsonResponse({ ok: true, conversions });
     });
 
     router.post('/api/v2/partners/:id/conversions/import', async ({ request, env, params }) => {
@@ -1079,21 +1075,20 @@ export const partnerAffiliateModule: WorkerModule = {
     // 7. Monthly Affiliate Statement Reconciliation & ERP Receipt Posting
     router.get('/api/v2/partners/reconciliations', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
-
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_reconciliations
-         WHERE business_id = ?
-           ${partnerId ? 'AND partner_id = ?' : ''}
-         ORDER BY period_ym DESC, created_at DESC
-         LIMIT 60`
-      )
-        .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-        .all<PartnerReconciliationRecord>();
-
-      return jsonResponse({ ok: true, reconciliations: res.results || [] });
+      const reconciliations = await createTenantRepository(env, ctx, businessId)
+        .listScoped<PartnerReconciliationRecord>('partner_reconciliations', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'period_ym',
+          direction: 'DESC',
+          limit: 60,
+        });
+      reconciliations.sort((a, b) => b.period_ym.localeCompare(a.period_ym) || b.created_at.localeCompare(a.created_at));
+      return jsonResponse({ ok: true, reconciliations });
     });
 
     router.get('/api/v2/partners/reconciliations/:id', async ({ request, env, params, url }) => {
