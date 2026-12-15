@@ -701,21 +701,23 @@ export const partnerAffiliateModule: WorkerModule = {
         partners.map((p) => [p.id, hydratePartnerRow(p)])
       );
 
-      const itemsWithPartner = items.map((item) => {
-        const partner = partnerMap.get(item.partner_id);
-        const ttl = partner?.freshness_ttl_minutes || cfgRes.config.default_freshness_ttl_minutes;
+      const itemsWithPartner = items
+        .filter((item) => partnerMap.get(item.partner_id)?.branch_id === item.branch_id)
+        .map((item) => {
+        const partner = partnerMap.get(item.partner_id)!;
+        const ttl = partner.freshness_ttl_minutes || cfgRes.config.default_freshness_ttl_minutes;
         const freshness = evaluatePartnerStockFreshness({
           syncedAtIso: item.feed_synced_at,
           nowIso,
           freshnessTtlMinutes: ttl,
           reportedStockQty: item.reported_stock_qty,
-          listingType: partner?.listing_type || 'partner',
+          listingType: partner.listing_type || 'partner',
         });
         return {
           ...item,
-          partner_code: partner?.partner_code,
-          partner_name: partner?.name,
-          listing_type: partner?.listing_type,
+          partner_code: partner.partner_code,
+          partner_name: partner.name,
+          listing_type: partner.listing_type,
           stock_is_live: freshness.stock_is_live,
           freshness_status: freshness.freshness_status,
           stock_age_minutes: freshness.age_minutes,
