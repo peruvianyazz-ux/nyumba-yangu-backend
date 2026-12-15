@@ -15,6 +15,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
@@ -394,7 +395,7 @@ export const orgRbacModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = cleanId(body.branch_id || 'main', 48) || 'main';
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'branches.manage', branchId);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
@@ -432,6 +433,27 @@ export const orgRbacModule: WorkerModule = {
         (cleanText(body.code, 24) || unitId).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
       const active = body.active === false || body.active === 0 ? 0 : 1;
       const nowIso = new Date().toISOString();
+
+      const unitTable =
+        unitType === 'warehouse'
+          ? 'warehouses'
+          : unitType === 'department'
+            ? 'departments'
+            : 'terminals';
+      const existingUnit = await env.DB.prepare(
+        `SELECT branch_id FROM ${unitTable} WHERE business_id = ? AND id = ? LIMIT 1`
+      )
+        .bind(businessId, unitId)
+        .first<{ branch_id: string }>();
+      if (existingUnit && existingUnit.branch_id !== branchId) {
+        const existingBranch = resolveTenantBranchId(ctx, existingUnit.branch_id);
+        requirePermission(ctx, 'branches.manage', existingBranch);
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          `Cannot move existing ${unitType} '${unitId}' from branch '${existingBranch}' to '${branchId}'.`
+        );
+      }
 
       let unitRow: Record<string, unknown>;
       const stmts: D1Statement[] = [];
@@ -489,7 +511,42 @@ export const orgRbacModule: WorkerModule = {
         );
       } else {
         const departmentId = cleanText(body.department_id, 48);
+        if (departmentId) {
+          const deptRow = await env.DB.prepare(
+            'SELECT id, branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1'
+          )
+            .bind(businessId, departmentId)
+            .first<{ id: string; branch_id: string }>();
+          if (!deptRow) {
+            throw new GuardError(
+              404,
+              'DEPARTMENT_NOT_FOUND',
+              `Department '${departmentId}' not found for this business.`
+            );
+          }
+          if (deptRow.branch_id !== branchId) {
+            throw new GuardError(
+              403,
+              'FORBIDDEN',
+              `Department '${departmentId}' belongs to branch '${deptRow.branch_id}'.`
+            );
+          }
+        }
         const deviceId = cleanText(body.device_id, 96);
+        if (deviceId) {
+          const devRow = await env.DB.prepare(
+            'SELECT branch_id FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
+          )
+            .bind(businessId, deviceId)
+            .first<{ branch_id: string }>();
+          if (devRow && devRow.branch_id && devRow.branch_id !== branchId) {
+            throw new GuardError(
+              403,
+              'FORBIDDEN',
+              `Device '${deviceId}' belongs to branch '${devRow.branch_id}'.`
+            );
+          }
+        }
         unitRow = {
           business_id: businessId,
           id: unitId,
@@ -650,7 +707,9 @@ export const orgRbacModule: WorkerModule = {
         );
       }
       const scopeId = cleanText(body.scope_id, 96) || businessId;
-      requirePermission(ctx, 'staff.manage', scopeType === 'branch' ? scopeId : undefined);
+      const verifiedBranchScopeId =
+        scopeType === 'branch' ? resolveTenantBranchId(ctx, scopeId) : undefined;
+      requirePermission(ctx, 'staff.manage', verifiedBranchScopeId);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -738,6 +797,23 @@ export const orgRbacModule: WorkerModule = {
       const assignmentId =
         cleanId(body.id, 64) ||
         `ra_${cleanId(subjectUid, 24)}_${cleanId(roleId, 16)}_${cleanId(scopeType, 10)}_${cleanId(scopeId, 16)}`;
+
+      const existingAssignment = await env.DB.prepare(
+        'SELECT business_id, scope_type, scope_id FROM role_assignments WHERE id = ? LIMIT 1'
+      )
+        .bind(assignmentId)
+        .first<{ business_id: string; scope_type: OrgScopeType; scope_id: string }>();
+      if (existingAssignment && existingAssignment.business_id !== businessId) {
+        throw new GuardError(
+          404,
+          'ASSIGNMENT_NOT_FOUND',
+          'Role assignment ID does not belong to this business.'
+        );
+      }
+      if (existingAssignment && existingAssignment.scope_type === 'branch') {
+        const existingBr = resolveTenantBranchId(ctx, existingAssignment.scope_id);
+        requirePermission(ctx, 'staff.manage', existingBr);
+      }
 
       const permsRes = await env.DB.prepare(
         'SELECT permission_key FROM role_permissions WHERE role_id = ? LIMIT 100'

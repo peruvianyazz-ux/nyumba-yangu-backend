@@ -36,6 +36,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
@@ -248,7 +249,9 @@ export const governanceModule: WorkerModule = {
     // 1. Audit Events (append-only hash chain) + Verify Endpoint
     router.get('/api/v2/business/audit/events', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchParam = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchParam ? resolveTenantBranchId(ctx, branchParam) : undefined;
+      requirePermission(ctx, 'reports.view', branchFilter);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const limitRaw = Number(url.searchParams.get('limit') || 50);
@@ -256,28 +259,23 @@ export const governanceModule: WorkerModule = {
       const beforeSeqRaw = url.searchParams.get('before_seq');
       const beforeSeq = beforeSeqRaw ? Number(beforeSeqRaw) : null;
 
-      const res =
-        beforeSeq && Number.isInteger(beforeSeq) && beforeSeq > 0
-          ? await env.DB.prepare(
-              `SELECT id, business_id, branch_id, seq, event_type, entity_type, entity_id,
-                      actor_uid, actor_role, payload_json, prev_hash, event_hash, created_at
-               FROM audit_events
-               WHERE business_id = ? AND seq < ?
-               ORDER BY seq DESC
-               LIMIT ?`
-            )
-              .bind(businessId, beforeSeq, limit + 1)
-              .all<AuditEventRecord>()
-          : await env.DB.prepare(
-              `SELECT id, business_id, branch_id, seq, event_type, entity_type, entity_id,
-                      actor_uid, actor_role, payload_json, prev_hash, event_hash, created_at
-               FROM audit_events
-               WHERE business_id = ?
-               ORDER BY seq DESC
-               LIMIT ?`
-            )
-              .bind(businessId, limit + 1)
-              .all<AuditEventRecord>();
+      let sql = `SELECT id, business_id, branch_id, seq, event_type, entity_type, entity_id,
+                        actor_uid, actor_role, payload_json, prev_hash, event_hash, created_at
+                 FROM audit_events
+                 WHERE business_id = ?`;
+      const binds: unknown[] = [businessId];
+      if (branchFilter) {
+        sql += ' AND branch_id = ?';
+        binds.push(branchFilter);
+      }
+      if (beforeSeq && Number.isInteger(beforeSeq) && beforeSeq > 0) {
+        sql += ' AND seq < ?';
+        binds.push(beforeSeq);
+      }
+      sql += ' ORDER BY seq DESC LIMIT ?';
+      binds.push(limit + 1);
+
+      const res = await env.DB.prepare(sql).bind(...binds).all<AuditEventRecord>();
 
       const rows = res.results || [];
       const hasMore = rows.length > limit;
@@ -376,9 +374,14 @@ export const governanceModule: WorkerModule = {
     // 2. Business Rules CRUD & Evaluation
     router.get('/api/v2/business/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchParam = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchParam ? resolveTenantBranchId(ctx, branchParam) : undefined;
+      requirePermission(ctx, 'sales.read', branchFilter);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const rules = await ensureBusinessRulesSeeded(env.DB, businessId);
+      const allRules = await ensureBusinessRulesSeeded(env.DB, businessId);
+      const rules = branchFilter
+        ? allRules.filter((r) => r.branch_id === '*' || r.branch_id === branchFilter)
+        : allRules;
       return jsonResponse({
         ok: true,
         business_id: businessId,
@@ -390,7 +393,12 @@ export const governanceModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'branches.manage');
+      const rawBranch = cleanText(body.branch_id, 48);
+      const branchId =
+        rawBranch && rawBranch !== '*'
+          ? resolveTenantBranchId(ctx, rawBranch)
+          : '*';
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -426,7 +434,6 @@ export const governanceModule: WorkerModule = {
         1,
         Math.min(5, Math.trunc(Number(body.required_approvals || 1)))
       );
-      const branchId = cleanText(body.branch_id, 48) || '*';
       const effectiveFromRaw = cleanText(body.effective_from, 10) || new Date().toISOString().slice(0, 10);
       const effectiveToRaw = cleanText(body.effective_to, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFromRaw)) {
@@ -441,8 +448,28 @@ export const governanceModule: WorkerModule = {
       const active = body.active === false || body.active === 0 ? 0 : 1;
       const note = cleanText(body.note, 200);
       const nowIso = new Date().toISOString();
+      const explicitRuleId = cleanId(body.id, 64);
+      if (explicitRuleId) {
+        const existingRule = await env.DB.prepare(
+          'SELECT id, business_id, branch_id FROM business_rules WHERE id = ? LIMIT 1'
+        )
+          .bind(explicitRuleId)
+          .first<{ id: string; business_id: string; branch_id: string }>();
+        if (existingRule) {
+          if (existingRule.business_id !== businessId) {
+            throw new GuardError(404, 'RULE_NOT_FOUND', 'Business rule not found.');
+          }
+          if (existingRule.branch_id && existingRule.branch_id !== '*') {
+            const existingBranch = resolveTenantBranchId(ctx, existingRule.branch_id);
+            requirePermission(ctx, 'branches.manage', existingBranch);
+            if (branchId !== '*' && existingBranch !== branchId) {
+              throw new GuardError(403, 'FORBIDDEN', 'Cannot reassign rule to another branch.');
+            }
+          }
+        }
+      }
       const ruleId =
-        cleanId(body.id, 64) ||
+        explicitRuleId ||
         `rule_${cleanId(flow, 16)}_${Date.now().toString(36)}`;
 
       const rule: BusinessRuleRow = {
@@ -548,15 +575,15 @@ export const governanceModule: WorkerModule = {
 
     router.post('/api/v2/business/rules/evaluate', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
 
       const flow = cleanText(body.flow, 48);
       if (!flow) {
         throw new GuardError(400, 'MISSING_FLOW', 'flow is required.');
       }
-      const branchId = cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main';
       const asOfDate =
         cleanText(body.as_of_date, 10) || new Date().toISOString().slice(0, 10);
       const rawMetrics =
@@ -634,32 +661,31 @@ export const governanceModule: WorkerModule = {
     // 3. Maker-Checker Approvals Inbox & Decision
     router.get('/api/v2/business/approvals', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchParam = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchParam ? resolveTenantBranchId(ctx, branchParam) : undefined;
+      requirePermission(ctx, 'reports.view', branchFilter);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const statusFilter = cleanText(url.searchParams.get('status'), 24)?.toUpperCase() || '';
 
-      const res =
+      let sql = 'SELECT * FROM approvals WHERE business_id = ?';
+      const binds: unknown[] = [businessId];
+      if (branchFilter) {
+        sql += ' AND branch_id = ?';
+        binds.push(branchFilter);
+      }
+      if (
         statusFilter &&
         (statusFilter === 'PENDING' ||
           statusFilter === 'APPROVED' ||
           statusFilter === 'REJECTED' ||
           statusFilter === 'CANCELLED')
-          ? await env.DB.prepare(
-              `SELECT * FROM approvals
-               WHERE business_id = ? AND status = ?
-               ORDER BY created_at DESC
-               LIMIT 100`
-            )
-              .bind(businessId, statusFilter)
-              .all<ApprovalRecord>()
-          : await env.DB.prepare(
-              `SELECT * FROM approvals
-               WHERE business_id = ?
-               ORDER BY CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END, created_at DESC
-               LIMIT 100`
-            )
-              .bind(businessId)
-              .all<ApprovalRecord>();
+      ) {
+        sql += ' AND status = ? ORDER BY created_at DESC LIMIT 100';
+        binds.push(statusFilter);
+      } else {
+        sql += " ORDER BY CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END, created_at DESC LIMIT 100";
+      }
+      const res = await env.DB.prepare(sql).bind(...binds).all<ApprovalRecord>();
 
       return jsonResponse({
         ok: true,
@@ -671,9 +697,10 @@ export const governanceModule: WorkerModule = {
 
     router.post('/api/v2/business/approvals', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -689,7 +716,21 @@ export const governanceModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_FIELDS', 'entity_type and summary are required.');
       }
 
-      const branchId = cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main';
+      const ruleId = cleanText(body.rule_id, 64);
+      if (ruleId) {
+        const ruleRow = await env.DB.prepare(
+          'SELECT id, branch_id FROM business_rules WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, ruleId)
+          .first<{ id: string; branch_id: string }>();
+        if (!ruleRow) {
+          throw new GuardError(404, 'RULE_NOT_FOUND', 'Referenced business rule not found.');
+        }
+        if (ruleRow.branch_id && ruleRow.branch_id !== '*' && ruleRow.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Referenced business rule belongs to a different branch.');
+        }
+      }
+
       const amountMinor = Math.max(0, Math.round(Number(body.amount_minor || 0)));
       const requiredApprovals = Math.max(
         1,
@@ -704,7 +745,7 @@ export const governanceModule: WorkerModule = {
         entity_type: entityType,
         entity_id: entityId,
         action_type: actionType,
-        rule_id: cleanText(body.rule_id, 64),
+        rule_id: ruleId,
         summary,
         amount_minor: amountMinor,
         payload_json: JSON.stringify(body.payload ?? {}),
@@ -794,9 +835,12 @@ export const governanceModule: WorkerModule = {
 
     router.post('/api/v2/business/approvals/:id/decide', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'purchases.approve');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = body.branch_id
+        ? resolveTenantBranchId(ctx, body.branch_id)
+        : undefined;
+      requirePermission(ctx, 'purchases.approve', requestedBranch);
       const approvalId = cleanText(params.id, 64);
       if (!approvalId) {
         throw new GuardError(400, 'MISSING_APPROVAL_ID', 'Approval id is required.');
@@ -821,6 +865,11 @@ export const governanceModule: WorkerModule = {
       if (!approval) {
         throw new GuardError(404, 'APPROVAL_NOT_FOUND', 'Approval request not found.');
       }
+      if (requestedBranch && approval.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Approval belongs to a different branch.');
+      }
+      const approvalBranch = resolveTenantBranchId(ctx, approval.branch_id);
+      requirePermission(ctx, 'purchases.approve', approvalBranch);
 
       const actorUid = effectiveActorUid(ctx);
       const actorName = cleanText(body.approver_name, 80) || ctx.username;
@@ -914,6 +963,9 @@ export const governanceModule: WorkerModule = {
             .bind(businessId, approval.entity_id)
             .first<SupplierInvoiceRecord>();
           if (inv) {
+            if (inv.branch_id !== approval.branch_id) {
+              throw new GuardError(403, 'FORBIDDEN', 'Supplier invoice belongs to a different branch.');
+            }
             const jId = `j_supinv_${inv.id}`;
             const journal = buildJournalForSupplierInvoiceApproval({
               journalId: jId,
@@ -930,8 +982,8 @@ export const governanceModule: WorkerModule = {
               env.DB.prepare(
                 `UPDATE supplier_invoices
                  SET approval_status = 'APPROVED', journal_id = COALESCE(journal_id, ?), updated_at = ?
-                 WHERE business_id = ? AND id = ?`
-              ).bind(postedJournalId, nowIso, businessId, inv.id)
+                 WHERE business_id = ? AND branch_id = ? AND id = ?`
+              ).bind(postedJournalId, nowIso, businessId, approval.branch_id, inv.id)
             );
           }
         } else if (approval.entity_type === 'expense') {
@@ -941,6 +993,9 @@ export const governanceModule: WorkerModule = {
             .bind(businessId, approval.entity_id)
             .first<BusinessExpenseRecord>();
           if (exp) {
+            if (exp.branch_id !== approval.branch_id) {
+              throw new GuardError(403, 'FORBIDDEN', 'Business expense belongs to a different branch.');
+            }
             assertExpenseNotSelfApproved(exp.submitted_by_uid, actorUid);
             const jId = `j_exp_${exp.id}`;
             const journal = buildJournalForApprovedExpense({
@@ -958,8 +1013,8 @@ export const governanceModule: WorkerModule = {
               env.DB.prepare(
                 `UPDATE business_expenses
                  SET approval_status = 'APPROVED', approved_by_uid = ?, journal_id = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
-              ).bind(actorUid, postedJournalId, nowIso, businessId, exp.id)
+                 WHERE business_id = ? AND branch_id = ? AND id = ?`
+              ).bind(actorUid, postedJournalId, nowIso, businessId, approval.branch_id, exp.id)
             );
           }
         }
@@ -969,16 +1024,16 @@ export const governanceModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE supplier_invoices
                SET approval_status = 'REJECTED', updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(nowIso, businessId, approval.entity_id)
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(nowIso, businessId, approval.branch_id, approval.entity_id)
           );
         } else if (approval.entity_type === 'expense') {
           stmts.push(
             env.DB.prepare(
               `UPDATE business_expenses
                SET approval_status = 'REJECTED', updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(nowIso, businessId, approval.entity_id)
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(nowIso, businessId, approval.branch_id, approval.entity_id)
           );
         }
       }
@@ -1060,16 +1115,27 @@ export const governanceModule: WorkerModule = {
     // 4. Supplier Invoices (unpayable until approved)
     router.get('/api/v2/business/supplier-invoices', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchParam = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchParam ? resolveTenantBranchId(ctx, branchParam) : undefined;
+      requirePermission(ctx, 'reports.view', branchFilter);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
-        `SELECT * FROM supplier_invoices
-         WHERE business_id = ?
-         ORDER BY created_at DESC
-         LIMIT 100`
-      )
-        .bind(businessId)
-        .all<SupplierInvoiceRecord>();
+      const res = branchFilter
+        ? await env.DB.prepare(
+            `SELECT * FROM supplier_invoices
+             WHERE business_id = ? AND branch_id = ?
+             ORDER BY created_at DESC
+             LIMIT 100`
+          )
+            .bind(businessId, branchFilter)
+            .all<SupplierInvoiceRecord>()
+        : await env.DB.prepare(
+            `SELECT * FROM supplier_invoices
+             WHERE business_id = ?
+             ORDER BY created_at DESC
+             LIMIT 100`
+          )
+            .bind(businessId)
+            .all<SupplierInvoiceRecord>();
       return jsonResponse({
         ok: true,
         business_id: businessId,
@@ -1079,9 +1145,10 @@ export const governanceModule: WorkerModule = {
 
     router.post('/api/v2/business/supplier-invoices', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'purchases.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'purchases.create', branchId);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1100,7 +1167,21 @@ export const governanceModule: WorkerModule = {
         );
       }
 
-      const branchId = cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main';
+      const poId = cleanText(body.po_id, 64);
+      if (poId) {
+        const po = await env.DB.prepare(
+          'SELECT id, branch_id FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, poId)
+          .first<{ id: string; branch_id: string }>();
+        if (!po) {
+          throw new GuardError(404, 'PO_NOT_FOUND', 'Purchase order not found.');
+        }
+        if (po.branch_id && po.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Purchase order belongs to a different branch.');
+        }
+      }
+
       const invoiceDate =
         cleanText(body.invoice_date, 10) || new Date().toISOString().slice(0, 10);
       const taxTyCd = cleanText(body.tax_ty_cd, 4)?.toUpperCase() || 'B';
@@ -1123,7 +1204,7 @@ export const governanceModule: WorkerModule = {
         business_id: businessId,
         legal_entity_id: ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id,
         branch_id: branchId,
-        po_id: cleanText(body.po_id, 64),
+        po_id: poId,
         invoice_no: invoiceNo,
         supplier_name: supplierName,
         supplier_kra_pin: cleanText(body.supplier_kra_pin, 20)?.toUpperCase() || null,
@@ -1246,9 +1327,12 @@ export const governanceModule: WorkerModule = {
 
     router.post('/api/v2/business/supplier-invoices/:id/pay', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = body.branch_id
+        ? resolveTenantBranchId(ctx, body.branch_id)
+        : undefined;
+      requirePermission(ctx, 'ledger.post', requestedBranch);
       const invoiceId = cleanText(params.id, 64);
       if (!invoiceId) {
         throw new GuardError(400, 'MISSING_INVOICE_ID', 'Supplier invoice id is required.');
@@ -1268,6 +1352,11 @@ export const governanceModule: WorkerModule = {
       if (!invoice) {
         throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Supplier invoice not found.');
       }
+      if (requestedBranch && invoice.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Supplier invoice belongs to a different branch.');
+      }
+      const invoiceBranch = resolveTenantBranchId(ctx, invoice.branch_id);
+      requirePermission(ctx, 'ledger.post', invoiceBranch);
 
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
@@ -1405,16 +1494,27 @@ export const governanceModule: WorkerModule = {
     // 5. Business Expenses (no self-approved expenses)
     router.get('/api/v2/business/expenses', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchParam = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchParam ? resolveTenantBranchId(ctx, branchParam) : undefined;
+      requirePermission(ctx, 'reports.view', branchFilter);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
-        `SELECT * FROM business_expenses
-         WHERE business_id = ?
-         ORDER BY expense_date DESC, created_at DESC
-         LIMIT 100`
-      )
-        .bind(businessId)
-        .all<BusinessExpenseRecord>();
+      const res = branchFilter
+        ? await env.DB.prepare(
+            `SELECT * FROM business_expenses
+             WHERE business_id = ? AND branch_id = ?
+             ORDER BY expense_date DESC, created_at DESC
+             LIMIT 100`
+          )
+            .bind(businessId, branchFilter)
+            .all<BusinessExpenseRecord>()
+        : await env.DB.prepare(
+            `SELECT * FROM business_expenses
+             WHERE business_id = ?
+             ORDER BY expense_date DESC, created_at DESC
+             LIMIT 100`
+          )
+            .bind(businessId)
+            .all<BusinessExpenseRecord>();
       return jsonResponse({
         ok: true,
         business_id: businessId,
@@ -1424,9 +1524,10 @@ export const governanceModule: WorkerModule = {
 
     router.post('/api/v2/business/expenses', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'purchases.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'purchases.create', branchId);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1444,7 +1545,6 @@ export const governanceModule: WorkerModule = {
         );
       }
 
-      const branchId = cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main';
       const expenseDate =
         cleanText(body.expense_date, 10) || new Date().toISOString().slice(0, 10);
       const nowIso = new Date().toISOString();
@@ -1617,7 +1717,7 @@ export const governanceModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main';
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
@@ -1632,7 +1732,30 @@ export const governanceModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_ADJUSTMENT', 'sku_id and non-zero delta_units are required.');
       }
 
+      const skuRow = await env.DB.prepare(
+        'SELECT id, branch_id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+      )
+        .bind(businessId, skuId)
+        .first<{ id: string; branch_id: string }>();
+      if (!skuRow) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found.');
+      }
+
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+      if (warehouseId !== 'default') {
+        const whRow = await env.DB.prepare(
+          'SELECT id, branch_id FROM warehouses WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, warehouseId)
+          .first<{ id: string; branch_id: string }>();
+        if (!whRow) {
+          throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse not found.');
+        }
+        if (whRow.branch_id && whRow.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Warehouse belongs to a different branch.');
+        }
+      }
+
       const absUnits = Math.abs(deltaUnits);
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);

@@ -345,6 +345,16 @@ export async function enforceRules(
         .first<ApprovalRecord>();
 
       if (existing && existing.entity_type === ctx.entityType) {
+        if (existing.branch_id && existing.branch_id !== branchId) {
+          return {
+            allowed: false,
+            status: 403,
+            code: 'FORBIDDEN',
+            message: 'Approval belongs to a different branch.',
+            outcome,
+            approval: existing,
+          };
+        }
         if (existing.status === 'APPROVED') {
           const auditEvent = await appendAuditEventD1(ctx.db, {
             businessId: ctx.businessId,

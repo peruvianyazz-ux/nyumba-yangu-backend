@@ -80,6 +80,50 @@ function assertBranchBelongsToBusiness(ctx: BusinessContext, branchId: unknown):
   return resolveTenantBranchId(ctx, branchId);
 }
 
+function isBranchRestrictedActor(ctx: BusinessContext): boolean {
+  if (ctx.is_platform_admin) return false;
+  if (ctx.role === 'owner' && ctx.assignments.length === 0) return false;
+  const hasBroadScope = ctx.assignments.some(
+    (a) =>
+      a.active &&
+      (a.scope_type === 'organisation' || a.scope_type === 'entity' || a.scope_type === 'business')
+  );
+  if (hasBroadScope) return false;
+  return ctx.assignments.some((a) => a.active && a.scope_type === 'branch') || ctx.role === 'cashier';
+}
+
+function resolveOptionalBranchFilter(
+  ctx: BusinessContext,
+  requestedBranch: unknown,
+  permission: string
+): string | undefined {
+  const raw = typeof requestedBranch === 'string' ? requestedBranch.trim() : '';
+  if (raw) {
+    const branchId = assertBranchBelongsToBusiness(ctx, raw);
+    requirePermission(ctx, permission, branchId);
+    return branchId;
+  }
+  if (isBranchRestrictedActor(ctx)) {
+    const branchId = assertBranchBelongsToBusiness(ctx, undefined);
+    requirePermission(ctx, permission, branchId);
+    return branchId;
+  }
+  requirePermission(ctx, permission);
+  return undefined;
+}
+
+function resolveRequestedBranch(
+  ctx: BusinessContext,
+  requestedBranch: unknown,
+  permission: string
+): string | undefined {
+  const raw = typeof requestedBranch === 'string' ? requestedBranch.trim() : '';
+  if (!raw) return undefined;
+  const branchId = assertBranchBelongsToBusiness(ctx, raw);
+  requirePermission(ctx, permission, branchId);
+  return branchId;
+}
+
 function requireIdempotencyKey(request: Request, body: Record<string, unknown>): string {
   const hdr = (request.headers.get('idempotency-key') || '').trim().slice(0, 128);
   if (hdr) return hdr;
@@ -376,7 +420,8 @@ export async function ensurePayrollSeed(
 async function loadPayrollComputationInputs(
   db: Env['DB'],
   businessId: string,
-  periodYm: string
+  periodYm: string,
+  branchFilter?: string
 ) {
   const [
     employeesRes,
@@ -389,24 +434,44 @@ async function loadPayrollComputationInputs(
     attRes,
     leaveRes,
   ] = await Promise.all([
-    db
-      .prepare(
-        `SELECT * FROM hr_employees
-         WHERE business_id = ?
-         ORDER BY full_name ASC
-         LIMIT 200`
-      )
-      .bind(businessId)
-      .all<HrEmployeeRow>(),
-    db
-      .prepare(
-        `SELECT * FROM hr_contracts
-         WHERE business_id = ?
-         ORDER BY start_date DESC, created_at DESC
-         LIMIT 300`
-      )
-      .bind(businessId)
-      .all<HrContractRow>(),
+    branchFilter
+      ? db
+          .prepare(
+            `SELECT * FROM hr_employees
+             WHERE business_id = ? AND branch_id = ?
+             ORDER BY full_name ASC
+             LIMIT 200`
+          )
+          .bind(businessId, branchFilter)
+          .all<HrEmployeeRow>()
+      : db
+          .prepare(
+            `SELECT * FROM hr_employees
+             WHERE business_id = ?
+             ORDER BY full_name ASC
+             LIMIT 200`
+          )
+          .bind(businessId)
+          .all<HrEmployeeRow>(),
+    branchFilter
+      ? db
+          .prepare(
+            `SELECT * FROM hr_contracts
+             WHERE business_id = ? AND branch_id = ?
+             ORDER BY start_date DESC, created_at DESC
+             LIMIT 300`
+          )
+          .bind(businessId, branchFilter)
+          .all<HrContractRow>()
+      : db
+          .prepare(
+            `SELECT * FROM hr_contracts
+             WHERE business_id = ?
+             ORDER BY start_date DESC, created_at DESC
+             LIMIT 300`
+          )
+          .bind(businessId)
+          .all<HrContractRow>(),
     db
       .prepare(
         `SELECT * FROM payroll_statutory_rules
@@ -434,43 +499,87 @@ async function loadPayrollComputationInputs(
       )
       .bind(businessId)
       .all<PayrollDeductionTypeRow>(),
-    db
-      .prepare(
-        `SELECT * FROM hr_employee_deductions
-         WHERE business_id = ? AND active = 1
-         LIMIT 500`
-      )
-      .bind(businessId)
-      .all<HrEmployeeDeductionRow>(),
-    db
-      .prepare(
-        `SELECT * FROM hr_loans_advances
-         WHERE business_id = ? AND status = 'ACTIVE' AND balance_minor > 0
-         ORDER BY disbursement_date ASC
-         LIMIT 200`
-      )
-      .bind(businessId)
-      .all<HrLoanAdvanceRow>(),
-    db
-      .prepare(
-        `SELECT * FROM hr_attendance_logs
-         WHERE business_id = ? AND period_ym = ?
-         ORDER BY work_date DESC
-         LIMIT 500`
-      )
-      .bind(businessId, periodYm)
-      .all<HrAttendanceLogRow>(),
-    db
-      .prepare(
-        `SELECT lr.employee_id, lr.days_milli, lt.is_paid
-         FROM hr_leave_requests lr
-         JOIN hr_leave_types lt ON lt.id = lr.leave_type_id
-         WHERE lr.business_id = ? AND lr.status = 'APPROVED'
-           AND substr(lr.start_date, 1, 7) = ?
-         LIMIT 300`
-      )
-      .bind(businessId, periodYm)
-      .all<{ employee_id: string; days_milli: number; is_paid: number }>(),
+    branchFilter
+      ? db
+          .prepare(
+            `SELECT * FROM hr_employee_deductions
+             WHERE business_id = ? AND active = 1
+               AND employee_id IN (
+                 SELECT id FROM hr_employees WHERE business_id = ? AND branch_id = ?
+               )
+             LIMIT 500`
+          )
+          .bind(businessId, businessId, branchFilter)
+          .all<HrEmployeeDeductionRow>()
+      : db
+          .prepare(
+            `SELECT * FROM hr_employee_deductions
+             WHERE business_id = ? AND active = 1
+             LIMIT 500`
+          )
+          .bind(businessId)
+          .all<HrEmployeeDeductionRow>(),
+    branchFilter
+      ? db
+          .prepare(
+            `SELECT * FROM hr_loans_advances
+             WHERE business_id = ? AND branch_id = ? AND status = 'ACTIVE' AND balance_minor > 0
+             ORDER BY disbursement_date ASC
+             LIMIT 200`
+          )
+          .bind(businessId, branchFilter)
+          .all<HrLoanAdvanceRow>()
+      : db
+          .prepare(
+            `SELECT * FROM hr_loans_advances
+             WHERE business_id = ? AND status = 'ACTIVE' AND balance_minor > 0
+             ORDER BY disbursement_date ASC
+             LIMIT 200`
+          )
+          .bind(businessId)
+          .all<HrLoanAdvanceRow>(),
+    branchFilter
+      ? db
+          .prepare(
+            `SELECT * FROM hr_attendance_logs
+             WHERE business_id = ? AND branch_id = ? AND period_ym = ?
+             ORDER BY work_date DESC
+             LIMIT 500`
+          )
+          .bind(businessId, branchFilter, periodYm)
+          .all<HrAttendanceLogRow>()
+      : db
+          .prepare(
+            `SELECT * FROM hr_attendance_logs
+             WHERE business_id = ? AND period_ym = ?
+             ORDER BY work_date DESC
+             LIMIT 500`
+          )
+          .bind(businessId, periodYm)
+          .all<HrAttendanceLogRow>(),
+    branchFilter
+      ? db
+          .prepare(
+            `SELECT lr.employee_id, lr.days_milli, lt.is_paid
+             FROM hr_leave_requests lr
+             JOIN hr_leave_types lt ON lt.id = lr.leave_type_id AND lt.business_id = lr.business_id
+             WHERE lr.business_id = ? AND lr.branch_id = ? AND lr.status = 'APPROVED'
+               AND substr(lr.start_date, 1, 7) = ?
+             LIMIT 300`
+          )
+          .bind(businessId, branchFilter, periodYm)
+          .all<{ employee_id: string; days_milli: number; is_paid: number }>()
+      : db
+          .prepare(
+            `SELECT lr.employee_id, lr.days_milli, lt.is_paid
+             FROM hr_leave_requests lr
+             JOIN hr_leave_types lt ON lt.id = lr.leave_type_id AND lt.business_id = lr.business_id
+             WHERE lr.business_id = ? AND lr.status = 'APPROVED'
+               AND substr(lr.start_date, 1, 7) = ?
+             LIMIT 300`
+          )
+          .bind(businessId, periodYm)
+          .all<{ employee_id: string; days_milli: number; is_paid: number }>(),
   ]);
 
   const unpaidLeaveByEmployeeMilli: Record<string, number> = {};
@@ -500,7 +609,11 @@ export const payrollModule: WorkerModule = {
     // 1. Overview
     router.get('/api/v2/payroll/overview', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchFilter = resolveOptionalBranchFilter(
+        ctx,
+        url.searchParams.get('branch_id'),
+        'reports.view'
+      );
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm =
         (url.searchParams.get('period_ym') || '').trim() || periodYmFromDate();
@@ -520,16 +633,25 @@ export const payrollModule: WorkerModule = {
         payslipsRes,
         budgetsRes,
       ] = await Promise.all([
-        loadPayrollComputationInputs(env.DB, businessId, periodYm),
-        env.DB
-          .prepare(
-            `SELECT * FROM hr_pay_change_requests
-             WHERE business_id = ?
-             ORDER BY created_at DESC
-             LIMIT 100`
-          )
-          .bind(businessId)
-          .all<HrPayChangeRequestRow>(),
+        loadPayrollComputationInputs(env.DB, businessId, periodYm, branchFilter),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                `SELECT * FROM hr_pay_change_requests
+                 WHERE business_id = ? AND branch_id = ?
+                 ORDER BY created_at DESC
+                 LIMIT 100`
+              )
+              .bind(businessId, branchFilter)
+          : env.DB
+              .prepare(
+                `SELECT * FROM hr_pay_change_requests
+                 WHERE business_id = ?
+                 ORDER BY created_at DESC
+                 LIMIT 100`
+              )
+              .bind(businessId)
+        ).all<HrPayChangeRequestRow>(),
         env.DB
           .prepare(
             `SELECT * FROM hr_leave_types
@@ -539,59 +661,112 @@ export const payrollModule: WorkerModule = {
           )
           .bind(businessId)
           .all<HrLeaveTypeRow>(),
-        env.DB
-          .prepare(
-            `SELECT * FROM hr_leave_balances
-             WHERE business_id = ? AND leave_year = ?
-             LIMIT 300`
-          )
-          .bind(businessId, leaveYear)
-          .all<HrLeaveBalanceRow>(),
-        env.DB
-          .prepare(
-            `SELECT * FROM hr_leave_requests
-             WHERE business_id = ?
-             ORDER BY created_at DESC
-             LIMIT 100`
-          )
-          .bind(businessId)
-          .all<HrLeaveRequestRow>(),
-        env.DB
-          .prepare(
-            `SELECT * FROM hr_loans_advances
-             WHERE business_id = ?
-             ORDER BY created_at DESC
-             LIMIT 150`
-          )
-          .bind(businessId)
-          .all<HrLoanAdvanceRow>(),
-        env.DB
-          .prepare(
-            `SELECT * FROM payroll_runs
-             WHERE business_id = ?
-             ORDER BY period_ym DESC, created_at DESC
-             LIMIT 48`
-          )
-          .bind(businessId)
-          .all<StoredPayrollRunRow>(),
-        env.DB
-          .prepare(
-            `SELECT * FROM payroll_payslips
-             WHERE business_id = ? AND period_ym = ?
-             ORDER BY employee_name ASC
-             LIMIT 200`
-          )
-          .bind(businessId, periodYm)
-          .all<StoredPayslipRow>(),
-        env.DB
-          .prepare(
-            `SELECT * FROM hr_payroll_budgets
-             WHERE business_id = ? AND period_ym = ?
-             ORDER BY department ASC
-             LIMIT 50`
-          )
-          .bind(businessId, periodYm)
-          .all<PayrollBudgetRow>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                `SELECT * FROM hr_leave_balances
+                 WHERE business_id = ? AND branch_id = ? AND leave_year = ?
+                 LIMIT 300`
+              )
+              .bind(businessId, branchFilter, leaveYear)
+          : env.DB
+              .prepare(
+                `SELECT * FROM hr_leave_balances
+                 WHERE business_id = ? AND leave_year = ?
+                 LIMIT 300`
+              )
+              .bind(businessId, leaveYear)
+        ).all<HrLeaveBalanceRow>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                `SELECT * FROM hr_leave_requests
+                 WHERE business_id = ? AND branch_id = ?
+                 ORDER BY created_at DESC
+                 LIMIT 100`
+              )
+              .bind(businessId, branchFilter)
+          : env.DB
+              .prepare(
+                `SELECT * FROM hr_leave_requests
+                 WHERE business_id = ?
+                 ORDER BY created_at DESC
+                 LIMIT 100`
+              )
+              .bind(businessId)
+        ).all<HrLeaveRequestRow>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                `SELECT * FROM hr_loans_advances
+                 WHERE business_id = ? AND branch_id = ?
+                 ORDER BY created_at DESC
+                 LIMIT 150`
+              )
+              .bind(businessId, branchFilter)
+          : env.DB
+              .prepare(
+                `SELECT * FROM hr_loans_advances
+                 WHERE business_id = ?
+                 ORDER BY created_at DESC
+                 LIMIT 150`
+              )
+              .bind(businessId)
+        ).all<HrLoanAdvanceRow>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                `SELECT * FROM payroll_runs
+                 WHERE business_id = ? AND branch_id = ?
+                 ORDER BY period_ym DESC, created_at DESC
+                 LIMIT 48`
+              )
+              .bind(businessId, branchFilter)
+          : env.DB
+              .prepare(
+                `SELECT * FROM payroll_runs
+                 WHERE business_id = ?
+                 ORDER BY period_ym DESC, created_at DESC
+                 LIMIT 48`
+              )
+              .bind(businessId)
+        ).all<StoredPayrollRunRow>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                `SELECT * FROM payroll_payslips
+                 WHERE business_id = ? AND branch_id = ? AND period_ym = ?
+                 ORDER BY employee_name ASC
+                 LIMIT 200`
+              )
+              .bind(businessId, branchFilter, periodYm)
+          : env.DB
+              .prepare(
+                `SELECT * FROM payroll_payslips
+                 WHERE business_id = ? AND period_ym = ?
+                 ORDER BY employee_name ASC
+                 LIMIT 200`
+              )
+              .bind(businessId, periodYm)
+        ).all<StoredPayslipRow>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                `SELECT * FROM hr_payroll_budgets
+                 WHERE business_id = ? AND branch_id = ? AND period_ym = ?
+                 ORDER BY department ASC
+                 LIMIT 50`
+              )
+              .bind(businessId, branchFilter, periodYm)
+          : env.DB
+              .prepare(
+                `SELECT * FROM hr_payroll_budgets
+                 WHERE business_id = ? AND period_ym = ?
+                 ORDER BY department ASC
+                 LIMIT 50`
+              )
+              .bind(businessId, periodYm)
+        ).all<PayrollBudgetRow>(),
       ]);
 
       const payslips = payslipsRes.results || [];
@@ -648,10 +823,58 @@ export const payrollModule: WorkerModule = {
         );
       }
 
-      const id =
+      const explicitId =
         typeof body.id === 'string' && body.id.trim()
           ? body.id.trim().slice(0, 64)
-          : makePayrollId('emp');
+          : '';
+      if (explicitId) {
+        const existingEmp = await env.DB
+          .prepare('SELECT id, business_id, branch_id FROM hr_employees WHERE id = ? LIMIT 1')
+          .bind(explicitId)
+          .first<{ id: string; business_id: string; branch_id: string }>();
+        if (existingEmp) {
+          if (existingEmp.business_id !== businessId) {
+            throw new GuardError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found.');
+          }
+          const existingBranch = assertBranchBelongsToBusiness(ctx, existingEmp.branch_id);
+          requirePermission(ctx, 'staff.manage', existingBranch);
+          if (existingBranch !== branchId) {
+            throw new GuardError(403, 'FORBIDDEN', 'Employee belongs to a different branch.');
+          }
+        }
+      }
+
+      const staffId =
+        typeof body.staff_id === 'string' && body.staff_id.trim()
+          ? body.staff_id.trim().slice(0, 64)
+          : null;
+      if (staffId) {
+        const staffRow = await env.DB
+          .prepare('SELECT id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
+          .bind(businessId, staffId)
+          .first<{ id: string }>();
+        if (!staffRow) {
+          throw new GuardError(404, 'STAFF_NOT_FOUND', 'Referenced staff member not found.');
+        }
+      }
+
+      const userUid =
+        typeof body.user_uid === 'string' && body.user_uid.trim()
+          ? body.user_uid.trim().slice(0, 64)
+          : null;
+      if (userUid && userUid !== businessId && userUid !== ctx.uid) {
+        const memberRole = await env.DB
+          .prepare(
+            'SELECT id FROM role_assignments WHERE business_id = ? AND subject_uid = ? AND active = 1 LIMIT 1'
+          )
+          .bind(businessId, userUid)
+          .first<{ id: string }>();
+        if (!memberRole) {
+          throw new GuardError(403, 'FORBIDDEN', 'user_uid does not belong to this business.');
+        }
+      }
+
+      const id = explicitId || makePayrollId('emp');
       const empType = String(body.employment_type || 'PERMANENT').toUpperCase() as PayrollEmploymentType;
       const payMethod = String(body.payment_method || 'MPESA').toUpperCase() as PayrollPaymentMethod;
       const status = String(body.status || 'ACTIVE').toUpperCase() as PayrollEmployeeStatus;
@@ -695,14 +918,15 @@ export const payrollModule: WorkerModule = {
               termination_date = excluded.termination_date,
               status = excluded.status,
               verification_status = excluded.verification_status,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE hr_employees.business_id = excluded.business_id`
           )
           .bind(
             id,
             businessId,
             branchId,
-            typeof body.staff_id === 'string' && body.staff_id.trim() ? body.staff_id.trim().slice(0, 64) : null,
-            typeof body.user_uid === 'string' && body.user_uid.trim() ? body.user_uid.trim().slice(0, 64) : null,
+            staffId,
+            userUid,
             employeeCode,
             fullName,
             typeof body.national_id === 'string' && body.national_id.trim() ? body.national_id.trim().slice(0, 32) : null,
@@ -737,8 +961,7 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
-      requirePermission(ctx, 'staff.manage', branchId);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_contracts', idempotencyKey);
@@ -752,6 +975,11 @@ export const payrollModule: WorkerModule = {
       if (!employee) {
         throw new GuardError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found.');
       }
+      if (requestedBranch && employee.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Employee belongs to a different branch.');
+      }
+      const branchId = assertBranchBelongsToBusiness(ctx, employee.branch_id);
+      requirePermission(ctx, 'staff.manage', branchId);
 
       const actorUid = ctx.staff_id || ctx.uid;
       const isSelf =
@@ -889,8 +1117,7 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
-      requirePermission(ctx, 'staff.manage', branchId);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_pay_change_requests', idempotencyKey);
@@ -920,6 +1147,14 @@ export const payrollModule: WorkerModule = {
 
       if (!employee || !contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Employee contract not found.');
+      }
+      if (requestedBranch && (employee.branch_id !== requestedBranch || contract.branch_id !== requestedBranch)) {
+        throw new GuardError(403, 'FORBIDDEN', 'Employee contract belongs to a different branch.');
+      }
+      const branchId = assertBranchBelongsToBusiness(ctx, employee.branch_id);
+      requirePermission(ctx, 'staff.manage', branchId);
+      if (contract.branch_id && contract.branch_id !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Contract branch does not match employee branch.');
       }
 
       const changeType = String(body.change_type || 'SALARY_REVISION').toUpperCase() as PayChangeType;
@@ -1014,9 +1249,12 @@ export const payrollModule: WorkerModule = {
     // 5. Decide pay change (employees cannot approve their own pay changes)
     router.post('/api/v2/payroll/pay-changes/:id/decide', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'staff.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
+      if (!requestedBranch) {
+        requirePermission(ctx, 'staff.manage');
+      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
 
@@ -1035,6 +1273,11 @@ export const payrollModule: WorkerModule = {
       if (!reqRow) {
         throw new GuardError(404, 'PAY_CHANGE_NOT_FOUND', 'Pay change request not found.');
       }
+      if (requestedBranch && reqRow.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Pay change request belongs to a different branch.');
+      }
+      const reqBranch = assertBranchBelongsToBusiness(ctx, reqRow.branch_id);
+      requirePermission(ctx, 'staff.manage', reqBranch);
 
       const employee = await env.DB
         .prepare('SELECT id, user_uid, staff_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1163,10 +1406,20 @@ export const payrollModule: WorkerModule = {
       if (!code || !name) {
         throw new GuardError(400, 'INVALID_LEAVE_TYPE', 'code and name are required.');
       }
-      const id =
+      const explicitLeaveTypeId =
         typeof body.id === 'string' && body.id.trim()
           ? body.id.trim().slice(0, 64)
-          : `lt_${code.toLowerCase()}_${businessId}`;
+          : '';
+      if (explicitLeaveTypeId) {
+        const existingLt = await env.DB
+          .prepare('SELECT id, business_id FROM hr_leave_types WHERE id = ? LIMIT 1')
+          .bind(explicitLeaveTypeId)
+          .first<{ id: string; business_id: string }>();
+        if (existingLt && existingLt.business_id !== businessId) {
+          throw new GuardError(404, 'LEAVE_TYPE_NOT_FOUND', 'Leave type not found.');
+        }
+      }
+      const id = explicitLeaveTypeId || `lt_${code.toLowerCase()}_${businessId}`;
       const annualMilli = Math.max(
         0,
         body.annual_entitlement_days_milli !== undefined
@@ -1221,8 +1474,7 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
-      requirePermission(ctx, 'staff.manage', branchId);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
       requireIdempotencyKey(request, body);
 
       const employeeId = String(body.employee_id || '').trim();
@@ -1243,6 +1495,28 @@ export const payrollModule: WorkerModule = {
       if (!employeeId || !leaveTypeId) {
         throw new GuardError(400, 'INVALID_LEAVE_BALANCE', 'employee_id and leave_type_id are required.');
       }
+
+      const [employee, leaveType] = await Promise.all([
+        env.DB
+          .prepare('SELECT id, branch_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, employeeId)
+          .first<Pick<HrEmployeeRow, 'id' | 'branch_id'>>(),
+        env.DB
+          .prepare('SELECT id FROM hr_leave_types WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, leaveTypeId)
+          .first<{ id: string }>(),
+      ]);
+      if (!employee) {
+        throw new GuardError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found.');
+      }
+      if (!leaveType) {
+        throw new GuardError(404, 'LEAVE_TYPE_NOT_FOUND', 'Leave type not found.');
+      }
+      if (requestedBranch && employee.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Employee belongs to a different branch.');
+      }
+      const branchId = assertBranchBelongsToBusiness(ctx, employee.branch_id);
+      requirePermission(ctx, 'staff.manage', branchId);
 
       const existing = await env.DB
         .prepare(
@@ -1295,8 +1569,7 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
-      requirePermission(ctx, 'shifts.manage', branchId);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'shifts.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_leave_requests', idempotencyKey);
@@ -1318,6 +1591,28 @@ export const payrollModule: WorkerModule = {
           'employee_id, leave_type_id, start_date, and positive days are required.'
         );
       }
+
+      const [employee, leaveType] = await Promise.all([
+        env.DB
+          .prepare('SELECT id, branch_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, employeeId)
+          .first<Pick<HrEmployeeRow, 'id' | 'branch_id'>>(),
+        env.DB
+          .prepare('SELECT id FROM hr_leave_types WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, leaveTypeId)
+          .first<{ id: string }>(),
+      ]);
+      if (!employee) {
+        throw new GuardError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found.');
+      }
+      if (!leaveType) {
+        throw new GuardError(404, 'LEAVE_TYPE_NOT_FOUND', 'Leave type not found.');
+      }
+      if (requestedBranch && employee.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Employee belongs to a different branch.');
+      }
+      const branchId = assertBranchBelongsToBusiness(ctx, employee.branch_id);
+      requirePermission(ctx, 'shifts.manage', branchId);
 
       const id = makePayrollId('lr');
       const nowIso = new Date().toISOString();
@@ -1355,9 +1650,12 @@ export const payrollModule: WorkerModule = {
 
     router.post('/api/v2/payroll/leave/requests/:id/decide', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'staff.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
+      if (!requestedBranch) {
+        requirePermission(ctx, 'staff.manage');
+      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
 
@@ -1374,6 +1672,11 @@ export const payrollModule: WorkerModule = {
         .bind(businessId, reqId)
         .first<HrLeaveRequestRow>();
       if (!lr) throw new GuardError(404, 'LEAVE_NOT_FOUND', 'Leave request not found.');
+      if (requestedBranch && lr.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Leave request belongs to a different branch.');
+      }
+      const lrBranch = assertBranchBelongsToBusiness(ctx, lr.branch_id);
+      requirePermission(ctx, 'staff.manage', lrBranch);
 
       const employee = await env.DB
         .prepare('SELECT id, user_uid, staff_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1457,8 +1760,7 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
-      requirePermission(ctx, 'shifts.manage', branchId);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'shifts.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_attendance_logs', idempotencyKey);
@@ -1469,6 +1771,19 @@ export const payrollModule: WorkerModule = {
       if (!employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(workDate)) {
         throw new GuardError(400, 'INVALID_ATTENDANCE', 'employee_id and work_date (YYYY-MM-DD) are required.');
       }
+
+      const employee = await env.DB
+        .prepare('SELECT id, branch_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, employeeId)
+        .first<Pick<HrEmployeeRow, 'id' | 'branch_id'>>();
+      if (!employee) {
+        throw new GuardError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found.');
+      }
+      if (requestedBranch && employee.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Employee belongs to a different branch.');
+      }
+      const branchId = assertBranchBelongsToBusiness(ctx, employee.branch_id);
+      requirePermission(ctx, 'shifts.manage', branchId);
 
       const workedMinutes = Math.max(0, Math.trunc(Number(body.worked_minutes ?? 480)));
       const overtimeMinutes = Math.max(0, Math.trunc(Number(body.overtime_minutes ?? 0)));
@@ -1517,7 +1832,7 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'shifts.manage');
+      const branchFilter = resolveOptionalBranchFilter(ctx, body.branch_id, 'shifts.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const periodYm = String(body.period_ym || periodYmFromDate()).trim().slice(0, 7);
@@ -1526,10 +1841,18 @@ export const payrollModule: WorkerModule = {
       }
 
       const [employeesRes, shiftsRes] = await Promise.all([
-        env.DB
-          .prepare('SELECT id, staff_id, full_name, branch_id FROM hr_employees WHERE business_id = ? LIMIT 200')
-          .bind(businessId)
-          .all<Pick<HrEmployeeRow, 'id' | 'staff_id' | 'full_name' | 'branch_id'>>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                'SELECT id, staff_id, full_name, branch_id FROM hr_employees WHERE business_id = ? AND branch_id = ? LIMIT 200'
+              )
+              .bind(businessId, branchFilter)
+          : env.DB
+              .prepare(
+                'SELECT id, staff_id, full_name, branch_id FROM hr_employees WHERE business_id = ? LIMIT 200'
+              )
+              .bind(businessId)
+        ).all<Pick<HrEmployeeRow, 'id' | 'staff_id' | 'full_name' | 'branch_id'>>(),
         // Note: existing register_shifts schema uses tenant_id instead of business_id.
         env.DB
           .prepare(
@@ -1642,10 +1965,20 @@ export const payrollModule: WorkerModule = {
       const ruleVersion =
         String(body.rule_version || '').trim().slice(0, 64) ||
         `${ruleCode.toLowerCase()}-${effectiveFrom}-${Date.now().toString(36).slice(-4)}`;
-      const id =
+      const explicitRuleId =
         typeof body.id === 'string' && body.id.trim()
           ? body.id.trim().slice(0, 64)
-          : makePayrollId('psr');
+          : '';
+      if (explicitRuleId) {
+        const existingRule = await env.DB
+          .prepare('SELECT id, business_id FROM payroll_statutory_rules WHERE id = ? LIMIT 1')
+          .bind(explicitRuleId)
+          .first<{ id: string; business_id: string }>();
+        if (existingRule && existingRule.business_id !== businessId) {
+          throw new GuardError(404, 'STATUTORY_RULE_NOT_FOUND', 'Statutory rule not found.');
+        }
+      }
+      const id = explicitRuleId || makePayrollId('psr');
       const verStatus: PayrollVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const nowIso = new Date().toISOString();
@@ -1764,7 +2097,7 @@ export const payrollModule: WorkerModule = {
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
             )
             .bind(
-              `payeb_${ruleVersion}_${order}_${businessId.slice(0, 8)}`,
+              `payeb_${ruleVersion}_${order}_${businessId}`,
               businessId,
               ruleVersion,
               order,
@@ -1842,9 +2175,9 @@ export const payrollModule: WorkerModule = {
 
     router.post('/api/v2/payroll/employee-deductions', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'staff.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
       requireIdempotencyKey(request, body);
 
       const employeeId = String(body.employee_id || '').trim();
@@ -1852,6 +2185,28 @@ export const payrollModule: WorkerModule = {
       if (!employeeId || !deductionTypeId) {
         throw new GuardError(400, 'INVALID_ASSIGNMENT', 'employee_id and deduction_type_id are required.');
       }
+
+      const [employee, deductionType] = await Promise.all([
+        env.DB
+          .prepare('SELECT id, branch_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, employeeId)
+          .first<Pick<HrEmployeeRow, 'id' | 'branch_id'>>(),
+        env.DB
+          .prepare('SELECT id FROM payroll_deduction_types WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, deductionTypeId)
+          .first<{ id: string }>(),
+      ]);
+      if (!employee) {
+        throw new GuardError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found.');
+      }
+      if (!deductionType) {
+        throw new GuardError(404, 'DEDUCTION_TYPE_NOT_FOUND', 'Deduction type not found.');
+      }
+      if (requestedBranch && employee.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Employee belongs to a different branch.');
+      }
+      const empBranch = assertBranchBelongsToBusiness(ctx, employee.branch_id);
+      requirePermission(ctx, 'staff.manage', empBranch);
 
       const id = makePayrollId('hed');
       const nowIso = new Date().toISOString();
@@ -1890,8 +2245,7 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
-      requirePermission(ctx, 'ledger.post', branchId);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'ledger.post');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_loans_advances', idempotencyKey);
@@ -1909,12 +2263,17 @@ export const payrollModule: WorkerModule = {
       }
 
       const employee = await env.DB
-        .prepare('SELECT id, full_name FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
+        .prepare('SELECT id, branch_id, full_name FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, employeeId)
-        .first<Pick<HrEmployeeRow, 'id' | 'full_name'>>();
+        .first<Pick<HrEmployeeRow, 'id' | 'branch_id' | 'full_name'>>();
       if (!employee) {
         throw new GuardError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found.');
       }
+      if (requestedBranch && employee.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Employee belongs to a different branch.');
+      }
+      const branchId = assertBranchBelongsToBusiness(ctx, employee.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
 
       const loanType = String(body.loan_type || 'SALARY_ADVANCE').toUpperCase() as LoanType;
       const interestBps = Math.max(0, Math.trunc(Number(body.interest_rate_bps || 0)));
@@ -2009,9 +2368,12 @@ export const payrollModule: WorkerModule = {
 
     router.post('/api/v2/payroll/loans/:id/disburse', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'ledger.post');
+      if (!requestedBranch) {
+        requirePermission(ctx, 'ledger.post');
+      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const loanId = String(params.id || '').trim();
 
@@ -2020,6 +2382,11 @@ export const payrollModule: WorkerModule = {
         .bind(businessId, loanId)
         .first<HrLoanAdvanceRow>();
       if (!loan) throw new GuardError(404, 'LOAN_NOT_FOUND', 'Loan/advance not found.');
+      if (requestedBranch && loan.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Loan/advance belongs to a different branch.');
+      }
+      const loanBranch = assertBranchBelongsToBusiness(ctx, loan.branch_id);
+      requirePermission(ctx, 'ledger.post', loanBranch);
       if (loan.disbursement_journal_id) {
         return jsonResponse({
           ok: true,
@@ -2075,9 +2442,12 @@ export const payrollModule: WorkerModule = {
 
     router.post('/api/v2/payroll/loans/:id/repay', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'ledger.post');
+      if (!requestedBranch) {
+        requirePermission(ctx, 'ledger.post');
+      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const loanId = String(params.id || '').trim();
 
@@ -2086,6 +2456,11 @@ export const payrollModule: WorkerModule = {
         .bind(businessId, loanId)
         .first<HrLoanAdvanceRow>();
       if (!loan) throw new GuardError(404, 'LOAN_NOT_FOUND', 'Loan/advance not found.');
+      if (requestedBranch && loan.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Loan/advance belongs to a different branch.');
+      }
+      const loanBranch = assertBranchBelongsToBusiness(ctx, loan.branch_id);
+      requirePermission(ctx, 'ledger.post', loanBranch);
 
       const amountMinor = Math.min(
         loan.balance_minor,
@@ -2183,9 +2558,9 @@ export const payrollModule: WorkerModule = {
     // 11. Payroll Runs (Preview, Create Draft, Approve, Post Journal, Pay, Statutory Remittance)
     router.post('/api/v2/payroll/runs/preview', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchFilter = resolveOptionalBranchFilter(ctx, body.branch_id, 'reports.view');
       const periodYm = String(body.period_ym || periodYmFromDate()).trim().slice(0, 7);
       const payDate =
         typeof body.pay_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.pay_date.trim())
@@ -2193,7 +2568,7 @@ export const payrollModule: WorkerModule = {
           : `${periodYm}-28`;
 
       await ensurePayrollSeed(env.DB, businessId, new Date().toISOString());
-      const inputs = await loadPayrollComputationInputs(env.DB, businessId, periodYm);
+      const inputs = await loadPayrollComputationInputs(env.DB, businessId, periodYm, branchFilter);
       const summary = computePayrollRun({
         periodYm,
         payDate,
@@ -2215,7 +2590,8 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
+      const branchFilter = resolveOptionalBranchFilter(ctx, body.branch_id, 'staff.manage');
+      const branchId = branchFilter ?? assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'staff.manage', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
@@ -2230,7 +2606,7 @@ export const payrollModule: WorkerModule = {
       const nowIso = new Date().toISOString();
 
       await ensurePayrollSeed(env.DB, businessId, nowIso);
-      const inputs = await loadPayrollComputationInputs(env.DB, businessId, periodYm);
+      const inputs = await loadPayrollComputationInputs(env.DB, businessId, periodYm, branchFilter);
       const summary = computePayrollRun({
         periodYm,
         payDate,
@@ -2387,9 +2763,12 @@ export const payrollModule: WorkerModule = {
 
     router.post('/api/v2/payroll/runs/:id/approve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'ledger.post');
+      if (!requestedBranch) {
+        requirePermission(ctx, 'ledger.post');
+      }
       requireIdempotencyKey(request, body);
       const runId = String(params.id || '').trim();
 
@@ -2398,6 +2777,11 @@ export const payrollModule: WorkerModule = {
         .bind(businessId, runId)
         .first<StoredPayrollRunRow>();
       if (!run) throw new GuardError(404, 'RUN_NOT_FOUND', 'Payroll run not found.');
+      if (requestedBranch && run.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Payroll run belongs to a different branch.');
+      }
+      const runBranch = assertBranchBelongsToBusiness(ctx, run.branch_id);
+      requirePermission(ctx, 'ledger.post', runBranch);
       if (run.status !== 'DRAFT') {
         throw new GuardError(409, 'RUN_NOT_DRAFT', `Payroll run is already ${run.status}.`);
       }
@@ -2417,9 +2801,12 @@ export const payrollModule: WorkerModule = {
 
     router.post('/api/v2/payroll/runs/:id/post', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'ledger.post');
+      if (!requestedBranch) {
+        requirePermission(ctx, 'ledger.post');
+      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const runId = String(params.id || '').trim();
 
@@ -2435,6 +2822,11 @@ export const payrollModule: WorkerModule = {
       ]);
 
       if (!run) throw new GuardError(404, 'RUN_NOT_FOUND', 'Payroll run not found.');
+      if (requestedBranch && run.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Payroll run belongs to a different branch.');
+      }
+      const runBranch = assertBranchBelongsToBusiness(ctx, run.branch_id);
+      requirePermission(ctx, 'ledger.post', runBranch);
       if (run.accrual_journal_id) {
         return jsonResponse({
           ok: true,
@@ -2525,6 +2917,8 @@ export const payrollModule: WorkerModule = {
                 businessId,
                 lr.loan_id,
                 ps.employee_id,
+                run.id,
+                ps.id,
                 run.period_ym,
                 run.pay_date,
                 lr.recovered_minor,
@@ -2540,9 +2934,16 @@ export const payrollModule: WorkerModule = {
                  SET balance_minor = MAX(0, balance_minor - ?),
                      status = CASE WHEN balance_minor - ? <= 0 THEN 'SETTLED' ELSE status END,
                      updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND branch_id = ? AND id = ?`
               )
-              .bind(lr.recovered_minor, lr.recovered_minor, nowIso, businessId, lr.loan_id)
+              .bind(
+                lr.recovered_minor,
+                lr.recovered_minor,
+                nowIso,
+                businessId,
+                ps.branch_id,
+                lr.loan_id
+              )
           );
         }
       }
@@ -2560,9 +2961,12 @@ export const payrollModule: WorkerModule = {
 
     router.post('/api/v2/payroll/runs/:id/pay', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'ledger.post');
+      if (!requestedBranch) {
+        requirePermission(ctx, 'ledger.post');
+      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const runId = String(params.id || '').trim();
 
@@ -2571,6 +2975,11 @@ export const payrollModule: WorkerModule = {
         .bind(businessId, runId)
         .first<StoredPayrollRunRow>();
       if (!run) throw new GuardError(404, 'RUN_NOT_FOUND', 'Payroll run not found.');
+      if (requestedBranch && run.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Payroll run belongs to a different branch.');
+      }
+      const runBranch = assertBranchBelongsToBusiness(ctx, run.branch_id);
+      requirePermission(ctx, 'ledger.post', runBranch);
       if (run.payment_journal_id) {
         return jsonResponse({
           ok: true,
@@ -2629,9 +3038,12 @@ export const payrollModule: WorkerModule = {
 
     router.post('/api/v2/payroll/runs/:id/remit-statutory', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'ledger.post');
+      if (!requestedBranch) {
+        requirePermission(ctx, 'ledger.post');
+      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const runId = String(params.id || '').trim();
 
@@ -2640,6 +3052,11 @@ export const payrollModule: WorkerModule = {
         .bind(businessId, runId)
         .first<StoredPayrollRunRow>();
       if (!run) throw new GuardError(404, 'RUN_NOT_FOUND', 'Payroll run not found.');
+      if (requestedBranch && run.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Payroll run belongs to a different branch.');
+      }
+      const runBranch = assertBranchBelongsToBusiness(ctx, run.branch_id);
+      requirePermission(ctx, 'ledger.post', runBranch);
 
       const returnType = String(body.return_type || 'PAYE').toUpperCase() as StatutoryReturnType;
       const amountMap: Record<StatutoryReturnType, number> = {
@@ -2690,7 +3107,11 @@ export const payrollModule: WorkerModule = {
     // 12. Payslips, P9 Tax Cards, Statutory Return Exports, Budgets
     router.get('/api/v2/payroll/payslips', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchFilter = resolveOptionalBranchFilter(
+        ctx,
+        url.searchParams.get('branch_id'),
+        'reports.view'
+      );
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const runId = (url.searchParams.get('run_id') || '').trim();
       const employeeId = (url.searchParams.get('employee_id') || '').trim();
@@ -2698,6 +3119,10 @@ export const payrollModule: WorkerModule = {
 
       let sql = 'SELECT * FROM payroll_payslips WHERE business_id = ?';
       const binds: unknown[] = [businessId];
+      if (branchFilter) {
+        sql += ' AND branch_id = ?';
+        binds.push(branchFilter);
+      }
       if (runId) {
         sql += ' AND payroll_run_id = ?';
         binds.push(runId);
@@ -2718,7 +3143,14 @@ export const payrollModule: WorkerModule = {
 
     router.get('/api/v2/payroll/p9', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranch = resolveRequestedBranch(
+        ctx,
+        url.searchParams.get('branch_id'),
+        'reports.view'
+      );
+      if (!requestedBranch) {
+        requirePermission(ctx, 'reports.view');
+      }
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const employeeId = (url.searchParams.get('employee_id') || '').trim();
       const year =
@@ -2750,6 +3182,11 @@ export const payrollModule: WorkerModule = {
       ]);
 
       if (!employee) throw new GuardError(404, 'EMPLOYEE_NOT_FOUND', 'Employee not found.');
+      if (requestedBranch && employee.branch_id !== requestedBranch) {
+        throw new GuardError(403, 'FORBIDDEN', 'Employee belongs to a different branch.');
+      }
+      const empBranch = assertBranchBelongsToBusiness(ctx, employee.branch_id);
+      requirePermission(ctx, 'reports.view', empBranch);
 
       const p9 = buildP9AnnualTaxCard({
         year,
@@ -2764,7 +3201,11 @@ export const payrollModule: WorkerModule = {
 
     router.get('/api/v2/payroll/returns/export', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchFilter = resolveOptionalBranchFilter(
+        ctx,
+        url.searchParams.get('branch_id'),
+        'reports.view'
+      );
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = (url.searchParams.get('period_ym') || '').trim() || periodYmFromDate();
       const returnType = String(url.searchParams.get('return_type') || 'PAYE').toUpperCase() as StatutoryReturnType;
@@ -2773,15 +3214,25 @@ export const payrollModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_RETURN_TYPE', 'return_type must be PAYE, NSSF, SHIF, HOUSING_LEVY, or NITA.');
       }
 
-      const slipsRes = await env.DB
-        .prepare(
-          `SELECT * FROM payroll_payslips
-           WHERE business_id = ? AND period_ym = ?
-           ORDER BY employee_code ASC
-           LIMIT 300`
-        )
-        .bind(businessId, periodYm)
-        .all<StoredPayslipRow>();
+      const slipsRes = branchFilter
+        ? await env.DB
+            .prepare(
+              `SELECT * FROM payroll_payslips
+               WHERE business_id = ? AND branch_id = ? AND period_ym = ?
+               ORDER BY employee_code ASC
+               LIMIT 300`
+            )
+            .bind(businessId, branchFilter, periodYm)
+            .all<StoredPayslipRow>()
+        : await env.DB
+            .prepare(
+              `SELECT * FROM payroll_payslips
+               WHERE business_id = ? AND period_ym = ?
+               ORDER BY employee_code ASC
+               LIMIT 300`
+            )
+            .bind(businessId, periodYm)
+            .all<StoredPayslipRow>();
 
       const exp = buildStatutoryReturnExport({
         returnType,
@@ -2846,24 +3297,45 @@ export const payrollModule: WorkerModule = {
 
     router.get('/api/v2/payroll/budget-comparison', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchFilter = resolveOptionalBranchFilter(
+        ctx,
+        url.searchParams.get('branch_id'),
+        'reports.view'
+      );
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = (url.searchParams.get('period_ym') || '').trim() || periodYmFromDate();
 
       const [budgetsRes, slipsRes] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM hr_payroll_budgets WHERE business_id = ? AND period_ym = ? LIMIT 100')
-          .bind(businessId, periodYm)
-          .all<PayrollBudgetRow>(),
-        env.DB
-          .prepare(
-            `SELECT period_ym, department, gross_pay_minor, employer_total_cost_minor
-             FROM payroll_payslips
-             WHERE business_id = ? AND period_ym = ?
-             LIMIT 300`
-          )
-          .bind(businessId, periodYm)
-          .all<Pick<StoredPayslipRow, 'period_ym' | 'department' | 'gross_pay_minor' | 'employer_total_cost_minor'>>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                'SELECT * FROM hr_payroll_budgets WHERE business_id = ? AND branch_id = ? AND period_ym = ? LIMIT 100'
+              )
+              .bind(businessId, branchFilter, periodYm)
+          : env.DB
+              .prepare(
+                'SELECT * FROM hr_payroll_budgets WHERE business_id = ? AND period_ym = ? LIMIT 100'
+              )
+              .bind(businessId, periodYm)
+        ).all<PayrollBudgetRow>(),
+        (branchFilter
+          ? env.DB
+              .prepare(
+                `SELECT period_ym, department, gross_pay_minor, employer_total_cost_minor
+                 FROM payroll_payslips
+                 WHERE business_id = ? AND branch_id = ? AND period_ym = ?
+                 LIMIT 300`
+              )
+              .bind(businessId, branchFilter, periodYm)
+          : env.DB
+              .prepare(
+                `SELECT period_ym, department, gross_pay_minor, employer_total_cost_minor
+                 FROM payroll_payslips
+                 WHERE business_id = ? AND period_ym = ?
+                 LIMIT 300`
+              )
+              .bind(businessId, periodYm)
+        ).all<Pick<StoredPayslipRow, 'period_ym' | 'department' | 'gross_pay_minor' | 'employer_total_cost_minor'>>(),
       ]);
 
       const comparison = comparePayrollToBudget({

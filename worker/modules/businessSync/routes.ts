@@ -1444,6 +1444,127 @@ export const businessSyncModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const expiresAt = nowSec + IDEMPOTENCY_TTL_SEC;
 
+      // Collect parent branch ownership for child line tables (in-batch + batched DB fallback)
+      const saleParentBranch = new Map<string, string>();
+      const restockParentBranch = new Map<string, string>();
+      const b2bParentBranch = new Map<string, string>();
+      const existingSalesServerMap = serverRowsByTable.get('vendor_sales');
+      const existingRestocksServerMap = serverRowsByTable.get('vendor_restocks');
+      const existingB2bServerMap = serverRowsByTable.get('b2b_orders');
+      const fallbackBranch = ctx.branch_ids[0] || 'main';
+
+      for (const entry of pendingEntries) {
+        const { mut, key } = entry;
+        if (mut.op !== 'upsert') continue;
+        if (mut.table === 'vendor_sales') {
+          const srv = existingSalesServerMap?.get(key);
+          const br =
+            (typeof mut.row.branch_id === 'string' && mut.row.branch_id.trim()) ||
+            (typeof srv?.branch_id === 'string' && srv.branch_id.trim()) ||
+            fallbackBranch;
+          saleParentBranch.set(key, br);
+        } else if (mut.table === 'vendor_restocks') {
+          const srv = existingRestocksServerMap?.get(key);
+          const br =
+            (typeof mut.row.branch_id === 'string' && mut.row.branch_id.trim()) ||
+            (typeof srv?.branch_id === 'string' && srv.branch_id.trim()) ||
+            fallbackBranch;
+          restockParentBranch.set(key, br);
+        } else if (mut.table === 'b2b_orders') {
+          const srv = existingB2bServerMap?.get(key);
+          const br =
+            (typeof mut.row.branch_id === 'string' && mut.row.branch_id.trim()) ||
+            (typeof srv?.branch_id === 'string' && srv.branch_id.trim()) ||
+            fallbackBranch;
+          b2bParentBranch.set(key, br);
+        }
+      }
+
+      const missingSaleParentIds = Array.from(
+        new Set(
+          pendingEntries
+            .filter((e) => e.mut.op === 'upsert' && e.mut.table === 'vendor_sale_lines')
+            .map((e) => (typeof e.mut.row.sale_id === 'string' ? e.mut.row.sale_id.trim() : ''))
+            .filter((id) => Boolean(id) && !saleParentBranch.has(id))
+        )
+      );
+      const missingRestockParentIds = Array.from(
+        new Set(
+          pendingEntries
+            .filter((e) => e.mut.op === 'upsert' && e.mut.table === 'vendor_restock_lines')
+            .map((e) =>
+              typeof e.mut.row.restock_id === 'string'
+                ? e.mut.row.restock_id.trim()
+                : typeof e.mut.row.id === 'string'
+                  ? e.mut.row.id.trim()
+                  : ''
+            )
+            .filter((id) => Boolean(id) && !restockParentBranch.has(id))
+        )
+      );
+      const missingB2bParentIds = Array.from(
+        new Set(
+          pendingEntries
+            .filter((e) => e.mut.op === 'upsert' && e.mut.table === 'b2b_order_lines')
+            .map((e) => (typeof e.mut.row.order_id === 'string' ? e.mut.row.order_id.trim() : ''))
+            .filter((id) => {
+              if (!id) return false;
+              return !b2bParentBranch.has(`${id}\u0000OUTGOING`) && !b2bParentBranch.has(`${id}\u0000INCOMING`);
+            })
+        )
+      );
+
+      await Promise.all([
+        missingSaleParentIds.length > 0
+          ? (async () => {
+              for (let i = 0; i < missingSaleParentIds.length; i += 50) {
+                const chunk = missingSaleParentIds.slice(i, i + 50);
+                const ph = chunk.map(() => '?').join(', ');
+                const res = await env.DB.prepare(
+                  `SELECT id, branch_id FROM vendor_sales WHERE business_id = ? AND id IN (${ph})`
+                )
+                  .bind(businessId, ...chunk)
+                  .all<{ id: string; branch_id: string }>();
+                for (const r of res.results || []) {
+                  saleParentBranch.set(r.id, r.branch_id || 'main');
+                }
+              }
+            })()
+          : Promise.resolve(),
+        missingRestockParentIds.length > 0
+          ? (async () => {
+              for (let i = 0; i < missingRestockParentIds.length; i += 50) {
+                const chunk = missingRestockParentIds.slice(i, i + 50);
+                const ph = chunk.map(() => '?').join(', ');
+                const res = await env.DB.prepare(
+                  `SELECT id, branch_id FROM vendor_restocks WHERE business_id = ? AND id IN (${ph})`
+                )
+                  .bind(businessId, ...chunk)
+                  .all<{ id: string; branch_id: string }>();
+                for (const r of res.results || []) {
+                  restockParentBranch.set(r.id, r.branch_id || 'main');
+                }
+              }
+            })()
+          : Promise.resolve(),
+        missingB2bParentIds.length > 0
+          ? (async () => {
+              for (let i = 0; i < missingB2bParentIds.length; i += 50) {
+                const chunk = missingB2bParentIds.slice(i, i + 50);
+                const ph = chunk.map(() => '?').join(', ');
+                const res = await env.DB.prepare(
+                  `SELECT id, direction, branch_id FROM b2b_orders WHERE business_id = ? AND id IN (${ph})`
+                )
+                  .bind(businessId, ...chunk)
+                  .all<{ id: string; direction: string; branch_id: string }>();
+                for (const r of res.results || []) {
+                  b2bParentBranch.set(`${r.id}\u0000${r.direction || 'OUTGOING'}`, r.branch_id || 'main');
+                }
+              }
+            })()
+          : Promise.resolve(),
+      ]);
+
       const writesToApply: Array<{
         index: number;
         mut: PushMutationInput;
@@ -1471,6 +1592,80 @@ export const businessSyncModule: WorkerModule = {
             server_row: serverRow,
           });
           continue;
+        }
+
+        if (serverRow && typeof serverRow.branch_id === 'string' && serverRow.branch_id.trim()) {
+          const existingBranch = resolveTenantBranchId(ctx, serverRow.branch_id);
+          assertMutationAllowed(ctx, mut.table, mut.op, {
+            ...mut.row,
+            branch_id: existingBranch,
+          });
+          if (
+            typeof mut.row.branch_id === 'string' &&
+            mut.row.branch_id.trim() &&
+            mut.row.branch_id.trim() !== existingBranch
+          ) {
+            throw new GuardError(
+              403,
+              'FORBIDDEN',
+              'Cannot move an existing record to a different branch.'
+            );
+          }
+        }
+
+        let effectiveRowForNorm = mut.row;
+        if (
+          mut.op === 'upsert' &&
+          (mut.table === 'vendor_sale_lines' ||
+            mut.table === 'vendor_restock_lines' ||
+            mut.table === 'b2b_order_lines')
+        ) {
+          let parentBranch: string | undefined;
+          if (mut.table === 'vendor_sale_lines') {
+            const saleId = typeof mut.row.sale_id === 'string' ? mut.row.sale_id.trim() : '';
+            parentBranch = saleId ? saleParentBranch.get(saleId) : undefined;
+          } else if (mut.table === 'vendor_restock_lines') {
+            const restockId =
+              typeof mut.row.restock_id === 'string'
+                ? mut.row.restock_id.trim()
+                : typeof mut.row.id === 'string'
+                  ? mut.row.id.trim()
+                  : '';
+            parentBranch = restockId ? restockParentBranch.get(restockId) : undefined;
+          } else {
+            const orderId = typeof mut.row.order_id === 'string' ? mut.row.order_id.trim() : '';
+            const dir =
+              String(mut.row.direction || 'OUTGOING').trim().toUpperCase() === 'INCOMING'
+                ? 'INCOMING'
+                : 'OUTGOING';
+            parentBranch = orderId ? b2bParentBranch.get(`${orderId}\u0000${dir}`) : undefined;
+          }
+          if (!parentBranch) {
+            throw new GuardError(
+              404,
+              'PARENT_NOT_FOUND',
+              `Parent record for ${mut.table} not found for this business.`
+            );
+          }
+          const verifiedParentBranch = resolveTenantBranchId(ctx, parentBranch);
+          assertMutationAllowed(ctx, mut.table, mut.op, {
+            ...mut.row,
+            branch_id: verifiedParentBranch,
+          });
+          if (
+            typeof mut.row.branch_id === 'string' &&
+            mut.row.branch_id.trim() &&
+            mut.row.branch_id.trim() !== verifiedParentBranch
+          ) {
+            throw new GuardError(
+              403,
+              'FORBIDDEN',
+              'Child line branch_id must match parent branch_id.'
+            );
+          }
+          if (!(typeof mut.row.branch_id === 'string' && mut.row.branch_id.trim())) {
+            effectiveRowForNorm = { ...mut.row, branch_id: verifiedParentBranch };
+          }
         }
 
         if (seenTargetKeysInBatch.has(targetCompositeKey)) {
@@ -1507,17 +1702,18 @@ export const businessSyncModule: WorkerModule = {
             rawRow:
               mut.table === 'vendor_sales' || mut.table === 'vendor_sale_lines'
                 ? {
-                    ...mut.row,
+                    ...effectiveRowForNorm,
                     legal_entity_id:
-                      mut.row.legal_entity_id ||
+                      effectiveRowForNorm.legal_entity_id ||
                       ctx.branch_legal_entity_map[
-                        typeof mut.row.branch_id === 'string' && mut.row.branch_id.trim()
-                          ? mut.row.branch_id.trim()
+                        typeof effectiveRowForNorm.branch_id === 'string' &&
+                        effectiveRowForNorm.branch_id.trim()
+                          ? effectiveRowForNorm.branch_id.trim()
                           : ctx.branch_ids[0] || 'main'
                       ] ||
                       ctx.legal_entity_id,
                   }
-                : mut.row,
+                : effectiveRowForNorm,
             nextRev,
             nowIso,
             isDelete: mut.op === 'delete',

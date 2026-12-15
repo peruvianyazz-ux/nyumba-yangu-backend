@@ -555,21 +555,42 @@ export const devicesSyncModule: WorkerModule = {
       const uniqueUuids = Array.from(new Set(saleUuids));
       const placeholders = uniqueUuids.map(() => '?').join(', ');
 
-      const [existingSalesRes, taxRulesRes, coaInfo] = await Promise.all([
+      const [existingSalesRes, existingDeviceRow, taxRulesRes, coaInfo] = await Promise.all([
         env.DB.prepare(
-          `SELECT id, sale_uuid FROM vendor_sales WHERE business_id = ? AND sale_uuid IN (${placeholders}) LIMIT ${MAX_OFFLINE_SYNC_SALES}`
+          `SELECT id, sale_uuid, branch_id FROM vendor_sales WHERE business_id = ? AND sale_uuid IN (${placeholders}) LIMIT ${MAX_OFFLINE_SYNC_SALES}`
         )
           .bind(businessId, ...uniqueUuids)
-          .all<{ id: string; sale_uuid: string }>(),
+          .all<{ id: string; sale_uuid: string; branch_id: string }>(),
+        deviceId
+          ? env.DB.prepare(
+              'SELECT branch_id FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
+            )
+              .bind(businessId, deviceId)
+              .first<{ branch_id: string }>()
+          : Promise.resolve(null),
         env.DB.prepare(
           'SELECT id, tax_ty_cd, rate_bps, effective_from, effective_to, verification_status FROM tax_rate_rules ORDER BY effective_from DESC LIMIT 50'
         ).all<TaxRateRuleRow>(),
         ensureBusinessCoa(env.DB, businessId),
       ]);
 
-      const existingByUuid = new Map<string, string>();
+      if (existingDeviceRow?.branch_id) {
+        const deviceBranchId = resolveBranchId(ctx, existingDeviceRow.branch_id);
+        requirePermission(ctx, 'sales:write', deviceBranchId);
+        if (deviceBranchId !== branchId) {
+          throw new GuardError(
+            403,
+            'FORBIDDEN',
+            `Device '${deviceId}' belongs to branch '${deviceBranchId}'.`
+          );
+        }
+      }
+
+      const existingByUuid = new Map<string, { id: string; branch_id: string }>();
       for (const r of existingSalesRes.results || []) {
-        if (r.sale_uuid) existingByUuid.set(r.sale_uuid, r.id);
+        if (r.sale_uuid) {
+          existingByUuid.set(r.sale_uuid, { id: r.id, branch_id: r.branch_id || 'main' });
+        }
       }
       const taxRules = taxRulesRes.results || [];
 
@@ -585,10 +606,27 @@ export const devicesSyncModule: WorkerModule = {
       const seenPeriods = new Set<string>();
 
       for (const sale of parsedSales) {
-        if (seenInRequest.has(sale.sale_uuid) || existingByUuid.has(sale.sale_uuid)) {
+        const existingSale = existingByUuid.get(sale.sale_uuid);
+        if (existingSale) {
+          const existingBranch = resolveBranchId(ctx, existingSale.branch_id);
+          if (existingBranch !== sale.branch_id) {
+            throw new GuardError(
+              403,
+              'FORBIDDEN',
+              `Sale '${sale.sale_uuid}' belongs to branch '${existingBranch}'.`
+            );
+          }
           results.push({
             sale_uuid: sale.sale_uuid,
-            sale_id: existingByUuid.get(sale.sale_uuid) || sale.sale_id,
+            sale_id: existingSale.id,
+            status: 'duplicate',
+          });
+          continue;
+        }
+        if (seenInRequest.has(sale.sale_uuid)) {
+          results.push({
+            sale_uuid: sale.sale_uuid,
+            sale_id: sale.sale_id,
             status: 'duplicate',
           });
           continue;
