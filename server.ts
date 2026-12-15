@@ -29,9 +29,15 @@ import {
   SIGNUP_IP_LIMIT,
   StorageError,
   type StoredUserRecord,
+  tokenDigest,
   USER_LOGIN_LIMIT,
   WRONG_LOGIN,
 } from './server/storage.ts';
+import {
+  signStaffToken,
+  STAFF_TOKEN_TTL_SECONDS,
+  verifyStaffToken,
+} from './worker/modules/_shared/staffToken.ts';
 
 const MAX_USERNAME_LEN = 64;
 const MAX_PASSWORD_LEN = 200;
@@ -1497,8 +1503,45 @@ app.post(
 app.post(
   '/api/business/staff/verify-pin',
   wrap(async (req, res) => {
-    const { store, user, body } = await requireSession(req);
-    res.json(await store.verifyStaffPin(user, body));
+    const { store, user, token, body } = await requireSession(req);
+    if (typeof body.password === 'string' && body.password.length > 0) {
+      res.json(await store.verifyStaffPin(user, body));
+      return;
+    }
+    const pin = String(body.pin || '').trim();
+    if (!/^\d{4}$/.test(pin)) {
+      throw new ApiError(400, 'Enter a 4-digit PIN');
+    }
+    const pinKey = `staffpin:${user.uid}`;
+    const pinWait = await store.checkRateLimit([[pinKey, 10]]);
+    if (pinWait > 0) {
+      throw new ApiError(
+        429,
+        `Too many wrong PIN attempts. Try again in about ${Math.floor(pinWait / 60) + 1} min.`,
+        undefined,
+        pinWait
+      );
+    }
+    try {
+      const verified = await store.verifyStaffPin(user, { pin });
+      await store.clearFailure(pinKey);
+      const staffTokenExp = Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS;
+      const staffToken = await signStaffToken(tokenDigest(token), {
+        sid: verified.staff!.id,
+        uid: user.uid,
+        exp: staffTokenExp,
+      });
+      res.json({
+        ...verified,
+        staff_token: staffToken,
+        staff_token_expires_at: new Date(staffTokenExp * 1000).toISOString(),
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        await store.recordFailures([pinKey]);
+      }
+      throw err;
+    }
   })
 );
 
@@ -2308,30 +2351,91 @@ app.get(
   })
 );
 
+const ALLOWED_STAFF_ROLES_NODE = new Set(['manager', 'cashier', 'accountant', 'auditor']);
+const ALLOWED_TENANT_STAFF_ROLES_NODE = new Set([
+  'owner',
+  'manager',
+  'cashier',
+  'accountant',
+  'auditor',
+]);
+
 async function assertNotReadOnlyStaffNode(
   req: express.Request,
   store: HouseholdStore,
   user: StoredUserRecord
 ): Promise<void> {
-  const roleHdr = String(req.header('x-staff-role') || '').trim().toLowerCase();
-  const staffIdHdr = String(req.header('x-staff-id') || '').trim().slice(0, 96);
+  const headerStaffRole = String(req.header('x-staff-role') || '').trim().toLowerCase();
+  const headerStaffId = String(req.header('x-staff-id') || '').trim().slice(0, 96);
+  const staffToken = String(req.header('x-staff-token') || '').trim();
+
+  let staffIdHdr = headerStaffId;
+  let roleHdr = headerStaffRole;
+
+  if (staffToken) {
+    const { token } = extractToken(req);
+    const claims = token ? await verifyStaffToken(tokenDigest(token), staffToken, user.uid) : null;
+    if (!claims) {
+      throw new ApiError(401, 'Staff session expired. Enter your PIN again.', 'STAFF_TOKEN_INVALID');
+    }
+    if (headerStaffId && headerStaffId !== claims.sid) {
+      throw new ApiError(403, 'Staff header does not match the staff session.', 'STAFF_IDENTITY_MISMATCH');
+    }
+    staffIdHdr = claims.sid;
+    roleHdr = '';
+  } else if (
+    (headerStaffId || headerStaffRole) &&
+    String(process.env.REQUIRE_STAFF_TOKEN || '').toLowerCase() === 'true'
+  ) {
+    throw new ApiError(401, 'Staff session required. Enter your PIN again.', 'STAFF_TOKEN_REQUIRED');
+  }
+
+  if (roleHdr && !ALLOWED_STAFF_ROLES_NODE.has(roleHdr)) {
+    throw new ApiError(403, 'Invalid or disallowed staff role header.', 'FORBIDDEN');
+  }
+
   if (staffIdHdr) {
     const staffList = await store.listStaff(user);
     const member = staffList.find((s) => s.id === staffIdHdr);
-    if (!member || member.active === false) {
-      throw new ApiError(403, 'Staff member is not active or does not belong to this business.');
+    if (
+      member &&
+      (member.active === false ||
+        (member.status && String(member.status).toLowerCase() !== 'active'))
+    ) {
+      throw new ApiError(403, 'Staff membership is inactive or revoked.', 'MEMBERSHIP_REVOKED');
+    }
+    if (!member) {
+      throw new ApiError(
+        403,
+        'Staff member is not active or does not belong to this business.',
+        'STAFF_NOT_FOUND'
+      );
     }
     const dbRole = String(member.role || '').trim().toLowerCase();
+    if (!ALLOWED_TENANT_STAFF_ROLES_NODE.has(dbRole)) {
+      throw new ApiError(403, 'Staff role configuration is invalid.', 'FORBIDDEN');
+    }
     if (roleHdr && roleHdr !== dbRole) {
-      throw new ApiError(403, 'Client staff role header does not match verified staff role.');
+      throw new ApiError(
+        403,
+        'Client staff role header does not match verified server staff role.',
+        'ROLE_ESCALATION_DENIED'
+      );
     }
     if (dbRole === 'accountant' || dbRole === 'auditor') {
-      throw new ApiError(403, 'Read-only Accountant/Auditor role cannot modify ledgers or sales.');
+      throw new ApiError(
+        403,
+        'Read-only Accountant/Auditor session cannot modify POS or ledger records.'
+      );
     }
     return;
   }
+
   if (roleHdr === 'accountant' || roleHdr === 'auditor') {
-    throw new ApiError(403, 'Read-only Accountant/Auditor role cannot modify ledgers or sales.');
+    throw new ApiError(
+      403,
+      'Read-only Accountant/Auditor session cannot modify POS or ledger records.'
+    );
   }
 }
 

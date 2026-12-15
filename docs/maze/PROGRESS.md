@@ -102,3 +102,18 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 implemented. WP04 p
 - Open:
   - Do NOT set `REQUIRE_STAFF_TOKEN=true` until a real till has been tried (checklist in the PR/chat) and 04A-3 is done.
   - Not tested in a real browser or on a real till.
+
+## TASK 04A-3 — Legacy Express (`server.ts`) staff token parity
+- Done:
+  - Updated `POST /api/business/staff/verify-pin` in `server.ts` to enforce the same 10-attempts / 5-min `staffpin:<uid>` rate limit (429 + `Retry-After` on lock, reset on valid PIN) and issue the same 12h `stf1.` `staff_token` via `signStaffToken` from `worker/modules/_shared/staffToken.ts` keyed by `tokenDigest(token)`.
+  - Updated `assertNotReadOnlyStaffNode` in `server.ts` to verify `x-staff-token` via `verifyStaffToken`, ignore `x-staff-role` when token-authenticated, enforce `REQUIRE_STAFF_TOKEN=true`, and emit the same error statuses/codes/messages as the Worker (`STAFF_TOKEN_INVALID`, `STAFF_TOKEN_REQUIRED`, `STAFF_IDENTITY_MISMATCH`, `MEMBERSHIP_REVOKED`, `STAFF_NOT_FOUND`, `ROLE_ESCALATION_DENIED`, `FORBIDDEN`, and read-only Accountant/Auditor 403).
+  - Left the rest of `server.ts` untouched.
+- Files: `server.ts`, `tests/task-04a3-server-staff-token.test.ts`, `docs/maze/PROGRESS.md`.
+- Command results:
+  - `npx tsx --test tests/task-04a3-server-staff-token.test.ts`: PASS (1/1 parity suite covering valid, forged, tampered, expired, cross-session, wrong-owner, mismatched, deactivated, unknown, legacy, `REQUIRE_STAFF_TOKEN=true`, and PIN rate-limiting).
+  - `npm run lint`: PASS (`tsc --noEmit`).
+  - Full `npm test` suite: NOT RUN (per task instruction to run only the added test file and `npm run lint`).
+- Open:
+  - `04A-4` (central default-deny, `docs/maze/AUTHZ_MODEL.md`).
+  - Not tested on a real till; keep `REQUIRE_STAFF_TOKEN` unset until a real till has been tried.
+
