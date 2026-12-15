@@ -1005,6 +1005,16 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   addSchedule('sa_west', 'biz_scope_a', 'br_west', 'pa_west');
   addSchedule('sa_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
   addSchedule('sb_west', 'biz_scope_b', 'br_west', 'pb_west');
+  const addCatalogItem = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_catalog_items (
+      id, business_id, branch_id, partner_id, external_item_id, title,
+      price_minor, external_url, feed_synced_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 1000, 'https://partner.example/item', ?, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, id, id, now, now, now);
+  };
+  addCatalogItem('ia_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addCatalogItem('ia_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addCatalogItem('ib_west', 'biz_scope_b', 'br_west', 'pb_west');
 
   const ctxA = await requireBusiness(
     new Request('https://wp04.test/api/v2/partners', { headers: { Authorization: 'Bearer tok_scope_a' } }),
@@ -1037,6 +1047,17 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.ok(ownerSchedules.some((row) => row.id === 'sa_west'));
   assert.ok(ownerSchedules.some((row) => row.id === 'sa_cbd'));
   assert.ok(!ownerSchedules.some((row) => row.id === 'sb_west'));
+
+  const ownerCatalogRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/catalog',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerCatalogRoute.status, 200);
+  const ownerCatalog = ownerCatalogRoute.json.items as Array<{ id: string }>;
+  assert.ok(ownerCatalog.some((row) => row.id === 'ia_west'));
+  assert.ok(ownerCatalog.some((row) => row.id === 'ia_cbd'));
+  assert.ok(!ownerCatalog.some((row) => row.id === 'ib_west'));
 
   await repoA.insertScoped('partners', {
     id: 'pa_inserted',
@@ -1101,6 +1122,17 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.ok(westSchedules.some((row) => row.id === 'sa_west'));
   assert.ok(!westSchedules.some((row) => row.id === 'sa_cbd'));
 
+  const staffCatalogRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/catalog',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(staffCatalogRoute.status, 200);
+  const westCatalog = staffCatalogRoute.json.items as Array<{ id: string }>;
+  assert.ok(westCatalog.some((row) => row.id === 'ia_west'));
+  assert.ok(!westCatalog.some((row) => row.id === 'ia_cbd'));
+
   const deniedPartnerRoute = await apiReq(env, {
     method: 'GET',
     path: '/api/v2/partners?branch_id=br_cbd',
@@ -1115,6 +1147,13 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
     headers: { 'x-staff-id': 'stf_scope_west' },
   });
   assert.equal(deniedSchedulesRoute.status, 403);
+  const deniedCatalogRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/catalog?branch_id=br_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedCatalogRoute.status, 403);
 
   const addFeedRun = (id: string, businessId: string, branchId: string, partnerId: string) => {
     sqlite.prepare(`INSERT INTO partner_feed_runs (
