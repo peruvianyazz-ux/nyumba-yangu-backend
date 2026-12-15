@@ -453,16 +453,9 @@ export const partnerAffiliateModule: WorkerModule = {
         .listScoped<PartnerCommissionScheduleRecord>('partner_commission_schedules', {
           branchId: requestedBranchId || undefined,
           filters: partnerId ? { partner_id: partnerId } : undefined,
-          orderBy: 'partner_id',
-          direction: 'ASC',
+          orderBy: 'partner_id ASC, priority ASC, effective_from DESC',
           limit: 100,
         });
-      schedules.sort((a, b) =>
-        a.partner_id.localeCompare(b.partner_id) ||
-        a.priority - b.priority ||
-        b.effective_from.localeCompare(a.effective_from)
-      );
-
       return jsonResponse({ ok: true, schedules });
     });
 
@@ -1083,11 +1076,9 @@ export const partnerAffiliateModule: WorkerModule = {
         .listScoped<PartnerReconciliationRecord>('partner_reconciliations', {
           branchId: requestedBranchId || undefined,
           filters: partnerId ? { partner_id: partnerId } : undefined,
-          orderBy: 'period_ym',
-          direction: 'DESC',
+          orderBy: 'period_ym DESC, created_at DESC',
           limit: 60,
         });
-      reconciliations.sort((a, b) => b.period_ym.localeCompare(a.period_ym) || b.created_at.localeCompare(a.created_at));
       return jsonResponse({ ok: true, reconciliations });
     });
 
