@@ -1062,26 +1062,40 @@ export class TenantRepository {
    */
   async listScoped<T extends Record<string, unknown>>(
     table: string,
-    opts?: { branchId?: string; limit?: number; orderBy?: string; direction?: 'ASC' | 'DESC' }
+    opts?: {
+      branchId?: string;
+      filters?: Record<string, string | number | boolean | null>;
+      limit?: number;
+      orderBy?: string;
+      direction?: 'ASC' | 'DESC';
+    }
   ): Promise<T[]> {
     this.assertTenantTable(table);
-    const limit = Math.max(1, Math.min(500, Math.trunc(opts?.limit ?? 100)));
+    const limitRaw = Number(opts?.limit ?? 100);
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.trunc(limitRaw))) : 100;
     const orderBy = opts?.orderBy || 'id';
     if (!/^[a-z_][a-z0-9_]*$/i.test(orderBy)) {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository sort column.');
     }
     const direction = opts?.direction === 'DESC' ? 'DESC' : 'ASC';
+    const where = ['business_id = ?'];
+    const bindings: unknown[] = [this.businessId];
     const effectiveBranch = this.effectiveBranch(opts?.branchId);
     if (effectiveBranch) {
-      const branch = effectiveBranch;
-      const result = await this.db.prepare(
-        `SELECT * FROM ${table} WHERE business_id = ? AND branch_id = ? ORDER BY ${orderBy} ${direction} LIMIT ?`
-      ).bind(this.businessId, branch, limit).all<T>();
-      return result.results || [];
+      where.push('branch_id = ?');
+      bindings.push(effectiveBranch);
     }
+    for (const [column, value] of Object.entries(opts?.filters || {})) {
+      if (!/^[a-z_][a-z0-9_]*$/i.test(column) || ['business_id', 'branch_id'].includes(column)) {
+        throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository filter column.');
+      }
+      where.push(`${column} = ?`);
+      bindings.push(value);
+    }
+    bindings.push(limit);
     const result = await this.db.prepare(
-      `SELECT * FROM ${table} WHERE business_id = ? ORDER BY ${orderBy} ${direction} LIMIT ?`
-    ).bind(this.businessId, limit).all<T>();
+      `SELECT * FROM ${table} WHERE ${where.join(' AND ')} ORDER BY ${orderBy} ${direction} LIMIT ?`
+    ).bind(...bindings).all<T>();
     return result.results || [];
   }
 
