@@ -948,6 +948,13 @@ export function resolveConsolidatedOrBranchScope(
 }
 
 /**
+ * Explicit allowlist: add a table only after confirming tenant ownership columns
+ * and positive/cross-tenant/cross-branch tests. Never use this repository for
+ * global, user-owned, or platform tables.
+ */
+const TENANT_SCOPED_TABLES = new Set(['partners', 'ad_campaigns']);
+
+/**
  * Central tenant-scoped repository enforcing business_id & branch scope on every query.
  */
 export class TenantRepository {
@@ -959,6 +966,12 @@ export class TenantRepository {
     this.db = db;
     this.ctx = ctx;
     this.businessId = resolveTenantBusinessId(ctx, requestedBusinessId);
+  }
+
+  private assertTenantTable(table: string): void {
+    if (!TENANT_SCOPED_TABLES.has(table)) {
+      throw new GuardError(400, 'UNSCOPED_TABLE', 'Table is not registered for tenant-scoped access.');
+    }
   }
 
   resolveBranch(requestedBranchId?: unknown): string {
@@ -991,9 +1004,7 @@ export class TenantRepository {
     id: string,
     opts?: { idColumn?: string; branchId?: string }
   ): Promise<T | null> {
-    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
-      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
-    }
+    this.assertTenantTable(table);
     const idCol =
       opts?.idColumn && /^[a-z_][a-z0-9_]*$/i.test(opts.idColumn)
         ? opts.idColumn
@@ -1047,9 +1058,7 @@ export class TenantRepository {
     table: string,
     opts?: { branchId?: string; limit?: number; orderBy?: string; direction?: 'ASC' | 'DESC' }
   ): Promise<T[]> {
-    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
-      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
-    }
+    this.assertTenantTable(table);
     const limit = Math.max(1, Math.min(500, Math.trunc(opts?.limit ?? 100)));
     const orderBy = opts?.orderBy || 'id';
     if (!/^[a-z_][a-z0-9_]*$/i.test(orderBy)) {
@@ -1076,9 +1085,7 @@ export class TenantRepository {
     values: Record<string, unknown>,
     opts?: { branchId?: string }
   ): Promise<void> {
-    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
-      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
-    }
+    this.assertTenantTable(table);
     const entries = Object.entries(values).filter(([key]) => key !== 'business_id' && key !== 'branch_id');
     if (!entries.length || entries.some(([key]) => !/^[a-z_][a-z0-9_]*$/i.test(key))) {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository insert columns.');
@@ -1099,9 +1106,7 @@ export class TenantRepository {
     patch: Record<string, unknown>,
     opts?: { idColumn?: string; branchId?: string }
   ): Promise<number> {
-    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
-      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
-    }
+    this.assertTenantTable(table);
     const idColumn = opts?.idColumn || 'id';
     if (!/^[a-z_][a-z0-9_]*$/i.test(idColumn)) {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository ID column.');
@@ -1129,9 +1134,7 @@ export class TenantRepository {
     id: string,
     opts?: { idColumn?: string; branchId?: string }
   ): Promise<number> {
-    if (!/^[a-z_][a-z0-9_]*$/i.test(table)) {
-      throw new GuardError(400, 'INVALID_TABLE', 'Invalid repository table name.');
-    }
+    this.assertTenantTable(table);
     const idColumn = opts?.idColumn || 'id';
     if (!/^[a-z_][a-z0-9_]*$/i.test(idColumn)) {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository ID column.');
@@ -1156,7 +1159,9 @@ export class TenantRepository {
     parentForeignKey: string,
     opts?: { idColumn?: string; parentIdColumn?: string; branchId?: string }
   ): Promise<T | null> {
-    for (const identifier of [childTable, parentTable, parentForeignKey, opts?.idColumn || 'id', opts?.parentIdColumn || 'id']) {
+    this.assertTenantTable(childTable);
+    this.assertTenantTable(parentTable);
+    for (const identifier of [parentForeignKey, opts?.idColumn || 'id', opts?.parentIdColumn || 'id']) {
       if (!/^[a-z_][a-z0-9_]*$/i.test(identifier)) {
         throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository relation identifier.');
       }
