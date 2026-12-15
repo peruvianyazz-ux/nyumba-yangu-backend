@@ -194,8 +194,7 @@ async function sha256Hex(text: string): Promise<string> {
  * Effective staff identity for a request.
  * - x-staff-token (issued by verify-pin) wins: signature, expiry and owner are verified,
  *   and the staff id comes only from the token. Role is then read from the database.
- * - Without a token, the legacy x-staff-id / x-staff-role headers are still read for
- *   old tills, unless REQUIRE_STAFF_TOKEN=true, which rejects them.
+ * - Client-supplied x-staff-id / x-staff-role headers never establish identity.
  */
 async function resolveStaffInputs(
   request: Request,
@@ -219,10 +218,12 @@ async function resolveStaffInputs(
     return { staffId: claims.sid, staffRole: '', viaToken: true };
   }
 
-  if ((headerStaffId || headerStaffRole) && String(env.REQUIRE_STAFF_TOKEN || '').toLowerCase() === 'true') {
+  // Client-supplied staff IDs and roles are never an identity source.
+  // Older clients must complete the existing PIN flow and send its signed token.
+  if (headerStaffId || headerStaffRole) {
     throw new GuardError(401, 'STAFF_TOKEN_REQUIRED', 'Staff session required. Enter your PIN again.');
   }
-  return { staffId: headerStaffId, staffRole: headerStaffRole, viaToken: false };
+  return { staffId: '', staffRole: '', viaToken: false };
 }
 
 function isMissingTableError(err: unknown): boolean {
