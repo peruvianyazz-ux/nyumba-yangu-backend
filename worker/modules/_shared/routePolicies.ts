@@ -879,7 +879,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/price-intelligence/basket-optimize": {"kind":"public"},
   "GET /api/v2/partners/rules": {"kind":"business","permission":"reports.view","branchScope":"branch"},
   "POST /api/v2/partners/rules": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
-  "GET /api/v2/partners": {"kind":"business","permission":"reports.view","branchScope":"none"},
+  "GET /api/v2/partners": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/partners": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "PATCH /api/v2/partners/:id": {"kind":"business","permission":"branches.manage","branchScope":"none"},
   "GET /api/v2/partners/schedules": {"kind":"business","permission":"reports.view","branchScope":"none"},
