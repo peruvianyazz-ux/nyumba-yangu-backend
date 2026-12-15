@@ -890,7 +890,7 @@ This is the route-policy inventory, not proof that each handler's SQL is tenant-
 | `GET /api/v2/partners/reconciliations/:id` | business | reports.view | consolidated | `tests/wp04-auth-tenancy.test.ts` — parent direct-ID is tenant/branch scoped; nested lines only load after parent verification |
 | `POST /api/v2/partners/:id/reconciliations/import` | business | ledger.post | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `POST /api/v2/partners/reconciliations/:id/settle` | business | ledger.post | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
-| `GET /api/v2/partners/reports/performance` | business | reports.view | none | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
+| `GET /api/v2/partners/reports/performance` | business | reports.view | consolidated | `tests/wp04-auth-tenancy.test.ts` — owner consolidated; branch-assigned staff restricted; related rows must match parent branch |
 | `GET /api/v2/ads/rules` | business | reports.view | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `POST /api/v2/ads/rules` | business | branches.manage | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `GET /api/v2/ads/wallet` | business | reports.view | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
