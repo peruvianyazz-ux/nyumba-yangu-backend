@@ -215,7 +215,7 @@ async function resolveStaffInputs(
     if (headerStaffId && headerStaffId !== claims.sid) {
       throw new GuardError(403, 'STAFF_IDENTITY_MISMATCH', 'Staff header does not match the staff session.');
     }
-    return { staffId: claims.sid, staffRole: '', viaToken: true };
+    return { staffId: claims.sid, staffRole: headerStaffRole, viaToken: true };
   }
 
   if ((headerStaffId || headerStaffRole) && String(env.REQUIRE_STAFF_TOKEN || '').toLowerCase() === 'true') {
@@ -412,7 +412,10 @@ export async function resolveStaffActorForBusiness(
   const staffRoleHdr = inputs.staffRole;
 
   if (staffRoleHdr && !ALLOWED_STAFF_ROLES.has(staffRoleHdr as BusinessRole)) {
-    throw new GuardError(403, 'FORBIDDEN', 'Invalid or disallowed staff role header.');
+    throw new GuardError(403, 'ROLE_ESCALATION_DENIED', 'Invalid or disallowed staff role header.');
+  }
+  if (staffRoleHdr && !staffIdHdr) {
+    throw new GuardError(403, 'ROLE_ESCALATION_DENIED', 'A staff role cannot be asserted without a verified staff identity.');
   }
 
   const isDbAdmin = Boolean(user.admin);
@@ -427,10 +430,12 @@ export async function resolveStaffActorForBusiness(
         throw err;
       });
 
+    if (!shopStaffRow) {
+      throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership no longer exists.');
+    }
     if (
-      shopStaffRow &&
-      (Number(shopStaffRow.active) !== 1 ||
-        (shopStaffRow.status && shopStaffRow.status.toLowerCase() !== 'active'))
+      Number(shopStaffRow.active) !== 1 ||
+      (shopStaffRow.status && shopStaffRow.status.toLowerCase() !== 'active')
     ) {
       throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership is inactive or revoked.');
     }
@@ -546,13 +551,23 @@ export async function requireBusiness(
     throw new GuardError(403, 'FORBIDDEN', 'Business account required');
   }
 
+  const hasStaffHeaders = ['x-staff-id', 'x-staff-role', 'x-staff-token'].some((name) =>
+    Boolean(String(request.headers.get(name) || '').trim())
+  );
+  if (user.admin && hasStaffHeaders) {
+    throw new GuardError(403, 'ROLE_ESCALATION_DENIED', 'Platform admins cannot use tenant staff headers.');
+  }
+
   const profileBranchIds = resolveBranchIds(user.vendor_profile);
   const staffInputs = await resolveStaffInputs(request, env, user.uid);
   const staffIdHdr = staffInputs.staffId;
   const staffRoleHdr = staffInputs.staffRole;
 
   if (staffRoleHdr && !ALLOWED_STAFF_ROLES.has(staffRoleHdr as BusinessRole)) {
-    throw new GuardError(403, 'FORBIDDEN', 'Invalid or disallowed x-staff-role header.');
+    throw new GuardError(403, 'ROLE_ESCALATION_DENIED', 'Invalid or disallowed x-staff-role header.');
+  }
+  if (staffRoleHdr && !staffIdHdr) {
+    throw new GuardError(403, 'ROLE_ESCALATION_DENIED', 'A staff role cannot be asserted without a verified staff identity.');
   }
 
   let organisationId = `org_${user.uid}`;
@@ -613,14 +628,15 @@ export async function requireBusiness(
         : Promise.resolve(null),
     ]);
 
-    if (bizRow) {
-      const bizStatus = String(bizRow.status || 'ACTIVE').trim().toUpperCase();
-      if (bizStatus === 'REVOKED' || bizStatus === 'DELETED' || bizStatus === 'INACTIVE') {
-        throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account is inactive or revoked.');
-      }
-      organisationId = bizRow.organisation_id;
-      legalEntityId = bizRow.legal_entity_id;
+    if (!bizRow) {
+      throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account could not be verified.');
     }
+    const bizStatus = String(bizRow.status || '').trim().toUpperCase();
+    if (bizStatus !== 'ACTIVE') {
+      throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account is not active.');
+    }
+    organisationId = bizRow.organisation_id;
+    legalEntityId = bizRow.legal_entity_id;
 
     const allDbBranches = branchRes.results || [];
     if (allDbBranches.length > 0) {
@@ -636,10 +652,12 @@ export async function requireBusiness(
     const activeAssignRows = allAssignRows.filter((r) => Number(r.active) === 1);
 
     if (staffIdHdr) {
+      if (!shopStaffRow) {
+        throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership no longer exists.');
+      }
       if (
-        shopStaffRow &&
-        (Number(shopStaffRow.active) !== 1 ||
-          (shopStaffRow.status && shopStaffRow.status.toLowerCase() !== 'active'))
+        Number(shopStaffRow.active) !== 1 ||
+        (shopStaffRow.status && shopStaffRow.status.toLowerCase() !== 'active')
       ) {
         throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership is inactive or revoked.');
       }
