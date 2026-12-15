@@ -929,13 +929,18 @@ export function resolveConsolidatedOrBranchScope(
   opts?: { allowStar?: boolean }
 ): string {
   const raw = typeof requested === 'string' ? requested.trim() : '';
-  if (!raw || raw === '__consolidated__' || (opts?.allowStar && raw === '*')) {
-    const activeAssigns = ctx.assignments.filter((a) => a.active);
-    const hasBroadScope = activeAssigns.some((a) => a.scope_type !== 'branch');
-    if (
-      ctx.role === 'cashier' ||
-      (activeAssigns.length > 0 && !hasBroadScope)
-    ) {
+  const activeAssigns = ctx.assignments.filter((a) => a.active);
+  const hasBroadScope = activeAssigns.some((a) => a.scope_type !== 'branch');
+  const branchRestricted =
+    ctx.role === 'cashier' || (activeAssigns.length > 0 && !hasBroadScope);
+
+  // An omitted branch defaults to the actor's assigned branch; only an explicit
+  // consolidated or wildcard request is denied for branch-restricted actors.
+  if (!raw) {
+    return branchRestricted ? resolveTenantBranchId(ctx, undefined) : '__consolidated__';
+  }
+  if (raw === '__consolidated__' || (opts?.allowStar && raw === '*')) {
+    if (branchRestricted) {
       throw new GuardError(
         403,
         'FORBIDDEN',
