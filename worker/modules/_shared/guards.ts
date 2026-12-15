@@ -1081,11 +1081,14 @@ export class TenantRepository {
     this.assertTenantTable(table);
     const limitRaw = Number(opts?.limit ?? 100);
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.trunc(limitRaw))) : 100;
-    const orderBy = opts?.orderBy || 'id';
-    if (!/^[a-z_][a-z0-9_]*$/i.test(orderBy)) {
-      throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository sort column.');
-    }
-    const direction = opts?.direction === 'DESC' ? 'DESC' : 'ASC';
+    const defaultDirection = opts?.direction === 'DESC' ? 'DESC' : 'ASC';
+    const orderBy = (opts?.orderBy || 'id').split(',').map((term) => {
+      const match = term.trim().match(/^([a-z_][a-z0-9_]*)(?:\\s+(ASC|DESC))?$/i);
+      if (!match) {
+        throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository sort column.');
+      }
+      return `${match[1]} ${String(match[2] || defaultDirection).toUpperCase()}`;
+    }).join(', ');
     const where = ['business_id = ?'];
     const bindings: unknown[] = [this.businessId];
     const effectiveBranch = this.effectiveBranch(opts?.branchId);
@@ -1102,7 +1105,7 @@ export class TenantRepository {
     }
     bindings.push(limit);
     const result = await this.db.prepare(
-      `SELECT * FROM ${table} WHERE ${where.join(' AND ')} ORDER BY ${orderBy} ${direction} LIMIT ?`
+      `SELECT * FROM ${table} WHERE ${where.join(' AND ')} ORDER BY ${orderBy} LIMIT ?`
     ).bind(...bindings).all<T>();
     return result.results || [];
   }
