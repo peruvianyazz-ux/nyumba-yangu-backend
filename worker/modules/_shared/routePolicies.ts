@@ -900,7 +900,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/partners/reconciliations/:id": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/partners/:id/reconciliations/import": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/partners/reconciliations/:id/settle": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
-  "GET /api/v2/partners/reports/performance": {"kind":"business","permission":"reports.view","branchScope":"none"},
+  "GET /api/v2/partners/reports/performance": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "GET /api/v2/ads/rules": {"kind":"business","permission":"reports.view","branchScope":"branch"},
   "POST /api/v2/ads/rules": {"kind":"business","permission":"branches.manage","branchScope":"branch","allowStarBranch":true},
   "GET /api/v2/ads/wallet": {"kind":"business","permission":"reports.view","branchScope":"branch"},
