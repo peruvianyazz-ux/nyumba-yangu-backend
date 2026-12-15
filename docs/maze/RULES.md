@@ -5,8 +5,10 @@ REPO MAP (do not rediscover)
 - Guards: worker/modules/_shared/guards.ts (requireBusiness). Env: src/shared/runtimeEnv.ts, frontendEnv.ts. Passwords: src/shared/passwordHash.ts. Daraja: src/shared/darajaCrypto.ts, platformStk.ts.
 - Existing tables include users, sessions, roles, role_permissions, role_assignments, branches, approvals, audit_events, devices. Migrations: migrations/ (latest 0087; next 0088).
 - Tests: npm test (node:test via tsx; local in-memory SQLite, no Cloudflare usage). Turso helpers (tests/helpers/testDb.ts) are optional and dev-only; never import them or @libsql from src/ or worker/. Types: npm run lint. Install: bun install --frozen-lockfile.
-- WP00-WP02 done. WP03 is implemented; H1-H4 are committed; H5-H7 are open. Do not rebuild WP03.
+- WP00-WP02 done. WP03 is implemented; H1-H7 and 04A-1 to 04A-3 are committed. Do not rebuild them.
 - WP04 is partly implemented (tests/wp04-auth-tenancy.test.ts). Tasks 04A/04B verify and finish it. Do not rewrite it.
+FINISH LINE (every task)
+- Before reporting done: npm run lint, run the test file you added, then git status --short. Every imported file must be new or modified in the list. Never reformat package.json or drop "packageManager". Report the changed file list.
 EFFICIENCY
 - Implement directly. No audits, plans or progress chatter. Open only what you edit or call.
 - If something requested already exists, verify and complete it; do not rewrite it.
