@@ -663,8 +663,8 @@ export const orgRbacModule: WorkerModule = {
       if (!subjectUid || !roleId) {
         throw new GuardError(400, 'MISSING_FIELDS', 'subject_uid and role_id are required.');
       }
-      if (roleId === 'admin') {
-        throw new GuardError(403, 'FORBIDDEN', 'Platform admin role cannot be assigned within a tenant business.');
+      if (roleId === 'admin' && ctx.role !== 'admin') {
+        throw new GuardError(403, 'FORBIDDEN', 'Only platform admins may assign admin role.');
       }
 
       const subjectType =

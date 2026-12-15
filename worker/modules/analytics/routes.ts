@@ -21,9 +21,6 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
-  requirePlatformAdmin,
-  requireSessionIdentity,
-  resolvePlatformTargetBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import {
@@ -233,35 +230,11 @@ async function resolveAnalyticsPrincipal(
     };
   }
 
-  const identity = await requireSessionIdentity(request, env);
-  if (identity.is_platform_admin) {
-    const adminCtx = await requirePlatformAdmin(request, env);
-    const targetBiz =
-      typeof opts.requestedBusinessId === 'string' && opts.requestedBusinessId.trim()
-        ? opts.requestedBusinessId.trim()
-        : '';
-    if (!targetBiz && adminCtx.role !== 'vendor') {
-      throw new GuardError(400, 'MISSING_BUSINESS_ID', 'business_id is required for platform admin analytics queries.');
-    }
-    const reqBranch =
-      typeof opts.requestedBranchId === 'string' && opts.requestedBranchId.trim()
-        ? opts.requestedBranchId.trim().slice(0, 48)
-        : null;
-    return {
-      kind: 'session',
-      businessId: targetBiz || adminCtx.uid,
-      branchId: reqBranch,
-      actorUid: effectiveActorUid(adminCtx),
-      isAdmin: true,
-    };
-  }
-
   const ctx = await requireBusiness(request, env);
   if (opts.requiredScope === 'analytics:read') {
     requirePermission(ctx, 'reports.view');
   } else {
-    requirePermission(ctx, 'branches.manage');
-    if (ctx.role !== 'owner') {
+    if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
       throw new GuardError(
         403,
         'FORBIDDEN',
@@ -280,7 +253,7 @@ async function resolveAnalyticsPrincipal(
     businessId,
     branchId: reqBranch,
     actorUid: effectiveActorUid(ctx),
-    isAdmin: false,
+    isAdmin: ctx.is_platform_admin,
     ctx,
   };
 }
@@ -617,22 +590,13 @@ export const analyticsModule: WorkerModule = {
 
     // 6. Scoped API Key Management (Owner / Admin only)
     router.get('/api/v2/analytics/api-keys', async ({ request, env, url }) => {
-      const identity = await requireSessionIdentity(request, env);
-      const isPlatformAdmin = identity.is_platform_admin;
-      let businessId: string;
-      let includePlatform = false;
-      if (isPlatformAdmin) {
-        const adminCtx = await requirePlatformAdmin(request, env);
-        includePlatform = url.searchParams.get('scope') === 'all';
-        businessId = resolvePlatformTargetBusinessId(adminCtx, url.searchParams.get('business_id'));
-      } else {
-        const ctx = await requireBusiness(request, env);
-        requirePermission(ctx, 'reports.view');
-        if (ctx.role !== 'owner') {
-          throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can view analytics API keys.');
-        }
-        businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const ctx = await requireBusiness(request, env);
+      if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
+        throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can view analytics API keys.');
       }
+      const includePlatform =
+        ctx.is_platform_admin && url.searchParams.get('scope') === 'all';
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const res = includePlatform
         ? await env.DB.prepare(
@@ -661,46 +625,24 @@ export const analyticsModule: WorkerModule = {
     });
 
     router.post('/api/v2/analytics/api-keys', async ({ request, env }) => {
-      const identity = await requireSessionIdentity(request, env);
+      const ctx = await requireBusiness(request, env);
+      if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
+        throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can create analytics API keys.');
+      }
       const body = await readJsonBody(request);
       const requestedBiz = cleanText(body.business_id, 96);
-
       let targetBusinessId: string;
-      let scopeBusinessId: string;
-      let actorUid: string;
-      let branchId: string | null = null;
-
-      if (identity.is_platform_admin) {
-        const adminCtx = await requirePlatformAdmin(request, env);
-        targetBusinessId = requestedBiz === '*' ? '*' : resolvePlatformTargetBusinessId(adminCtx, requestedBiz);
-        scopeBusinessId = adminCtx.uid;
-        actorUid = effectiveActorUid(adminCtx);
-        branchId =
-          targetBusinessId === '*'
-            ? null
-            : typeof body.branch_id === 'string' && body.branch_id.trim()
-              ? body.branch_id.trim().slice(0, 48)
-              : null;
-      } else {
-        const ctx = await requireBusiness(request, env);
-        requirePermission(ctx, 'branches.manage');
-        if (ctx.role !== 'owner') {
-          throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can create analytics API keys.');
-        }
-        if (requestedBiz === '*') {
+      if (requestedBiz === '*') {
+        if (!ctx.is_platform_admin) {
           throw new GuardError(403, 'FORBIDDEN', 'Only Platform Admins can issue platform-wide (*) analytics keys.');
         }
+        targetBusinessId = '*';
+      } else {
         targetBusinessId = resolveBusinessId(ctx, requestedBiz);
-        scopeBusinessId = ctx.business_id;
-        actorUid = effectiveActorUid(ctx);
-        branchId =
-          typeof body.branch_id === 'string' && body.branch_id.trim()
-            ? resolveBranchId(ctx, body.branch_id)
-            : null;
       }
 
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, scopeBusinessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const name = cleanText(body.name, 80);
@@ -708,6 +650,12 @@ export const analyticsModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_KEY_NAME', 'name is required for the analytics API key.');
       }
 
+      const branchId =
+        targetBusinessId === '*'
+          ? null
+          : typeof body.branch_id === 'string' && body.branch_id.trim()
+            ? resolveBranchId(ctx, body.branch_id)
+            : null;
       const scopes = normalizeScopes(body.scopes);
       const expiresDays =
         body.expires_in_days !== undefined && body.expires_in_days !== null && body.expires_in_days !== ''
@@ -731,7 +679,7 @@ export const analyticsModule: WorkerModule = {
         last_used_at: null,
         expires_at: expiresAt,
         revoked_at: null,
-        created_by: actorUid,
+        created_by: effectiveActorUid(ctx),
         created_at: nowIso,
       };
 
@@ -763,7 +711,7 @@ export const analyticsModule: WorkerModule = {
           ),
         buildIdempotencyStatement(
           env.DB,
-          scopeBusinessId,
+          ctx.business_id,
           idempotencyKey,
           'analytics_api_keys',
           keyId,
@@ -776,19 +724,9 @@ export const analyticsModule: WorkerModule = {
     });
 
     router.post('/api/v2/analytics/api-keys/:id/revoke', async ({ request, env, params }) => {
-      const identity = await requireSessionIdentity(request, env);
-      const isPlatformAdmin = identity.is_platform_admin;
-      let scopeBusinessId: string;
-      if (isPlatformAdmin) {
-        const adminCtx = await requirePlatformAdmin(request, env);
-        scopeBusinessId = adminCtx.uid;
-      } else {
-        const ctx = await requireBusiness(request, env);
-        requirePermission(ctx, 'branches.manage');
-        if (ctx.role !== 'owner') {
-          throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can revoke analytics API keys.');
-        }
-        scopeBusinessId = ctx.business_id;
+      const ctx = await requireBusiness(request, env);
+      if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
+        throw new GuardError(403, 'FORBIDDEN', 'Only Business Owners or Admins can revoke analytics API keys.');
       }
       const body = await readJsonBody(request);
       const keyId = cleanText(params.id, 64);
@@ -796,7 +734,7 @@ export const analyticsModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_KEY_ID', 'API key id is required.');
       }
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, scopeBusinessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const existing = await env.DB.prepare(
@@ -808,7 +746,7 @@ export const analyticsModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'API_KEY_NOT_FOUND', 'Analytics API key not found.');
       }
-      if (!isPlatformAdmin && existing.business_id !== scopeBusinessId) {
+      if (!ctx.is_platform_admin && existing.business_id !== ctx.business_id) {
         throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation: cannot revoke another business key.');
       }
 
@@ -829,7 +767,7 @@ export const analyticsModule: WorkerModule = {
           .bind(nowIso, keyId, existing.business_id),
         buildIdempotencyStatement(
           env.DB,
-          scopeBusinessId,
+          ctx.business_id,
           idempotencyKey,
           'analytics_api_keys',
           keyId,
@@ -895,41 +833,18 @@ export const analyticsModule: WorkerModule = {
     });
 
     router.post('/api/v2/analytics/calendar-rules', async ({ request, env }) => {
-      const identity = await requireSessionIdentity(request, env);
-      const body = await readJsonBody(request);
-      let businessId: string;
-      let scopeBusinessId: string;
-      let actorUid: string;
-      let branchId: string;
-      if (identity.is_platform_admin) {
-        const adminCtx = await requirePlatformAdmin(request, env);
-        businessId = resolvePlatformTargetBusinessId(adminCtx, body.business_id);
-        scopeBusinessId = adminCtx.uid;
-        actorUid = effectiveActorUid(adminCtx);
-        branchId =
-          typeof body.branch_id === 'string' && body.branch_id.trim()
-            ? body.branch_id.trim().slice(0, 48)
-            : '*';
-      } else {
-        const ctx = await requireBusiness(request, env);
-        requirePermission(ctx, 'branches.manage');
-        if (ctx.role !== 'owner') {
-          throw new GuardError(
-            403,
-            'FORBIDDEN',
-            'Only Business Owners or Platform Admins can manage forecast calendar rules.'
-          );
-        }
-        businessId = resolveBusinessId(ctx, body.business_id);
-        scopeBusinessId = ctx.business_id;
-        actorUid = effectiveActorUid(ctx);
-        branchId =
-          typeof body.branch_id === 'string' && body.branch_id.trim()
-            ? resolveBranchId(ctx, body.branch_id)
-            : '*';
+      const ctx = await requireBusiness(request, env);
+      if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          'Only Business Owners or Platform Admins can manage forecast calendar rules.'
+        );
       }
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, scopeBusinessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const eventType = cleanText(body.event_type, 24) as CalendarRuleEventType;
@@ -972,9 +887,14 @@ export const analyticsModule: WorkerModule = {
         body.weight !== undefined && Number.isFinite(Number(body.weight))
           ? Math.max(0.1, Math.min(5, Number(body.weight)))
           : 1.0;
+      const branchId =
+        typeof body.branch_id === 'string' && body.branch_id.trim()
+          ? resolveBranchId(ctx, body.branch_id)
+          : '*';
       const notes = cleanText(body.notes, 240) || null;
       const nowIso = new Date().toISOString();
       const ruleId = nextId('fcal');
+      const actorUid = effectiveActorUid(ctx);
 
       const rule: ForecastCalendarRuleRecord = {
         id: ruleId,

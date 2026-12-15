@@ -245,33 +245,12 @@ function normalizeTenantRole(raw: unknown): BusinessRole | null {
   return ALLOWED_TENANT_ROLES.has(clean) ? clean : null;
 }
 
-export type RouteAccessMode =
-  | 'public'
-  | 'session'
-  | 'platform_admin'
-  | 'business'
-  | 'business_or_platform_admin'
-  | 'analytics_principal';
-
-export type RouteBranchScopeMode = 'none' | 'branch' | 'consolidated';
-
-export interface RouteAuthPolicy {
-  access: RouteAccessMode;
-  permission?: string;
-  permissionsAny?: readonly string[];
-  platformPermission?: string;
-  branchScope?: RouteBranchScopeMode;
-  allowStarBranch?: boolean;
-  analyticsScope?: 'analytics:read' | 'analytics:ingest';
-}
-
-export interface AuthorizedRouteContext {
-  access: RouteAccessMode;
-  identity: SessionIdentity | null;
-  platformAdmin: PlatformAdminContext | null;
-  business: BusinessContext | null;
-  businessId: string | null;
-  branchId?: string;
+function normalizeRoleAssignmentCode(raw: unknown, allowAdmin: boolean): BusinessRole | null {
+  const clean = String(raw || '').trim().toLowerCase() as BusinessRole;
+  if (clean === 'admin') {
+    return allowAdmin ? 'admin' : null;
+  }
+  return ALLOWED_TENANT_ROLES.has(clean) ? clean : null;
 }
 
 interface SessionUserRow {
@@ -287,7 +266,6 @@ interface BusinessMetaRow {
   organisation_id: string;
   legal_entity_id: string;
   status: string;
-  org_status?: string | null;
 }
 
 interface BranchMetaRow {
@@ -388,8 +366,7 @@ export async function requirePlatformAdmin(
   }
   const staffIdHdr = String(request.headers.get('x-staff-id') || '').trim();
   const staffRoleHdr = String(request.headers.get('x-staff-role') || '').trim();
-  const staffTokenHdr = String(request.headers.get('x-staff-token') || '').trim();
-  if (staffIdHdr || staffRoleHdr || staffTokenHdr) {
+  if (staffIdHdr || staffRoleHdr) {
     throw new GuardError(
       403,
       'FORBIDDEN',
@@ -423,10 +400,6 @@ export async function resolveStaffActorForBusiness(
   staffId: string | null;
   isStaffActor: boolean;
 }> {
-  if (user.role !== 'vendor') {
-    throw new GuardError(403, 'FORBIDDEN', 'Business account required');
-  }
-
   const inputs = await resolveStaffInputs(request, opts?.env ?? {}, user.uid);
   const fallbackStaffId = String(opts?.fallbackStaffId || '').trim().slice(0, 96);
   const staffIdHdr = inputs.staffId || (inputs.viaToken ? '' : fallbackStaffId);
@@ -436,17 +409,15 @@ export async function resolveStaffActorForBusiness(
     throw new GuardError(403, 'FORBIDDEN', 'Invalid or disallowed staff role header.');
   }
 
+  const isDbAdmin = Boolean(user.admin);
+
   if (staffIdHdr) {
-    let hasShopStaffTable = true;
     const shopStaffRow = await db
       .prepare('SELECT id, shop_uid, role, active, status FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
       .bind(user.uid, staffIdHdr)
       .first<ShopStaffRow>()
       .catch((err) => {
-        if (isMissingTableError(err)) {
-          hasShopStaffTable = false;
-          return null;
-        }
+        if (isMissingTableError(err)) return null;
         throw err;
       });
 
@@ -476,17 +447,6 @@ export async function resolveStaffActorForBusiness(
     const activeAssigns = allAssigns.filter((r) => Number(r.active) === 1);
     if (allAssigns.length > 0 && activeAssigns.length === 0) {
       throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff role assignment has been revoked.');
-    }
-
-    if (hasShopStaffTable && !shopStaffRow) {
-      if (allAssigns.length > 0) {
-        throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership no longer exists or has been revoked.');
-      }
-      throw new GuardError(
-        403,
-        'STAFF_NOT_FOUND',
-        'Staff member is not active or does not belong to this business.'
-      );
     }
 
     if (!shopStaffRow && activeAssigns.length === 0) {
@@ -542,15 +502,11 @@ export async function resolveStaffActorForBusiness(
   }
 
   const baseRole =
-    activeUserAssigns.length > 0
-      ? normalizeTenantRole(activeUserAssigns[0]?.role_id)
-      : 'owner';
-  if (!baseRole) {
-    throw new GuardError(403, 'FORBIDDEN', 'Business role configuration is invalid.');
-  }
+    normalizeRoleAssignmentCode(activeUserAssigns[0]?.role_id, isDbAdmin) ||
+    (isDbAdmin ? 'admin' : 'owner');
 
   if (staffRoleHdr) {
-    if (baseRole !== 'owner' && staffRoleHdr !== baseRole) {
+    if (baseRole !== 'owner' && baseRole !== 'admin' && staffRoleHdr !== baseRole) {
       throw new GuardError(
         403,
         'ROLE_ESCALATION_DENIED',
@@ -579,7 +535,8 @@ export async function requireBusiness(
 ): Promise<BusinessContext> {
   const user = await requireSessionIdentity(request, env);
 
-  if (user.role !== 'vendor') {
+  const isDbAdmin = Boolean(user.admin);
+  if (user.role !== 'vendor' && !isDbAdmin) {
     throw new GuardError(403, 'FORBIDDEN', 'Business account required');
   }
 
@@ -599,33 +556,19 @@ export async function requireBusiness(
   const branchLegalEntityMap: Record<string, string> = {};
   let assignments: ScopedRoleAssignment[] = [];
   let permissionsSource: 'db' | 'legacy_fallback' = 'legacy_fallback';
-  let role: BusinessRole = 'owner';
-  const isPlatformAdmin = false;
+  let role: BusinessRole = isDbAdmin ? 'admin' : 'owner';
+  let isPlatformAdmin = isDbAdmin;
 
   try {
     const subjectUid = staffIdHdr || user.uid;
-    let hasShopStaffTable = true;
     const [bizRow, branchRes, assignRes, shopStaffRow] = await Promise.all([
       env.DB.prepare(
-        `SELECT b.id, b.organisation_id, b.legal_entity_id, b.status, o.status AS org_status
-         FROM businesses b
-         LEFT JOIN organisations o ON o.id = b.organisation_id
-         WHERE b.id = ? LIMIT 1`
+        'SELECT id, organisation_id, legal_entity_id, status FROM businesses WHERE id = ? LIMIT 1'
       )
         .bind(user.uid)
         .first<BusinessMetaRow>()
-        .catch(async (err) => {
-          if (isMissingTableError(err)) {
-            return env.DB.prepare(
-              'SELECT id, organisation_id, legal_entity_id, status FROM businesses WHERE id = ? LIMIT 1'
-            )
-              .bind(user.uid)
-              .first<BusinessMetaRow>()
-              .catch((innerErr) => {
-                if (isMissingTableError(innerErr)) return null;
-                throw innerErr;
-              });
-          }
+        .catch((err) => {
+          if (isMissingTableError(err)) return null;
           throw err;
         }),
       env.DB.prepare(
@@ -658,10 +601,7 @@ export async function requireBusiness(
             .bind(user.uid, staffIdHdr)
             .first<ShopStaffRow>()
             .catch((err) => {
-              if (isMissingTableError(err)) {
-                hasShopStaffTable = false;
-                return null;
-              }
+              if (isMissingTableError(err)) return null;
               throw err;
             })
         : Promise.resolve(null),
@@ -669,17 +609,7 @@ export async function requireBusiness(
 
     if (bizRow) {
       const bizStatus = String(bizRow.status || 'ACTIVE').trim().toUpperCase();
-      const orgStatus = String(bizRow.org_status || 'ACTIVE').trim().toUpperCase();
-      if (
-        bizStatus === 'REVOKED' ||
-        bizStatus === 'DELETED' ||
-        bizStatus === 'INACTIVE' ||
-        bizStatus === 'SUSPENDED' ||
-        orgStatus === 'REVOKED' ||
-        orgStatus === 'DELETED' ||
-        orgStatus === 'INACTIVE' ||
-        orgStatus === 'SUSPENDED'
-      ) {
+      if (bizStatus === 'REVOKED' || bizStatus === 'DELETED' || bizStatus === 'INACTIVE') {
         throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account is inactive or revoked.');
       }
       organisationId = bizRow.organisation_id;
@@ -712,21 +642,6 @@ export async function requireBusiness(
         throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff role assignment has been revoked.');
       }
 
-      if (hasShopStaffTable && !shopStaffRow) {
-        if (allAssignRows.length > 0) {
-          throw new GuardError(
-            403,
-            'MEMBERSHIP_REVOKED',
-            'Staff membership no longer exists or has been revoked.'
-          );
-        }
-        throw new GuardError(
-          403,
-          'STAFF_NOT_FOUND',
-          'Staff member is not active or does not belong to this business.'
-        );
-      }
-
       if (!shopStaffRow && activeAssignRows.length === 0) {
         throw new GuardError(
           403,
@@ -752,6 +667,7 @@ export async function requireBusiness(
       }
 
       role = verifiedStaffRole;
+      isPlatformAdmin = false;
     } else {
       if (allAssignRows.length > 0 && activeAssignRows.length === 0) {
         throw new GuardError(
@@ -762,15 +678,11 @@ export async function requireBusiness(
       }
 
       const dbUserRole =
-        activeAssignRows.length > 0
-          ? normalizeTenantRole(activeAssignRows[0]?.role_id)
-          : 'owner';
-      if (!dbUserRole) {
-        throw new GuardError(403, 'FORBIDDEN', 'Business role configuration is invalid.');
-      }
+        normalizeRoleAssignmentCode(activeAssignRows[0]?.role_id, isDbAdmin) ||
+        (isDbAdmin ? 'admin' : 'owner');
 
       if (staffRoleHdr) {
-        if (dbUserRole !== 'owner' && staffRoleHdr !== dbUserRole) {
+        if (dbUserRole !== 'owner' && dbUserRole !== 'admin' && staffRoleHdr !== dbUserRole) {
           throw new GuardError(
             403,
             'ROLE_ESCALATION_DENIED',
@@ -778,8 +690,10 @@ export async function requireBusiness(
           );
         }
         role = staffRoleHdr as BusinessRole;
+        isPlatformAdmin = false;
       } else {
         role = dbUserRole;
+        isPlatformAdmin = isDbAdmin && dbUserRole === 'admin';
       }
     }
 
@@ -840,7 +754,8 @@ export async function requireBusiness(
         'Staff member cannot be verified without RBAC tables.'
       );
     }
-    role = staffRoleHdr ? (staffRoleHdr as BusinessRole) : 'owner';
+    role = staffRoleHdr ? (staffRoleHdr as BusinessRole) : isDbAdmin ? 'admin' : 'owner';
+    isPlatformAdmin = isDbAdmin && !staffRoleHdr;
     assignments = [buildFallbackAssignment(user.uid, user.uid, role, null)];
     permissionsSource = 'legacy_fallback';
   }
@@ -900,254 +815,12 @@ export function resolveTenantBusinessId(
  * Explicitly resolves a target business_id ONLY on designated platform-admin routes.
  */
 export function resolvePlatformTargetBusinessId(
-  ctx:
-    | PlatformAdminContext
-    | Pick<BusinessContext, 'business_id' | 'is_platform_admin' | 'role'>
-    | (Pick<PlatformAdminContext, 'uid' | 'is_platform_admin' | 'role'> & { business_id?: string }),
+  ctx: Pick<BusinessContext, 'business_id' | 'is_platform_admin' | 'role'>,
   requested: unknown
 ): string {
   assertPlatformAdmin(ctx);
   const clean = typeof requested === 'string' ? requested.trim() : '';
-  const fallback =
-    'business_id' in ctx && typeof ctx.business_id === 'string' && ctx.business_id
-      ? ctx.business_id
-      : 'uid' in ctx && typeof ctx.uid === 'string'
-        ? ctx.uid
-        : '';
-  return clean || fallback;
-}
-
-async function extractRequestScopeInputs(
-  request: Request
-): Promise<{ businessId?: string; branchId?: string }> {
-  const url = new URL(request.url);
-  let businessId = url.searchParams.get('business_id') ?? undefined;
-  let branchId = url.searchParams.get('branch_id') ?? undefined;
-
-  if (
-    request.method !== 'GET' &&
-    request.method !== 'HEAD' &&
-    (businessId === undefined || branchId === undefined)
-  ) {
-    const contentType = String(request.headers.get('content-type') || '').toLowerCase();
-    const looksJson = !contentType || contentType.includes('application/json');
-    if (looksJson && request.body) {
-      try {
-        const text = await request.clone().text();
-        if (text.trim().startsWith('{')) {
-          const parsed = JSON.parse(text) as Record<string, unknown>;
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            if (businessId === undefined && typeof parsed.business_id === 'string') {
-              businessId = parsed.business_id;
-            }
-            if (branchId === undefined && typeof parsed.branch_id === 'string') {
-              branchId = parsed.branch_id;
-            }
-          }
-        }
-      } catch {
-        // Ignore unparseable/non-JSON bodies here; route handler will validate payload shape.
-      }
-    }
-  }
-
-  return { businessId, branchId };
-}
-
-function hasAnalyticsApiKeyHeader(request: Request): boolean {
-  if (String(request.headers.get('x-analytics-key') || '').trim()) {
-    return true;
-  }
-  const auth = String(request.headers.get('authorization') || '').trim();
-  if (auth.toLowerCase().startsWith('bearer ')) {
-    const token = auth.slice(7).trim();
-    if (token.startsWith('mza_')) return true;
-  }
-  return false;
-}
-
-/**
- * Single central authorization entry point for module routes.
- * Enforces default deny when no policy (or no permission on a business policy) is declared,
- * verifies authenticated identity, separates platform privileges from tenant roles,
- * checks verified business + active staff/membership, validates branch scope, and enforces RBAC permission.
- */
-export async function authorizeRoute(
-  request: Request,
-  env: Env,
-  policy: RouteAuthPolicy | null | undefined,
-  opts?: { requestedBusinessId?: unknown; requestedBranchId?: unknown }
-): Promise<AuthorizedRouteContext> {
-  if (!policy || typeof policy !== 'object' || !policy.access) {
-    throw new GuardError(
-      403,
-      'AUTHZ_POLICY_MISSING',
-      'Access denied: route authorization policy is not declared.'
-    );
-  }
-
-  if (policy.access === 'public') {
-    return {
-      access: 'public',
-      identity: null,
-      platformAdmin: null,
-      business: null,
-      businessId: null,
-    };
-  }
-
-  if (policy.access === 'session') {
-    const identity = await requireSessionIdentity(request, env);
-    return {
-      access: 'session',
-      identity,
-      platformAdmin: null,
-      business: null,
-      businessId: null,
-    };
-  }
-
-  if (policy.access === 'platform_admin') {
-    const admin = await requirePlatformAdmin(request, env);
-    if (policy.platformPermission) {
-      const check = evaluatePermission(
-        {
-          uid: admin.uid,
-          business_id: admin.uid,
-          organisation_id: '',
-          legal_entity_id: '',
-          role: 'admin',
-          is_platform_admin: true,
-          branch_ids: [],
-        },
-        policy.platformPermission
-      );
-      if (!check.allowed) {
-        throw new GuardError(
-          403,
-          'FORBIDDEN',
-          check.reason || `Platform admin lacks permission '${policy.platformPermission}'.`
-        );
-      }
-    }
-    return {
-      access: 'platform_admin',
-      identity: admin,
-      platformAdmin: admin,
-      business: null,
-      businessId: null,
-    };
-  }
-
-  if (policy.access === 'analytics_principal') {
-    if (hasAnalyticsApiKeyHeader(request)) {
-      return {
-        access: 'analytics_principal',
-        identity: null,
-        platformAdmin: null,
-        business: null,
-        businessId: null,
-      };
-    }
-    return authorizeRoute(
-      request,
-      env,
-      {
-        access: 'business_or_platform_admin',
-        permission: policy.analyticsScope === 'analytics:ingest' ? 'branches.manage' : 'reports.view',
-        branchScope: policy.branchScope ?? 'branch',
-        allowStarBranch: policy.allowStarBranch,
-      },
-      opts
-    );
-  }
-
-  const requiredPerms = [
-    ...(policy.permission ? [policy.permission] : []),
-    ...(policy.permissionsAny || []),
-  ]
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (requiredPerms.length === 0) {
-    throw new GuardError(
-      403,
-      'AUTHZ_PERMISSION_REQUIRED',
-      'Access denied: business route declares no required permission.'
-    );
-  }
-
-  if (policy.access === 'business_or_platform_admin') {
-    const identity = await requireSessionIdentity(request, env);
-    if (identity.is_platform_admin) {
-      const admin = await requirePlatformAdmin(request, env);
-      return {
-        access: 'platform_admin',
-        identity: admin,
-        platformAdmin: admin,
-        business: null,
-        businessId: null,
-      };
-    }
-  } else if (policy.access !== 'business') {
-    throw new GuardError(
-      403,
-      'AUTHZ_POLICY_MISSING',
-      'Access denied: unsupported route authorization mode.'
-    );
-  }
-
-  const biz = await requireBusiness(request, env);
-  const scopeInputs =
-    opts?.requestedBusinessId !== undefined || opts?.requestedBranchId !== undefined
-      ? {
-          businessId:
-            typeof opts?.requestedBusinessId === 'string' ? opts.requestedBusinessId : undefined,
-          branchId:
-            typeof opts?.requestedBranchId === 'string' ? opts.requestedBranchId : undefined,
-        }
-      : await extractRequestScopeInputs(request);
-
-  const businessId = resolveTenantBusinessId(biz, scopeInputs.businessId);
-  const rawBranch = typeof scopeInputs.branchId === 'string' ? scopeInputs.branchId.trim() : '';
-  const branchScope = policy.branchScope ?? 'none';
-
-  let permBranchId: string | undefined;
-  if (branchScope === 'consolidated') {
-    const resolvedScope = resolveConsolidatedOrBranchScope(biz, rawBranch, {
-      allowStar: policy.allowStarBranch,
-    });
-    permBranchId = resolvedScope === '__consolidated__' ? undefined : resolvedScope;
-  } else if (branchScope === 'branch') {
-    if (policy.allowStarBranch && rawBranch === '*') {
-      permBranchId = undefined;
-    } else {
-      permBranchId = resolveTenantBranchId(biz, rawBranch || undefined);
-    }
-  } else if (rawBranch) {
-    if (policy.allowStarBranch && rawBranch === '*') {
-      permBranchId = undefined;
-    } else {
-      resolveTenantBranchId(biz, rawBranch);
-      permBranchId = undefined;
-    }
-  }
-
-  const allowed = requiredPerms.some(
-    (perm) => evaluatePermission(biz, perm, permBranchId).allowed
-  );
-  if (!allowed) {
-    requirePermission(biz, requiredPerms[0], permBranchId);
-  }
-
-  return {
-    access: 'business',
-    identity: null,
-    platformAdmin: null,
-    business: biz,
-    businessId,
-    branchId: permBranchId,
-  };
+  return clean || ctx.business_id;
 }
 
 /**

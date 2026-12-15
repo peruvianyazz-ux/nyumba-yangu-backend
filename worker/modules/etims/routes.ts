@@ -31,11 +31,11 @@ import type { TaxCategoryRow, TaxRateRow } from '../../../src/shared/tax/engine.
 import type { KraTaxTypeCode, VendorSku } from '../../../src/shared/types.ts';
 import type { Env } from '../../index.ts';
 import {
+  assertPlatformAdmin,
   GuardError,
   jsonResponse,
   requireBusiness,
   requirePermission,
-  requirePlatformAdmin,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -1794,7 +1794,8 @@ export const etimsComplianceModule: WorkerModule = {
 
     // 8. Admin Cross-Tenant Rejections Dashboard
     router.get('/api/v2/etims/admin/rejections', async ({ request, env, url }) => {
-      await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      assertPlatformAdmin(ctx);
 
       const resolutionFilter = cleanText(url.searchParams.get('resolution_status'), 20);
       const statusFilter = cleanText(url.searchParams.get('status'), 20);
@@ -1855,7 +1856,8 @@ export const etimsComplianceModule: WorkerModule = {
     });
 
     router.post('/api/v2/etims/admin/rejections/:id/resolve', async ({ request, env, params }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      assertPlatformAdmin(ctx);
       const subId = cleanText(params.id, 96);
       if (!subId) throw new GuardError(400, 'MISSING_ID', 'Submission ID required.');
 

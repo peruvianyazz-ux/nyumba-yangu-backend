@@ -595,8 +595,7 @@ export const accountingCoaModule: WorkerModule = {
   name: 'accounting_coa',
   register(router) {
     router.get('/api/v2/accounting/coa/templates', async ({ request, env }) => {
-      const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      await requireBusiness(request, env);
       const templates = Object.values(VERTICAL_COA_TEMPLATES).map((tpl) => ({
         vertical: tpl.vertical,
         title: tpl.title,

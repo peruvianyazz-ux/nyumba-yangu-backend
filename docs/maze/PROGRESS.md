@@ -117,3 +117,8 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 implemented. WP04 p
   - `04A-4` (central default-deny, `docs/maze/AUTHZ_MODEL.md`).
   - Not tested on a real till; keep `REQUIRE_STAFF_TOKEN` unset until a real till has been tried.
 
+
+## 04A-4 status (main reverted to ade9e93 on 2026-12-15)
+- Commit a8e4f85 ("implement and test maze authorization model") was reverted on main because it was incomplete: `worker/modules/_shared/routePolicies.ts` (imported by `worker/modules/registry.ts`) was never committed, `tsc` reported 4 errors (`ctx` undefined in analytics/priceIntelligence routes, an impossible `admin`/`vendor` comparison), ~190 tests failed at import, and it dropped `"packageManager": "bun@1.4.5"` from `package.json`.
+- The original work is preserved on branch `fix/04a4-central-authorizati` (same commit). Redo 04A-4 in small pieces from there; do not merge it until `npm run lint` and `npm test` pass and every file it imports is committed (`git status` clean).
+- CI: `build-apps.yml` artifacts now expire after 1 day (they were kept 90 days; the Windows installers are ~130 MB each).

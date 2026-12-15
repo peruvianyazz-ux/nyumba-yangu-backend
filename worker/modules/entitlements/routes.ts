@@ -9,11 +9,12 @@ import type {
 } from '../../../src/shared/entitlements/types.ts';
 import type { BusinessFeatureGates } from '../../../src/shared/types.ts';
 import {
+  assertPlatformAdmin,
   GuardError,
   jsonResponse,
   requireBusiness,
   requirePermission,
-  requirePlatformAdmin,
+  type BusinessContext,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -48,6 +49,10 @@ import {
   subscribeOrChangePlanForBusiness,
   suspendSubscriptionForBusiness,
 } from './service.ts';
+
+function requireAdminRole(ctx: BusinessContext): void {
+  assertPlatformAdmin(ctx);
+}
 
 export const entitlementsModule: WorkerModule = {
   name: 'entitlements',
@@ -260,7 +265,8 @@ export const entitlementsModule: WorkerModule = {
 
     // Grace period entry (admin)
     router.post('/api/v2/entitlements/grace', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      requireAdminRole(ctx);
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const res = await enterGracePeriodForBusiness(ctx, env, body, idempotencyKey);
@@ -269,7 +275,8 @@ export const entitlementsModule: WorkerModule = {
 
     // Suspension (admin)
     router.post('/api/v2/entitlements/suspend', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      requireAdminRole(ctx);
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const res = await suspendSubscriptionForBusiness(ctx, env, body, idempotencyKey);
@@ -298,7 +305,8 @@ export const entitlementsModule: WorkerModule = {
 
     // Refunds with balanced reversal journals (admin)
     router.post('/api/v2/entitlements/refund', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      requireAdminRole(ctx);
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const res = await issueRefundForInvoice(ctx, env, body, idempotencyKey);
@@ -371,7 +379,8 @@ export const entitlementsModule: WorkerModule = {
     // ========================
 
     router.post('/api/v2/admin/entitlements/plans', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      requireAdminRole(ctx);
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, '__platform_admin__', idempotencyKey);
@@ -556,7 +565,8 @@ export const entitlementsModule: WorkerModule = {
     });
 
     router.post('/api/v2/admin/entitlements/addons', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      requireAdminRole(ctx);
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, '__platform_admin__', idempotencyKey);
@@ -623,7 +633,8 @@ export const entitlementsModule: WorkerModule = {
     });
 
     router.post('/api/v2/admin/entitlements/discounts', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      requireAdminRole(ctx);
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, '__platform_admin__', idempotencyKey);
@@ -701,7 +712,8 @@ export const entitlementsModule: WorkerModule = {
     });
 
     router.post('/api/v2/admin/entitlements/tax-rules', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      requireAdminRole(ctx);
       const body = await readJsonBody(request);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, '__platform_admin__', idempotencyKey);

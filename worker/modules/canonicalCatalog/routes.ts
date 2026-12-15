@@ -29,12 +29,11 @@ import type {
 } from '../../../src/shared/canonicalCatalog/types.ts';
 import type { Env } from '../../index.ts';
 import {
+  assertPlatformAdmin,
   GuardError,
   jsonResponse,
   requireBusiness,
   requirePermission,
-  requirePlatformAdmin,
-  requireSessionIdentity,
   resolvePlatformTargetBusinessId,
 } from '../_shared/guards.ts';
 import {
@@ -591,7 +590,9 @@ export const canonicalCatalogModule: WorkerModule = {
     });
 
     router.post('/api/v2/canonical-catalog/regulatory-classes', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      assertPlatformAdmin(ctx);
+      requirePermission(ctx, 'admin.catalog');
       const body = await readJsonBody(request);
       const businessId = resolvePlatformTargetBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -702,7 +703,9 @@ export const canonicalCatalogModule: WorkerModule = {
     });
 
     router.post('/api/v2/canonical-catalog/items', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      assertPlatformAdmin(ctx);
+      requirePermission(ctx, 'admin.catalog');
       const body = await readJsonBody(request);
       const businessId = resolvePlatformTargetBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -915,7 +918,9 @@ export const canonicalCatalogModule: WorkerModule = {
     });
 
     router.post('/api/v2/canonical-catalog/aliases', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      assertPlatformAdmin(ctx);
+      requirePermission(ctx, 'admin.catalog');
       const body = await readJsonBody(request);
       const businessId = resolvePlatformTargetBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -1005,7 +1010,9 @@ export const canonicalCatalogModule: WorkerModule = {
     });
 
     router.post('/api/v2/canonical-catalog/synonyms', async ({ request, env }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      assertPlatformAdmin(ctx);
+      requirePermission(ctx, 'admin.catalog');
       const body = await readJsonBody(request);
       const businessId = resolvePlatformTargetBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -1431,14 +1438,13 @@ export const canonicalCatalogModule: WorkerModule = {
 
     // 7. Moderation Queue Read & Resolution
     router.get('/api/v2/canonical-catalog/moderation-queue', async ({ request, env, url }) => {
-      const identity = await requireSessionIdentity(request, env);
+      const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.read');
       const requestedBiz = url.searchParams.get('business_id');
       const status = (cleanText(url.searchParams.get('status'), 24) || 'PENDING').toUpperCase();
       const limit = Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '50', 10) || 50));
 
-      if (!identity.is_platform_admin) {
-        const ctx = await requireBusiness(request, env);
-        requirePermission(ctx, 'sales.read');
+      if (!ctx.is_platform_admin) {
         const businessId = resolveBusinessId(ctx, requestedBiz);
         const res = await env.DB.prepare(
           `SELECT * FROM canonical_moderation_queue
@@ -1455,7 +1461,6 @@ export const canonicalCatalogModule: WorkerModule = {
         });
       }
 
-      await requirePlatformAdmin(request, env);
       const res = requestedBiz
         ? await env.DB.prepare(
             `SELECT * FROM canonical_moderation_queue
@@ -1481,7 +1486,9 @@ export const canonicalCatalogModule: WorkerModule = {
     });
 
     router.post('/api/v2/canonical-catalog/moderation-queue/:id/resolve', async ({ request, env, params }) => {
-      const ctx = await requirePlatformAdmin(request, env);
+      const ctx = await requireBusiness(request, env);
+      assertPlatformAdmin(ctx);
+      requirePermission(ctx, 'admin.catalog');
       const body = await readJsonBody(request);
       const idempotencyBiz = resolvePlatformTargetBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);

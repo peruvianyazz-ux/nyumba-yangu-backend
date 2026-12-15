@@ -64,7 +64,6 @@ import {
   GuardError,
   resolvePlatformTargetBusinessId,
   type BusinessContext,
-  type PlatformAdminContext,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -1954,7 +1953,7 @@ export async function manageAddonForBusiness(
 }
 
 export async function enterGracePeriodForBusiness(
-  ctx: BusinessContext | PlatformAdminContext,
+  ctx: BusinessContext,
   env: Env,
   body: Record<string, unknown>,
   idempotencyKey: string
@@ -2020,7 +2019,7 @@ export async function enterGracePeriodForBusiness(
 }
 
 export async function suspendSubscriptionForBusiness(
-  ctx: BusinessContext | PlatformAdminContext,
+  ctx: BusinessContext,
   env: Env,
   body: Record<string, unknown>,
   idempotencyKey: string
@@ -2367,7 +2366,7 @@ export async function cancelSubscriptionForBusiness(
 }
 
 export async function issueRefundForInvoice(
-  ctx: BusinessContext | PlatformAdminContext,
+  ctx: BusinessContext,
   env: Env,
   body: Record<string, unknown>,
   idempotencyKey: string

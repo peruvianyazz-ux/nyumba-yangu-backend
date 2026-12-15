@@ -246,11 +246,13 @@ jobs:
         with:
           name: maze-consumer-apk
           path: maze.apk
+          retention-days: 1
 
       - uses: actions/upload-artifact@v4
         with:
           name: maze-business-apk
           path: maze-business.apk
+          retention-days: 1
 
   build-windows-exes:
     runs-on: windows-latest
@@ -347,8 +349,10 @@ jobs:
         with:
           name: maze-consumer-windows
           path: release-desktop/Maze-Setup.exe
+          retention-days: 1
 
       - uses: actions/upload-artifact@v4
         with:
           name: maze-business-windows
           path: release-desktop/Maze-Business-Setup.exe
+          retention-days: 1
