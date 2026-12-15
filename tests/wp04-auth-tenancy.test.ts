@@ -1099,6 +1099,15 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.ok(!ownerCatalog.some((row) => row.id === 'ib_west'));
   assert.ok(!ownerCatalog.some((row) => row.id === 'ia_wrong_branch'));
 
+  const ownerPerformance = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reports/performance',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerPerformance.status, 200);
+  const ownerPerformancePartners = (ownerPerformance.json.report as { partners: Array<{ partner_id: string }> }).partners;
+  assert.deepEqual(ownerPerformancePartners.map((row) => row.partner_id).sort(), ['pa_cbd', 'pa_west']);
+
   for (const [path, key, allowedA, allowedB, foreign] of [
     ['/api/v2/partners/clicks', 'clicks', 'ca_west', 'ca_cbd', 'cb_west'],
     ['/api/v2/partners/conversions', 'conversions', 'va_west', 'va_cbd', 'vb_west'],
@@ -1203,6 +1212,23 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   const westCatalog = staffCatalogRoute.json.items as Array<{ id: string }>;
   assert.ok(westCatalog.some((row) => row.id === 'ia_west'));
   assert.ok(!westCatalog.some((row) => row.id === 'ia_cbd'));
+
+  const staffPerformance = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reports/performance',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(staffPerformance.status, 200);
+  const staffPerformancePartners = (staffPerformance.json.report as { partners: Array<{ partner_id: string }> }).partners;
+  assert.deepEqual(staffPerformancePartners.map((row) => row.partner_id), ['pa_west']);
+  const deniedStaffPerformance = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reports/performance?branch_id=br_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedStaffPerformance.status, 403);
 
   const staffReconDetail = await apiReq(env, {
     method: 'GET',
