@@ -253,6 +253,12 @@ function seedStaff(
     );
 }
 
+function responseErrorCode(json: Record<string, unknown>): string | undefined {
+  const error = json.error;
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+  return typeof error.code === 'string' ? error.code : undefined;
+}
+
 async function callApi(
   env: Parameters<typeof workerApp.fetch>[1],
   opts: {
@@ -661,3 +667,94 @@ test('04A-4a: Platform admin stays separate from business roles and authorized r
   });
   assert.equal(bizWrite.status, 201);
 });
+
+test('04A-4b: forged staff roles and role escalation are denied', async () => {
+  const { sqlite, env } = createTestEnv();
+  seedAccount(sqlite, {
+    uid: 'biz_role_guard',
+    username: 'role_guard',
+    token: 'tok_role_guard',
+  });
+  seedStaff(sqlite, {
+    businessId: 'biz_role_guard',
+    staffId: 'stf_cash_guard',
+    name: 'Cashier Guard',
+    role: 'cashier',
+  });
+
+  const forgedWithoutIdentity = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_role_guard',
+    headers: { 'x-staff-role': 'owner' },
+  });
+  assert.equal(forgedWithoutIdentity.status, 403);
+  assert.equal(responseErrorCode(forgedWithoutIdentity.json), 'ROLE_ESCALATION_DENIED');
+
+  const escalatedStaffRole = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_role_guard',
+    headers: { 'x-staff-id': 'stf_cash_guard', 'x-staff-role': 'manager' },
+  });
+  assert.equal(escalatedStaffRole.status, 403);
+  assert.equal(responseErrorCode(escalatedStaffRole.json), 'ROLE_ESCALATION_DENIED');
+});
+
+test('04A-4b: deleted staff membership and inactive business are denied despite lingering assignments', async () => {
+  const { sqlite, env } = createTestEnv();
+  seedAccount(sqlite, {
+    uid: 'biz_stale_guard',
+    username: 'stale_guard',
+    token: 'tok_stale_guard',
+  });
+  seedStaff(sqlite, {
+    businessId: 'biz_stale_guard',
+    staffId: 'stf_deleted_guard',
+    name: 'Deleted Staff',
+    role: 'cashier',
+  });
+
+  sqlite.prepare('DELETE FROM shop_staff WHERE shop_uid = ? AND id = ?')
+    .run('biz_stale_guard', 'stf_deleted_guard');
+
+  const staleMembership = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_stale_guard',
+    headers: { 'x-staff-id': 'stf_deleted_guard' },
+  });
+  assert.equal(staleMembership.status, 403);
+  assert.equal(responseErrorCode(staleMembership.json), 'MEMBERSHIP_REVOKED');
+
+  sqlite.prepare('UPDATE businesses SET status = ? WHERE id = ?')
+    .run('SUSPENDED', 'biz_stale_guard');
+  const inactiveBusiness = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_stale_guard',
+  });
+  assert.equal(inactiveBusiness.status, 403);
+  assert.equal(responseErrorCode(inactiveBusiness.json), 'BUSINESS_INACTIVE');
+});
+
+test('04A-4b: platform admins cannot attach tenant staff headers to business routes', async () => {
+  const { sqlite, env } = createTestEnv();
+  seedAccount(sqlite, {
+    uid: 'usr_platform_staff_guard',
+    username: 'platform_staff_guard',
+    token: 'tok_platform_staff_guard',
+    role: 'consumer',
+    isAdmin: true,
+  });
+
+  const response = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_platform_staff_guard',
+    headers: { 'x-staff-id': 'stf_forged', 'x-staff-role': 'owner' },
+  });
+  assert.equal(response.status, 403);
+  assert.equal(responseErrorCode(response.json), 'ROLE_ESCALATION_DENIED');
+});
+

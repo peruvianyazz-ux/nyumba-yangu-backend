@@ -6,3 +6,10 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Files: `worker/modules/_shared/routePolicies.ts`, `worker/modules/_shared/guards.ts`, `worker/modules/registry.ts`, `tests/task-04a4a-route-authz.test.ts`, `docs/maze/PROGRESS.md`.
 - Results: `npm run lint` PASS; `npx tsx --test tests/task-04a4a-route-authz.test.ts` PASS (5/5); `npm test` 519/520 PASS (1 pre-existing failure in `tests/wp03-environment-hardening.test.ts` H5 because `packageManager` is absent from container `package.json`).
 - Open items: H5-H7 and remaining WP04 tasks (`04A-4b`/legacy `worker/index.ts` or `04B`).
+
+## TASK 04A-4b (implementation on branch; validation pending)
+- Done: Business routes require a verified business (explicit non-ACTIVE statuses denied; missing legacy status retains ACTIVE default); staff identity requires an existing active `shop_staff` record even if role assignments remain; client staff-role assertions without verified staff identity and role mismatches fail with `ROLE_ESCALATION_DENIED`; platform admins are rejected from tenant staff-header flows.
+- Tests added: forged role without identity, staff role escalation, deleted staff with lingering assignment, inactive business, platform-admin staff-header misuse. Existing 04A-4a tests continue covering cross-tenant rejection and authorized access.
+- Files: `worker/modules/_shared/guards.ts`, `tests/task-04a4a-route-authz.test.ts`, `docs/maze/AUTHZ_MODEL.md`, `docs/maze/PROGRESS.md`.
+- Validation: NOT RUN in this GitHub-only environment. Must run `npm run lint` and `npx tsx --test tests/task-04a4a-route-authz.test.ts`; then `git status --short`.
+- Open: review test results and confirm legacy Express backend coverage before marking full WP04 authorization complete. No migration required or created.
