@@ -1042,6 +1042,25 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.equal(await repoWest.updateScopedById('partners', 'pa_cbd', { name: 'cross-branch' }), 0);
   assert.equal(await repoWest.deleteScopedById('partners', 'pa_cbd'), 0);
 
+  const allowedPartnerRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners?branch_id=br_west',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(allowedPartnerRoute.status, 200);
+  const westPartners = allowedPartnerRoute.json.partners as Array<{ id: string }>;
+  assert.ok(westPartners.some((row) => row.id === 'pa_west'));
+  assert.ok(!westPartners.some((row) => row.id === 'pa_cbd'));
+
+  const deniedPartnerRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners?branch_id=br_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedPartnerRoute.status, 403);
+
   const addFeedRun = (id: string, businessId: string, branchId: string, partnerId: string) => {
     sqlite.prepare(`INSERT INTO partner_feed_runs (
       id, business_id, branch_id, partner_id, format, trigger_kind, status, started_at
