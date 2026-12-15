@@ -1127,6 +1127,37 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   addFeedRun('run_b_west', 'biz_scope_b', 'br_west', 'pb_west');
   addFeedRun('run_a_wrong_branch', 'biz_scope_a', 'br_cbd', 'pa_west');
 
+  const ownerFeedRuns = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/pa_west/feeds/runs',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerFeedRuns.status, 200);
+  const ownerRuns = ownerFeedRuns.json.runs as Array<{ id: string }>;
+  assert.ok(ownerRuns.some((row) => row.id === 'run_a_west'));
+  assert.ok(!ownerRuns.some((row) => row.id === 'run_a_wrong_branch'));
+  assert.ok(!ownerRuns.some((row) => row.id === 'run_b_west'));
+
+  const staffFeedRuns = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/pa_west/feeds/runs',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(staffFeedRuns.status, 200);
+  assert.deepEqual(
+    (staffFeedRuns.json.runs as Array<{ id: string }>).map((row) => row.id),
+    ['run_a_west']
+  );
+
+  const deniedBranchFeedRuns = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/pa_cbd/feeds/runs',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedBranchFeedRuns.status, 404);
+
   assert.equal(
     (await repoA.findRelatedScopedById('partner_feed_runs', 'run_a_west', 'partners', 'pa_west', 'partner_id'))?.id,
     'run_a_west'
