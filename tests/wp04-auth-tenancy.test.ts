@@ -6,6 +6,7 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { evaluatePermission, type PermissionEvaluationContext } from '../src/shared/orgRbac/permissions.ts';
 import { createTenantRepository, requireBusiness } from '../worker/modules/_shared/guards.ts';
+import { signStaffToken } from '../worker/modules/_shared/staffToken.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
