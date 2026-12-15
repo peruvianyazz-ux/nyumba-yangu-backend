@@ -637,7 +637,7 @@ export const partnerAffiliateModule: WorkerModule = {
         branchId: requestedBranchId || undefined,
       });
       const runs = await tenantRepo.listScoped<PartnerFeedRunRecord>('partner_feed_runs', {
-        branchId: requestedBranchId || undefined,
+        branchId: String(partner.branch_id || requestedBranchId || ''),
         filters: { partner_id: String(partner.id) },
         orderBy: 'started_at',
         direction: 'DESC',
