@@ -1007,6 +1007,16 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.equal(await repoA.updateScopedById('partners', 'pb_west', { name: 'forged' }), 0);
   assert.equal(await repoA.deleteScopedById('partners', 'pb_west'), 0);
 
+  const ownerPartnerRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerPartnerRoute.status, 200);
+  const ownerPartners = ownerPartnerRoute.json.partners as Array<{ id: string }>;
+  assert.ok(ownerPartners.some((row) => row.id === 'pa_west'));
+  assert.ok(ownerPartners.some((row) => row.id === 'pa_cbd'));
+
   await repoA.insertScoped('partners', {
     id: 'pa_inserted',
     business_id: 'biz_scope_b',
