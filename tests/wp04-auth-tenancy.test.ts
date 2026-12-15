@@ -1044,7 +1044,7 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
 
   const allowedPartnerRoute = await apiReq(env, {
     method: 'GET',
-    path: '/api/v2/partners?branch_id=br_west',
+    path: '/api/v2/partners',
     token: 'tok_scope_a',
     headers: { 'x-staff-id': 'stf_scope_west' },
   });
