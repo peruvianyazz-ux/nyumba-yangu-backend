@@ -1010,7 +1010,7 @@ export class TenantRepository {
     return cleanBranch;
   }
 
-  async findScopedById<T extends Record<string, unknown>>(
+  async findScopedById<T extends object>(
     table: string,
     id: string,
     opts?: { idColumn?: string; branchId?: string }
@@ -1040,7 +1040,7 @@ export class TenantRepository {
       .first<T>();
   }
 
-  async requireScopedById<T extends Record<string, unknown>>(
+  async requireScopedById<T extends object>(
     table: string,
     id: string,
     opts?: {
@@ -1065,7 +1065,7 @@ export class TenantRepository {
    * Lists only rows owned by this tenant. Pass branchId for branch-specific resources.
    * Identifiers are code-owned constants; values are always bound parameters.
    */
-  async listScoped<T extends Record<string, unknown>>(
+  async listScoped<T extends object>(
     table: string,
     opts?: {
       branchId?: string;
@@ -1176,7 +1176,7 @@ export class TenantRepository {
   }
 
   /** Resolves a child only when both it and its parent belong to this tenant. */
-  async findRelatedScopedById<T extends Record<string, unknown>>(
+  async findRelatedScopedById<T extends object>(
     childTable: string,
     childId: string,
     parentTable: string,
