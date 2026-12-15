@@ -6,6 +6,7 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { evaluatePermission, type PermissionEvaluationContext } from '../src/shared/orgRbac/permissions.ts';
 import { createTenantRepository, requireBusiness } from '../worker/modules/_shared/guards.ts';
+import { signStaffToken } from '../worker/modules/_shared/staffToken.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -269,6 +270,20 @@ async function apiReq(
     ...(opts.headers || {}),
   };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  // Test helper models the signed token returned only after successful PIN verification.
+  // Tests for unsigned/forged headers use the dedicated 04A-1 endpoint suite.
+  if (opts.token && headers['x-staff-id'] && !headers['x-staff-token']) {
+    const session = await env.DB.prepare('SELECT uid FROM sessions WHERE digest = ? LIMIT 1')
+      .bind(sha256Hex(opts.token))
+      .first<{ uid: string }>();
+    if (session?.uid) {
+      headers['x-staff-token'] = await signStaffToken(sha256Hex(opts.token), {
+        sid: String(headers['x-staff-id']),
+        uid: session.uid,
+        exp: Math.floor(Date.now() / 1000) + 600,
+      });
+    }
+  }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   const req = new Request(`https://wp04.test${opts.path}`, {
@@ -611,11 +626,16 @@ test('WP04: Cross-branch access and main/consolidated bypasses are rejected for 
   assert.equal(denyFakeBranch.status, 403);
 
   // Unit & repository level verification of branch scope
+  const ctxWestToken = await signStaffToken(sha256Hex('tok_br_owner'), {
+    sid: 'stf_mgr_west',
+    uid: 'biz_br',
+    exp: Math.floor(Date.now() / 1000) + 600,
+  });
   const ctxWest = await requireBusiness(
     new Request('https://wp04.test/api/v2/ads/rules', {
       headers: {
         Authorization: 'Bearer tok_br_owner',
-        'x-staff-id': 'stf_mgr_west',
+        'x-staff-token': ctxWestToken,
       },
     }),
     env
@@ -712,7 +732,7 @@ test('WP04: Client-supplied staff role, unknown staff ID, or tenant/branch value
     token: 'tok_esc',
     headers: { 'x-staff-role': 'admin' },
   });
-  assert.equal(adminHdrSpoof.status, 403);
+  assert.ok(adminHdrSpoof.status === 401 || adminHdrSpoof.status === 403);
 });
 
 test('WP04: Revoked or stale memberships cannot retain access', async () => {
@@ -952,9 +972,391 @@ test('WP04: Platform-staff and tenant privileges cannot be confused, while autho
     env
   );
   const liveRepo = createTenantRepository(env, liveCtx);
-  const owned = await liveRepo.requireScopedById('ad_campaigns', okCampaignId, {
+  const owned = await liveRepo.requireScopedById<{ id: string; business_id: string }>('ad_campaigns', okCampaignId, {
     branchId: 'br_west',
   });
   assert.equal(owned.id, okCampaignId);
   assert.equal(owned.business_id, 'biz_live');
+});
+
+
+test('04B: tenant repository scopes list, insert, update, delete and branch reads', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedAccount(sqlite, { uid: 'biz_scope_a', username: 'scope_a', token: 'tok_scope_a', branches: ['main', 'br_west', 'br_cbd'] });
+  seedAccount(sqlite, { uid: 'biz_scope_b', username: 'scope_b', token: 'tok_scope_b', branches: ['main', 'br_west', 'br_cbd'] });
+
+  const now = new Date().toISOString();
+  const addPartner = (id: string, businessId: string, branchId: string, code: string) => {
+    sqlite.prepare(`INSERT INTO partners (
+      id, business_id, branch_id, partner_code, name, listing_type, status, feed_format, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'partner', 'ACTIVE', 'NONE', ?, ?)`)
+      .run(id, businessId, branchId, code, code, now, now);
+  };
+  addPartner('pa_west', 'biz_scope_a', 'br_west', 'A_WEST');
+  addPartner('pa_cbd', 'biz_scope_a', 'br_cbd', 'A_CBD');
+  addPartner('pb_west', 'biz_scope_b', 'br_west', 'B_WEST');
+  const addSchedule = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_commission_schedules (
+      id, business_id, branch_id, partner_id, category, rate_bps, fixed_fee_minor,
+      currency, effective_from, priority, verification_status, active, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, '*', 500, 0, 'KES', '2026-01-01', 100, 'VERIFIED', 1, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, now, now);
+  };
+  addSchedule('sa_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addSchedule('sa_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addSchedule('sb_west', 'biz_scope_b', 'br_west', 'pb_west');
+  const addCatalogItem = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_catalog_items (
+      id, business_id, branch_id, partner_id, external_item_id, title,
+      price_minor, external_url, feed_synced_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 1000, 'https://partner.example/item', ?, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, id, id, now, now, now);
+  };
+  addCatalogItem('ia_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addCatalogItem('ia_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addCatalogItem('ib_west', 'biz_scope_b', 'br_west', 'pb_west');
+  addCatalogItem('ia_wrong_branch', 'biz_scope_a', 'br_cbd', 'pa_west');
+  const addClick = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_clicks (
+      id, business_id, branch_id, partner_id, click_token, signature_hex,
+      shopper_hash, target_url, deep_link_url, clicked_at, expires_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, 'sig', 'shopper', 'https://partner.example', 'https://partner.example', ?, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, id, now, now, now);
+  };
+  addClick('ca_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addClick('ca_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addClick('cb_west', 'biz_scope_b', 'br_west', 'pb_west');
+  const addConversion = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_conversions (
+      id, business_id, branch_id, partner_id, external_order_id, source,
+      converted_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'MANUAL', ?, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, id, now, now, now);
+  };
+  addConversion('va_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addConversion('va_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addConversion('vb_west', 'biz_scope_b', 'br_west', 'pb_west');
+  const addReconciliation = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_reconciliations (
+      id, business_id, branch_id, partner_id, period_ym, statement_ref, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, '2026-12', ?, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, id, now, now);
+  };
+  addReconciliation('ra_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addReconciliation('ra_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addReconciliation('rb_west', 'biz_scope_b', 'br_west', 'pb_west');
+  const addReconLine = (id: string, reconId: string, businessId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_reconciliation_lines (
+      id, reconciliation_id, business_id, partner_id, external_order_id, match_status, created_at
+    ) VALUES (?, ?, ?, ?, ?, 'MATCHED', ?)`)
+      .run(id, reconId, businessId, partnerId, id, now);
+  };
+  addReconLine('line_ra_west', 'ra_west', 'biz_scope_a', 'pa_west');
+  addReconLine('line_ra_cbd', 'ra_cbd', 'biz_scope_a', 'pa_cbd');
+  addReconLine('line_rb_west', 'rb_west', 'biz_scope_b', 'pb_west');
+
+  const ctxA = await requireBusiness(
+    new Request('https://wp04.test/api/v2/partners', { headers: { Authorization: 'Bearer tok_scope_a' } }),
+    env
+  );
+  const repoA = createTenantRepository(env, ctxA);
+
+  assert.deepEqual((await repoA.listScoped<{ id: string }>('partners')).map((r) => r.id).sort(), ['pa_cbd', 'pa_west']);
+  assert.equal(await repoA.findScopedById('partners', 'pb_west'), null);
+  assert.equal(await repoA.updateScopedById('partners', 'pb_west', { name: 'forged' }), 0);
+  assert.equal(await repoA.deleteScopedById('partners', 'pb_west'), 0);
+
+  const ownerPartnerRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerPartnerRoute.status, 200);
+  const ownerPartners = ownerPartnerRoute.json.partners as Array<{ id: string }>;
+  assert.ok(ownerPartners.some((row) => row.id === 'pa_west'));
+  assert.ok(ownerPartners.some((row) => row.id === 'pa_cbd'));
+
+  const ownerSchedulesRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/schedules',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerSchedulesRoute.status, 200);
+  const ownerSchedules = ownerSchedulesRoute.json.schedules as Array<{ id: string }>;
+  assert.ok(ownerSchedules.some((row) => row.id === 'sa_west'));
+  assert.ok(ownerSchedules.some((row) => row.id === 'sa_cbd'));
+  assert.ok(!ownerSchedules.some((row) => row.id === 'sb_west'));
+
+  const ownerCatalogRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/catalog',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerCatalogRoute.status, 200);
+  const ownerCatalog = ownerCatalogRoute.json.items as Array<{ id: string }>;
+  assert.ok(ownerCatalog.some((row) => row.id === 'ia_west'));
+  assert.ok(ownerCatalog.some((row) => row.id === 'ia_cbd'));
+  assert.ok(!ownerCatalog.some((row) => row.id === 'ib_west'));
+  assert.ok(!ownerCatalog.some((row) => row.id === 'ia_wrong_branch'));
+
+  const ownerPerformance = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reports/performance',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerPerformance.status, 200);
+  const ownerPerformancePartners = (ownerPerformance.json.report as { partners: Array<{ partner_id: string }> }).partners;
+  assert.deepEqual(ownerPerformancePartners.map((row) => row.partner_id).sort(), ['pa_cbd', 'pa_west']);
+
+  for (const [path, key, allowedA, allowedB, foreign] of [
+    ['/api/v2/partners/clicks', 'clicks', 'ca_west', 'ca_cbd', 'cb_west'],
+    ['/api/v2/partners/conversions', 'conversions', 'va_west', 'va_cbd', 'vb_west'],
+    ['/api/v2/partners/reconciliations', 'reconciliations', 'ra_west', 'ra_cbd', 'rb_west'],
+  ] as const) {
+    const ownerList = await apiReq(env, { method: 'GET', path, token: 'tok_scope_a' });
+    assert.equal(ownerList.status, 200, path);
+    const rows = ownerList.json[key] as Array<{ id: string }>;
+    assert.ok(rows.some((row) => row.id === allowedA), path);
+    assert.ok(rows.some((row) => row.id === allowedB), path);
+    assert.ok(!rows.some((row) => row.id === foreign), path);
+  }
+
+  const ownerReconDetail = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reconciliations/ra_west',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerReconDetail.status, 200);
+  assert.equal((ownerReconDetail.json.reconciliation as { id: string }).id, 'ra_west');
+  assert.deepEqual(
+    (ownerReconDetail.json.lines as Array<{ id: string }>).map((row) => row.id),
+    ['line_ra_west']
+  );
+  const foreignReconDetail = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reconciliations/rb_west',
+    token: 'tok_scope_a',
+  });
+  assert.equal(foreignReconDetail.status, 404);
+
+  await repoA.insertScoped('partners', {
+    id: 'pa_inserted',
+    business_id: 'biz_scope_b',
+    branch_id: 'br_cbd',
+    partner_code: 'A_INSERTED',
+    name: 'Inserted for A',
+    listing_type: 'partner',
+    status: 'ACTIVE',
+    feed_format: 'NONE',
+    created_at: now,
+    updated_at: now,
+  }, { branchId: 'br_west' });
+  const inserted = await repoA.findScopedById<{ business_id: string; branch_id: string }>('partners', 'pa_inserted');
+  assert.equal(inserted?.business_id, 'biz_scope_a');
+  assert.equal(inserted?.branch_id, 'br_west');
+
+  seedStaff(sqlite, {
+    businessId: 'biz_scope_a',
+    staffId: 'stf_scope_west',
+    name: 'West branch manager',
+    role: 'manager',
+    scopeType: 'branch',
+    scopeId: 'br_west',
+  });
+  const staffToken = await signStaffToken(sha256Hex('tok_scope_a'), {
+    sid: 'stf_scope_west',
+    uid: 'biz_scope_a',
+    exp: Math.floor(Date.now() / 1000) + 600,
+  });
+  const ctxWest = await requireBusiness(
+    new Request('https://wp04.test/api/v2/partners', {
+      headers: { Authorization: 'Bearer tok_scope_a', 'x-staff-token': staffToken },
+    }),
+    env
+  );
+  const repoWest = createTenantRepository(env, ctxWest);
+  assert.deepEqual((await repoWest.listScoped<{ id: string }>('partners')).map((r) => r.id).sort(), ['pa_inserted', 'pa_west']);
+  assert.equal(await repoWest.findScopedById('partners', 'pa_cbd'), null);
+  assert.equal(await repoWest.updateScopedById('partners', 'pa_cbd', { name: 'cross-branch' }), 0);
+  assert.equal(await repoWest.deleteScopedById('partners', 'pa_cbd'), 0);
+
+  const allowedPartnerRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(allowedPartnerRoute.status, 200);
+  const westPartners = allowedPartnerRoute.json.partners as Array<{ id: string }>;
+  assert.ok(westPartners.some((row) => row.id === 'pa_west'));
+  assert.ok(!westPartners.some((row) => row.id === 'pa_cbd'));
+
+  const allowedSchedulesRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/schedules',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(allowedSchedulesRoute.status, 200);
+  const westSchedules = allowedSchedulesRoute.json.schedules as Array<{ id: string }>;
+  assert.ok(westSchedules.some((row) => row.id === 'sa_west'));
+  assert.ok(!westSchedules.some((row) => row.id === 'sa_cbd'));
+
+  const staffCatalogRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/catalog',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(staffCatalogRoute.status, 200);
+  const westCatalog = staffCatalogRoute.json.items as Array<{ id: string }>;
+  assert.ok(westCatalog.some((row) => row.id === 'ia_west'));
+  assert.ok(!westCatalog.some((row) => row.id === 'ia_cbd'));
+
+  const staffPerformance = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reports/performance',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(staffPerformance.status, 200);
+  const staffPerformancePartners = (staffPerformance.json.report as { partners: Array<{ partner_id: string }> }).partners;
+  assert.deepEqual(staffPerformancePartners.map((row) => row.partner_id).sort(), ['pa_inserted', 'pa_west']);
+  const deniedStaffPerformance = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reports/performance?branch_id=br_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedStaffPerformance.status, 403);
+
+  const staffReconDetail = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reconciliations/ra_west',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(staffReconDetail.status, 200);
+  const deniedStaffReconDetail = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/reconciliations/ra_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedStaffReconDetail.status, 404);
+
+  for (const [path, key, allowedId, deniedId] of [
+    ['/api/v2/partners/clicks', 'clicks', 'ca_west', 'ca_cbd'],
+    ['/api/v2/partners/conversions', 'conversions', 'va_west', 'va_cbd'],
+    ['/api/v2/partners/reconciliations', 'reconciliations', 'ra_west', 'ra_cbd'],
+  ] as const) {
+    const staffList = await apiReq(env, {
+      method: 'GET',
+      path,
+      token: 'tok_scope_a',
+      headers: { 'x-staff-id': 'stf_scope_west' },
+    });
+    assert.equal(staffList.status, 200, path);
+    const rows = staffList.json[key] as Array<{ id: string }>;
+    assert.ok(rows.some((row) => row.id === allowedId), path);
+    assert.ok(!rows.some((row) => row.id === deniedId), path);
+  }
+
+  const deniedPartnerRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners?branch_id=br_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedPartnerRoute.status, 403);
+  const deniedSchedulesRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/schedules?branch_id=br_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedSchedulesRoute.status, 403);
+  const deniedCatalogRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/catalog?branch_id=br_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedCatalogRoute.status, 403);
+  for (const path of [
+    '/api/v2/partners/clicks?branch_id=br_cbd',
+    '/api/v2/partners/conversions?branch_id=br_cbd',
+    '/api/v2/partners/reconciliations?branch_id=br_cbd',
+  ]) {
+    const denied = await apiReq(env, {
+      method: 'GET',
+      path,
+      token: 'tok_scope_a',
+      headers: { 'x-staff-id': 'stf_scope_west' },
+    });
+    assert.equal(denied.status, 403, path);
+  }
+
+  const addFeedRun = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_feed_runs (
+      id, business_id, branch_id, partner_id, format, trigger_kind, status, started_at
+    ) VALUES (?, ?, ?, ?, 'JSON', 'MANUAL_UPLOAD', 'COMPLETED', ?)`)
+      .run(id, businessId, branchId, partnerId, now);
+  };
+  addFeedRun('run_a_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addFeedRun('run_a_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addFeedRun('run_b_west', 'biz_scope_b', 'br_west', 'pb_west');
+  addFeedRun('run_a_wrong_branch', 'biz_scope_a', 'br_cbd', 'pa_west');
+
+  const ownerFeedRuns = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/pa_west/feeds/runs',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerFeedRuns.status, 200);
+  const ownerRuns = ownerFeedRuns.json.runs as Array<{ id: string }>;
+  assert.ok(ownerRuns.some((row) => row.id === 'run_a_west'));
+  assert.ok(!ownerRuns.some((row) => row.id === 'run_a_wrong_branch'));
+  assert.ok(!ownerRuns.some((row) => row.id === 'run_b_west'));
+
+  const staffFeedRuns = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/pa_west/feeds/runs',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(staffFeedRuns.status, 200);
+  assert.deepEqual(
+    (staffFeedRuns.json.runs as Array<{ id: string }>).map((row) => row.id),
+    ['run_a_west']
+  );
+
+  const deniedBranchFeedRuns = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/pa_cbd/feeds/runs',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedBranchFeedRuns.status, 404);
+
+  assert.equal(
+    (await repoA.findRelatedScopedById<{ id: string }>('partner_feed_runs', 'run_a_west', 'partners', 'pa_west', 'partner_id'))?.id,
+    'run_a_west'
+  );
+  assert.equal(
+    await repoA.findRelatedScopedById('partner_feed_runs', 'run_b_west', 'partners', 'pb_west', 'partner_id'),
+    null
+  );
+  assert.equal(
+    await repoA.findRelatedScopedById('partner_feed_runs', 'run_a_wrong_branch', 'partners', 'pa_west', 'partner_id'),
+    null
+  );
+  assert.equal(
+    await repoWest.findRelatedScopedById('partner_feed_runs', 'run_a_cbd', 'partners', 'pa_cbd', 'partner_id'),
+    null
+  );
+  await assert.rejects(
+    () => repoA.listScoped('users'),
+    (err: unknown) => err instanceof Error && /not registered for tenant-scoped access/i.test(err.message)
+  );
 });

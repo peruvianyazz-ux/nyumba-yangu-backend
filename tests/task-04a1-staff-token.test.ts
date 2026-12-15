@@ -349,7 +349,7 @@ test('04A-1: deactivated staff lose access even with a valid token', async () =>
   assert.equal(res.status, 403);
 });
 
-test('04A-1: REQUIRE_STAFF_TOKEN=true rejects header-only staff identity; default stays compatible', async () => {
+test('04A-1: REQUIRE_STAFF_TOKEN=true rejects header-only staff identity; unsigned headers are rejected in every environment', async () => {
   const strict = createEnv({ REQUIRE_STAFF_TOKEN: 'true' });
   seedAccount(strict.sqlite, { uid: 'biz_s', username: 'owner_s', token: 'tok_s' });
   seedCashier(strict.sqlite, 'biz_s', 'stf_s', 'cashier');
@@ -377,7 +377,8 @@ test('04A-1: REQUIRE_STAFF_TOKEN=true rejects header-only staff identity; defaul
     token: 'tok_l',
     headers: { 'x-staff-id': 'stf_l' },
   });
-  assert.equal(legacy.status, 403, 'legacy header path still resolves the cashier (no permission), not owner');
+  assert.equal(legacy.status, 401, 'header-only staff identity is rejected even when REQUIRE_STAFF_TOKEN is unset');
+  assert.equal((legacy.json.error as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
 });
 
 test('04A-1: repeated wrong PINs are rate limited and a correct PIN resets the counter', async () => {
@@ -438,4 +439,26 @@ test('04A-2: a rejected staff token reports a STAFF_TOKEN_* code the till can te
     headers: { 'x-staff-id': 'stf_x' },
   });
   assert.equal((headerOnly.json.error as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
+});
+
+
+test('04B: unsigned staff identity and role headers are rejected regardless of environment flag', async () => {
+  const { sqlite, env } = createEnv({ REQUIRE_STAFF_TOKEN: 'false' });
+  seedAccount(sqlite, { uid: 'biz_legacy', username: 'legacy_owner', token: 'tok_legacy' });
+
+  const forgedHeaderSets: Array<Record<string, string>> = [
+    { 'x-staff-id': 'stf_forged' },
+    { 'x-staff-role': 'owner' },
+    { 'x-staff-id': 'stf_forged', 'x-staff-role': 'owner' },
+  ];
+  for (const headers of forgedHeaderSets) {
+    const response = await apiReq(env, {
+      method: 'GET',
+      path: '/api/v2/ads/rules',
+      token: 'tok_legacy',
+      headers,
+    });
+    assert.equal(response.status, 401);
+    assert.equal((response.json.error as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
+  }
 });

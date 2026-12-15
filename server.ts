@@ -2384,6 +2384,7 @@ async function assertNotReadOnlyStaffNode(
     staffIdHdr = claims.sid;
     roleHdr = '';
   } else if (headerStaffId || headerStaffRole) {
+    // Client-supplied staff identity or role is never trusted without a signed staff token.
     throw new ApiError(401, 'Staff session required. Enter your PIN again.', 'STAFF_TOKEN_REQUIRED');
   }
 

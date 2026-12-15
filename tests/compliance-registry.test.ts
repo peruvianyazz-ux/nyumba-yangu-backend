@@ -12,6 +12,7 @@ import {
   DEFAULT_REGULATORY_RULE_TEMPLATES,
   buildSeedHistoryEntry,
 } from '../src/shared/compliance/seedTemplates.ts';
+import { signStaffHeaders } from './helpers/staffHeaders.ts';
 import {
   COMPLIANCE_DISCLAIMER,
   COMPLIANCE_PACK_CODES,
@@ -212,6 +213,7 @@ async function apiReq(
       headers['Idempotency-Key'] = `idem_${crypto.randomUUID()}`;
     }
   }
+  await signStaffHeaders(env, headers);
   const req = new Request(`https://maze.local${urlPath}`, {
     method,
     headers,

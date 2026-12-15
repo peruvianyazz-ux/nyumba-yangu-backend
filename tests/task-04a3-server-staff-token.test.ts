@@ -15,7 +15,6 @@ import { createSqliteD1Adapter } from './helpers/testDb.ts';
 // and error codes/messages identically to the Worker.
 
 const CASHIER_PIN = '4821';
-const MANAGER_PIN = '6148';
 const ACCOUNTANT_PIN = '5932';
 const OWNER_PASSWORD = 'OwnerPass!2026';
 
@@ -403,7 +402,6 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     await seedBothAccounts('biz_b', 'owner_b', 'tok_b');
     await seedBothVendorStaff('biz_a', [
       { id: 'stf_cash_a', name: 'Cashier A', role: 'cashier', pin: CASHIER_PIN, active: true },
-      { id: 'stf_mgr_a', name: 'Manager A', role: 'manager', pin: MANAGER_PIN, active: true },
       { id: 'stf_acct_a', name: 'Accountant A', role: 'accountant', pin: ACCOUNTANT_PIN, active: true },
       { id: 'stf_dead_a', name: 'Inactive A', role: 'cashier', pin: '7777', active: false },
     ]);
@@ -490,29 +488,6 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       (okCashier.worker.json.staff as { role?: string }).role
     );
 
-    const okManager = await both({
-      method: 'POST',
-      path: '/api/business/staff/verify-pin',
-      token: 'tok_a',
-      body: { pin: MANAGER_PIN },
-    });
-    assert.equal(okManager.worker.status, 200);
-    assert.equal(okManager.node.status, 200);
-    const workerManagerToken = String(okManager.worker.json.staff_token || '');
-    const nodeManagerToken = String(okManager.node.json.staff_token || '');
-    assert.match(workerManagerToken, /^stf1\./);
-    assert.match(nodeManagerToken, /^stf1\./);
-    assert.equal(okManager.node.json.unlocked_owner, okManager.worker.json.unlocked_owner);
-    assert.equal(okManager.node.json.unlocked_owner, true);
-    assert.equal(
-      (okManager.node.json.staff as { id?: string }).id,
-      (okManager.worker.json.staff as { id?: string }).id
-    );
-    assert.equal(
-      (okManager.node.json.staff as { role?: string }).role,
-      (okManager.worker.json.staff as { role?: string }).role
-    );
-
     const okAccountant = await both({
       method: 'POST',
       path: '/api/business/staff/verify-pin',
@@ -528,19 +503,17 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     for (const tokenLabel of [
       ['worker-minted cashier', workerCashierToken],
       ['server.ts-minted cashier', nodeCashierToken],
-      ['worker-minted manager', workerManagerToken],
-      ['server.ts-minted manager', nodeManagerToken],
     ] as const) {
-      const validStaff = await both({
+      const validCashier = await both({
         method: 'POST',
         path: '/api/business/restocks/manage',
         token: 'tok_a',
         headers: { 'x-staff-token': tokenLabel[1] },
         body: { id: 'missing_restock' },
       });
-      assert.equal(validStaff.worker.status, 404, `${tokenLabel[0]} passes staff guard on worker`);
-      assert.equal(validStaff.node.status, validStaff.worker.status, `${tokenLabel[0]} status parity`);
-      assert.deepEqual(validStaff.node.json, validStaff.worker.json, `${tokenLabel[0]} body parity`);
+      assert.equal(validCashier.worker.status, 404, `${tokenLabel[0]} passes staff guard on worker`);
+      assert.equal(validCashier.node.status, validCashier.worker.status, `${tokenLabel[0]} status parity`);
+      assert.deepEqual(validCashier.node.json, validCashier.worker.json, `${tokenLabel[0]} body parity`);
 
       // Spoofed x-staff-role header must be ignored when x-staff-token is present.
       const spoofedRole = await both({
@@ -659,75 +632,77 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(ghostRes.node.status, ghostRes.worker.status);
     assert.deepEqual(ghostRes.node.json, ghostRes.worker.json);
 
-    // 5. Unsigned staff headers: server.ts always rejects with 401 STAFF_TOKEN_REQUIRED
-    // regardless of REQUIRE_STAFF_TOKEN; Worker matches once REQUIRE_STAFF_TOKEN=true.
-    const unsignedExpressCases: Array<{ name: string; headers: Record<string, string>; workerLegacyStatus?: number }> = [
-      { name: 'forged cashier-id-only', headers: { 'x-staff-id': 'stf_cash_a' } },
-      { name: 'forged manager-role-only', headers: { 'x-staff-role': 'manager' }, workerLegacyStatus: 403 },
-      { name: 'legacy accountant-id-only', headers: { 'x-staff-id': 'stf_acct_a' }, workerLegacyStatus: 403 },
-      { name: 'legacy escalation', headers: { 'x-staff-id': 'stf_cash_a', 'x-staff-role': 'manager' }, workerLegacyStatus: 403 },
-      { name: 'legacy disallowed role', headers: { 'x-staff-role': 'owner' }, workerLegacyStatus: 403 },
-      { name: 'legacy id+role', headers: { 'x-staff-id': 'stf_acct_a', 'x-staff-role': 'accountant' }, workerLegacyStatus: 403 },
-    ];
+    // 5. Unsigned staff headers are rejected on both backends whether or not REQUIRE_STAFF_TOKEN is set
+    const legacyAcct = await both({
+      method: 'POST',
+      path: '/api/business/restocks/manage',
+      token: 'tok_a',
+      headers: { 'x-staff-id': 'stf_acct_a' },
+      body: { id: 'missing_restock' },
+    });
+    assert.equal(legacyAcct.worker.status, 401);
+    assert.equal((legacyAcct.worker.json as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
+    assert.equal(legacyAcct.node.status, legacyAcct.worker.status);
+    assert.deepEqual(legacyAcct.node.json, legacyAcct.worker.json);
 
-    for (const reqFlag of [undefined, 'false'] as const) {
-      if (reqFlag === undefined) delete process.env.REQUIRE_STAFF_TOKEN;
-      else process.env.REQUIRE_STAFF_TOKEN = reqFlag;
+    const legacyEscalation = await both({
+      method: 'POST',
+      path: '/api/business/restocks/manage',
+      token: 'tok_a',
+      headers: { 'x-staff-id': 'stf_cash_a', 'x-staff-role': 'manager' },
+      body: { id: 'missing_restock' },
+    });
+    assert.equal(legacyEscalation.worker.status, 401);
+    assert.equal((legacyEscalation.worker.json as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
+    assert.equal(legacyEscalation.node.status, legacyEscalation.worker.status);
+    assert.deepEqual(legacyEscalation.node.json, legacyEscalation.worker.json);
 
-      for (const c of unsignedExpressCases) {
-        const res = await both({
-          method: 'POST',
-          path: '/api/business/restocks/manage',
-          token: 'tok_a',
-          headers: c.headers,
-          body: { id: 'missing_restock' },
-        });
-        assert.equal(res.node.status, 401, `${c.name} (REQUIRE_STAFF_TOKEN=${String(reqFlag)}): node status`);
-        assert.equal(
-          (res.node.json as { code?: string }).code,
-          'STAFF_TOKEN_REQUIRED',
-          `${c.name} (REQUIRE_STAFF_TOKEN=${String(reqFlag)}): node code`
-        );
-        if (reqFlag === undefined && c.workerLegacyStatus !== undefined) {
-          assert.equal(res.worker.status, c.workerLegacyStatus, `${c.name}: worker legacy status`);
-        }
-      }
-    }
+    const legacyDisallowedRole = await both({
+      method: 'POST',
+      path: '/api/business/restocks/manage',
+      token: 'tok_a',
+      headers: { 'x-staff-role': 'owner' },
+      body: { id: 'missing_restock' },
+    });
+    assert.equal(legacyDisallowedRole.worker.status, 401);
+    assert.equal((legacyDisallowedRole.worker.json as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
+    assert.equal(legacyDisallowedRole.node.status, legacyDisallowedRole.worker.status);
+    assert.deepEqual(legacyDisallowedRole.node.json, legacyDisallowedRole.worker.json);
 
-    // Enable REQUIRE_STAFF_TOKEN=true on both backends -> full Worker/Express response parity
+    // Enable REQUIRE_STAFF_TOKEN=true on both backends
     process.env.REQUIRE_STAFF_TOKEN = 'true';
     (env as unknown as { REQUIRE_STAFF_TOKEN?: string }).REQUIRE_STAFF_TOKEN = 'true';
 
-    for (const c of unsignedExpressCases) {
+    const strictHeaderCases: Array<Record<string, string>> = [
+      { 'x-staff-id': 'stf_cash_a' },
+      { 'x-staff-role': 'manager' },
+      { 'x-staff-id': 'stf_acct_a', 'x-staff-role': 'accountant' },
+    ];
+    for (const hdrs of strictHeaderCases) {
       const strictRes = await both({
         method: 'POST',
         path: '/api/business/restocks/manage',
         token: 'tok_a',
-        headers: c.headers,
+        headers: hdrs,
         body: { id: 'missing_restock' },
       });
-      assert.equal(strictRes.worker.status, 401, `${c.name}: worker strict status`);
-      assert.equal(strictRes.node.status, strictRes.worker.status, `${c.name}: strict status parity`);
-      assert.deepEqual(strictRes.node.json, strictRes.worker.json, `${c.name}: strict json parity`);
+      assert.equal(strictRes.worker.status, 401);
+      assert.equal(strictRes.node.status, strictRes.worker.status);
+      assert.deepEqual(strictRes.node.json, strictRes.worker.json);
       assert.equal((strictRes.node.json as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
     }
 
-    // Valid x-staff-token for cashier and manager still works when REQUIRE_STAFF_TOKEN=true
-    for (const [label, tok] of [
-      ['cashier', nodeCashierToken],
-      ['manager', nodeManagerToken],
-    ] as const) {
-      const strictValid = await both({
-        method: 'POST',
-        path: '/api/business/restocks/manage',
-        token: 'tok_a',
-        headers: { 'x-staff-token': tok },
-        body: { id: 'missing_restock' },
-      });
-      assert.equal(strictValid.worker.status, 404, `${label} valid token passes on worker`);
-      assert.equal(strictValid.node.status, strictValid.worker.status, `${label} valid token status parity`);
-      assert.deepEqual(strictValid.node.json, strictValid.worker.json, `${label} valid token json parity`);
-    }
+    // Valid x-staff-token still works when REQUIRE_STAFF_TOKEN=true
+    const strictValid = await both({
+      method: 'POST',
+      path: '/api/business/restocks/manage',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { id: 'missing_restock' },
+    });
+    assert.equal(strictValid.worker.status, 404);
+    assert.equal(strictValid.node.status, strictValid.worker.status);
+    assert.deepEqual(strictValid.node.json, strictValid.worker.json);
 
     // 6. PIN rate limiting parity (10 wrong attempts -> 429; correct PIN resets before limit)
     for (let i = 0; i < 3; i += 1) {

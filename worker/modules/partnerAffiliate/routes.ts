@@ -25,7 +25,7 @@ import type {
   PartnerSettlementChannel,
   PartnerStatus,
 } from '../../../src/shared/partnerAffiliate/types.ts';
-import { GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
+import { createTenantRepository, GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
   checkIdempotencyReplay,
@@ -170,22 +170,22 @@ export const partnerAffiliateModule: WorkerModule = {
     // 2. Partner Onboarding CRUD
     router.get('/api/v2/partners', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const status = cleanText(url.searchParams.get('status'), 24);
       const nowIso = new Date().toISOString();
 
-      const res = await env.DB.prepare(
-        `SELECT * FROM partners
-         WHERE business_id = ?
-           ${status ? 'AND status = ?' : ''}
-         ORDER BY updated_at DESC
-         LIMIT 100`
-      )
-        .bind(...(status ? [businessId, status] : [businessId]))
-        .all<Parameters<typeof hydratePartnerRow>[0]>();
+      const tenantRepo = createTenantRepository(env, ctx, businessId);
+      const rows = await tenantRepo.listScoped<Parameters<typeof hydratePartnerRow>[0]>('partners', {
+        branchId: requestedBranchId || undefined,
+        filters: status ? { status } : undefined,
+        orderBy: 'updated_at',
+        direction: 'DESC',
+        limit: 100,
+      });
 
-      const partners = (res.results || []).map((row) => {
+      const partners = rows.map((row) => {
         const hydrated = hydratePartnerRow(row);
         const freshness = evaluatePartnerStockFreshness({
           syncedAtIso: hydrated.last_feed_sync_at,
@@ -444,21 +444,19 @@ export const partnerAffiliateModule: WorkerModule = {
     // 3. Commission Schedules per Partner & Category
     router.get('/api/v2/partners/schedules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
 
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_commission_schedules
-         WHERE business_id = ?
-           ${partnerId ? 'AND partner_id = ?' : ''}
-         ORDER BY partner_id ASC, priority ASC, effective_from DESC
-         LIMIT 100`
-      )
-        .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-        .all<PartnerCommissionScheduleRecord>();
-
-      return jsonResponse({ ok: true, schedules: res.results || [] });
+      const schedules = await createTenantRepository(env, ctx, businessId)
+        .listScoped<PartnerCommissionScheduleRecord>('partner_commission_schedules', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'partner_id ASC, priority ASC, effective_from DESC',
+          limit: 100,
+        });
+      return jsonResponse({ ok: true, schedules });
     });
 
     router.post('/api/v2/partners/schedules', async ({ request, env }) => {
@@ -624,17 +622,22 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/:id/feeds/runs', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      await getPartnerByIdScoped(env.DB, businessId, params.id);
+      const tenantRepo = createTenantRepository(env, ctx, businessId);
+      const partner = await tenantRepo.requireScopedById<{ id: string; branch_id?: string | null }>('partners', params.id, {
+        branchId: requestedBranchId || undefined,
+      });
+      const runs = await tenantRepo.listScoped<PartnerFeedRunRecord>('partner_feed_runs', {
+        branchId: String(partner.branch_id || requestedBranchId || ''),
+        filters: { partner_id: String(partner.id) },
+        orderBy: 'started_at',
+        direction: 'DESC',
+        limit: 30,
+      });
 
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_feed_runs WHERE business_id = ? AND partner_id = ? ORDER BY started_at DESC LIMIT 30`
-      )
-        .bind(businessId, params.id)
-        .all<PartnerFeedRunRecord>();
-
-      return jsonResponse({ ok: true, runs: res.results || [] });
+      return jsonResponse({ ok: true, runs });
     });
 
     router.post('/api/v2/partners/:id/images/sync', async ({ request, env, params }) => {
@@ -662,46 +665,52 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/catalog', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      const branchId = resolveBranchId(ctx, requestedBranchId);
+      requirePermission(ctx, 'reports.view', branchId);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
       const nowIso = cleanText(url.searchParams.get('as_of_iso'), 40) || new Date().toISOString();
+      const tenantRepo = createTenantRepository(env, ctx, businessId);
 
-      const [partnersRes, itemsRes, cfgRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM partners WHERE business_id = ? LIMIT 100')
-          .bind(businessId)
-          .all<Parameters<typeof hydratePartnerRow>[0]>(),
-        env.DB.prepare(
-          `SELECT * FROM partner_catalog_items
-           WHERE business_id = ?
-             ${partnerId ? 'AND partner_id = ?' : ''}
-           ORDER BY updated_at DESC
-           LIMIT 120`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<PartnerCatalogItemRecord>(),
-        loadEffectivePartnerConfig(env.DB, businessId, 'main', nowIso.slice(0, 10)),
+      const [partners, items, cfgRes] = await Promise.all([
+        tenantRepo.listScoped<Parameters<typeof hydratePartnerRow>[0]>('partners', {
+          branchId: requestedBranchId || undefined,
+          orderBy: 'updated_at',
+          direction: 'DESC',
+          limit: 100,
+        }),
+        tenantRepo.listScoped<PartnerCatalogItemRecord>('partner_catalog_items', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'updated_at',
+          direction: 'DESC',
+          limit: 120,
+        }),
+        loadEffectivePartnerConfig(env.DB, businessId, branchId, nowIso.slice(0, 10)),
       ]);
 
       const partnerMap = new Map(
-        (partnersRes.results || []).map((p) => [p.id, hydratePartnerRow(p)])
+        partners.map((p) => [p.id, hydratePartnerRow(p)])
       );
 
-      const items = (itemsRes.results || []).map((item) => {
-        const partner = partnerMap.get(item.partner_id);
-        const ttl = partner?.freshness_ttl_minutes || cfgRes.config.default_freshness_ttl_minutes;
+      const itemsWithPartner = items
+        .filter((item) => partnerMap.get(item.partner_id)?.branch_id === item.branch_id)
+        .map((item) => {
+        const partner = partnerMap.get(item.partner_id)!;
+        const ttl = partner.freshness_ttl_minutes || cfgRes.config.default_freshness_ttl_minutes;
         const freshness = evaluatePartnerStockFreshness({
           syncedAtIso: item.feed_synced_at,
           nowIso,
           freshnessTtlMinutes: ttl,
           reportedStockQty: item.reported_stock_qty,
-          listingType: partner?.listing_type || 'partner',
+          listingType: partner.listing_type || 'partner',
         });
         return {
           ...item,
-          partner_code: partner?.partner_code,
-          partner_name: partner?.name,
-          listing_type: partner?.listing_type,
+          partner_code: partner.partner_code,
+          partner_name: partner.name,
+          listing_type: partner.listing_type,
           stock_is_live: freshness.stock_is_live,
           freshness_status: freshness.freshness_status,
           stock_age_minutes: freshness.age_minutes,
@@ -709,7 +718,7 @@ export const partnerAffiliateModule: WorkerModule = {
         };
       });
 
-      return jsonResponse({ ok: true, as_of_iso: nowIso, items });
+      return jsonResponse({ ok: true, as_of_iso: nowIso, items: itemsWithPartner });
     });
 
     // 5. Deep Links & Signed Click Tracking
@@ -744,21 +753,19 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/clicks', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
-
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_clicks
-         WHERE business_id = ?
-           ${partnerId ? 'AND partner_id = ?' : ''}
-         ORDER BY clicked_at DESC
-         LIMIT 100`
-      )
-        .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-        .all<PartnerClickRecord>();
-
-      return jsonResponse({ ok: true, clicks: res.results || [] });
+      const clicks = await createTenantRepository(env, ctx, businessId)
+        .listScoped<PartnerClickRecord>('partner_clicks', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'clicked_at',
+          direction: 'DESC',
+          limit: 100,
+        });
+      return jsonResponse({ ok: true, clicks });
     });
 
     // Public Signed Click Tracking Resolver / Redirect
@@ -953,21 +960,19 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.get('/api/v2/partners/conversions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
-
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_conversions
-         WHERE business_id = ?
-           ${partnerId ? 'AND partner_id = ?' : ''}
-         ORDER BY converted_at DESC
-         LIMIT 120`
-      )
-        .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-        .all<PartnerConversionRecord>();
-
-      return jsonResponse({ ok: true, conversions: res.results || [] });
+      const conversions = await createTenantRepository(env, ctx, businessId)
+        .listScoped<PartnerConversionRecord>('partner_conversions', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'converted_at',
+          direction: 'DESC',
+          limit: 120,
+        });
+      return jsonResponse({ ok: true, conversions });
     });
 
     router.post('/api/v2/partners/:id/conversions/import', async ({ request, env, params }) => {
@@ -1063,37 +1068,34 @@ export const partnerAffiliateModule: WorkerModule = {
     // 7. Monthly Affiliate Statement Reconciliation & ERP Receipt Posting
     router.get('/api/v2/partners/reconciliations', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
-
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_reconciliations
-         WHERE business_id = ?
-           ${partnerId ? 'AND partner_id = ?' : ''}
-         ORDER BY period_ym DESC, created_at DESC
-         LIMIT 60`
-      )
-        .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-        .all<PartnerReconciliationRecord>();
-
-      return jsonResponse({ ok: true, reconciliations: res.results || [] });
+      const reconciliations = await createTenantRepository(env, ctx, businessId)
+        .listScoped<PartnerReconciliationRecord>('partner_reconciliations', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'period_ym DESC, created_at DESC',
+          limit: 60,
+        });
+      return jsonResponse({ ok: true, reconciliations });
     });
 
     router.get('/api/v2/partners/reconciliations/:id', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const recon = await createTenantRepository(env, ctx, businessId)
+        .requireScopedById<PartnerReconciliationRecord>('partner_reconciliations', params.id, {
+          branchId: requestedBranchId || undefined,
+          notFoundCode: 'RECONCILIATION_NOT_FOUND',
+          notFoundMessage: 'Partner reconciliation not found.',
+        });
 
-      const recon = await env.DB.prepare(
-        'SELECT * FROM partner_reconciliations WHERE id = ? AND business_id = ? LIMIT 1'
-      )
-        .bind(params.id, businessId)
-        .first<PartnerReconciliationRecord>();
-      if (!recon) {
-        throw new GuardError(404, 'RECONCILIATION_NOT_FOUND', 'Partner reconciliation not found.');
-      }
-
+      // Child table has no branch_id; parent ownership and branch are verified first,
+      // then child rows are constrained by both tenant and parent ID.
       const linesRes = await env.DB.prepare(
         `SELECT * FROM partner_reconciliation_lines
          WHERE reconciliation_id = ? AND business_id = ?
@@ -1388,52 +1390,50 @@ export const partnerAffiliateModule: WorkerModule = {
     // 8. Partner Performance Reports
     router.get('/api/v2/partners/reports/performance', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      const branchId = resolveBranchId(ctx, requestedBranchId);
+      requirePermission(ctx, 'reports.view', branchId);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
       const nowIso = cleanText(url.searchParams.get('as_of_iso'), 40) || new Date().toISOString();
+      const tenantRepo = createTenantRepository(env, ctx, businessId);
+      const filters = partnerId ? { partner_id: partnerId } : undefined;
 
-      const [partnersRes, itemsRes, clicksRes, convsRes, cfgRes] = await Promise.all([
-        env.DB.prepare(
-          `SELECT * FROM partners
-           WHERE business_id = ?
-             ${partnerId ? 'AND id = ?' : ''}
-           ORDER BY name ASC LIMIT 100`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<Parameters<typeof hydratePartnerRow>[0]>(),
-        env.DB.prepare(
-          `SELECT * FROM partner_catalog_items
-           WHERE business_id = ?
-             ${partnerId ? 'AND partner_id = ?' : ''}
-           LIMIT 300`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<PartnerCatalogItemRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM partner_clicks
-           WHERE business_id = ?
-             ${partnerId ? 'AND partner_id = ?' : ''}
-           LIMIT 300`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<PartnerClickRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM partner_conversions
-           WHERE business_id = ?
-             ${partnerId ? 'AND partner_id = ?' : ''}
-           LIMIT 300`
-        )
-          .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-          .all<PartnerConversionRecord>(),
-        loadEffectivePartnerConfig(env.DB, businessId, 'main', nowIso.slice(0, 10)),
+      const [partners, catalogItems, clicks, conversions, cfgRes] = await Promise.all([
+        tenantRepo.listScoped<Parameters<typeof hydratePartnerRow>[0]>('partners', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { id: partnerId } : undefined,
+          orderBy: 'name ASC',
+          limit: 100,
+        }),
+        tenantRepo.listScoped<PartnerCatalogItemRecord>('partner_catalog_items', {
+          branchId: requestedBranchId || undefined, filters, limit: 300,
+        }),
+        tenantRepo.listScoped<PartnerClickRecord>('partner_clicks', {
+          branchId: requestedBranchId || undefined, filters, limit: 300,
+        }),
+        tenantRepo.listScoped<PartnerConversionRecord>('partner_conversions', {
+          branchId: requestedBranchId || undefined, filters, limit: 300,
+        }),
+        loadEffectivePartnerConfig(env.DB, businessId, branchId, nowIso.slice(0, 10)),
       ]);
 
+      const partnerMap = new Map(partners.map((p) => [p.id, p]));
+      const relatedCatalogItems = catalogItems.filter((item) =>
+        partnerMap.get(item.partner_id)?.branch_id === item.branch_id
+      );
+      const relatedClicks = clicks.filter((click) =>
+        partnerMap.get(click.partner_id)?.branch_id === click.branch_id
+      );
+      const relatedConversions = conversions.filter((conversion) =>
+        partnerMap.get(conversion.partner_id)?.branch_id === conversion.branch_id
+      );
+
       const report = aggregatePartnerPerformance({
-        partners: (partnersRes.results || []).map(hydratePartnerRow),
-        catalogItems: itemsRes.results || [],
-        clicks: clicksRes.results || [],
-        conversions: convsRes.results || [],
+        partners: partners.map(hydratePartnerRow),
+        catalogItems: relatedCatalogItems,
+        clicks: relatedClicks,
+        conversions: relatedConversions,
         config: cfgRes.config,
         nowIso,
       });

@@ -7,6 +7,7 @@ import workerApp from '../worker/index.ts';
 import { processAnalyticsAggregateJob } from '../worker/modules/analytics/aggregateJob.ts';
 import { handleAnalyticsWorkerMessage } from '../src/analytics/worker.ts';
 import type { JobRecord } from '../src/shared/jobs/types.ts';
+import { signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -185,6 +186,7 @@ async function apiReq(
       headers['Idempotency-Key'] = `idem_${crypto.randomUUID()}`;
     }
   }
+  await signStaffHeaders(env, headers);
   const req = new Request(`https://maze.local${urlPath}`, {
     method,
     headers,
