@@ -1083,7 +1083,7 @@ export class TenantRepository {
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.trunc(limitRaw))) : 100;
     const defaultDirection = opts?.direction === 'DESC' ? 'DESC' : 'ASC';
     const orderBy = (opts?.orderBy || 'id').split(',').map((term) => {
-      const match = term.trim().match(/^([a-z_][a-z0-9_]*)(?:\\s+(ASC|DESC))?$/i);
+      const match = term.trim().match(/^([a-z_][a-z0-9_]*)(?:\s+(ASC|DESC))?$/i);
       if (!match) {
         throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository sort column.');
       }
