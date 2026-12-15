@@ -444,21 +444,26 @@ export const partnerAffiliateModule: WorkerModule = {
     // 3. Commission Schedules per Partner & Category
     router.get('/api/v2/partners/schedules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const requestedBranchId = url.searchParams.get('branch_id');
+      requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const partnerId = cleanText(url.searchParams.get('partner_id'), 64);
 
-      const res = await env.DB.prepare(
-        `SELECT * FROM partner_commission_schedules
-         WHERE business_id = ?
-           ${partnerId ? 'AND partner_id = ?' : ''}
-         ORDER BY partner_id ASC, priority ASC, effective_from DESC
-         LIMIT 100`
-      )
-        .bind(...(partnerId ? [businessId, partnerId] : [businessId]))
-        .all<PartnerCommissionScheduleRecord>();
+      const schedules = await createTenantRepository(env, ctx, businessId)
+        .listScoped<PartnerCommissionScheduleRecord>('partner_commission_schedules', {
+          branchId: requestedBranchId || undefined,
+          filters: partnerId ? { partner_id: partnerId } : undefined,
+          orderBy: 'partner_id',
+          direction: 'ASC',
+          limit: 100,
+        });
+      schedules.sort((a, b) =>
+        a.partner_id.localeCompare(b.partner_id) ||
+        a.priority - b.priority ||
+        b.effective_from.localeCompare(a.effective_from)
+      );
 
-      return jsonResponse({ ok: true, schedules: res.results || [] });
+      return jsonResponse({ ok: true, schedules });
     });
 
     router.post('/api/v2/partners/schedules', async ({ request, env }) => {
