@@ -295,6 +295,7 @@ import { JournalPostingError, type JournalEntryKind } from '../src/shared/accoun
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
 import { GuardError, resolveStaffActorForBusiness } from './modules/_shared/guards.ts';
+import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from './modules/_shared/staffToken.ts';
 import { getModuleRouter } from './modules/registry.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
 import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
@@ -370,6 +371,8 @@ export interface Env {
   ETIMS_KEK_SECRET?: string;
   MAZE_LICENSE_SECRET?: string;
   R2_SIGNING_SECRET?: string;
+  /** Set to 'true' once all tills send x-staff-token; then x-staff-id/x-staff-role alone are rejected. */
+  REQUIRE_STAFF_TOKEN?: string;
   KRA_ETIMS_ENV?: string;
   KRA_ETIMS_OSCU_BASE_URL?: string;
 }
@@ -390,6 +393,7 @@ const RESEND_COOLDOWN = 30;
 const SENDS_PER_HOUR = 8;
 const WINDOW_SECONDS = 300;
 const USER_LOGIN_LIMIT = 5;
+const STAFF_PIN_ATTEMPT_LIMIT = 10;
 const IP_LOGIN_LIMIT = 30;
 const SIGNUP_IP_LIMIT = 10;
 const MAX_MSG_BODY = 2000;
@@ -2527,18 +2531,24 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
 async function assertNotReadOnlyStaffEdge(
   db: D1Database,
   request: Request,
-  user: DbUserRow
+  user: DbUserRow,
+  env?: Pick<Env, 'REQUIRE_STAFF_TOKEN'>
 ): Promise<{
   actorUid: string;
   actorRole: string;
   staffId: string | null;
   isStaffActor: boolean;
 }> {
-  const actor = await resolveStaffActorForBusiness(db, request, {
-    uid: user.uid,
-    role: user.role,
-    admin: user.admin,
-  });
+  const actor = await resolveStaffActorForBusiness(
+    db,
+    request,
+    {
+      uid: user.uid,
+      role: user.role,
+      admin: user.admin,
+    },
+    { env }
+  );
   if (actor.actorRole === 'accountant' || actor.actorRole === 'auditor') {
     throw new EdgeApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
   }
@@ -6797,7 +6807,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const deleteIds = new Set<string>(
           Array.isArray(body.delete_ids) ? body.delete_ids.map((id) => String(id || '').trim()).filter(Boolean) : []
         );
@@ -7052,7 +7062,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/restocks' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const itemsRaw = body.items;
         if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
           return json({ error: 'Add at least one restock or expense item' }, 400);
@@ -7272,7 +7282,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const id = String(body.id || '').trim();
         const action = body.action === 'delete' ? 'delete' : 'update';
         if (!id) return json({ error: 'Missing restock id' }, 400);
@@ -7472,7 +7482,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/b2b-restock-orders' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const poStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        const poStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const supplierBizId = body.supplier_business_id ? String(body.supplier_business_id).trim() : undefined;
         if (supplierBizId && supplierBizId === user.uid) {
           return json({ error: 'Cannot submit a B2B restock order to your own business.' }, 400);
@@ -7684,14 +7694,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/b2b-restock-orders/supplier-action' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const result = await applySupplierB2bActionEdge(user, body);
         return json(result);
       }
 
       if (pathname === '/api/business/b2b-restock-orders/status' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const orderId = String(body.order_id || body.id || '').trim();
         const rawStatus = String(body.status || '').trim().toUpperCase();
         const allowed: B2bRestockOrderStatus[] = [
@@ -7745,7 +7755,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/b2b-restock-orders/receive' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const orderId = String(body.order_id || body.id || '').trim();
         if (!orderId) return json({ error: 'Missing B2B restock order_id.' }, 400);
         const linesRawInput = Array.isArray(body.lines) ? body.lines : [];
@@ -8099,7 +8109,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/b2b-restock-orders/followup' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const orderId = String(body.order_id || body.id || '').trim();
         if (!orderId) return json({ error: 'Missing order_id.' }, 400);
         const note = String(body.note || 'Supplier follow-up resolved').trim().slice(0, 200);
@@ -8137,7 +8147,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/sales' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const saleStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        const saleStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const itemsRaw = body.items;
         if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
           return json({ error: 'Select at least one SKU sale' }, 400);
@@ -9039,7 +9049,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/sales/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const voidStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        const voidStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const id = String(body.id || '').trim();
         const action =
           body.action === 'delete'
@@ -9757,7 +9767,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/dispatches' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const vehiclePlate = String(body.vehicle_plate ?? '').trim().toUpperCase().slice(0, 24);
         const driverName = String(body.driver_name ?? '').trim().slice(0, 60);
         const route = String(body.route ?? '').trim().slice(0, 120);
@@ -9802,7 +9812,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/dispatches/manage' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const id = String(body.id || '').trim();
         const action = body.action === 'delete' ? 'delete' : 'update';
         if (!id) return json({ error: 'Missing dispatch id' }, 400);
@@ -9853,11 +9863,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Business account required' }, 403);
         }
-        const staffActor = await resolveStaffActorForBusiness(env.DB, request, {
-          uid: user.uid,
-          role: user.role,
-          admin: user.admin,
-        });
+        const staffActor = await resolveStaffActorForBusiness(
+          env.DB,
+          request,
+          {
+            uid: user.uid,
+            role: user.role,
+            admin: user.admin,
+          },
+          { env }
+        );
         if (
           staffActor.actorRole !== 'owner' &&
           staffActor.actorRole !== 'manager' &&
@@ -9966,7 +9981,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/staff/verify-pin' && request.method === 'POST') {
-        const { user } = await requireSession(request, env, body);
+        const { user, token } = await requireSession(request, env, body);
         if (typeof body.password === 'string' && body.password.length > 0) {
           const verified = await verifyCredentials(env.DB, user.username, body.password, true, env);
           if (!verified) return json({ error: 'Incorrect owner password' }, 401);
@@ -9974,6 +9989,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const pin = String(body.pin || '').trim();
         if (!/^\d{4}$/.test(pin)) return json({ error: 'Enter a 4-digit PIN' }, 400);
+        const pinKey = `staffpin:${user.uid}`;
+        const pinWait = await checkRateLimit(env.DB, [[pinKey, STAFF_PIN_ATTEMPT_LIMIT]]);
+        if (pinWait > 0) {
+          throw new EdgeApiError(
+            429,
+            `Too many wrong PIN attempts. Try again in about ${Math.floor(pinWait / 60) + 1} min.`,
+            undefined,
+            pinWait
+          );
+        }
         const staffRows = await env.DB.prepare('SELECT * FROM shop_staff WHERE shop_uid = ? AND active = 1')
           .bind(user.uid)
           .all<ShopStaffRow>();
@@ -9985,9 +10010,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             break;
           }
         }
-        if (!matched) return json({ error: 'Invalid 4-digit Till PIN' }, 401);
+        if (!matched) {
+          await kvCountFailure(env.DB, `rl:${pinKey}`, WINDOW_SECONDS);
+          return json({ error: 'Invalid 4-digit Till PIN' }, 401);
+        }
+        await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${pinKey}`).run();
+        const staffTokenExp = Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS;
+        const staffToken = await signStaffToken(await sha256Hex(token), {
+          sid: matched.id,
+          uid: user.uid,
+          exp: staffTokenExp,
+        });
         return json({
           ok: true,
+          staff_token: staffToken,
+          staff_token_expires_at: new Date(staffTokenExp * 1000).toISOString(),
           unlocked_owner: matched.role === 'owner' || matched.role === 'manager',
           staff: {
             id: matched.id,
@@ -9997,6 +10034,41 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             active: Boolean(matched.active),
             created: matched.created,
           } satisfies VendorStaffMember,
+        });
+      }
+
+      if (pathname === '/api/business/staff/lock-to' && request.method === 'POST') {
+        // Owner counter locks the till to a lower-privilege staff member without a PIN.
+        // Never issues manager/owner tokens, and refuses requests that already carry staff identity.
+        const { user, token } = await requireSession(request, env, body);
+        if (
+          request.headers.get('x-staff-token') ||
+          request.headers.get('x-staff-id') ||
+          request.headers.get('x-staff-role')
+        ) {
+          return json({ error: 'Only the owner counter can lock the till to a staff member.' }, 403);
+        }
+        const lockStaffId = String(body.staff_id || '').trim().slice(0, 96);
+        if (!lockStaffId) return json({ error: 'staff_id is required' }, 400);
+        const lockRow = await env.DB.prepare(
+          'SELECT * FROM shop_staff WHERE shop_uid = ? AND id = ? AND active = 1 LIMIT 1'
+        )
+          .bind(user.uid, lockStaffId)
+          .first<ShopStaffRow>();
+        if (!lockRow) return json({ error: 'Staff member not found or inactive' }, 404);
+        if (!['cashier', 'accountant', 'auditor'].includes(lockRow.role)) {
+          return json({ error: 'Managers and owners unlock the till with their PIN.' }, 403);
+        }
+        const lockExp = Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS;
+        const lockToken = await signStaffToken(await sha256Hex(token), {
+          sid: lockRow.id,
+          uid: user.uid,
+          exp: lockExp,
+        });
+        return json({
+          ok: true,
+          staff_token: lockToken,
+          staff_token_expires_at: new Date(lockExp * 1000).toISOString(),
         });
       }
 
@@ -12020,7 +12092,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/sales/batch' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         let batch: CompactBatchPayload;
         if (typeof body.payload_gz_b64 === 'string' && body.payload_gz_b64.trim()) {
           batch = await gzipDecompressJsonBase64<CompactBatchPayload>(body.payload_gz_b64.trim());
@@ -12977,7 +13049,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/etims/credit-note' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
-        const refundStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        const refundStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const receiptIdInput = String(body.receipt_id || '').trim();
         const saleIdInput = String(body.sale_id || '').trim();
         if (!receiptIdInput && !saleIdInput) {
@@ -15897,7 +15969,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/erp/manual-journal' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
         const level = entitlements.feature_gates.erp_tier_access || 'preview';
         if (level === 'preview' || level === 'starter_taste') {
@@ -15954,7 +16026,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/erp/assets' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
         if (entitlements.feature_gates.erp_tier_access !== 'enterprise_actuarial') {
           return json({ error: 'Fixed Asset Register requires Business or Enterprise tier.', code: 'quota_exceeded' }, 402);
@@ -16026,7 +16098,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/erp/depreciate' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
         if (entitlements.feature_gates.erp_tier_access !== 'enterprise_actuarial') {
           return json({ error: 'Fixed Asset Depreciation runs require Business or Enterprise tier.', code: 'quota_exceeded' }, 402);
@@ -16539,7 +16611,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/orders/status' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
-        await assertNotReadOnlyStaffEdge(env.DB, request, user);
+        await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const orderCode = String(body.order_code || body.code || '').trim().toUpperCase();
         const status = [
           'NEW',

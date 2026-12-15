@@ -377,6 +377,7 @@ import { TenantStorageModal } from './storage/TenantStoragePanel.tsx';
 import type { ApprovalRecord } from '../shared/governance/approvals.ts';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
+import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT } from '../lib/staffSession.ts';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more';
 
@@ -1015,6 +1016,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [v2UpgradeBusy, setV2UpgradeBusy] = useState(false);
   const [v2UpgradeProgress, setV2UpgradeProgress] = useState<BusinessUpgradeStep | null>(null);
   const [pinModalOpen, setPinModalOpen] = useState(false);
+
+  // The server rejected the staff token (expired, other session, revoked): go back to the PIN screen
+  // instead of signing the owner out.
+  useEffect(() => {
+    const onStaffTokenRejected = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string }>).detail;
+      if (!readStoredCashier(session.uid)) return;
+      setPinModalOpen(true);
+      onNotify(detail?.message || 'Staff session expired. Enter your PIN again.', 'err');
+    };
+    window.addEventListener(STAFF_TOKEN_INVALID_EVENT, onStaffTokenRejected);
+    return () => window.removeEventListener(STAFF_TOKEN_INVALID_EVENT, onStaffTokenRejected);
+  }, [session.uid, onNotify]);
 
   const staffActorHeaders = useMemo(
     () =>
@@ -6543,11 +6557,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const handleVerifyPin = async (payload: { pin?: string; password?: string }) => {
     const res = await api.verifyStaffPin(session.token, payload);
     if (res.unlocked_owner || res.staff?.role === 'manager') {
+      clearStaffToken(session.uid);
       setActiveCashier(null);
       onNotify(
         res.staff ? `Unlocked by Manager (${res.staff.name})` : 'Owner access restored'
       );
       return;
+    }
+    if (res.staff) {
+      setStaffToken(session.uid, res.staff_token || null);
     }
     if (res.staff && res.staff.role === 'cashier') {
       setActiveCashier(res.staff);
@@ -19008,10 +19026,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onLockToCashier={(member) => {
           setStaffModalOpen(false);
           if (member.role === 'cashier') {
-            setActiveCashier(member);
-            setTab('sales');
-            onNotify(`Counter locked to Cashier: ${member.name}`);
+            void (async () => {
+              try {
+                const lock = await api.lockToStaff(session.token, member.id);
+                setStaffToken(session.uid, lock.staff_token);
+                setActiveCashier(member);
+                setTab('sales');
+                onNotify(`Counter locked to Cashier: ${member.name}`);
+              } catch (err) {
+                onNotify(err instanceof Error ? err.message : 'Unable to lock the counter', 'err');
+              }
+            })();
           } else {
+            clearStaffToken(session.uid);
             setActiveCashier(null);
             onNotify(`Manager ${member.name} has full counter access`);
           }

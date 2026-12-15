@@ -13,6 +13,7 @@ import type {
   VisionModelOption,
   VisionProviderId,
 } from '../shared/documentIntelligence/types.ts';
+import { currentStaffToken } from './staffSession.ts';
 
 export interface DocIntelConfigResponse {
   ok: boolean;
@@ -269,6 +270,8 @@ export const documentIntelligenceApi = {
     const token = sessionToken || getStoredToken();
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
+    const staffTok = token ? currentStaffToken() : null;
+    if (staffTok) headers['x-staff-token'] = staffTok;
     if (staffHeaders?.staffId) headers['x-staff-id'] = staffHeaders.staffId;
     if (staffHeaders?.staffRole) headers['x-staff-role'] = staffHeaders.staffRole;
 

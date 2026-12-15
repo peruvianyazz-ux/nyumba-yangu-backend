@@ -78,3 +78,27 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 implemented. WP04 p
 - Open / NOT RUN:
   - No live Cloudflare D1 database touched (per TASK M1 constraint).
 
+
+## TASK 04A-1 — Server staff token
+- Done:
+  - `worker/modules/_shared/staffToken.ts`: signed, expiring staff token (`stf1.<payload>.<HMAC>`), key derived from the owner's session digest, so it needs no new secret and cannot be used from another session.
+  - `POST /api/business/staff/verify-pin` now returns `staff_token` (12h) after a correct PIN, and limits wrong PINs (10 per 5 min per business, then 429; a correct PIN resets the count).
+  - `guards.ts` (`requireBusiness`, `resolveStaffActorForBusiness`) accept `x-staff-token`. A token fixes the staff identity and any `x-staff-role` header is ignored. A bad, expired or cross-business token returns 401; a header that disagrees with the token returns 403.
+  - New env flag `REQUIRE_STAFF_TOKEN`. Unset = legacy headers still accepted (no till breaks on deploy). `true` = header-only staff identity is rejected with 401.
+- Tests: `tests/task-04a1-staff-token.test.ts` (6). Full suite 509/509, lint, build, secret scan, dependency audit, migrations check pass on Node 24.24.0 / Bun 1.4.5. No migration added.
+- Open:
+  - 04A-2 (till app must store and send the token) before `REQUIRE_STAFF_TOKEN=true` is set.
+  - 04A-3 (`server.ts`), 04A-4 (central default-deny, `docs/maze/AUTHZ_MODEL.md`).
+  - A cashier signed in with the owner's own login and no staff headers still has owner rights; needs a staff-only login (after 04B).
+  - Not tested on a real till.
+
+## TASK 04A-2 — Till app sends the staff token
+- Done:
+  - `src/lib/staffSession.ts`: keeps the staff token in sessionStorage (this tab only, so a reload while locked keeps working), clears it on sign-out, unlock by manager/owner, and when the server rejects it.
+  - `src/lib/api.ts`, `src/lib/v2Fetch.ts`, `src/lib/documentIntelligenceApi.ts`: attach `x-staff-token` to every authenticated request while a token is held. A 401 with a `STAFF_TOKEN_*` code sends the till back to the PIN screen and does NOT sign the owner out.
+  - `BusinessApp.tsx`: stores the token after a PIN, and the owner's "lock counter to cashier" button now asks the server for one.
+  - New `POST /api/business/staff/lock-to`: owner counter only; only for cashier/accountant/auditor (never manager/owner); refused if the request already carries staff identity.
+- Tests: `tests/task-04a1-staff-token.test.ts` (8), `tests/task-04a2-staff-session.test.ts` (3). Full suite 514/514; lint, build, secret scan, dependency audit, migrations check pass (Node 24.24.0, Bun 1.4.5). No migration added.
+- Open:
+  - Do NOT set `REQUIRE_STAFF_TOKEN=true` until a real till has been tried (checklist in the PR/chat) and 04A-3 is done.
+  - Not tested in a real browser or on a real till.
