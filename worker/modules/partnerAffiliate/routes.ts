@@ -25,7 +25,7 @@ import type {
   PartnerSettlementChannel,
   PartnerStatus,
 } from '../../../src/shared/partnerAffiliate/types.ts';
-import { GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
+import { createTenantRepository, GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
   checkIdempotencyReplay,
@@ -175,17 +175,15 @@ export const partnerAffiliateModule: WorkerModule = {
       const status = cleanText(url.searchParams.get('status'), 24);
       const nowIso = new Date().toISOString();
 
-      const res = await env.DB.prepare(
-        `SELECT * FROM partners
-         WHERE business_id = ?
-           ${status ? 'AND status = ?' : ''}
-         ORDER BY updated_at DESC
-         LIMIT 100`
-      )
-        .bind(...(status ? [businessId, status] : [businessId]))
-        .all<Parameters<typeof hydratePartnerRow>[0]>();
+      const tenantRepo = createTenantRepository(env, ctx, businessId);
+      const rows = await tenantRepo.listScoped<Parameters<typeof hydratePartnerRow>[0]>('partners', {
+        filters: status ? { status } : undefined,
+        orderBy: 'updated_at',
+        direction: 'DESC',
+        limit: 100,
+      });
 
-      const partners = (res.results || []).map((row) => {
+      const partners = rows.map((row) => {
         const hydrated = hydratePartnerRow(row);
         const freshness = evaluatePartnerStockFreshness({
           syncedAtIso: hydrated.last_feed_sync_at,
