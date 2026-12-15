@@ -1,0 +1,62 @@
+# Handoff: Maze authorization work (WP04 / 04B) — read this first
+
+Any Claude agent (or person) can resume from this file. Update the STATUS table in the same commit as the work.
+
+## Goal
+04B: every `/api/v2` route that takes a record ID, a nested record, an export or a related record must prove it only
+touches the caller's tenant (and branch where the route declares branch scope). The gateway (`authorizeRoute`) already
+checks permission and tenant for all 908 protected routes (`tests/wp04b-route-matrix.test.ts`). What is left is the
+**handler level**: rows marked `TODO` in `docs/maze/authz-routes.md`.
+
+## Current batch: 04B-3 — receivables, payables, bank reconciliation, treasury/FX (47 routes)
+Branch: `claude/04b3-ar-ap-bank` (based on `main`). Files: `worker/modules/customerLedger/routes.ts` (ar),
+`supplierLedger/routes.ts` (ap), `bankReconciliation/routes.ts`, `treasuryFx/routes.ts`.
+
+### STATUS (update after every group; one commit per group)
+| Group | Routes | Test file | State |
+|---|---|---|---|
+| G1 ar | 17 | tests/task-04b-ar.test.ts | NOT STARTED |
+| G2 ap | 12 | tests/task-04b-ap.test.ts | NOT STARTED |
+| G3 bank-reconciliation | 9 | tests/task-04b-bank.test.ts | NOT STARTED |
+| G4 treasury-fx | 9 | tests/task-04b-treasury.test.ts | NOT STARTED |
+
+States: NOT STARTED, IN PROGRESS (say what is left), DONE (tests pass, mutation proof recorded, docs rows updated).
+
+## How to do a group (one whole group per commit)
+1. Read the group's handlers (grep the route paths; read only those functions). Never read `worker/index.ts` or `server.ts` whole.
+2. For each route check: tenant tables are read/written with `business_id` (and `branch_id` where branch scope is declared) from the
+   verified context, never body/query/params; a record fetched by ID is proven to belong to the tenant (and branch) before it is
+   read, changed, deleted or exported; child records match the parent's tenant and branch; list filters and exports cannot widen scope.
+   Fix gaps in place, no rewrites. If a fix needs a migration: STOP that route, mark it BLOCKED in `authz-routes.md`, tell the owner.
+3. Write the test file listed above. Seed with the helpers in `tests/ledger-reporting-integrity.test.ts` (`createMigratedTestEnv`,
+   `seedVendorTenant`, `apiJson`, copied at the top of `tests/task-04b-accounting.test.ts` — copy that header). Two tenants
+   (`biz_a`/`tok_a`, `biz_b`/`tok_b`). For each ID route: A allowed on A's record; A denied on B's record, B's rows unchanged
+   (compare counts/fields before and after) and B's values not in the response. Branch-scoped cases: see the last test in
+   `tests/task-04b-accounting.test.ts` (`seedTestStaff`, `signStaffHeaders`). Many POST routes need an `Idempotency-Key` header.
+4. Mutation proof: replace a tenant predicate (`business_id = ?`) in one or two queries with `(? IS NOT NULL)` (keeps the bind count), confirm
+   a test fails, then restore. Record it in the Mutation log below.
+5. Update the group's rows in `docs/maze/authz-routes.md`: tested routes cite the test; routes with no client-supplied ID are marked
+   "Static review <date>: ..." (not "tested"). Do not mark a row verified unless a test exercises it.
+6. Run the checks, commit, push.
+
+## Checks (all must pass before a group is DONE)
+Node 24.24.0, Bun 1.4.5: `bun install --frozen-lockfile`; `npm run lint`; the group's test file; `npm test` once at the end of the batch
+(about 6 min); `VITE_APP_ENV=production npm run build`; `bun scripts/scan-secrets.ts`; `bun scripts/audit-deps.ts`; `npm run check:migrations`.
+
+## Pitfalls seen so far
+- AI Studio / other tools have dropped `"packageManager": "bun@1.4.5"` from `package.json` three times and deleted lines of
+  `docs/maze/PROGRESS.md`. Never reformat `package.json`. Check `grep -c packageManager package.json` = 1 before every push.
+- Do not write tests against a guessed schema: copy seeds from existing passing tests. A test that was never run is not evidence.
+- A test that only adds `?business_id=other` checks the gateway, not the handler. Test the direct ID.
+- Staff headers need a signed token: use `signStaffHeaders` from `tests/helpers/staffHeaders.ts`.
+- Do NOT set `REQUIRE_STAFF_TOKEN=true` in production until a real till test is done (owner decision).
+- Do not add a migration without telling the owner first (Cloudflare may not apply it; the live D1 migration record is complete through 0087).
+
+## Mutation log
+(none yet)
+
+## Resume prompt (paste to any Claude agent)
+"Read docs/maze/HANDOFF.md on branch claude/04b3-ar-ap-bank of peruvianyazz-ux/nyumba-yangu-backend, continue from the STATUS table, finish the next group, update the file, commit and push to that branch. Do not push to main."
+
+## Later batches
+04B-4 .. 04B-18 are defined on the owner's prompt page (module groups, same method). After each batch the owner sends the branch name for review.
