@@ -1090,17 +1090,17 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.ok(!ownerCatalog.some((row) => row.id === 'ib_west'));
   assert.ok(!ownerCatalog.some((row) => row.id === 'ia_wrong_branch'));
 
-  for (const [path, key, allowedA, allowedB] of [
-    ['/api/v2/partners/clicks', 'clicks', 'ca_west', 'ca_cbd'],
-    ['/api/v2/partners/conversions', 'conversions', 'va_west', 'va_cbd'],
-    ['/api/v2/partners/reconciliations', 'reconciliations', 'ra_west', 'ra_cbd'],
+  for (const [path, key, allowedA, allowedB, foreign] of [
+    ['/api/v2/partners/clicks', 'clicks', 'ca_west', 'ca_cbd', 'cb_west'],
+    ['/api/v2/partners/conversions', 'conversions', 'va_west', 'va_cbd', 'vb_west'],
+    ['/api/v2/partners/reconciliations', 'reconciliations', 'ra_west', 'ra_cbd', 'rb_west'],
   ] as const) {
     const ownerList = await apiReq(env, { method: 'GET', path, token: 'tok_scope_a' });
     assert.equal(ownerList.status, 200, path);
     const rows = ownerList.json[key] as Array<{ id: string }>;
     assert.ok(rows.some((row) => row.id === allowedA), path);
     assert.ok(rows.some((row) => row.id === allowedB), path);
-    assert.ok(!rows.some((row) => row.id.startsWith('b')), path);
+    assert.ok(!rows.some((row) => row.id === foreign), path);
   }
 
   await repoA.insertScoped('partners', {
