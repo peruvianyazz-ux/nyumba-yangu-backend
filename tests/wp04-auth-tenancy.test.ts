@@ -269,6 +269,20 @@ async function apiReq(
     ...(opts.headers || {}),
   };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  // Test helper models the signed token returned only after successful PIN verification.
+  // Tests for unsigned/forged headers use the dedicated 04A-1 endpoint suite.
+  if (opts.token && headers['x-staff-id'] && !headers['x-staff-token']) {
+    const session = await env.DB.prepare('SELECT uid FROM sessions WHERE digest = ? LIMIT 1')
+      .bind(sha256Hex(opts.token))
+      .first<{ uid: string }>();
+    if (session?.uid) {
+      headers['x-staff-token'] = await signStaffToken(sha256Hex(opts.token), {
+        sid: String(headers['x-staff-id']),
+        uid: session.uid,
+        exp: Math.floor(Date.now() / 1000) + 600,
+      });
+    }
+  }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   const req = new Request(`https://wp04.test${opts.path}`, {
