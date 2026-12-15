@@ -995,6 +995,16 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   addPartner('pa_west', 'biz_scope_a', 'br_west', 'A_WEST');
   addPartner('pa_cbd', 'biz_scope_a', 'br_cbd', 'A_CBD');
   addPartner('pb_west', 'biz_scope_b', 'br_west', 'B_WEST');
+  const addSchedule = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_commission_schedules (
+      id, business_id, branch_id, partner_id, category, rate_bps, fixed_fee_minor,
+      currency, effective_from, priority, verification_status, active, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, '*', 500, 0, 'KES', '2026-01-01', 100, 'VERIFIED', 1, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, now, now);
+  };
+  addSchedule('sa_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addSchedule('sa_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addSchedule('sb_west', 'biz_scope_b', 'br_west', 'pb_west');
 
   const ctxA = await requireBusiness(
     new Request('https://wp04.test/api/v2/partners', { headers: { Authorization: 'Bearer tok_scope_a' } }),
@@ -1016,6 +1026,17 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   const ownerPartners = ownerPartnerRoute.json.partners as Array<{ id: string }>;
   assert.ok(ownerPartners.some((row) => row.id === 'pa_west'));
   assert.ok(ownerPartners.some((row) => row.id === 'pa_cbd'));
+
+  const ownerSchedulesRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/schedules',
+    token: 'tok_scope_a',
+  });
+  assert.equal(ownerSchedulesRoute.status, 200);
+  const ownerSchedules = ownerSchedulesRoute.json.schedules as Array<{ id: string }>;
+  assert.ok(ownerSchedules.some((row) => row.id === 'sa_west'));
+  assert.ok(ownerSchedules.some((row) => row.id === 'sa_cbd'));
+  assert.ok(!ownerSchedules.some((row) => row.id === 'sb_west'));
 
   await repoA.insertScoped('partners', {
     id: 'pa_inserted',
@@ -1069,6 +1090,17 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.ok(westPartners.some((row) => row.id === 'pa_west'));
   assert.ok(!westPartners.some((row) => row.id === 'pa_cbd'));
 
+  const allowedSchedulesRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/schedules',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(allowedSchedulesRoute.status, 200);
+  const westSchedules = allowedSchedulesRoute.json.schedules as Array<{ id: string }>;
+  assert.ok(westSchedules.some((row) => row.id === 'sa_west'));
+  assert.ok(!westSchedules.some((row) => row.id === 'sa_cbd'));
+
   const deniedPartnerRoute = await apiReq(env, {
     method: 'GET',
     path: '/api/v2/partners?branch_id=br_cbd',
@@ -1076,6 +1108,13 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
     headers: { 'x-staff-id': 'stf_scope_west' },
   });
   assert.equal(deniedPartnerRoute.status, 403);
+  const deniedSchedulesRoute = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/partners/schedules?branch_id=br_cbd',
+    token: 'tok_scope_a',
+    headers: { 'x-staff-id': 'stf_scope_west' },
+  });
+  assert.equal(deniedSchedulesRoute.status, 403);
 
   const addFeedRun = (id: string, businessId: string, branchId: string, partnerId: string) => {
     sqlite.prepare(`INSERT INTO partner_feed_runs (
