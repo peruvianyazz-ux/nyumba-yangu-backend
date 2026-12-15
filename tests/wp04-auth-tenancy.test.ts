@@ -1016,6 +1016,35 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   addCatalogItem('ia_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
   addCatalogItem('ib_west', 'biz_scope_b', 'br_west', 'pb_west');
   addCatalogItem('ia_wrong_branch', 'biz_scope_a', 'br_cbd', 'pa_west');
+  const addClick = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_clicks (
+      id, business_id, branch_id, partner_id, click_token, signature_hex,
+      shopper_hash, target_url, deep_link_url, clicked_at, expires_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, 'sig', 'shopper', 'https://partner.example', 'https://partner.example', ?, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, id, now, now, now);
+  };
+  addClick('ca_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addClick('ca_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addClick('cb_west', 'biz_scope_b', 'br_west', 'pb_west');
+  const addConversion = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_conversions (
+      id, business_id, branch_id, partner_id, external_order_id, source,
+      converted_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'MANUAL', ?, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, id, now, now, now);
+  };
+  addConversion('va_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addConversion('va_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addConversion('vb_west', 'biz_scope_b', 'br_west', 'pb_west');
+  const addReconciliation = (id: string, businessId: string, branchId: string, partnerId: string) => {
+    sqlite.prepare(`INSERT INTO partner_reconciliations (
+      id, business_id, branch_id, partner_id, period_ym, statement_ref, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, '2026-12', ?, ?, ?)`)
+      .run(id, businessId, branchId, partnerId, id, now, now);
+  };
+  addReconciliation('ra_west', 'biz_scope_a', 'br_west', 'pa_west');
+  addReconciliation('ra_cbd', 'biz_scope_a', 'br_cbd', 'pa_cbd');
+  addReconciliation('rb_west', 'biz_scope_b', 'br_west', 'pb_west');
 
   const ctxA = await requireBusiness(
     new Request('https://wp04.test/api/v2/partners', { headers: { Authorization: 'Bearer tok_scope_a' } }),
@@ -1060,6 +1089,19 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.ok(ownerCatalog.some((row) => row.id === 'ia_cbd'));
   assert.ok(!ownerCatalog.some((row) => row.id === 'ib_west'));
   assert.ok(!ownerCatalog.some((row) => row.id === 'ia_wrong_branch'));
+
+  for (const [path, key, allowedA, allowedB] of [
+    ['/api/v2/partners/clicks', 'clicks', 'ca_west', 'ca_cbd'],
+    ['/api/v2/partners/conversions', 'conversions', 'va_west', 'va_cbd'],
+    ['/api/v2/partners/reconciliations', 'reconciliations', 'ra_west', 'ra_cbd'],
+  ] as const) {
+    const ownerList = await apiReq(env, { method: 'GET', path, token: 'tok_scope_a' });
+    assert.equal(ownerList.status, 200, path);
+    const rows = ownerList.json[key] as Array<{ id: string }>;
+    assert.ok(rows.some((row) => row.id === allowedA), path);
+    assert.ok(rows.some((row) => row.id === allowedB), path);
+    assert.ok(!rows.some((row) => row.id.startsWith('b')), path);
+  }
 
   await repoA.insertScoped('partners', {
     id: 'pa_inserted',
@@ -1135,6 +1177,23 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.ok(westCatalog.some((row) => row.id === 'ia_west'));
   assert.ok(!westCatalog.some((row) => row.id === 'ia_cbd'));
 
+  for (const [path, key, allowedId, deniedId] of [
+    ['/api/v2/partners/clicks', 'clicks', 'ca_west', 'ca_cbd'],
+    ['/api/v2/partners/conversions', 'conversions', 'va_west', 'va_cbd'],
+    ['/api/v2/partners/reconciliations', 'reconciliations', 'ra_west', 'ra_cbd'],
+  ] as const) {
+    const staffList = await apiReq(env, {
+      method: 'GET',
+      path,
+      token: 'tok_scope_a',
+      headers: { 'x-staff-id': 'stf_scope_west' },
+    });
+    assert.equal(staffList.status, 200, path);
+    const rows = staffList.json[key] as Array<{ id: string }>;
+    assert.ok(rows.some((row) => row.id === allowedId), path);
+    assert.ok(!rows.some((row) => row.id === deniedId), path);
+  }
+
   const deniedPartnerRoute = await apiReq(env, {
     method: 'GET',
     path: '/api/v2/partners?branch_id=br_cbd',
@@ -1156,6 +1215,19 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
     headers: { 'x-staff-id': 'stf_scope_west' },
   });
   assert.equal(deniedCatalogRoute.status, 403);
+  for (const path of [
+    '/api/v2/partners/clicks?branch_id=br_cbd',
+    '/api/v2/partners/conversions?branch_id=br_cbd',
+    '/api/v2/partners/reconciliations?branch_id=br_cbd',
+  ]) {
+    const denied = await apiReq(env, {
+      method: 'GET',
+      path,
+      token: 'tok_scope_a',
+      headers: { 'x-staff-id': 'stf_scope_west' },
+    });
+    assert.equal(denied.status, 403, path);
+  }
 
   const addFeedRun = (id: string, businessId: string, branchId: string, partnerId: string) => {
     sqlite.prepare(`INSERT INTO partner_feed_runs (
