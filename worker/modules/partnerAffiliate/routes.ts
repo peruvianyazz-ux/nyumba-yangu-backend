@@ -177,6 +177,7 @@ export const partnerAffiliateModule: WorkerModule = {
 
       const tenantRepo = createTenantRepository(env, ctx, businessId);
       const rows = await tenantRepo.listScoped<Parameters<typeof hydratePartnerRow>[0]>('partners', {
+        branchId: url.searchParams.get('branch_id') || undefined,
         filters: status ? { status } : undefined,
         orderBy: 'updated_at',
         direction: 'DESC',
