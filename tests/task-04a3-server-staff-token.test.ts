@@ -632,7 +632,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(ghostRes.node.status, ghostRes.worker.status);
     assert.deepEqual(ghostRes.node.json, ghostRes.worker.json);
 
-    // 5. Legacy headers (unset REQUIRE_STAFF_TOKEN) vs strict mode (REQUIRE_STAFF_TOKEN=true)
+    // 5. Unsigned staff headers are rejected on both backends whether or not REQUIRE_STAFF_TOKEN is set
     const legacyAcct = await both({
       method: 'POST',
       path: '/api/business/restocks/manage',
@@ -640,7 +640,8 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       headers: { 'x-staff-id': 'stf_acct_a' },
       body: { id: 'missing_restock' },
     });
-    assert.equal(legacyAcct.worker.status, 403);
+    assert.equal(legacyAcct.worker.status, 401);
+    assert.equal((legacyAcct.worker.json as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
     assert.equal(legacyAcct.node.status, legacyAcct.worker.status);
     assert.deepEqual(legacyAcct.node.json, legacyAcct.worker.json);
 
@@ -651,7 +652,8 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       headers: { 'x-staff-id': 'stf_cash_a', 'x-staff-role': 'manager' },
       body: { id: 'missing_restock' },
     });
-    assert.equal(legacyEscalation.worker.status, 403);
+    assert.equal(legacyEscalation.worker.status, 401);
+    assert.equal((legacyEscalation.worker.json as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
     assert.equal(legacyEscalation.node.status, legacyEscalation.worker.status);
     assert.deepEqual(legacyEscalation.node.json, legacyEscalation.worker.json);
 
@@ -662,7 +664,8 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       headers: { 'x-staff-role': 'owner' },
       body: { id: 'missing_restock' },
     });
-    assert.equal(legacyDisallowedRole.worker.status, 403);
+    assert.equal(legacyDisallowedRole.worker.status, 401);
+    assert.equal((legacyDisallowedRole.worker.json as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
     assert.equal(legacyDisallowedRole.node.status, legacyDisallowedRole.worker.status);
     assert.deepEqual(legacyDisallowedRole.node.json, legacyDisallowedRole.worker.json);
 

@@ -972,7 +972,7 @@ test('WP04: Platform-staff and tenant privileges cannot be confused, while autho
     env
   );
   const liveRepo = createTenantRepository(env, liveCtx);
-  const owned = await liveRepo.requireScopedById('ad_campaigns', okCampaignId, {
+  const owned = await liveRepo.requireScopedById<{ id: string; business_id: string }>('ad_campaigns', okCampaignId, {
     branchId: 'br_west',
   });
   assert.equal(owned.id, okCampaignId);
@@ -1221,7 +1221,7 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   });
   assert.equal(staffPerformance.status, 200);
   const staffPerformancePartners = (staffPerformance.json.report as { partners: Array<{ partner_id: string }> }).partners;
-  assert.deepEqual(staffPerformancePartners.map((row) => row.partner_id), ['pa_west']);
+  assert.deepEqual(staffPerformancePartners.map((row) => row.partner_id).sort(), ['pa_inserted', 'pa_west']);
   const deniedStaffPerformance = await apiReq(env, {
     method: 'GET',
     path: '/api/v2/partners/reports/performance?branch_id=br_cbd',
@@ -1340,7 +1340,7 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
   assert.equal(deniedBranchFeedRuns.status, 404);
 
   assert.equal(
-    (await repoA.findRelatedScopedById('partner_feed_runs', 'run_a_west', 'partners', 'pa_west', 'partner_id'))?.id,
+    (await repoA.findRelatedScopedById<{ id: string }>('partner_feed_runs', 'run_a_west', 'partners', 'pa_west', 'partner_id'))?.id,
     'run_a_west'
   );
   assert.equal(

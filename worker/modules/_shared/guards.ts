@@ -1089,7 +1089,7 @@ export class TenantRepository {
       }
       return `${match[1]} ${String(match[2] || defaultDirection).toUpperCase()}`;
     }).join(', ');
-    const where = ['business_id = ?'];
+    const where: string[] = [];
     const bindings: unknown[] = [this.businessId];
     const effectiveBranch = this.effectiveBranch(opts?.branchId);
     if (effectiveBranch) {
@@ -1105,7 +1105,7 @@ export class TenantRepository {
     }
     bindings.push(limit);
     const result = await this.db.prepare(
-      `SELECT * FROM ${table} WHERE ${where.join(' AND ')} ORDER BY ${orderBy} LIMIT ?`
+      `SELECT * FROM ${table} WHERE business_id = ?${where.map((c) => ` AND ${c}`).join('')} ORDER BY ${orderBy} LIMIT ?`
     ).bind(...bindings).all<T>();
     return result.results || [];
   }
@@ -1122,11 +1122,11 @@ export class TenantRepository {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository insert columns.');
     }
     const branch = this.effectiveBranch(opts?.branchId);
-    const columns = ['business_id', ...(branch ? ['branch_id'] : []), ...entries.map(([key]) => key)];
+    const extraColumns = [...(branch ? ['branch_id'] : []), ...entries.map(([key]) => key)];
     const bindings = [this.businessId, ...(branch ? [branch] : []), ...entries.map(([, value]) => value)];
-    const placeholders = columns.map(() => '?').join(', ');
+    const extraPlaceholders = extraColumns.map(() => ', ?').join('');
     await this.db.prepare(
-      `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})`
+      `INSERT INTO ${table} (business_id${extraColumns.map((c) => `, ${c}`).join('')}) VALUES (?${extraPlaceholders})`
     ).bind(...bindings).run();
   }
 
@@ -1147,14 +1147,12 @@ export class TenantRepository {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository update columns.');
     }
     const effectiveBranch = this.effectiveBranch(opts?.branchId);
-    const where = effectiveBranch
-      ? 'business_id = ? AND branch_id = ? AND ' + idColumn + ' = ?'
-      : 'business_id = ? AND ' + idColumn + ' = ?';
+    const branchClause = effectiveBranch ? ' AND branch_id = ?' : '';
     const bindings = [...entries.map(([, value]) => value), this.businessId];
     if (effectiveBranch) bindings.push(effectiveBranch);
     bindings.push(String(id || '').trim());
     const result = await this.db.prepare(
-      `UPDATE ${table} SET ${entries.map(([key]) => key + ' = ?').join(', ')} WHERE ${where}`
+      `UPDATE ${table} SET ${entries.map(([key]) => key + ' = ?').join(', ')} WHERE business_id = ?${branchClause} AND ${idColumn} = ?`
     ).bind(...bindings).run();
     return Number(result.meta?.changes || 0);
   }
@@ -1171,13 +1169,14 @@ export class TenantRepository {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository ID column.');
     }
     const effectiveBranch = this.effectiveBranch(opts?.branchId);
-    const where = effectiveBranch
-      ? `business_id = ? AND branch_id = ? AND ${idColumn} = ?`
-      : `business_id = ? AND ${idColumn} = ?`;
+    const branchClause = effectiveBranch ? ' AND branch_id = ?' : '';
     const bindings = effectiveBranch
       ? [this.businessId, effectiveBranch, String(id || '').trim()]
       : [this.businessId, String(id || '').trim()];
-    const result = await this.db.prepare(`DELETE FROM ${table} WHERE ${where}`).bind(...bindings).run();
+    const result = await this.db
+      .prepare(`DELETE FROM ${table} WHERE business_id = ?${branchClause} AND ${idColumn} = ?`)
+      .bind(...bindings)
+      .run();
     return Number(result.meta?.changes || 0);
   }
 

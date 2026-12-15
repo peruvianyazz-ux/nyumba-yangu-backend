@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
+import { signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -193,6 +194,7 @@ async function apiCall(
       headers['Idempotency-Key'] = opts?.idemKey || `idem_${crypto.randomUUID()}`;
     }
   }
+  await signStaffHeaders(env, headers);
   const req = new Request(`https://maze.local${pathname}`, {
     method,
     headers,

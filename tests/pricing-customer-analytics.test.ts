@@ -13,6 +13,7 @@ import type { PricingCustomerDatasetInput } from '../src/shared/pricingCustomerA
 import { computePlatformSaaSMetrics } from '../src/shared/platformSaaSMetrics.ts';
 import { buildAdminSaasErpSummary } from '../src/shared/marketplaceErpCore.ts';
 import { defaultPricingConfig } from '../src/shared/syncCore.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -177,6 +178,7 @@ async function apiReq(
       headers['Idempotency-Key'] = `idem_${crypto.randomUUID()}`;
     }
   }
+  await signStaffHeaders(env, headers);
   const req = new Request(`https://app.local${urlPath}`, {
     method,
     headers,
@@ -535,6 +537,7 @@ test('Worker pricing-analytics endpoints enforce tenancy, idempotent refresh, an
   const { sqlite, env } = createMigratedTestEnv();
   seedTenant(sqlite, { uid: 'biz_alpha', username: 'alpha', token: 'tok_alpha' });
   seedTenant(sqlite, { uid: 'biz_beta', username: 'beta', token: 'tok_beta' });
+  seedTestStaff(sqlite, { businessId: 'biz_alpha', staffId: 'stf_pa_cashier', role: 'cashier' });
 
   const nowIso = new Date().toISOString();
   const today = nowIso.slice(0, 10);
@@ -633,7 +636,7 @@ test('Worker pricing-analytics endpoints enforce tenancy, idempotent refresh, an
     env,
     'POST',
     '/api/v2/pricing-analytics/decisions',
-    { ...alphaAuth, 'x-staff-role': 'cashier' },
+    { ...alphaAuth, 'x-staff-id': 'stf_pa_cashier' },
     {
       suggestion_type: 'PRICE_CHANGE',
       target_id: 'sku_tea',

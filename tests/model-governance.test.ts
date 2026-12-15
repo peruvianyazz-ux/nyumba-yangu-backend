@@ -14,6 +14,7 @@ import type {
 } from '../src/shared/modelGovernance/types.ts';
 import workerApp from '../worker/index.ts';
 import { runScheduledJobsBatch } from '../worker/modules/jobs/scheduled.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -177,13 +178,15 @@ async function apiJson(
   body?: unknown,
   extraHeaders: Record<string, string> = {}
 ) {
+  const reqHeaders: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    ...extraHeaders,
+  };
+  await signStaffHeaders(env, reqHeaders);
   const req = new Request(`https://example.test${urlPath}`, {
     method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...extraHeaders,
-    },
+    headers: reqHeaders,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const res = await workerApp.fetch(req, env);
@@ -521,6 +524,8 @@ test('model governance Worker routes enforce tenancy, RBAC, mandatory override r
   const { sqlite, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_alpha', username: 'alpha', token: 'tok_alpha' });
   seedVendorTenant(sqlite, { uid: 'biz_beta', username: 'beta', token: 'tok_beta' });
+  seedTestStaff(sqlite, { businessId: 'biz_alpha', staffId: 'stf_mg_auditor', role: 'auditor' });
+  seedTestStaff(sqlite, { businessId: 'biz_alpha', staffId: 'stf_mg_cashier', role: 'cashier' });
 
   // 1. Read-only / POS cashier roles cannot mutate governance records
   const auditorRes = await apiJson(
@@ -535,7 +540,7 @@ test('model governance Worker routes enforce tenancy, RBAC, mandatory override r
       reason: 'Audit attempt',
       idempotency_key: 'aud_try_1',
     },
-    { 'x-staff-role': 'auditor' }
+    { 'x-staff-id': 'stf_mg_auditor' }
   );
   assert.equal(auditorRes.status, 403);
 
@@ -549,7 +554,7 @@ test('model governance Worker routes enforce tenancy, RBAC, mandatory override r
       value_int: 700,
       idempotency_key: 'cash_try_1',
     },
-    { 'x-staff-role': 'cashier' }
+    { 'x-staff-id': 'stf_mg_cashier' }
   );
   assert.equal(cashierRes.status, 403);
 

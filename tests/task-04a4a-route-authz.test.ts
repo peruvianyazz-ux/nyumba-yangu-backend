@@ -5,6 +5,7 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { CANONICAL_PERMISSION_KEYS } from '../src/shared/orgRbac/permissions.ts';
 import { authorizeRoute } from '../worker/modules/_shared/guards.ts';
+import { signStaffToken } from '../worker/modules/_shared/staffToken.ts';
 import {
   ROUTE_POLICIES,
   normalizeRoutePolicyKey,
@@ -268,6 +269,8 @@ async function callApi(
     headers?: Record<string, string>;
     body?: Record<string, unknown>;
     idempotencyKey?: string;
+    /** Send x-staff-* headers exactly as given (models a forged, unsigned client). */
+    unsignedStaffHeaders?: boolean;
   }
 ) {
   const headers: Record<string, string> = {
@@ -276,6 +279,19 @@ async function callApi(
     ...(opts.headers || {}),
   };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  // Models the signed token issued only after a successful PIN verification.
+  if (opts.token && !opts.unsignedStaffHeaders && headers['x-staff-id'] && !headers['x-staff-token']) {
+    const session = await env.DB.prepare('SELECT uid FROM sessions WHERE digest = ? LIMIT 1')
+      .bind(sha256Hex(opts.token))
+      .first<{ uid: string }>();
+    if (session?.uid) {
+      headers['x-staff-token'] = await signStaffToken(sha256Hex(opts.token), {
+        sid: String(headers['x-staff-id']),
+        uid: session.uid,
+        exp: Math.floor(Date.now() / 1000) + 600,
+      });
+    }
+  }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
 
@@ -687,9 +703,20 @@ test('04A-4b: forged staff roles and role escalation are denied', async () => {
     path: '/api/v2/ads/rules',
     token: 'tok_role_guard',
     headers: { 'x-staff-role': 'owner' },
+    unsignedStaffHeaders: true,
   });
-  assert.equal(forgedWithoutIdentity.status, 403);
-  assert.equal(responseErrorCode(forgedWithoutIdentity.json), 'ROLE_ESCALATION_DENIED');
+  assert.equal(forgedWithoutIdentity.status, 401);
+  assert.equal(responseErrorCode(forgedWithoutIdentity.json), 'STAFF_TOKEN_REQUIRED');
+
+  const unsignedStaffId = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_role_guard',
+    headers: { 'x-staff-id': 'stf_cash_guard', 'x-staff-role': 'manager' },
+    unsignedStaffHeaders: true,
+  });
+  assert.equal(unsignedStaffId.status, 401);
+  assert.equal(responseErrorCode(unsignedStaffId.json), 'STAFF_TOKEN_REQUIRED');
 
   const escalatedStaffRole = await callApi(env, {
     method: 'GET',
@@ -697,8 +724,10 @@ test('04A-4b: forged staff roles and role escalation are denied', async () => {
     token: 'tok_role_guard',
     headers: { 'x-staff-id': 'stf_cash_guard', 'x-staff-role': 'manager' },
   });
+  // Signed identity is the cashier; the client-asserted manager role header is ignored,
+  // so the cashier's database role still lacks reports.view.
   assert.equal(escalatedStaffRole.status, 403);
-  assert.equal(responseErrorCode(escalatedStaffRole.json), 'ROLE_ESCALATION_DENIED');
+  assert.equal(responseErrorCode(escalatedStaffRole.json), 'FORBIDDEN');
 });
 
 test('04A-4b: deleted staff membership and inactive business are denied despite lingering assignments', async () => {
@@ -753,6 +782,7 @@ test('04A-4b: platform admins cannot attach tenant staff headers to business rou
     path: '/api/v2/ads/rules',
     token: 'tok_platform_staff_guard',
     headers: { 'x-staff-id': 'stf_forged', 'x-staff-role': 'owner' },
+    unsignedStaffHeaders: true,
   });
   assert.equal(response.status, 403);
   assert.equal(responseErrorCode(response.json), 'ROLE_ESCALATION_DENIED');

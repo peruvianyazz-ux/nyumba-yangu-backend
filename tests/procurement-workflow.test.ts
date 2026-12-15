@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
+import { signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -195,6 +196,7 @@ async function apiJson(
     ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     ...(init?.headers || {}),
   };
+  await signStaffHeaders(env, headers);
   const res = await workerApp.fetch(
     new Request(`https://example.workers.dev${urlPath}`, {
       method,

@@ -626,7 +626,7 @@ export const partnerAffiliateModule: WorkerModule = {
       requirePermission(ctx, 'reports.view', resolveBranchId(ctx, requestedBranchId));
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const tenantRepo = createTenantRepository(env, ctx, businessId);
-      const partner = await tenantRepo.requireScopedById('partners', params.id, {
+      const partner = await tenantRepo.requireScopedById<{ id: string; branch_id?: string | null }>('partners', params.id, {
         branchId: requestedBranchId || undefined,
       });
       const runs = await tenantRepo.listScoped<PartnerFeedRunRecord>('partner_feed_runs', {
