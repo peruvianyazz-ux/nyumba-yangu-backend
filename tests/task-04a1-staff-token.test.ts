@@ -391,3 +391,51 @@ test('04A-1: repeated wrong PINs are rate limited and a correct PIN resets the c
   assert.equal(locked.status, 429, 'locked even for the right PIN after 10 failures');
   assert.equal(locked.json.staff_token, undefined);
 });
+
+test('04A-2: owner counter can lock to a cashier (no PIN) but never receives a manager token', async () => {
+  const { sqlite, env } = createEnv({ REQUIRE_STAFF_TOKEN: 'true' });
+  seedAccount(sqlite, { uid: 'biz_k', username: 'owner_k', token: 'tok_k' });
+  seedAccount(sqlite, { uid: 'biz_k2', username: 'owner_k2', token: 'tok_k2' });
+  seedCashier(sqlite, 'biz_k', 'stf_k_cash', 'cashier');
+  seedCashier(sqlite, 'biz_k', 'stf_k_mgr', 'manager');
+  seedCashier(sqlite, 'biz_k2', 'stf_other', 'cashier');
+  const lock = (token: string, staffId: string, headers: Record<string, string> = {}) =>
+    apiReq(env, { method: 'POST', path: '/api/business/staff/lock-to', token, headers, body: { staff_id: staffId } });
+
+  const ok = await lock('tok_k', 'stf_k_cash');
+  assert.equal(ok.status, 200);
+  assert.match(String(ok.json.staff_token), /^stf1\./);
+  const usable = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_k',
+    headers: { 'x-staff-token': String(ok.json.staff_token) },
+  });
+  assert.equal(usable.status, 403, 'token resolves to the cashier (no ads permission), not owner');
+
+  assert.equal((await lock('tok_k', 'stf_k_mgr')).status, 403, 'no manager token without a PIN');
+  assert.equal((await lock('tok_k', 'stf_other')).status, 404, "another business's staff");
+  assert.equal((await lock('tok_k', 'stf_k_cash', { 'x-staff-id': 'stf_k_cash' })).status, 403, 'already staff');
+  assert.equal((await lock('tok_k', 'stf_k_cash', { 'x-staff-token': String(ok.json.staff_token) })).status, 403);
+  assert.equal((await apiReq(env, { method: 'POST', path: '/api/business/staff/lock-to', body: { staff_id: 'x' } })).status, 401);
+});
+
+test('04A-2: a rejected staff token reports a STAFF_TOKEN_* code the till can tell apart from a signed-out session', async () => {
+  const { sqlite, env } = createEnv({ REQUIRE_STAFF_TOKEN: 'true' });
+  seedAccount(sqlite, { uid: 'biz_c', username: 'owner_c', token: 'tok_c' });
+  const res = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_c',
+    headers: { 'x-staff-token': 'stf1.e30.AAAA' },
+  });
+  assert.equal(res.status, 401);
+  assert.equal((res.json.error as { code?: string }).code, 'STAFF_TOKEN_INVALID');
+  const headerOnly = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/ads/rules',
+    token: 'tok_c',
+    headers: { 'x-staff-id': 'stf_x' },
+  });
+  assert.equal((headerOnly.json.error as { code?: string }).code, 'STAFF_TOKEN_REQUIRED');
+});

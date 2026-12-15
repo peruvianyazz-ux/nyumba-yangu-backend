@@ -108,6 +108,7 @@ import {
   resolveFrontendRuntimeConfig,
   type FrontendRuntimeConfig,
 } from '../shared/frontendEnv.ts';
+import { currentStaffToken, isStaffTokenErrorCode, reportStaffTokenRejected, clearStaffToken } from './staffSession.ts';
 
 export const DEFAULT_CLOUDFLARE_API_URL = PRODUCTION_WORKER_URL;
 const NATIVE_TOKEN_KEY = 'maze_native_token_v1';
@@ -321,6 +322,10 @@ async function requestJson<T>(
   if (effectiveToken && !extraHeaders?.['x-store-key']) {
     headers.Authorization = `Bearer ${effectiveToken}`;
   }
+  if (effectiveToken && !extraHeaders?.['x-store-key']) {
+    const staffTok = currentStaffToken();
+    if (staffTok && !headers['x-staff-token']) headers['x-staff-token'] = staffTok;
+  }
 
   assertFrontendApiReady();
   let response: Response;
@@ -346,7 +351,9 @@ async function requestJson<T>(
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
     const errInfo = extractApiErrorInfo(data, 'Request failed. Please try again.');
-    if (response.status === 401 && typeof window !== 'undefined' && path !== '/api/session') {
+    if (response.status === 401 && isStaffTokenErrorCode(errInfo.code)) {
+      reportStaffTokenRejected(errInfo.message);
+    } else if (response.status === 401 && typeof window !== 'undefined' && path !== '/api/session') {
       try {
         window.dispatchEvent(
           new CustomEvent('maze:unauthorized', {
@@ -382,6 +389,8 @@ async function requestText(
   const effectiveToken = token || getStoredToken();
   if (effectiveToken) {
     headers.Authorization = `Bearer ${effectiveToken}`;
+    const staffTok = currentStaffToken();
+    if (staffTok) headers['x-staff-token'] = staffTok;
   }
   assertFrontendApiReady();
   let response: Response;
@@ -397,6 +406,7 @@ async function requestText(
   if (!response.ok) {
     const errJson = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const errInfo = extractApiErrorInfo(errJson, 'Download failed. Please try again.');
+    if (response.status === 401 && isStaffTokenErrorCode(errInfo.code)) reportStaffTokenRejected(errInfo.message);
     throw new ApiHttpError(response.status, errInfo.message, errInfo.code);
   }
   return await response.text();
@@ -752,9 +762,13 @@ export const api = {
   },
 
   signOut: async (token: string | null) => {
-    const res = await requestJson<{ ok: boolean }>('POST', '/api/sign-out', {}, token);
-    setStoredToken(null);
-    return res;
+    try {
+      const res = await requestJson<{ ok: boolean }>('POST', '/api/sign-out', {}, token);
+      return res;
+    } finally {
+      clearStaffToken();
+      setStoredToken(null);
+    }
   },
 
   sync: async (
@@ -1800,10 +1814,19 @@ export const api = {
     token: string | null,
     payload: { pin?: string; password?: string }
   ) =>
-    requestJson<{ ok: boolean; unlocked_owner: boolean; staff: VendorStaffMember | null }>(
+    requestJson<{
+      ok: boolean;
+      unlocked_owner: boolean;
+      staff: VendorStaffMember | null;
+      staff_token?: string;
+      staff_token_expires_at?: string;
+    }>('POST', '/api/business/staff/verify-pin', payload, token),
+
+  lockToStaff: (token: string | null, staffId: string) =>
+    requestJson<{ ok: boolean; staff_token: string; staff_token_expires_at: string }>(
       'POST',
-      '/api/business/staff/verify-pin',
-      payload,
+      '/api/business/staff/lock-to',
+      { staff_id: staffId },
       token
     ),
 

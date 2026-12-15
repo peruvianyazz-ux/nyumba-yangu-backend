@@ -1,4 +1,5 @@
 import { ApiHttpError, assertFrontendApiReady, getStoredToken, resolveApiUrl } from './api.ts';
+import { currentStaffToken, isStaffTokenErrorCode, reportStaffTokenRejected } from './staffSession.ts';
 
 export interface StaffActorHeadersInput {
   staffId?: string | null;
@@ -120,6 +121,10 @@ export async function v2Request<T>(opts: V2RequestOptions): Promise<T> {
   if (effectiveToken) {
     headers.Authorization = `Bearer ${effectiveToken}`;
   }
+  if (effectiveToken) {
+    const staffTok = currentStaffToken();
+    if (staffTok) headers['x-staff-token'] = staffTok;
+  }
   if (staffHeaders?.staffId) {
     headers['x-staff-id'] = staffHeaders.staffId;
   }
@@ -221,7 +226,9 @@ export async function v2Request<T>(opts: V2RequestOptions): Promise<T> {
 
     if (!res.ok) {
       const { message, code, retryAfter } = extractV2ErrorDetails(parsed, res.status);
-      if (res.status === 401) {
+      if (res.status === 401 && isStaffTokenErrorCode(code)) {
+        reportStaffTokenRejected(message);
+      } else if (res.status === 401) {
         notifyUnauthorizedIfBrowser(message, code);
       }
       throw new ApiHttpError(res.status, message, code, retryAfter);

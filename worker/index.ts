@@ -10037,6 +10037,41 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
       }
 
+      if (pathname === '/api/business/staff/lock-to' && request.method === 'POST') {
+        // Owner counter locks the till to a lower-privilege staff member without a PIN.
+        // Never issues manager/owner tokens, and refuses requests that already carry staff identity.
+        const { user, token } = await requireSession(request, env, body);
+        if (
+          request.headers.get('x-staff-token') ||
+          request.headers.get('x-staff-id') ||
+          request.headers.get('x-staff-role')
+        ) {
+          return json({ error: 'Only the owner counter can lock the till to a staff member.' }, 403);
+        }
+        const lockStaffId = String(body.staff_id || '').trim().slice(0, 96);
+        if (!lockStaffId) return json({ error: 'staff_id is required' }, 400);
+        const lockRow = await env.DB.prepare(
+          'SELECT * FROM shop_staff WHERE shop_uid = ? AND id = ? AND active = 1 LIMIT 1'
+        )
+          .bind(user.uid, lockStaffId)
+          .first<ShopStaffRow>();
+        if (!lockRow) return json({ error: 'Staff member not found or inactive' }, 404);
+        if (!['cashier', 'accountant', 'auditor'].includes(lockRow.role)) {
+          return json({ error: 'Managers and owners unlock the till with their PIN.' }, 403);
+        }
+        const lockExp = Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS;
+        const lockToken = await signStaffToken(await sha256Hex(token), {
+          sid: lockRow.id,
+          uid: user.uid,
+          exp: lockExp,
+        });
+        return json({
+          ok: true,
+          staff_token: lockToken,
+          staff_token_expires_at: new Date(lockExp * 1000).toISOString(),
+        });
+      }
+
       if (pathname === '/api/business/ads' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) {
