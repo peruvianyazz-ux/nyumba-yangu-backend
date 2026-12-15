@@ -876,7 +876,7 @@ This is the route-policy inventory, not proof that each handler's SQL is tenant-
 | `POST /api/v2/partners/schedules` | business | branches.manage | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `POST /api/v2/partners/:id/feeds/import` | business | inventory.adjust | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `POST /api/v2/partners/:id/feeds/enqueue-sync` | business | inventory.adjust | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
-| `GET /api/v2/partners/:id/feeds/runs` | business | reports.view | none | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
+| `GET /api/v2/partners/:id/feeds/runs` | business | reports.view | consolidated | `tests/wp04-auth-tenancy.test.ts` — parent must belong to tenant and branch; child feed runs must match parent branch |
 | `POST /api/v2/partners/:id/images/sync` | business | inventory.adjust | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `GET /api/v2/partners/catalog` | business | reports.view | none | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
 | `POST /api/v2/partners/clicks/sign` | business | sales.create | branch | TODO — same-tenant allow; cross-tenant deny; cross-branch deny |
