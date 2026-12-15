@@ -965,6 +965,18 @@ export class TenantRepository {
     return resolveTenantBranchId(this.ctx, requestedBranchId);
   }
 
+  private effectiveBranch(requestedBranchId?: unknown): string | undefined {
+    if (requestedBranchId !== undefined && requestedBranchId !== null && String(requestedBranchId).trim()) {
+      return this.resolveBranch(requestedBranchId);
+    }
+    const active = (this.ctx.assignments || []).filter((a) => a.active);
+    const hasBroad = active.some((a) => a.scope_type !== 'branch');
+    if (this.ctx.role === 'cashier' || (active.length > 0 && !hasBroad)) {
+      return this.resolveBranch();
+    }
+    return undefined;
+  }
+
   requirePermission(key: string, branchId?: unknown): string | undefined {
     const cleanBranch =
       branchId !== undefined && branchId !== null && String(branchId).trim() !== ''
@@ -989,8 +1001,9 @@ export class TenantRepository {
     const cleanId = String(id || '').trim();
     if (!cleanId) return null;
 
-    if (opts?.branchId) {
-      const branch = this.resolveBranch(opts.branchId);
+    const effectiveBranch = this.effectiveBranch(opts?.branchId);
+    if (effectiveBranch) {
+      const branch = effectiveBranch;
       return this.db
         .prepare(
           `SELECT * FROM ${table} WHERE business_id = ? AND branch_id = ? AND ${idCol} = ? LIMIT 1`
@@ -1043,8 +1056,9 @@ export class TenantRepository {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository sort column.');
     }
     const direction = opts?.direction === 'DESC' ? 'DESC' : 'ASC';
-    if (opts?.branchId) {
-      const branch = this.resolveBranch(opts.branchId);
+    const effectiveBranch = this.effectiveBranch(opts?.branchId);
+    if (effectiveBranch) {
+      const branch = effectiveBranch;
       const result = await this.db.prepare(
         `SELECT * FROM ${table} WHERE business_id = ? AND branch_id = ? ORDER BY ${orderBy} ${direction} LIMIT ?`
       ).bind(this.businessId, branch, limit).all<T>();
@@ -1069,7 +1083,7 @@ export class TenantRepository {
     if (!entries.length || entries.some(([key]) => !/^[a-z_][a-z0-9_]*$/i.test(key))) {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository insert columns.');
     }
-    const branch = opts?.branchId ? this.resolveBranch(opts.branchId) : undefined;
+    const branch = this.effectiveBranch(opts?.branchId);
     const columns = ['business_id', ...(branch ? ['branch_id'] : []), ...entries.map(([key]) => key)];
     const bindings = [this.businessId, ...(branch ? [branch] : []), ...entries.map(([, value]) => value)];
     const placeholders = columns.map(() => '?').join(', ');
@@ -1096,11 +1110,12 @@ export class TenantRepository {
     if (!entries.length || entries.some(([key]) => !/^[a-z_][a-z0-9_]*$/i.test(key))) {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository update columns.');
     }
-    const where = opts?.branchId
+    const effectiveBranch = this.effectiveBranch(opts?.branchId);
+    const where = effectiveBranch
       ? 'business_id = ? AND branch_id = ? AND ' + idColumn + ' = ?'
       : 'business_id = ? AND ' + idColumn + ' = ?';
     const bindings = [...entries.map(([, value]) => value), this.businessId];
-    if (opts?.branchId) bindings.push(this.resolveBranch(opts.branchId));
+    if (effectiveBranch) bindings.push(effectiveBranch);
     bindings.push(String(id || '').trim());
     const result = await this.db.prepare(
       `UPDATE ${table} SET ${entries.map(([key]) => key + ' = ?').join(', ')} WHERE ${where}`
@@ -1121,11 +1136,12 @@ export class TenantRepository {
     if (!/^[a-z_][a-z0-9_]*$/i.test(idColumn)) {
       throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository ID column.');
     }
-    const where = opts?.branchId
+    const effectiveBranch = this.effectiveBranch(opts?.branchId);
+    const where = effectiveBranch
       ? `business_id = ? AND branch_id = ? AND ${idColumn} = ?`
       : `business_id = ? AND ${idColumn} = ?`;
-    const bindings = opts?.branchId
-      ? [this.businessId, this.resolveBranch(opts.branchId), String(id || '').trim()]
+    const bindings = effectiveBranch
+      ? [this.businessId, effectiveBranch, String(id || '').trim()]
       : [this.businessId, String(id || '').trim()];
     const result = await this.db.prepare(`DELETE FROM ${table} WHERE ${where}`).bind(...bindings).run();
     return Number(result.meta?.changes || 0);
@@ -1145,14 +1161,15 @@ export class TenantRepository {
         throw new GuardError(400, 'INVALID_COLUMN', 'Invalid repository relation identifier.');
       }
     }
+    const effectiveBranch = this.effectiveBranch(opts?.branchId);
     const parent = await this.findScopedById(parentTable, parentId, {
       idColumn: opts?.parentIdColumn || 'id',
-      branchId: opts?.branchId,
+      branchId: effectiveBranch,
     });
     if (!parent) return null;
-    const branchClause = opts?.branchId ? ' AND branch_id = ?' : '';
-    const bindings = opts?.branchId
-      ? [this.businessId, parentId, this.resolveBranch(opts.branchId), childId]
+    const branchClause = effectiveBranch ? ' AND branch_id = ?' : '';
+    const bindings = effectiveBranch
+      ? [this.businessId, parentId, effectiveBranch, childId]
       : [this.businessId, parentId, childId];
     return this.db.prepare(
       `SELECT * FROM ${childTable} WHERE business_id = ? AND ${parentForeignKey} = ?${branchClause} AND ${opts?.idColumn || 'id'} = ? LIMIT 1`
