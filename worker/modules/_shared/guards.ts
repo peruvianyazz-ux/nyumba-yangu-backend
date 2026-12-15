@@ -963,6 +963,9 @@ const TENANT_SCOPED_TABLES = new Set([
   'partner_feed_runs',
   'partner_commission_schedules',
   'partner_catalog_items',
+  'partner_clicks',
+  'partner_conversions',
+  'partner_reconciliations',
 ]);
 
 /**
