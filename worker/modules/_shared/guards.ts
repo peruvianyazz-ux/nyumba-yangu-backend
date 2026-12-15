@@ -7,6 +7,7 @@ import {
 } from '../../../src/shared/orgRbac/permissions.ts';
 import { assertTestAccountEnabledForAuth } from '../../../src/shared/testAccounts.ts';
 import type { Env } from '../../index.ts';
+import { verifyStaffToken } from './staffToken.ts';
 
 const SESSION_COOKIE = 'maze_session';
 
@@ -184,6 +185,40 @@ async function sha256Hex(text: string): Promise<string> {
     .join('');
 }
 
+/**
+ * Effective staff identity for a request.
+ * - x-staff-token (issued by verify-pin) wins: signature, expiry and owner are verified,
+ *   and the staff id comes only from the token. Role is then read from the database.
+ * - Without a token, the legacy x-staff-id / x-staff-role headers are still read for
+ *   old tills, unless REQUIRE_STAFF_TOKEN=true, which rejects them.
+ */
+async function resolveStaffInputs(
+  request: Request,
+  env: Pick<Env, 'REQUIRE_STAFF_TOKEN'>,
+  ownerUid: string
+): Promise<{ staffId: string; staffRole: string; viaToken: boolean }> {
+  const headerStaffId = String(request.headers.get('x-staff-id') || '').trim().slice(0, 96);
+  const headerStaffRole = String(request.headers.get('x-staff-role') || '').trim().toLowerCase();
+  const staffToken = String(request.headers.get('x-staff-token') || '').trim();
+
+  if (staffToken) {
+    const { token } = extractToken(request);
+    const claims = token ? await verifyStaffToken(await sha256Hex(token), staffToken, ownerUid) : null;
+    if (!claims) {
+      throw new GuardError(401, 'STAFF_TOKEN_INVALID', 'Staff session expired. Enter your PIN again.');
+    }
+    if (headerStaffId && headerStaffId !== claims.sid) {
+      throw new GuardError(403, 'STAFF_IDENTITY_MISMATCH', 'Staff header does not match the staff session.');
+    }
+    return { staffId: claims.sid, staffRole: '', viaToken: true };
+  }
+
+  if ((headerStaffId || headerStaffRole) && String(env.REQUIRE_STAFF_TOKEN || '').toLowerCase() === 'true') {
+    throw new GuardError(401, 'STAFF_TOKEN_REQUIRED', 'Staff session required. Enter your PIN again.');
+  }
+  return { staffId: headerStaffId, staffRole: headerStaffRole, viaToken: false };
+}
+
 function isMissingTableError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err || '');
   return /no such table/i.test(msg);
@@ -358,19 +393,17 @@ export async function resolveStaffActorForBusiness(
   db: Env['DB'],
   request: Request,
   user: Pick<SessionIdentity, 'uid' | 'role' | 'admin'>,
-  opts?: { fallbackStaffId?: string | null }
+  opts?: { fallbackStaffId?: string | null; env?: Pick<Env, 'REQUIRE_STAFF_TOKEN'> }
 ): Promise<{
   actorUid: string;
   actorRole: BusinessRole;
   staffId: string | null;
   isStaffActor: boolean;
 }> {
-  const headerStaffId = String(request.headers.get('x-staff-id') || '').trim().slice(0, 96);
+  const inputs = await resolveStaffInputs(request, opts?.env ?? {}, user.uid);
   const fallbackStaffId = String(opts?.fallbackStaffId || '').trim().slice(0, 96);
-  const staffIdHdr = headerStaffId || fallbackStaffId;
-  const staffRoleHdr = String(request.headers.get('x-staff-role') || '')
-    .trim()
-    .toLowerCase();
+  const staffIdHdr = inputs.staffId || (inputs.viaToken ? '' : fallbackStaffId);
+  const staffRoleHdr = inputs.staffRole;
 
   if (staffRoleHdr && !ALLOWED_STAFF_ROLES.has(staffRoleHdr as BusinessRole)) {
     throw new GuardError(403, 'FORBIDDEN', 'Invalid or disallowed staff role header.');
@@ -508,8 +541,9 @@ export async function requireBusiness(
   }
 
   const profileBranchIds = resolveBranchIds(user.vendor_profile);
-  const staffIdHdr = String(request.headers.get('x-staff-id') || '').trim().slice(0, 96);
-  const staffRoleHdr = String(request.headers.get('x-staff-role') || '').trim().toLowerCase();
+  const staffInputs = await resolveStaffInputs(request, env, user.uid);
+  const staffIdHdr = staffInputs.staffId;
+  const staffRoleHdr = staffInputs.staffRole;
 
   if (staffRoleHdr && !ALLOWED_STAFF_ROLES.has(staffRoleHdr as BusinessRole)) {
     throw new GuardError(403, 'FORBIDDEN', 'Invalid or disallowed x-staff-role header.');
