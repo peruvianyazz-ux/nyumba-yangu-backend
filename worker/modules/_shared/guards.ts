@@ -215,7 +215,8 @@ async function resolveStaffInputs(
     if (headerStaffId && headerStaffId !== claims.sid) {
       throw new GuardError(403, 'STAFF_IDENTITY_MISMATCH', 'Staff header does not match the staff session.');
     }
-    return { staffId: claims.sid, staffRole: headerStaffRole, viaToken: true };
+    // A verified signed token is authoritative; ignore any accompanying client role header.
+    return { staffId: claims.sid, staffRole: '', viaToken: true };
   }
 
   if ((headerStaffId || headerStaffRole) && String(env.REQUIRE_STAFF_TOKEN || '').toLowerCase() === 'true') {
@@ -631,7 +632,7 @@ export async function requireBusiness(
     if (!bizRow) {
       throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account could not be verified.');
     }
-    const bizStatus = String(bizRow.status || '').trim().toUpperCase();
+    const bizStatus = String(bizRow.status || 'ACTIVE').trim().toUpperCase();
     if (bizStatus !== 'ACTIVE') {
       throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account is not active.');
     }
