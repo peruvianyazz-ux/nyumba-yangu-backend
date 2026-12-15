@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
-import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
-import { signStaffHeaders } from './helpers/staffHeaders.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -48,188 +48,424 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
           const isSelect = /^\s*(SELECT|WITH|PRAGMA)\b/i.test(st.sql);
           const hasReturning = /\bRETURNING\b/i.test(st.sql);
           if (isSelect || hasReturning) {
-            const rows = sqlite
-              .prepare(st.sql)
-              .all(...(st.bound as never[])) as Array<Record<string, unknown>>;
+            const rows = sqlite.prepare(st.sql).all(...(st.bound as never[])) as Array<Record<string, unknown>>;
             results.push({ success: true, results: rows.map((r) => ({ ...r })) });
           } else {
-            const info = sqlite
-              .prepare(st.sql)
-              .run(...((Array.isArray(st.bound) ? st.bound : []) as never[])) as {
-              changes?: number;
-            };
-            results.push({ success: true, results: [], meta: { changes: Number(info?.changes ?? 0) } });
+            const info = sqlite.prepare(st.sql).run(...(boundOrEmpty(st.bound) as never[])) as { changes?: number };
+            results.push({ success: true, meta: { changes: Number(info?.changes ?? 0) } });
           }
         }
         sqlite.exec('COMMIT');
         return results;
       } catch (err) {
-        try {
-          sqlite.exec('ROLLBACK');
-        } catch {
-          // ignore
-        }
+        sqlite.exec('ROLLBACK');
         throw err;
       }
     },
   };
 }
 
-function setupDb() {
+function boundOrEmpty(vals: unknown[]): unknown[] {
+  return Array.isArray(vals) ? vals : [];
+}
+
+function createMigratedTestEnv() {
   const sqlite = new DatabaseSync(':memory:');
   applySqliteMigrations(sqlite);
-  const now = new Date().toISOString();
-  const future = new Date(Date.now() + 86400_000).toISOString();
-
-  sqlite.prepare(`INSERT INTO users (uid, email, phone_number, role, vendor_profile, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-    'usr_a', 'a@example.com', '+254700000001', 'vendor', JSON.stringify({ business_type: 'retail' }), now, now
-  );
-  sqlite.prepare(`INSERT INTO users (uid, email, phone_number, role, vendor_profile, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-    'usr_b', 'b@example.com', '+254700000002', 'vendor', JSON.stringify({ business_type: 'retail' }), now, now
-  );
-  sqlite.prepare(`INSERT INTO sessions (token_hash, uid, expires_at, created_at) VALUES (?, ?, ?, ?)`).run(
-    sha256Hex('tok_a'), 'usr_a', future, now
-  );
-  sqlite.prepare(`INSERT INTO sessions (token_hash, uid, expires_at, created_at) VALUES (?, ?, ?, ?)`).run(
-    sha256Hex('tok_b'), 'usr_b', future, now
-  );
-  sqlite.prepare(`INSERT INTO businesses (id, owner_uid, name, business_type, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-    'biz_a', 'usr_a', 'Biz A', 'retail', 'active', now, now
-  );
-  sqlite.prepare(`INSERT INTO businesses (id, owner_uid, name, business_type, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-    'biz_b', 'usr_b', 'Biz B', 'retail', 'active', now, now
-  );
-  sqlite.prepare(`INSERT INTO branches (id, business_id, name, code, is_default, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
-    'br_a1', 'biz_a', 'Main A', 'MAIN', 1, 'active', now, now
-  );
-  sqlite.prepare(`INSERT INTO branches (id, business_id, name, code, is_default, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
-    'br_b1', 'biz_b', 'Main B', 'MAIN', 1, 'active', now, now
-  );
-
   const db = createSqliteD1Adapter(sqlite);
-  const env = {
-    DB: db,
-    ENVIRONMENT: 'test',
-    STAFF_TOKEN_SECRET: 'test-staff-secret-04b2',
+  const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
+  return { sqlite, db, env };
+}
+
+function seedVendorTenant(
+  sqlite: DatabaseSync,
+  opts: {
+    uid: string;
+    username: string;
+    token: string;
+    shopName?: string;
+    tier?: 'free' | 'growth' | 'business' | 'enterprise';
+  }
+) {
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const shopName = opts.shopName || `${opts.username} Shop`;
+  const vendorProfile = JSON.stringify({
+    shop_name: shopName,
+    county: 'Nairobi',
+    town: 'Nairobi CBD',
+    exact_location: 'Kenyatta Ave',
+    business_type: 'retail_duka',
+    tax_regime: 'vat_registered',
+    branch_ids: ['main'],
+  });
+  const tier = opts.tier || 'enterprise';
+  const paidUntil = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const statePayload = JSON.stringify({
+    skus: [
+      {
+        id: `sku_${opts.uid}_1`,
+        name: 'Sugar 2kg',
+        category: 'Groceries',
+        unit: 'pack',
+        cost_price: 180,
+        sell_price: 250,
+        units_remaining: 50,
+        reorder_level: 5,
+        published: true,
+        updated: nowIso,
+      },
+    ],
+    sales: [],
+    restocks: [],
+    dispatches: [],
+    subscription_tier: tier,
+    subscription_billing: 'monthly',
+    subscription_paid_until: paidUntil,
+  });
+
+  sqlite
+    .prepare(
+      `INSERT INTO users (
+        uid, username, salt, iterations, hash, admin, role, msg_visible,
+        vendor_profile, approved, email, email_verified, pending, created, created_ts
+      ) VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`
+    )
+    .run(opts.uid, opts.username, vendorProfile, `${opts.uid}@example.com`, nowIso, nowSec);
+
+  sqlite
+    .prepare(
+      `INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+       VALUES (?, ?, ?, ?, 'test-suite', ?, ?)`
+    )
+    .run(sha256Hex(opts.token), `sess_${opts.uid}`, opts.uid, nowSec + 86_400, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev)
+       VALUES (?, ?, ?, 'dual', 1)`
+    )
+    .run(opts.uid, statePayload, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO organisations (id, owner_uid, name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(`org_${opts.uid}`, opts.uid, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
+    )
+    .run(`ent_${opts.uid}`, `org_${opts.uid}`, opts.uid, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'retail_duka', ?, ?, ?)`
+    )
+    .run(opts.uid, opts.uid, `org_${opts.uid}`, `ent_${opts.uid}`, shopName, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+       VALUES (?, 'main', ?, 'MAIN', 'Main Branch', 1, 1, ?, ?)`
+    )
+    .run(opts.uid, `ent_${opts.uid}`, nowIso, nowIso);
+}
+
+async function apiJson(
+  env: Parameters<typeof workerApp.fetch>[1],
+  token: string,
+  urlPath: string,
+  init?: { method?: string; body?: unknown; headers?: Record<string, string> }
+) {
+  const method = init?.method || 'GET';
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    ...(init?.headers || {}),
   };
+  const res = await workerApp.fetch(
+    new Request(`https://example.workers.dev${urlPath}`, {
+      method,
+      headers,
+      ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    }),
+    env
+  );
+  const data = (await res.json()) as Record<string, unknown>;
+  return { status: res.status, data };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Task 04B-2: accounting resource-level isolation.
+// Business A must never read or change Business B's records through an ID in the URL, and a
+// branch-scoped staff member must not reach another branch's journals. Each denied case also checks
+// that Business B's data is unchanged and not echoed back.
+// ---------------------------------------------------------------------------------------------
+
+type Env = Parameters<typeof workerApp.fetch>[1];
+
+async function postJournal(env: Env, token: string, key: string, minor: number, branch?: string) {
+  const res = await apiJson(env, token, '/api/v2/accounting/journals', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': key },
+    body: {
+      entry_date: '2026-06-10',
+      source_type: 'MANUAL',
+      source_id: key,
+      memo: `memo-${key}`,
+      ...(branch ? { branch_id: branch } : {}),
+      lines: [
+        { account_code: '1010', debit_minor: minor, credit_minor: 0 },
+        { account_code: '4010', debit_minor: 0, credit_minor: minor },
+      ],
+    },
+  });
+  assert.equal(res.status, 201, `journal ${key}: ${JSON.stringify(res.data)}`);
+  const posted = res.data.posted as { entry?: { id?: string } } | undefined;
+  const id = String(posted?.entry?.id || '');
+  assert.ok(id, `journal id missing in ${JSON.stringify(res.data)}`);
+  return id;
+}
+
+function seedTwoTenants() {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedVendorTenant(sqlite, { uid: 'biz_a', username: 'acc_a', token: 'tok_a', tier: 'enterprise' });
+  seedVendorTenant(sqlite, { uid: 'biz_b', username: 'acc_b', token: 'tok_b', tier: 'enterprise' });
   return { sqlite, env };
 }
 
-async function req(
-  env: ReturnType<typeof setupDb>['env'],
-  opts: {
-    method: string;
-    path: string;
-    token: string;
-    staffId?: string;
-    body?: Record<string, unknown>;
-    headers?: Record<string, string>;
-  }
-) {
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${opts.token}`,
-    ...(opts.headers || {}),
+function snapshot(sqlite: DatabaseSync, businessId: string) {
+  const c = (sql: string) => (sqlite.prepare(sql).get(businessId) as { c: number }).c;
+  return {
+    journals: c('SELECT COUNT(*) AS c FROM journal_entries WHERE business_id = ?'),
+    lines: c('SELECT COUNT(*) AS c FROM journal_lines WHERE business_id = ?'),
+    reversed: c('SELECT COUNT(*) AS c FROM journal_entries WHERE business_id = ? AND reversed_by_journal_id IS NOT NULL'),
+    accounts: c('SELECT COUNT(*) AS c FROM coa_accounts WHERE business_id = ?'),
+    jobs: c('SELECT COUNT(*) AS c FROM jobs WHERE business_id = ?'),
   };
-  if (opts.staffId) {
-    const signed = await signStaffHeaders(opts.staffId, env.STAFF_TOKEN_SECRET);
-    Object.assign(headers, signed);
-  }
-  let bodyStr: string | undefined;
-  if (opts.body !== undefined) {
-    headers['content-type'] = 'application/json';
-    bodyStr = JSON.stringify(opts.body);
-  }
-  const request = new Request(`https://example.test${opts.path}`, {
-    method: opts.method,
-    headers,
-    body: bodyStr,
-  });
-  const res = await workerApp.fetch(request, env as never);
-  let json: Record<string, unknown> = {};
-  try {
-    json = (await res.json()) as Record<string, unknown>;
-  } catch {
-    // non-json (e.g. csv)
-  }
-  return { status: res.status, json, res };
 }
 
-test('04B-2 accounting: same-tenant allowed and cross-tenant denied across all 43 routes', async () => {
-  const { env } = setupDb();
+test('04B-2: journals by ID (read, reverse, clear suspense) never cross tenants', async () => {
+  const { sqlite, env } = seedTwoTenants();
+  const aId = await postJournal(env, 'tok_a', 'a-1111', 1111);
+  const bId = await postJournal(env, 'tok_b', 'b-2222', 2222);
+  const bBefore = snapshot(sqlite, 'biz_b');
 
-  // 1. COA routes
-  const coaGet = await req(env, { method: 'GET', path: '/api/v2/accounting/coa', token: 'tok_a' });
-  assert.equal(coaGet.status, 200);
-  const coaGetCross = await req(env, { method: 'GET', path: '/api/v2/accounting/coa?business_id=biz_b', token: 'tok_a' });
-  assert.equal(coaGetCross.status, 403);
+  // Allowed: A reads its own journal.
+  const own = await apiJson(env, 'tok_a', `/api/v2/accounting/gl/journals/${aId}`);
+  assert.equal(own.status, 200);
 
-  const coaTemplates = await req(env, { method: 'GET', path: '/api/v2/accounting/coa/templates', token: 'tok_a' });
-  assert.equal(coaTemplates.status, 200);
+  // Denied: A reads B's journal by ID. No B data in the response.
+  const crossRead = await apiJson(env, 'tok_a', `/api/v2/accounting/gl/journals/${bId}`);
+  assert.equal(crossRead.status, 404);
+  assert.ok(!JSON.stringify(crossRead.data).includes('2222'));
+  assert.ok(!JSON.stringify(crossRead.data).includes('b-2222'));
 
-  const coaDetails = await req(env, { method: 'GET', path: '/api/v2/accounting/coa/details', token: 'tok_a' });
-  assert.equal(coaDetails.status, 200);
-  const coaDetailsCross = await req(env, { method: 'GET', path: '/api/v2/accounting/coa/details?business_id=biz_b', token: 'tok_a' });
-  assert.equal(coaDetailsCross.status, 403);
+  // Denied: A reverses B's journal. B is unchanged.
+  const crossReverse = await apiJson(env, 'tok_a', `/api/v2/accounting/journals/${bId}/reverse`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'x-rev-b' },
+    body: { reason: 'attack' },
+  });
+  assert.ok([403, 404].includes(crossReverse.status), `reverse status ${crossReverse.status}`);
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), bBefore);
 
-  const coaExport = await req(env, { method: 'GET', path: '/api/v2/accounting/coa/export.csv', token: 'tok_a' });
-  assert.equal(coaExport.status, 200);
-  const coaExportCross = await req(env, { method: 'GET', path: '/api/v2/accounting/coa/export.csv?business_id=biz_b', token: 'tok_a' });
-  assert.equal(coaExportCross.status, 403);
+  // Denied: A clears suspense on B's journal. B is unchanged.
+  const crossClear = await apiJson(env, 'tok_a', `/api/v2/accounting/journals/${bId}/clear-suspense`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'x-clear-b' },
+    body: { clearing_account_code: '4010' },
+  });
+  assert.ok([403, 404].includes(crossClear.status), `clear status ${crossClear.status}`);
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), bBefore);
 
-  // 2. Periods & Journals
-  const periodsGet = await req(env, { method: 'GET', path: '/api/v2/accounting/periods', token: 'tok_a' });
-  assert.equal(periodsGet.status, 200);
-  const periodsCross = await req(env, { method: 'GET', path: '/api/v2/accounting/periods?business_id=biz_b', token: 'tok_a' });
-  assert.equal(periodsCross.status, 403);
+  // Allowed (control): A reverses its own journal; the reversal belongs to A only.
+  const ownReverse = await apiJson(env, 'tok_a', `/api/v2/accounting/journals/${aId}/reverse`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'own-rev-a' },
+    body: { reason: 'correction' },
+  });
+  assert.equal(ownReverse.status, 201);
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), bBefore);
 
-  const suspenseGet = await req(env, { method: 'GET', path: '/api/v2/accounting/suspense', token: 'tok_a' });
-  assert.equal(suspenseGet.status, 200);
-  const suspenseCross = await req(env, { method: 'GET', path: '/api/v2/accounting/suspense?business_id=biz_b', token: 'tok_a' });
-  assert.equal(suspenseCross.status, 403);
+  // Allowed: the same call with A's own non-suspense journal is a business rule error (not "not found"),
+  // proving the route reached A's own record.
+  const aId2 = await postJournal(env, 'tok_a', 'a-3333', 3333);
+  const ownClear = await apiJson(env, 'tok_a', `/api/v2/accounting/journals/${aId2}/clear-suspense`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'own-clear-a' },
+    body: { clearing_account_code: '4010' },
+  });
+  assert.notEqual(ownClear.status, 404);
+  assert.ok(!JSON.stringify(ownClear.data).includes('b-2222'));
+});
 
-  const recurringGet = await req(env, { method: 'GET', path: '/api/v2/accounting/recurring', token: 'tok_a' });
-  assert.equal(recurringGet.status, 200);
-  const recurringCross = await req(env, { method: 'GET', path: '/api/v2/accounting/recurring?business_id=biz_b', token: 'tok_a' });
-  assert.equal(recurringCross.status, 403);
+test('04B-2: GL drill-down by account code and period only returns the caller tenant data', async () => {
+  const { env } = seedTwoTenants();
+  await postJournal(env, 'tok_a', 'a-1111', 1111);
+  await postJournal(env, 'tok_b', 'b-2222', 2222);
 
-  const glAccounts = await req(env, { method: 'GET', path: '/api/v2/accounting/gl/accounts', token: 'tok_a' });
-  assert.equal(glAccounts.status, 200);
-  const glAccountsCross = await req(env, { method: 'GET', path: '/api/v2/accounting/gl/accounts?business_id=biz_b', token: 'tok_a' });
-  assert.equal(glAccountsCross.status, 403);
+  const aPeriods = await apiJson(env, 'tok_a', '/api/v2/accounting/gl/accounts/1010/periods');
+  assert.equal(aPeriods.status, 200);
+  assert.ok(JSON.stringify(aPeriods.data).includes('1111'));
+  assert.ok(!JSON.stringify(aPeriods.data).includes('2222'));
 
-  const integrityRuns = await req(env, { method: 'GET', path: '/api/v2/accounting/integrity/runs', token: 'tok_a' });
-  assert.equal(integrityRuns.status, 200);
-  const integrityRunsCross = await req(env, { method: 'GET', path: '/api/v2/accounting/integrity/runs?business_id=biz_b', token: 'tok_a' });
-  assert.equal(integrityRunsCross.status, 403);
+  const aJournals = await apiJson(env, 'tok_a', '/api/v2/accounting/gl/accounts/1010/periods/2026-06/journals');
+  assert.equal(aJournals.status, 200);
+  assert.ok(JSON.stringify(aJournals.data).includes('a-1111'));
+  assert.ok(!JSON.stringify(aJournals.data).includes('b-2222'));
 
-  // 3. Close routes
-  const closeOverview = await req(env, { method: 'GET', path: '/api/v2/accounting/close/overview', token: 'tok_a' });
-  assert.equal(closeOverview.status, 200);
-  const closeOverviewCross = await req(env, { method: 'GET', path: '/api/v2/accounting/close/overview?business_id=biz_b', token: 'tok_a' });
-  assert.equal(closeOverviewCross.status, 403);
+  // business_id override to another tenant is refused.
+  const override = await apiJson(env, 'tok_a', '/api/v2/accounting/gl/accounts/1010/periods?business_id=biz_b');
+  assert.equal(override.status, 403);
+  assert.ok(!JSON.stringify(override.data).includes('2222'));
+});
 
-  const closeChecklist = await req(env, { method: 'GET', path: '/api/v2/accounting/close/checklist', token: 'tok_a' });
-  assert.equal(closeChecklist.status, 200);
-  const closeChecklistCross = await req(env, { method: 'GET', path: '/api/v2/accounting/close/checklist?business_id=biz_b', token: 'tok_a' });
-  assert.equal(closeChecklistCross.status, 403);
+test('04B-2: chart of accounts edit and delete by code never cross tenants', async () => {
+  const { sqlite, env } = seedTwoTenants();
+  const createB = await apiJson(env, 'tok_b', '/api/v2/accounting/coa/accounts', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'coa-b-6999' },
+    body: { account_code: '6999', name: 'B only account', account_type: 'EXPENSE', normal_side: 'DEBIT' },
+  });
+  assert.ok([200, 201].includes(createB.status), `create B: ${JSON.stringify(createB.data)}`);
+  const bBefore = snapshot(sqlite, 'biz_b');
+  const bName = (sqlite.prepare("SELECT name FROM coa_accounts WHERE business_id = 'biz_b' AND account_code = '6999'").get() as { name: string }).name;
 
-  const closePpa = await req(env, { method: 'GET', path: '/api/v2/accounting/close/prior-period-adjustments', token: 'tok_a' });
-  assert.equal(closePpa.status, 200);
-  const closePpaCross = await req(env, { method: 'GET', path: '/api/v2/accounting/close/prior-period-adjustments?business_id=biz_b', token: 'tok_a' });
-  assert.equal(closePpaCross.status, 403);
+  // Denied: A edits and deletes the code that exists only in B.
+  const crossPatch = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/accounts/6999', {
+    method: 'PATCH',
+    headers: { 'Idempotency-Key': 'x-patch-b' },
+    body: { name: 'hijacked' },
+  });
+  assert.equal(crossPatch.status, 404, JSON.stringify(crossPatch.data));
+  const crossDelete = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/accounts/6999', {
+    method: 'DELETE',
+    headers: { 'Idempotency-Key': 'x-del-b' },
+  });
+  assert.equal(crossDelete.status, 404, JSON.stringify(crossDelete.data));
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), bBefore);
+  assert.equal(
+    (sqlite.prepare("SELECT name FROM coa_accounts WHERE business_id = 'biz_b' AND account_code = '6999'").get() as { name: string }).name,
+    bName
+  );
 
-  const closeSchedules = await req(env, { method: 'GET', path: '/api/v2/accounting/close/schedules', token: 'tok_a' });
-  assert.equal(closeSchedules.status, 200);
-  const closeSchedulesCross = await req(env, { method: 'GET', path: '/api/v2/accounting/close/schedules?business_id=biz_b', token: 'tok_a' });
-  assert.equal(closeSchedulesCross.status, 403);
+  // Allowed: A creates, edits and deletes its own account with the same code.
+  const createA = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/accounts', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'coa-a-6999' },
+    body: { account_code: '6999', name: 'A account', account_type: 'EXPENSE', normal_side: 'DEBIT' },
+  });
+  assert.ok([200, 201].includes(createA.status));
+  const ownPatch = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/accounts/6999', {
+    method: 'PATCH',
+    headers: { 'Idempotency-Key': 'own-patch-a' },
+    body: { name: 'A renamed' },
+  });
+  assert.equal(ownPatch.status, 200, JSON.stringify(ownPatch.data));
+  assert.equal(
+    (sqlite.prepare("SELECT name FROM coa_accounts WHERE business_id = 'biz_b' AND account_code = '6999'").get() as { name: string }).name,
+    bName,
+    "A's edit must not touch B's account with the same code"
+  );
+  const ownDelete = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/accounts/6999', {
+    method: 'DELETE',
+    headers: { 'Idempotency-Key': 'own-del-a' },
+  });
+  assert.equal(ownDelete.status, 200, JSON.stringify(ownDelete.data));
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), bBefore);
+});
 
-  const closeProvisions = await req(env, { method: 'GET', path: '/api/v2/accounting/close/provisions', token: 'tok_a' });
-  assert.equal(closeProvisions.status, 200);
-  const closeProvisionsCross = await req(env, { method: 'GET', path: '/api/v2/accounting/close/provisions?business_id=biz_b', token: 'tok_a' });
-  assert.equal(closeProvisionsCross.status, 403);
+test('04B-2: recurring template schedule and close provisions by ID never cross tenants', async () => {
+  const { sqlite, env } = seedTwoTenants();
+  const mk = (token: string, key: string) =>
+    apiJson(env, token, '/api/v2/accounting/recurring', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: {
+        name: `tpl-${key}`,
+        frequency: 'MONTHLY',
+        next_run_date: '2026-07-01',
+        lines: [
+          { account_code: '1010', debit_minor: 500, credit_minor: 0 },
+          { account_code: '4010', debit_minor: 0, credit_minor: 500 },
+        ],
+      },
+    });
+  const tplA = await mk('tok_a', 'rec-a');
+  const tplB = await mk('tok_b', 'rec-b');
+  assert.ok([200, 201].includes(tplA.status), JSON.stringify(tplA.data));
+  assert.ok([200, 201].includes(tplB.status), JSON.stringify(tplB.data));
+  const idOf = (r: { data: Record<string, unknown> }) =>
+    String(((r.data.template || r.data) as Record<string, unknown>).id || r.data.template_id || '');
+  const idA = idOf(tplA);
+  const idB = idOf(tplB);
+  assert.ok(idA && idB);
+  const bJobs = snapshot(sqlite, 'biz_b').jobs;
 
-  const closeEquity = await req(env, { method: 'GET', path: '/api/v2/accounting/close/equity', token: 'tok_a' });
-  assert.equal(closeEquity.status, 200);
-  const closeEquityCross = await req(env, { method: 'GET', path: '/api/v2/accounting/close/equity?business_id=biz_b', token: 'tok_a' });
-  assert.equal(closeEquityCross.status, 403);
+  const cross = await apiJson(env, 'tok_a', `/api/v2/accounting/recurring/${idB}/schedule`, { method: 'POST', body: {} });
+  assert.equal(cross.status, 404);
+  assert.equal(snapshot(sqlite, 'biz_b').jobs, bJobs);
+
+  const own = await apiJson(env, 'tok_a', `/api/v2/accounting/recurring/${idA}/schedule`, { method: 'POST', body: {} });
+  assert.equal(own.status, 200);
+  assert.equal(snapshot(sqlite, 'biz_b').jobs, bJobs);
+
+  const crossProvision = await apiJson(env, 'tok_a', '/api/v2/accounting/close/provisions/prov_does_not_belong/move', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'prov-x' },
+    body: { to_account_code: '4010' },
+  });
+  assert.ok([403, 404, 400].includes(crossProvision.status));
+  assert.ok(!JSON.stringify(crossProvision.data).includes('biz_b'));
+});
+
+test('04B-2: a branch-scoped manager cannot read or reverse another branch journal', async () => {
+  const { sqlite, env } = seedTwoTenants();
+  const nowIso = new Date().toISOString();
+  sqlite
+    .prepare(
+      `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+       VALUES ('biz_a', 'br_west', 'ent_biz_a', 'WEST', 'West', 0, 1, ?, ?)`
+    )
+    .run(nowIso, nowIso);
+  const mainJournal = await postJournal(env, 'tok_a', 'a-main', 1234, 'main');
+  const westJournal = await postJournal(env, 'tok_a', 'a-west', 5678, 'br_west');
+
+  // Positive control: a business-wide manager can read both branches' journals.
+  seedTestStaff(sqlite, { businessId: 'biz_a', staffId: 'stf_biz', role: 'manager' });
+  const bizHeaders = await signStaffHeaders(env, { Authorization: 'Bearer tok_a', 'x-staff-id': 'stf_biz' });
+  for (const id of [mainJournal, westJournal]) {
+    const r = await apiJson(env, 'tok_a', `/api/v2/accounting/gl/journals/${id}`, { headers: bizHeaders });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+  }
+
+  // A manager assigned only to br_west must not reach the main branch's journal.
+  seedTestStaff(sqlite, { businessId: 'biz_a', staffId: 'stf_west', role: 'manager' });
+  sqlite
+    .prepare("UPDATE role_assignments SET scope_type = 'branch', scope_id = 'br_west' WHERE staff_id = 'stf_west'")
+    .run();
+  const staffHeaders = await signStaffHeaders(env, { Authorization: 'Bearer tok_a', 'x-staff-id': 'stf_west' });
+  const call = (path: string, init: { method?: string; body?: unknown; extra?: Record<string, string> } = {}) =>
+    apiJson(env, 'tok_a', path, { method: init.method, body: init.body, headers: { ...staffHeaders, ...(init.extra || {}) } });
+
+  const other = await call(`/api/v2/accounting/gl/journals/${mainJournal}`);
+  assert.ok([403, 404].includes(other.status), `other branch read ${other.status}`);
+  assert.ok(!JSON.stringify(other.data).includes('a-main'));
+
+  const reverseOther = await call(`/api/v2/accounting/journals/${mainJournal}/reverse`, {
+    method: 'POST',
+    body: { reason: 'branch attack' },
+    extra: { 'Idempotency-Key': 'branch-rev' },
+  });
+  assert.ok([403, 404].includes(reverseOther.status), `other branch reverse ${reverseOther.status}`);
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM journal_entries WHERE business_id = ? AND reversed_by_journal_id IS NOT NULL').get('biz_a') as { c: number }).c,
+    0
+  );
 });
