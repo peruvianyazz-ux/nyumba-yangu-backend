@@ -253,6 +253,12 @@ function seedStaff(
     );
 }
 
+function responseErrorCode(json: Record<string, unknown>): string | undefined {
+  const error = json.error;
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+  return typeof error.code === 'string' ? error.code : undefined;
+}
+
 async function callApi(
   env: Parameters<typeof workerApp.fetch>[1],
   opts: {
@@ -683,7 +689,7 @@ test('04A-4b: forged staff roles and role escalation are denied', async () => {
     headers: { 'x-staff-role': 'owner' },
   });
   assert.equal(forgedWithoutIdentity.status, 403);
-  assert.equal(forgedWithoutIdentity.json.error?.code, 'ROLE_ESCALATION_DENIED');
+  assert.equal(responseErrorCode(forgedWithoutIdentity.json), 'ROLE_ESCALATION_DENIED');
 
   const escalatedStaffRole = await callApi(env, {
     method: 'GET',
@@ -692,7 +698,7 @@ test('04A-4b: forged staff roles and role escalation are denied', async () => {
     headers: { 'x-staff-id': 'stf_cash_guard', 'x-staff-role': 'manager' },
   });
   assert.equal(escalatedStaffRole.status, 403);
-  assert.equal(escalatedStaffRole.json.error?.code, 'ROLE_ESCALATION_DENIED');
+  assert.equal(responseErrorCode(escalatedStaffRole.json), 'ROLE_ESCALATION_DENIED');
 });
 
 test('04A-4b: deleted staff membership and inactive business are denied despite lingering assignments', async () => {
@@ -719,7 +725,7 @@ test('04A-4b: deleted staff membership and inactive business are denied despite 
     headers: { 'x-staff-id': 'stf_deleted_guard' },
   });
   assert.equal(staleMembership.status, 403);
-  assert.equal(staleMembership.json.error?.code, 'MEMBERSHIP_REVOKED');
+  assert.equal(responseErrorCode(staleMembership.json), 'MEMBERSHIP_REVOKED');
 
   sqlite.prepare('UPDATE businesses SET status = ? WHERE id = ?')
     .run('SUSPENDED', 'biz_stale_guard');
@@ -729,7 +735,7 @@ test('04A-4b: deleted staff membership and inactive business are denied despite 
     token: 'tok_stale_guard',
   });
   assert.equal(inactiveBusiness.status, 403);
-  assert.equal(inactiveBusiness.json.error?.code, 'BUSINESS_INACTIVE');
+  assert.equal(responseErrorCode(inactiveBusiness.json), 'BUSINESS_INACTIVE');
 });
 
 test('04A-4b: platform admins cannot attach tenant staff headers to business routes', async () => {
@@ -749,6 +755,6 @@ test('04A-4b: platform admins cannot attach tenant staff headers to business rou
     headers: { 'x-staff-id': 'stf_forged', 'x-staff-role': 'owner' },
   });
   assert.equal(response.status, 403);
-  assert.equal(response.json.error?.code, 'ROLE_ESCALATION_DENIED');
+  assert.equal(responseErrorCode(response.json), 'ROLE_ESCALATION_DENIED');
 });
 
