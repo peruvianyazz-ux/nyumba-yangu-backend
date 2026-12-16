@@ -2149,10 +2149,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
         const [session, linesRes] = await Promise.all([
@@ -2166,7 +2163,11 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const branchId = resolveTenantBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'DRAFT' && session.status !== 'COUNTING') {
           throw new GuardError(
             409,
@@ -2248,7 +2249,7 @@ export const warehouseModule: WorkerModule = {
                    offline_count_uuid = COALESCE(?, offline_count_uuid),
                    scan_count = scan_count + 1,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND session_id = ? AND id = ?`
             ).bind(
               variance.counted_qty,
               variance.variance_qty,
@@ -2260,6 +2261,7 @@ export const warehouseModule: WorkerModule = {
               offlineUuid ?? null,
               nowIso,
               businessId,
+              sessionId,
               targetLine.id
             )
           );
@@ -2275,7 +2277,7 @@ export const warehouseModule: WorkerModule = {
                  total_loss_minor = ?,
                  net_variance_minor = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             summary.total_variance_qty,
             summary.total_gain_minor,
@@ -2283,7 +2285,8 @@ export const warehouseModule: WorkerModule = {
             summary.net_variance_minor,
             nowIso,
             businessId,
-            sessionId
+            sessionId,
+            branchId
           )
         );
 
@@ -2297,7 +2300,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_lines',
             sessionId,
             payload,
@@ -2318,10 +2321,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
         const [session, linesRes] = await Promise.all([
@@ -2335,7 +2335,11 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const branchId = resolveTenantBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'COUNTING' && session.status !== 'VARIANCE_REVIEW') {
           throw new GuardError(
             409,
@@ -2398,7 +2402,7 @@ export const warehouseModule: WorkerModule = {
                  total_loss_minor = ?,
                  net_variance_minor = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             approvalId,
             actorUid,
@@ -2408,12 +2412,13 @@ export const warehouseModule: WorkerModule = {
             summary.net_variance_minor,
             nowIso,
             businessId,
-            session.id
+            session.id,
+            branchId
           ),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_sessions',
             session.id,
             payload,
@@ -2446,10 +2451,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
         const session = await env.DB.prepare(
@@ -2460,7 +2462,11 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'purchases.approve', session.branch_id);
+        const branchId = resolveTenantBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'purchases.approve', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'PENDING_APPROVAL') {
           throw new GuardError(
             409,
@@ -2486,9 +2492,9 @@ export const warehouseModule: WorkerModule = {
         const stmts: D1Statement[] = [];
         if (session.approval_id) {
           const aprRow = await env.DB.prepare(
-            'SELECT * FROM approvals WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT * FROM approvals WHERE business_id = ? AND id = ? AND branch_id = ? AND entity_type = ? AND entity_id = ? LIMIT 1'
           )
-            .bind(businessId, session.approval_id)
+            .bind(businessId, session.approval_id, branchId, 'stocktake_session', session.id)
             .first<ApprovalRecord>();
           if (aprRow && aprRow.status === 'PENDING') {
             if (aprRow.requested_by_uid !== actorUid) {
@@ -2505,7 +2511,7 @@ export const warehouseModule: WorkerModule = {
                 env.DB.prepare(
                   `UPDATE approvals
                    SET status = ?, approvals_json = ?, decided_by_uid = ?, decided_at = ?, decision_note = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND id = ? AND branch_id = ? AND entity_type = 'stocktake_session' AND entity_id = ?`
                 ).bind(
                   dec.nextStatus,
                   dec.approvalsJson,
@@ -2514,7 +2520,9 @@ export const warehouseModule: WorkerModule = {
                   note,
                   nowIso,
                   businessId,
-                  aprRow.id
+                  aprRow.id,
+                  branchId,
+                  session.id
                 )
               );
             }
@@ -2541,7 +2549,8 @@ export const warehouseModule: WorkerModule = {
             note || 'Rejected during variance review',
             nowIso,
             businessId,
-            session.id
+            session.id,
+            branchId
           )
         );
 
@@ -2555,7 +2564,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_sessions',
             session.id,
             payload,
@@ -2588,10 +2597,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
         const [session, linesRes, coa] = await Promise.all([
@@ -2606,7 +2612,11 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const branchId = resolveTenantBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const lines = linesRes.results || [];
         const loadedPairs = await Promise.all(
@@ -2616,7 +2626,7 @@ export const warehouseModule: WorkerModule = {
               line,
               loaded: await loadWarehouseSkuState(env.DB, {
                 businessId,
-                branchId: session.branch_id,
+                branchId,
                 warehouseId: session.warehouse_id,
                 skuId: line.sku_id,
                 asOfDate: session.count_date,
@@ -2647,7 +2657,7 @@ export const warehouseModule: WorkerModule = {
               env.DB,
               coa,
               j.journal_input,
-              `${idempotencyKey}:j_stk:${jIdx}`
+              `${scopedIdempotencyKey}:j_stk:${jIdx}`
             ))
           );
         }
@@ -2679,7 +2689,7 @@ export const warehouseModule: WorkerModule = {
               `Stocktake ${session.session_no}`,
               session.id,
               journalIds[0] || null,
-              `${idempotencyKey}:mv:${adj.sku_id}`,
+              `${scopedIdempotencyKey}:mv:${adj.sku_id}`,
               actorUid,
               nowIso
             )
@@ -2697,7 +2707,7 @@ export const warehouseModule: WorkerModule = {
                  net_variance_minor = ?,
                  adjustment_journal_ids_json = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             actorUid,
             nowIso,
@@ -2707,7 +2717,8 @@ export const warehouseModule: WorkerModule = {
             JSON.stringify(journalIds),
             nowIso,
             businessId,
-            session.id
+            session.id,
+            branchId
           )
         );
 
@@ -2724,7 +2735,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_sessions',
             session.id,
             payload,
