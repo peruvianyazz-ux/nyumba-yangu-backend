@@ -136,18 +136,26 @@ function requireIdempotencyKey(
 async function checkIdempotencyReplay(
   db: Env['DB'],
   businessId: string,
-  idempotencyKey: string
+  idempotencyKey: string,
+  expected?: { tableName?: string; rowKey?: string }
 ): Promise<Record<string, unknown> | null> {
   if (!idempotencyKey) return null;
   const nowSec = Math.floor(Date.now() / 1000);
   const row = await db
     .prepare(
-      'SELECT result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+      'SELECT table_name, row_key, result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
     )
     .bind(businessId, idempotencyKey, nowSec)
-    .first<{ result_json: string }>()
+    .first<{ table_name: string; row_key: string; result_json: string }>()
     .catch(() => null);
   if (!row) return null;
+  if (
+    expected &&
+    ((expected.tableName && row.table_name !== expected.tableName) ||
+      (expected.rowKey && row.row_key !== expected.rowKey))
+  ) {
+    throw new GuardError(409, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key has already been used for a different resource.');
+  }
   try {
     return JSON.parse(row.result_json) as Record<string, unknown>;
   } catch {
@@ -992,7 +1000,7 @@ export const procurementModule: WorkerModule = {
       } else {
         throw new GuardError(400, 'INVALID_DECISION', 'decision must be SUBMIT, APPROVE, or REJECT.');
       }
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'purchase_requisitions', rowKey: reqId });
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1098,7 +1106,7 @@ export const procurementModule: WorkerModule = {
         }
         const reqBranchId = resolveBranchId(ctx, reqRow.branch_id);
         requirePermission(ctx, 'purchases.create', reqBranchId);
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'purchase_requisitions', rowKey: reqId });
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         if (reqRow.status !== 'APPROVED') {
           throw new GuardError(
@@ -1606,7 +1614,7 @@ export const procurementModule: WorkerModule = {
         }
         const poBranchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.create', poBranchId);
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'purchase_orders', rowKey: poId });
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const actorUid = effectiveActorUid(ctx);
@@ -1735,7 +1743,7 @@ export const procurementModule: WorkerModule = {
         }
         const poBranchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.approve', poBranchId);
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'purchase_orders', rowKey: poId });
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         if (poRow.approval_id) {
           const approvalRow = await env.DB.prepare(
@@ -1870,7 +1878,7 @@ export const procurementModule: WorkerModule = {
         }
         const poBranchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.approve', poBranchId);
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'purchase_orders', rowKey: poId });
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         if (poRow.status !== 'APPROVED') {
@@ -1975,7 +1983,7 @@ export const procurementModule: WorkerModule = {
       }
       const poBranchId = resolveBranchId(ctx, poRow.branch_id);
       requirePermission(ctx, 'purchases.approve', poBranchId);
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'purchase_orders', rowKey: poId });
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       if (
