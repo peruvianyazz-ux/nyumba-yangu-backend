@@ -429,7 +429,7 @@ test('procurement route policies and handlers retain resource branch checks', ()
     'POST /api/v2/procurement/suppliers/scores/recompute',
   ];
   for (const route of consolidatedRoutes) {
-    const line = policies.split('\\n').find((entry) => entry.includes(`"${route}":`));
+    const line = policies.split('\n').find((entry) => entry.includes(`"${route}":`));
     assert.ok(line?.includes('"branchScope":"consolidated"'), `supplier score operation must retain consolidated scope: ${route}`);
   }
   assert.ok(source.includes('assertProcurementSkuTenant(env.DB, businessId, skuId)'));
