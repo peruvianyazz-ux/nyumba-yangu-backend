@@ -154,6 +154,61 @@ function seedEnergyTenant(
     .run(opts.uid, `ent_${opts.uid}`, nowIso, nowIso);
 }
 
+function seedEnergyBranches(sqlite: DatabaseSync, businessId: string) {
+  const nowIso = new Date().toISOString();
+  const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get(businessId) as { vendor_profile: string };
+  const profile = JSON.parse(user.vendor_profile) as Record<string, unknown>;
+  profile.branch_ids = ['main', 'branch_a', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?').run(JSON.stringify(profile), businessId);
+
+  sqlite.prepare(`
+    INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'branch_a', ?, 'BR-A', 'Solar Branch A', 0, 1, ?, ?)
+  `).run(businessId, `ent_${businessId}`, nowIso, nowIso);
+  sqlite.prepare(`
+    INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'branch_b', ?, 'BR-B', 'Solar Branch B', 0, 1, ?, ?)
+  `).run(businessId, `ent_${businessId}`, nowIso, nowIso);
+
+  seedTestStaff(sqlite, { businessId, staffId: 'staff_energy_a', role: 'manager' });
+  seedTestStaff(sqlite, { businessId, staffId: 'staff_energy_b', role: 'manager' });
+  sqlite.prepare("UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_a' WHERE business_id = ? AND staff_id = ?")
+    .run(businessId, 'staff_energy_a');
+  sqlite.prepare("UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_b' WHERE business_id = ? AND staff_id = ?")
+    .run(businessId, 'staff_energy_b');
+}
+
+async function staffApiCall(
+  env: Parameters<typeof workerApp.fetch>[1],
+  token: string,
+  staffId: string,
+  method: 'GET' | 'POST',
+  pathname: string,
+  body?: unknown,
+  idemKey?: string | null
+) {
+  const headers = await signStaffHeaders(env, {
+    Authorization: `Bearer ${token}`,
+    'x-staff-id': staffId,
+  });
+  if (method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+    if (idemKey !== null) {
+      headers['Idempotency-Key'] = idemKey || `idem_${crypto.randomUUID()}`;
+    }
+  }
+  const res = await workerApp.fetch(
+    new Request(`https://maze.local${pathname}`, {
+      method,
+      headers,
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    }),
+    env
+  );
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { status: res.status, data };
+}
+
 async function apiCall(
   env: Parameters<typeof workerApp.fetch>[1],
   token: string,
