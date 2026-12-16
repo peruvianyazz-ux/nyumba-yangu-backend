@@ -978,18 +978,6 @@ export const reportingModule: WorkerModule = {
       const branchEntityId = requestedBranchId
         ? String(meta.branches.find((b) => String(b.id) === requestedBranchId)?.legal_entity_id || '') || null
         : null;
-      if (requestedEntityId && branchEntityId && requestedEntityId !== branchEntityId) {
-        throw new GuardError(403, 'FORBIDDEN', 'The requested legal entity is outside the selected branch.');
-      }
-      if (!requestedEntityId && branchEntityId) {
-        activeEntityId = branchEntityId;
-        const branchEntity = meta.entities.find((e) => String(e.id) === branchEntityId);
-        activeEntityName = String(branchEntity?.legal_name || 'Legal Entity');
-      }
-
-      const branchEntityId = requestedBranchId
-        ? String(meta.branches.find((b) => String(b.id) === requestedBranchId)?.legal_entity_id || '') || null
-        : null;
       if (effectiveEntityId && branchEntityId && effectiveEntityId !== branchEntityId) {
         throw new GuardError(403, 'FORBIDDEN', 'The requested legal entity is outside the selected branch.');
       }
