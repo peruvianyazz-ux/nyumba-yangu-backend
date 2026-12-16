@@ -424,6 +424,14 @@ test('procurement route policies and handlers retain resource branch checks', ()
     const line = policies.split('\n').find((entry) => entry.includes(`"${route}":`));
     assert.ok(line?.includes('"branchScope":"branch"'), `resource action must resolve branch before handler: ${route}`);
   }
+  const consolidatedRoutes = [
+    'GET /api/v2/procurement/suppliers/scores',
+    'POST /api/v2/procurement/suppliers/scores/recompute',
+  ];
+  for (const route of consolidatedRoutes) {
+    const line = policies.split('\\n').find((entry) => entry.includes(`"${route}":`));
+    assert.ok(line?.includes('"branchScope":"consolidated"'), `supplier score operation must retain consolidated scope: ${route}`);
+  }
   assert.ok(source.includes('assertProcurementSkuTenant(env.DB, businessId, skuId)'));
   assert.ok(source.includes('WHERE business_id = ? AND branch_id = ?'));
   assert.ok(source.includes("SELECT id, name FROM ap_suppliers WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')"));
