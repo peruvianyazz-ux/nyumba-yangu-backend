@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -290,7 +291,11 @@ async function loadWarehouseSkuState(
       .catch(() => ({ max_seq: 0 })),
   ]);
 
-  const category = cleanText(skuRow?.category, 64) || 'General';
+  if (!skuRow) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+  }
+
+  const category = cleanText(skuRow.category, 64) || 'General';
   const policyResolv = resolveEffectiveValuationPolicy(policyRes.results || [], {
     business_id: opts.businessId,
     category,
@@ -501,9 +506,10 @@ export const warehouseModule: WorkerModule = {
     // 1. Multi-warehouse stock + reservations + reorder recommendations
     router.get('/api/v2/warehouse/stock', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const warehouseFilter = cleanText(url.searchParams.get('warehouse_id'), 64);
       const asOfDate = new Date().toISOString().slice(0, 10);
 
@@ -667,12 +673,12 @@ export const warehouseModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
-        branches: branchesRes.results || [],
-        warehouses: warehousesRes.results || [],
+        branches: (branchesRes.results || []).filter((row) => !branchFilter || row.id === branchFilter),
+        warehouses: (warehousesRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
         skus: skusRes.results || [],
         stock: projections,
-        reorder_rules: rules,
-        reservations: reservationsRes.results || [],
+        reorder_rules: rules.filter((row) => !branchFilter || row.branch_id === branchFilter || row.branch_id === '*'),
+        reservations: (reservationsRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
       });
     });
 
