@@ -172,6 +172,7 @@ test('04B-8 consumer, planner, storage, document intelligence and vault routes r
   const storageService = source('../worker/modules/storage/service.ts');
   const documentIntel = source('../worker/modules/documentIntelligence/routes.ts');
   const vault = source('../worker/modules/vault/routes.ts');
+  const policies = source('../worker/modules/_shared/routePolicies.ts');
 
   const count = (text: string, prefix: string) =>
     [...text.matchAll(/router\.(?:get|post|put|patch|delete)\(\s*'([^']+)'/g)]
@@ -193,6 +194,8 @@ test('04B-8 consumer, planner, storage, document intelligence and vault routes r
   assert.match(storage, /canonical_media\.uploaded_by = excluded\.uploaded_by/);
   assert.match(documentIntel, /AND branch_id = \?[\s\S]*AND file_hash = \?/);
   assert.match(documentIntel, /requirePermission\(ctx, 'reports\.view', row\.branch_id\)/);
+  assert.match(documentIntel, /WHERE doc_intel_quota_rules\.business_id = excluded\.business_id/);
+  assert.match(policies, /POST \/api\/v2\/document-intelligence\/quota-rules[^\n]*branchScope":"consolidated"/);
   assert.match(vault, /requirePermission\(ctx, 'purchases\.create', existing\.branch_id\)/);
   assert.match(vault, /requirePermission\(ctx, 'purchases\.create', reminder\.branch_id\)/);
 });
