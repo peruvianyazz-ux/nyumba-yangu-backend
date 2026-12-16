@@ -344,13 +344,13 @@ async function loadFleetWorkspaceData(db: Env['DB'], businessId: string, branchI
   ] = await Promise.all([
     db
       .prepare(
-        "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
+        "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = "*") ORDER BY effective_from DESC LIMIT 100"
       )
       .bind(businessId, branchId)
       .all<FleetPolicyRuleRecord>(),
     db
       .prepare(
-        "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
+        "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = "*") ORDER BY effective_from DESC LIMIT 100"
       )
       .bind(businessId, branchId)
       .all<FleetTaxRuleRecord>(),
@@ -414,7 +414,7 @@ async function loadFleetWorkspaceData(db: Env['DB'], businessId: string, branchI
       .all<FleetTicketRecord>(),
     db
       .prepare(
-        "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
+        "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = "*") ORDER BY effective_from DESC LIMIT 100"
       )
       .bind(businessId, branchId)
       .all<FleetCommissionRuleRecord>(),
@@ -1092,7 +1092,7 @@ export const fleetModule: WorkerModule = {
           .first<FleetVehicleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
@@ -1465,7 +1465,7 @@ export const fleetModule: WorkerModule = {
           .first<{ odometer_km: number }>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
@@ -2157,7 +2157,7 @@ export const fleetModule: WorkerModule = {
 
       const [route, vehicle] = await Promise.all([
         env.DB
-          .prepare('SELECT id, branch_id FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1')
+          .prepare("SELECT id, branch_id FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
           .bind(businessId, routeId, branchId)
           .first<{ id: string; branch_id: string }>(),
         env.DB
@@ -2290,13 +2290,13 @@ export const fleetModule: WorkerModule = {
           .first<FleetTripRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
@@ -2858,25 +2858,25 @@ export const fleetModule: WorkerModule = {
           .first<FleetTripRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetTaxRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100'
+            "SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
           )
           .bind(businessId, branchId)
           .all<FleetFareTableRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
@@ -2892,7 +2892,7 @@ export const fleetModule: WorkerModule = {
           .bind(businessId, trip.vehicle_id, branchId)
           .first<FleetVehicleRecord>(),
         env.DB
-          .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1')
+          .prepare("SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
           .bind(businessId, trip.route_id, branchId)
           .first<FleetRouteRecord>(),
         env.DB
@@ -2981,25 +2981,25 @@ export const fleetModule: WorkerModule = {
       const [policiesRes, taxRes, fareRes, commRulesRes] = await Promise.all([
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetTaxRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 120'
+            "SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 120"
           )
           .bind(businessId, branchId)
           .all<FleetFareTableRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
           .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
@@ -3076,7 +3076,7 @@ export const fleetModule: WorkerModule = {
             routeCache.set(
               trip.route_id,
               await env.DB
-                .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1')
+                .prepare("SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
                 .bind(businessId, trip.route_id, branchId)
                 .first<FleetRouteRecord>()
             );
