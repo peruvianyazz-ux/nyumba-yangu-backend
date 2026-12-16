@@ -162,7 +162,7 @@ function renderStatusTicks(opts: {
   if (opts.read) {
     return (
       <span
-        className="inline-flex items-center gap-0.5 text-[#38BDF8] drop-shadow-[0_0_5px_rgba(56,189,248,0.6)]"
+        className="inline-flex items-center gap-0.5 text-slate-300 drop-shadow-[0_0_5px_rgba(203,213,225,0.25)]"
         title="Read"
         aria-label="Read"
       >
@@ -893,7 +893,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="text-sm font-bold text-white truncate">{label}</span>
                           {isAnn && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-cyan-400/20 border border-cyan-300/35 text-cyan-200 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-md bg-white/10 border border-white/15 text-slate-200 text-[9px] font-bold uppercase tracking-wide shrink-0">
                               Official
                             </span>
                           )}
@@ -956,7 +956,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               }}
               title="Open Maze Support & Assistant"
               aria-label="Open Maze Support"
-              className="pointer-events-auto p-0.5 rounded-full bg-black/80 border border-sky-400/35 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
+              className="pointer-events-auto p-0.5 rounded-full bg-black/80 border border-white/20 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
             >
               <EnergyOrb size="sm" tone={appMode === "business" ? "business" : "neutral"} active={sending || loading} />
             </button>
@@ -1003,8 +1003,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           }}
         >
           {dragOverFeed && (
-            <div className="pointer-events-none absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-sky-300/80 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-center p-6">
-              <Paperclip className="w-8 h-8 text-sky-300" />
+            <div className="pointer-events-none absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-slate-300/70 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-center p-6">
+              <Paperclip className="w-8 h-8 text-slate-200" />
               <p className="text-sm font-bold text-white">Drop photos, videos, audio or documents to stage</p>
               <p className="text-xs text-white/70">Local browser preview only until cloud storage is enabled</p>
             </div>
@@ -1054,7 +1054,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                   )}
                   {isAnnouncements && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-400/20 border border-cyan-300/35 text-cyan-200 text-[10px] font-bold shrink-0">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/10 border border-white/15 text-slate-200 text-[10px] font-bold shrink-0">
                       <Megaphone className="w-3 h-3" />
                       All Users
                     </span>
@@ -1392,7 +1392,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           {isReadOnlyChannel ? (
             <div className="relative z-10 p-3.5 sm:p-4 border-t border-white/12 bg-slate-950/35 backdrop-blur-md shrink-0">
               <div className="flex items-center justify-center gap-2 rounded-full border border-white/18 bg-white/[0.07] px-4 py-2.5 text-xs text-white/80">
-                <Lock className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-slate-300 shrink-0" />
                 <span>Only Maze Admin can send messages in this announcements channel.</span>
               </div>
             </div>
@@ -1529,7 +1529,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           }}
                           className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-sky-500/20 border border-white/20 text-slate-200 flex items-center justify-center shrink-0">
                             <ImageIcon className="w-4 h-4" />
                           </span>
                           <div>
