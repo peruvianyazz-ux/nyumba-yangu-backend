@@ -1075,25 +1075,30 @@ export const taxModule: WorkerModule = {
       }
       if (exemptionType === 'CUSTOMER') {
         const customer = await env.DB.prepare(
-          'SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1'
+          'SELECT id, branch_id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1'
         )
           .bind(businessId, subjectId)
-          .first<{ id: string }>();
+          .first<{ id: string; branch_id: string }>();
         if (!customer) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'Customer does not belong to this business.');
+        requirePermission(ctx, 'ledger.post', customer.branch_id);
       } else if (exemptionType === 'PRODUCT' || exemptionType === 'TRANSACTION') {
         if (!(exemptionType === 'TRANSACTION' && subjectId === '*')) {
           const sku = await env.DB.prepare(
-            'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT id, branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1'
           )
             .bind(businessId, subjectId)
-            .first<{ id: string }>();
+            .first<{ id: string; branch_id: string }>();
           if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Exemption product does not belong to this business.');
+          requirePermission(ctx, 'ledger.post', sku.branch_id);
         }
       }
       const certificateRef =
         typeof body.certificate_ref === 'string' && body.certificate_ref.trim()
           ? body.certificate_ref.trim().slice(0, 64)
           : null;
+      if (exemptionType === 'CERTIFICATE' && !certificateRef) {
+        throw new GuardError(400, 'MISSING_CERTIFICATE', 'certificate_ref is required for certificate exemptions.');
+      }
       const exemptionRateBps = Math.max(0, Math.trunc(Number(body.exemption_rate_bps ?? 0)));
       const effectiveTo =
         typeof body.effective_to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.effective_to.trim())
