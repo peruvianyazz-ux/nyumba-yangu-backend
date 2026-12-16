@@ -61,8 +61,11 @@ test('reporting policy and rule IDs cannot overwrite another business', async ()
   try {
     seedBusiness(sqlite, 'biz_reporting_a', 'token_reporting_a');
     seedBusiness(sqlite, 'biz_reporting_b', 'token_reporting_b');
-    const policyId = 'pol_entity_biz_reporting_b_2024';
-    const ruleId = 'rpr_ifrs18_biz_reporting_b';
+    const policyId = 'reporting_policy_foreign_b';
+    const ruleId = 'reporting_rule_foreign_b';
+    const now = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO entity_accounting_policies (id, business_id, legal_entity_id, effective_from, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`).run(policyId, 'biz_reporting_b', 'entity_biz_reporting_b', '2024-01-01', now, now);
+    sqlite.prepare(`INSERT INTO reporting_policy_rules (id, business_id, rule_code, effective_from, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`).run(ruleId, 'biz_reporting_b', 'FOREIGN_RULE', '2024-01-01', now, now);
     const beforePolicy = sqlite.prepare('SELECT business_id, legal_entity_id, reporting_framework FROM entity_accounting_policies WHERE id = ?').get(policyId) as Record<string, unknown>;
     const beforeRule = sqlite.prepare('SELECT business_id, rule_code, rule_value_text FROM reporting_policy_rules WHERE id = ?').get(ruleId) as Record<string, unknown>;
     const policy = await call(env, 'token_reporting_a', 'POST', '/api/v2/reporting/policies', { id: policyId, legal_entity_id: 'entity_biz_reporting_a', reporting_framework: 'MANAGEMENT', effective_from: '2026-01-01', idempotency_key: 'foreign-policy-id' });
