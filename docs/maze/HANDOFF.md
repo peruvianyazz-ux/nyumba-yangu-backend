@@ -17,7 +17,7 @@ Branch: `claude/04b3-ar-ap-bank` (based on `main`). Files: `worker/modules/custo
 |---|---|---|---|
 | G1 ar | 17 | tests/task-04b-ar.test.ts | DONE (15 tested, 2 static review: dunning rules) |
 | G2 ap | 12 | tests/task-04b-ap.test.ts | DONE (12 tested) |
-| G3 bank-reconciliation | 9 | tests/task-04b-bank.test.ts | NOT STARTED |
+| G3 bank-reconciliation | 9 | tests/task-04b-bank.test.ts | DONE (9 tested; 1 real bug fixed: rules upsert) |
 | G4 treasury-fx | 9 | tests/task-04b-treasury.test.ts | NOT STARTED |
 
 States: NOT STARTED, IN PROGRESS (say what is left), DONE (tests pass, mutation proof recorded, docs rows updated).
@@ -52,7 +52,12 @@ Node 24.24.0, Bun 1.4.5: `bun install --frozen-lockfile`; `npm run lint`; the gr
 - Do NOT set `REQUIRE_STAFF_TOKEN=true` in production until a real till test is done (owner decision).
 - Do not add a migration without telling the owner first (Cloudflare may not apply it; the live D1 migration record is complete through 0087).
 
+## Follow-up scan (open): client-supplied ids upserted by primary key alone
+G3 found `POST /api/v2/bank-reconciliation/rules` accepting a client `id` with `ON CONFLICT(id) DO UPDATE` and no business guard, so tenant A could overwrite tenant B's row. Fixed in G3 (pre-check returns 404 for another tenant's id, plus `WHERE <table>.business_id = excluded.business_id` on the upsert).
+`grep -rn "ON CONFLICT(id) DO UPDATE" worker/modules/*/routes.ts` finds about 55 more. For each: is `id` taken from the request body, and is the table's primary key `id` alone? If both, apply the same two-part fix and add a collision test (B creates id X, A posts id X with other values, B's row unchanged). Do this scan in the batch that owns each module and record it in the table below.
+
 ## Mutation log
+- G3 bank: removing the tenant predicate from the three statement-line-by-id lookups (manual-match, unmatch, create-journal) and the journal-line lookup each fails tests/task-04b-bank.test.ts; removing the rules pre-check fails the rule-collision test (before the fix that test failed with 200). Equivalent (second layer): the rules upsert `WHERE business_id` guard alone, and the C2B select alone (the C2B UPDATE repeats the uid check).
 - G1 ar: removing the tenant predicate from the customer-by-id lookups (7 places), invoice-by-id lookups (4) and the dunning invoice query each makes tests/task-04b-ar.test.ts fail. Removing it from the receipt-allocation invoice query alone does NOT fail (equivalent mutant: the query is also bound to the caller's own customer_id).
 - G2 ap: removing the tenant predicate from supplier-by-id (4 places), the B2C supplier lookup, the payment bills IN-list and the B2C payment lookup each fails tests/task-04b-ap.test.ts. Removing it from the credit-note bill lookup alone does NOT fail (equivalent mutant: the bill must also match the supplier).
 - G2 note: payments on the caller's own bill are parked by the rules engine (409 APPROVAL_REQUIRED); the test treats that as 'reached own bill' and requires that another tenant's bill never creates an approval.

@@ -1337,6 +1337,14 @@ export const bankReconciliationModule: WorkerModule = {
 
       const ruleId = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : makeId('brr');
       const nowIso = new Date().toISOString();
+      // The rule id is client-supplied and the table's primary key is `id` alone, so an id that
+      // already belongs to another business must never reach the upsert below.
+      const existingRule = await env.DB.prepare('SELECT business_id FROM bank_reconciliation_rules WHERE id = ?')
+        .bind(ruleId)
+        .first<{ business_id: string }>();
+      if (existingRule && existingRule.business_id !== businessId) {
+        throw new GuardError(404, 'RULE_NOT_FOUND', 'Reconciliation rule not found.');
+      }
       const resultPayload = {
         ok: true,
         rule: {
@@ -1369,7 +1377,8 @@ export const bankReconciliationModule: WorkerModule = {
             effective_to = excluded.effective_to,
             verification_status = excluded.verification_status,
             note = excluded.note,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE bank_reconciliation_rules.business_id = excluded.business_id`
         ).bind(
           ruleId,
           businessId,
