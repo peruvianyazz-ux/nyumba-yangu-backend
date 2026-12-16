@@ -1252,19 +1252,19 @@ export const hardwareModule: WorkerModule = {
     // 8. Contractor Credit Settlement Payment (posts AR_RECEIPT)
     router.post('/api/v2/hardware/contractors/:id/payments', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contractor = await env.DB
         .prepare('SELECT * FROM hw_contractors WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<HardwareContractorRecord>();
       if (!contractor) throw new GuardError(404, 'CONTRACTOR_NOT_FOUND', 'Contractor not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, contractor.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_contractors', branchId);
+      if (replay) return jsonResponse(replay);
 
       const amountMinor = Math.max(0, cleanInt(body.amount_minor, 0));
       if (amountMinor <= 0) {
@@ -1312,10 +1312,10 @@ export const hardwareModule: WorkerModule = {
       const openInvRes = await env.DB
         .prepare(
           `SELECT * FROM hw_project_invoices
-           WHERE business_id = ? AND contractor_id = ? AND status IN ('OPEN', 'PARTIAL')
+           WHERE business_id = ? AND branch_id = ? AND contractor_id = ? AND status IN ('OPEN', 'PARTIAL')
            ORDER BY invoice_date ASC, created_at ASC LIMIT 40`
         )
-        .bind(businessId, contractor.id)
+        .bind(businessId, branchId, contractor.id)
         .all<HardwareProjectInvoiceRecord>();
 
       let remaining = amountMinor;
@@ -1331,9 +1331,9 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_project_invoices
                SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(newPaid, newBal, newStatus, nowIso, businessId, inv.id)
+            .bind(newPaid, newBal, newStatus, nowIso, businessId, branchId, inv.id)
         );
         remaining -= apply;
       }
@@ -1344,9 +1344,9 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_contractors
              SET credit_used_minor = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(nextUsed, nowIso, businessId, contractor.id)
+          .bind(nextUsed, nowIso, businessId, branchId, contractor.id)
       );
 
       const result = {
