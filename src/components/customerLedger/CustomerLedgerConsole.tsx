@@ -212,7 +212,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
     return filtered.length > 0
       ? filtered
       : ([
-          { account_code: '1100', name: 'Accounts Receivable (Deni)' },
+          { account_code: '1100', name: 'Accounts Receivable' },
           { account_code: '1120', name: 'Trade Debtors Control' },
         ] as Array<{ account_code: string; name: string }>);
   }, [coa]);
