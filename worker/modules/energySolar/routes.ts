@@ -1114,15 +1114,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/projects/:id/milestones', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const project = await ctx.env.DB.prepare(
           `SELECT * FROM energy_install_projects WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -1131,6 +1124,19 @@ export const energySolarModule: WorkerModule = {
         if (!project) {
           throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, project.branch_id);
+        if (requestedBranchId && requestedBranchId !== project.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Project belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_install_milestones'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const title = cleanText(body.title, 140);
         if (!title) throw new GuardError(400, 'MISSING_TITLE', 'Milestone title is required.');
@@ -1140,9 +1146,9 @@ export const energySolarModule: WorkerModule = {
         const resolved = resolveEffectiveEnergyPolicy(policies, businessId, branchId);
 
         const countRow = await ctx.env.DB.prepare(
-          `SELECT COALESCE(MAX(milestone_seq), 0) AS max_seq FROM energy_install_milestones WHERE project_id = ? AND business_id = ?`
+          `SELECT COALESCE(MAX(milestone_seq), 0) AS max_seq FROM energy_install_milestones WHERE project_id = ? AND business_id = ? AND branch_id = ?`
         )
-          .bind(project.id, businessId)
+          .bind(project.id, businessId, branchId)
           .first<{ max_seq: number }>();
 
         const amtMinor = Math.max(0, Math.round(Number(body.amount_minor || 0)));
