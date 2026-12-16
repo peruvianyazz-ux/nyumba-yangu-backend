@@ -1219,7 +1219,7 @@ export const warehouseModule: WorkerModule = {
         const fromBranchId = resolveBranchId(ctx, body.from_branch_id);
         const toBranchId = resolveBranchId(ctx, body.to_branch_id);
         requirePermission(ctx, 'inventory.adjust', fromBranchId);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
         const scopedIdempotencyKey = `${fromBranchId}:${idempotencyKey}`;
         const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
