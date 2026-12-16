@@ -248,11 +248,13 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
   assert.match(dispatch, /resolveBranchId\(ctx, order\.from_branch_id\)/);
   assert.match(dispatch, /SELECT id FROM branches WHERE business_id = \? AND id = \? AND active = 1/);
   assert.ok(dispatch.indexOf('checkIdempotencyReplay') > dispatch.indexOf("requirePermission(ctx, 'inventory.adjust', fromBranchId)"));
+  assert.ok(dispatch.indexOf('ensureBusinessCoa') > dispatch.indexOf('checkIdempotencyReplay'));
 
   const receive = routeBlock(warehouse, "router.post('/api/v2/warehouse/transfers/:id/receive'", "router.get('/api/v2/warehouse/stocktakes'");
   assert.match(receive, /resolveBranchId\(ctx, order\.to_branch_id\)/);
   assert.match(receive, /SELECT id FROM branches WHERE business_id = \? AND id = \? AND active = 1/);
   assert.ok(receive.indexOf('checkIdempotencyReplay') > receive.indexOf("requirePermission(ctx, 'inventory.adjust', toBranchId)"));
+  assert.ok(receive.indexOf('ensureBusinessCoa') > receive.indexOf('checkIdempotencyReplay'));
 
   const stocktakeCreate = routeBlock(warehouse, "router.post('/api/v2/warehouse/stocktakes'", "router.post('/api/v2/warehouse/stocktakes/:id/counts'");
   assert.match(stocktakeCreate, /resolveBranchId\(ctx, body\.branch_id\)/);
@@ -280,6 +282,9 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
   assert.match(approval, /aprRow\.branch_id !== sessionBranchId/);
   assert.match(approval, /if \(!session\.approval_id\)/);
   assert.ok(approval.indexOf('checkIdempotencyReplay') > approval.indexOf("requirePermission(ctx, 'purchases.approve', sessionBranchId)"));
+  const post = routeBlock(warehouse, "router.post('/api/v2/warehouse/stocktakes/:id/post'", '  },\n};');
+  assert.ok(post.indexOf('checkIdempotencyReplay') > post.indexOf("requirePermission(ctx, 'inventory.adjust', sessionBranchId)"));
+  assert.ok(post.indexOf('ensureBusinessCoa') > post.indexOf('checkIdempotencyReplay'));
 });
 
 test('warehouse list route policies allow consolidated handling only through the scope resolver', () => {
