@@ -194,7 +194,8 @@ async function checkBranchScopedProcurementReplay(
         .bind(businessId, row.row_key)
         .all<{ branch_id: string }>()
         .catch(() => ({ results: [] as Array<{ branch_id: string }> }));
-      if (legacyRules.results?.length === 1) resource = legacyRules.results[0];
+      const legacyRuleRows = legacyRules.results || [];
+      if (legacyRuleRows.length === 1) resource = legacyRuleRows[0];
     }
     if (!resource || (resource.branch_id !== branchId && resource.branch_id !== '*')) {
       throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch.');
@@ -837,7 +838,10 @@ export const procurementModule: WorkerModule = {
           ),
       ]);
 
-      const rules = await ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid);
+      const allRules = await ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*');
       const policy = resolveProcurementPolicyBundle(rules, {
         business_id: businessId,
         branch_id: branchId === '*' ? 'main' : branchId,
