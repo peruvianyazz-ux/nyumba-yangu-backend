@@ -331,11 +331,11 @@ test('Hardware idempotency is branch-scoped and global policy writes require con
     assert.equal(deniedGlobal.status, 403);
 
     const globalRule = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/rules', {
-      branch_id: '*', rule_key: 'KERF_WIDTH_MM', value_int: 4, idempotency_key: 'global-rule-owner',
+      branch_id: '*', rule_key: 'KERF_WIDTH_MM', value_int: 4, effective_from: '2026-12-18', idempotency_key: 'global-rule-owner',
     });
     assert.equal(globalRule.status, 201);
     const globalReplay = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/rules', {
-      branch_id: '*', rule_key: 'KERF_WIDTH_MM', value_int: 4, idempotency_key: 'global-rule-owner',
+      branch_id: '*', rule_key: 'KERF_WIDTH_MM', value_int: 4, effective_from: '2026-12-18', idempotency_key: 'global-rule-owner',
     });
     assert.equal(globalReplay.status, 200);
 
