@@ -389,7 +389,7 @@ export async function runFixedAssetMonthlyDepreciation(
   }
 
   const runBranchId = opts.branchId || 'main';
-  const runIdempotencyKey = branchScopedIdempotencyKey(runBranchId, opts.idempotencyKey);
+  const runIdempotencyKey = opts.idempotencyKey;
   const dup = await db
     .prepare(
       `SELECT id, asset_count, total_depreciation_minor
@@ -1292,13 +1292,14 @@ export const fixedAssetsModule: WorkerModule = {
       if (!raw) throw new GuardError(404, 'ASSET_NOT_FOUND', 'Fixed asset not found.');
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_disposal', idempotencyKey);
+      const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_disposal', scopedIdempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_impair', idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_impair', scopedIdempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_reval', idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_reval', scopedIdempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
 
@@ -1358,7 +1359,7 @@ export const fixedAssetsModule: WorkerModule = {
           calc.reserve_delta_minor,
           journal ? journal.id! : null,
           reason,
-          `ev_rev:${idempotencyKey}`,
+          `ev_rev:${scopedIdempotencyKey}`,
           actor,
           nowIso
         );
@@ -1374,7 +1375,7 @@ export const fixedAssetsModule: WorkerModule = {
         const idemStmt = buildSyncIdempotencyStmt(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fixed_asset_reval',
           asset.id,
           resultPayload,
@@ -1382,7 +1383,7 @@ export const fixedAssetsModule: WorkerModule = {
         );
 
         if (journal) {
-          await postJournal(env.DB, journal, `fa_rev:${idempotencyKey}`, {
+          await postJournal(env.DB, journal, `fa_rev:${scopedIdempotencyKey}`, {
             allowAdjustingInSoftLock: true,
             extraStatements: [updateStmt, evStmt, idemStmt],
           });
@@ -1412,6 +1413,7 @@ export const fixedAssetsModule: WorkerModule = {
       if (!raw) throw new GuardError(404, 'ASSET_NOT_FOUND', 'Fixed asset not found.');
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
+      const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
 
       const testDate = String(body.test_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const fvlcdMinor = parseMinor(body.fair_value_less_costs_minor, body.fair_value_less_costs_kes);
@@ -1487,7 +1489,7 @@ export const fixedAssetsModule: WorkerModule = {
           calc.recoverable_amount_minor,
           journal ? journal.id! : null,
           notes || `Impairment test (${calc.outcome})`,
-          `ev_imp:${idempotencyKey}`,
+          `ev_imp:${scopedIdempotencyKey}`,
           actor,
           nowIso
         );
@@ -1504,7 +1506,7 @@ export const fixedAssetsModule: WorkerModule = {
         const idemStmt = buildSyncIdempotencyStmt(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fixed_asset_impair',
           asset.id,
           resultPayload,
@@ -1512,7 +1514,7 @@ export const fixedAssetsModule: WorkerModule = {
         );
 
         if (journal) {
-          await postJournal(env.DB, journal, `fa_imp:${idempotencyKey}`, {
+          await postJournal(env.DB, journal, `fa_imp:${scopedIdempotencyKey}`, {
             allowAdjustingInSoftLock: true,
             extraStatements: [updateStmt, evStmt, idemStmt],
           });
@@ -1542,6 +1544,7 @@ export const fixedAssetsModule: WorkerModule = {
       if (!raw) throw new GuardError(404, 'ASSET_NOT_FOUND', 'Fixed asset not found.');
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
+      const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
 
       const disposalDate = String(body.disposal_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const proceedsMinor = Math.max(0, parseMinor(body.proceeds_minor, body.proceeds_kes));
@@ -1603,7 +1606,7 @@ export const fixedAssetsModule: WorkerModule = {
           -calc.reserve_release_minor,
           journal.id!,
           notes || `Disposed for ${calc.proceeds_minor} minor`,
-          `ev_disp:${idempotencyKey}`,
+          `ev_disp:${scopedIdempotencyKey}`,
           actor,
           nowIso
         );
@@ -1618,14 +1621,14 @@ export const fixedAssetsModule: WorkerModule = {
         const idemStmt = buildSyncIdempotencyStmt(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fixed_asset_disposal',
           asset.id,
           resultPayload,
           nowIso
         );
 
-        await postJournal(env.DB, journal, `fa_disp:${idempotencyKey}`, {
+        await postJournal(env.DB, journal, `fa_disp:${scopedIdempotencyKey}`, {
           extraStatements: [updateStmt, evStmt, idemStmt],
         });
 
@@ -1868,7 +1871,8 @@ export const fixedAssetsModule: WorkerModule = {
 
       if (!lease) throw new GuardError(404, 'LEASE_NOT_FOUND', 'Lease not found.');
       requirePermission(ctx, 'ledger.post', lease.branch_id);
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_lease_post', idempotencyKey);
+      const scopedIdempotencyKey = branchScopedIdempotencyKey(lease.branch_id, idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_lease_post', scopedIdempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
       const nextLine = body.line_id
