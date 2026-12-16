@@ -62,6 +62,24 @@ function requireConsolidatedReportingAccess(ctx: BusinessContext): void {
   resolveConsolidatedOrBranchScope(ctx, '__consolidated__');
 }
 
+function reportingEntityScope(ctx: BusinessContext): { restricted: boolean; entityIds: string[] } {
+  const active = (ctx.assignments || []).filter((assignment) => assignment.active);
+  const hasBusinessWideScope = active.some(
+    (assignment) => assignment.scope_type === 'business' || assignment.scope_type === 'organisation'
+  );
+  const entityIds = Array.from(new Set(
+    active.filter((assignment) => assignment.scope_type === 'entity').map((assignment) => assignment.scope_id)
+  ));
+  return { restricted: entityIds.length > 0 && !hasBusinessWideScope, entityIds };
+}
+
+function assertReportingEntityAccess(ctx: BusinessContext, entityId: string | null): void {
+  const scope = reportingEntityScope(ctx);
+  if (scope.restricted && (!entityId || !scope.entityIds.includes(entityId))) {
+    throw new GuardError(403, 'FORBIDDEN', 'The requested legal entity is outside your assigned entity scope.');
+  }
+}
+
 async function assertReportingRecordIdBusiness(
   db: Env['DB'],
   table: 'entity_accounting_policies' | 'reporting_policy_rules' | 'entity_note_disclosures',
@@ -488,6 +506,7 @@ export const reportingModule: WorkerModule = {
       requireConsolidatedReportingAccess(ctx);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
+      const entityScope = reportingEntityScope(ctx);
       const [meta, policiesRes, rulesRes] = await Promise.all([
         loadEntityBranchMetadata(env.DB, businessId),
         env.DB.prepare(
@@ -513,10 +532,18 @@ export const reportingModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
-        entities: meta.entities,
-        branches: meta.branches,
-        policies: (policiesRes.results || []).map(mapPolicyRow),
-        rules: (rulesRes.results || []).map(mapRuleRow),
+        entities: entityScope.restricted
+          ? meta.entities.filter((entity) => entityScope.entityIds.includes(String(entity.id)))
+          : meta.entities,
+        branches: entityScope.restricted
+          ? meta.branches.filter((branch) => entityScope.entityIds.includes(String(branch.legal_entity_id || '')))
+          : meta.branches,
+        policies: (policiesRes.results || [])
+          .filter((row) => !entityScope.restricted || entityScope.entityIds.includes(String(row.legal_entity_id || '')))
+          .map(mapPolicyRow),
+        rules: (rulesRes.results || [])
+          .filter((row) => !entityScope.restricted || !row.legal_entity_id || entityScope.entityIds.includes(String(row.legal_entity_id)))
+          .map(mapRuleRow),
       });
     });
 
@@ -545,6 +572,7 @@ export const reportingModule: WorkerModule = {
       if (!entityRow) {
         throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
       }
+      assertReportingEntityAccess(ctx, legalEntityId);
 
       const fwRaw = String(body.reporting_framework || 'IFRS_SME').toUpperCase();
       if (fwRaw !== 'IFRS_SME' && fwRaw !== 'FULL_IFRS' && fwRaw !== 'MANAGEMENT') {
@@ -680,6 +708,7 @@ export const reportingModule: WorkerModule = {
           throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found.');
         }
       }
+      assertReportingEntityAccess(ctx, legalEntityId);
 
       const effectiveFrom = isIsoDate(body.effective_from)
         ? body.effective_from.trim()
@@ -793,6 +822,7 @@ export const reportingModule: WorkerModule = {
       if (!entityRow) {
         throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
       }
+      assertReportingEntityAccess(ctx, legalEntityId);
       const fwRaw = String(body.framework || 'IFRS_SME').toUpperCase();
       const framework: ReportingFramework =
         fwRaw === 'FULL_IFRS' || fwRaw === 'MANAGEMENT' ? fwRaw : 'IFRS_SME';
@@ -922,13 +952,16 @@ export const reportingModule: WorkerModule = {
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
       ]);
 
+      const entityScope = reportingEntityScope(ctx);
       const requestedEntityId = cleanText(url.searchParams.get('legal_entity_id'), 64);
+      const effectiveEntityId = requestedEntityId || (entityScope.restricted ? entityScope.entityIds[0] || null : null);
       const defaultEntityId = meta.defaultEntity ? String(meta.defaultEntity.id) : null;
-      let activeEntityId = requestedEntityId || defaultEntityId || businessId;
+      let activeEntityId = effectiveEntityId || defaultEntityId || businessId;
       let activeEntityName = 'Primary Entity';
 
-      if (requestedEntityId) {
-        const found = meta.entities.find((e) => String(e.id) === requestedEntityId);
+      if (effectiveEntityId) {
+        assertReportingEntityAccess(ctx, effectiveEntityId);
+        const found = meta.entities.find((e) => String(e.id) === effectiveEntityId);
         if (!found) {
           throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
         }
@@ -952,6 +985,18 @@ export const reportingModule: WorkerModule = {
         throw new GuardError(403, 'FORBIDDEN', 'The requested legal entity is outside the selected branch.');
       }
       if (!requestedEntityId && branchEntityId) {
+        activeEntityId = branchEntityId;
+        const branchEntity = meta.entities.find((e) => String(e.id) === branchEntityId);
+        activeEntityName = String(branchEntity?.legal_name || 'Legal Entity');
+      }
+
+      const branchEntityId = requestedBranchId
+        ? String(meta.branches.find((b) => String(b.id) === requestedBranchId)?.legal_entity_id || '') || null
+        : null;
+      if (effectiveEntityId && branchEntityId && effectiveEntityId !== branchEntityId) {
+        throw new GuardError(403, 'FORBIDDEN', 'The requested legal entity is outside the selected branch.');
+      }
+      if (!effectiveEntityId && branchEntityId) {
         activeEntityId = branchEntityId;
         const branchEntity = meta.entities.find((e) => String(e.id) === branchEntityId);
         activeEntityName = String(branchEntity?.legal_name || 'Legal Entity');
@@ -1067,11 +1112,13 @@ export const reportingModule: WorkerModule = {
         period_days_override: periodDaysOverride,
       });
 
-      const visibleEntities = requestedBranchId
+      const visibleEntities = requestedBranchId || entityScope.restricted
         ? meta.entities.filter((entity) => String(entity.id) === activeEntityId)
         : meta.entities;
       const visibleBranches = requestedBranchId
         ? meta.branches.filter((branch) => String(branch.id) === requestedBranchId)
+        : entityScope.restricted
+        ? meta.branches.filter((branch) => String(branch.legal_entity_id || '') === activeEntityId)
         : meta.branches;
 
       return jsonResponse({
@@ -1120,15 +1167,20 @@ export const reportingModule: WorkerModule = {
       const scopedBranchId = branchScope === '__consolidated__' ? null : branchScope;
       const defaultEntityId = meta.defaultEntity ? String(meta.defaultEntity.id) : null;
 
-      if (requestedEntityId) {
-        const found = meta.entities.find((e) => String(e.id) === requestedEntityId);
+      const entityScope = reportingEntityScope(ctx);
+      const effectiveEntityId = requestedEntityId || (entityScope.restricted ? entityScope.entityIds[0] || null : null);
+      if (effectiveEntityId) {
+        assertReportingEntityAccess(ctx, effectiveEntityId);
+        const found = meta.entities.find((e) => String(e.id) === effectiveEntityId);
         if (!found) {
           throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found.');
         }
       }
-      if (requestedEntityId && scopedBranchId) {
-        const branchEntityId = String(meta.branches.find((b) => String(b.id) === scopedBranchId)?.legal_entity_id || '');
-        if (branchEntityId && branchEntityId !== requestedEntityId) {
+      const branchEntityId = scopedBranchId
+        ? String(meta.branches.find((b) => String(b.id) === scopedBranchId)?.legal_entity_id || '')
+        : '';
+      if (effectiveEntityId && branchEntityId) {
+        if (branchEntityId !== effectiveEntityId) {
           throw new GuardError(403, 'FORBIDDEN', 'The requested legal entity is outside the selected branch.');
         }
       }
@@ -1159,6 +1211,11 @@ export const reportingModule: WorkerModule = {
       if (scopedBranchId) {
         where.push('jl.branch_id = ?');
         binds.push(scopedBranchId);
+      }
+      const resolvedEntityId = effectiveEntityId || branchEntityId || null;
+      if (resolvedEntityId) {
+        where.push('je.legal_entity_id = ?');
+        binds.push(resolvedEntityId);
       }
 
       const rowsRes = await env.DB.prepare(
