@@ -2709,12 +2709,15 @@ export const hardwareModule: WorkerModule = {
     // 17. Record Supplier Price Quote & Compare Normalized Base Cost
     router.post('/api/v2/hardware/supplier-quotes', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const skuId = cleanText(body.sku_id, 64);
+      if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_supplier_quotes', branchId);
       if (replay) return jsonResponse(replay);
 
       const itemName = cleanText(body.item_name, 140);
@@ -2759,7 +2762,7 @@ export const hardwareModule: WorkerModule = {
             id,
             businessId,
             branchId,
-            cleanText(body.sku_id, 64),
+            skuId,
             itemName,
             dimType,
             cleanText(body.base_unit, 24) || 'piece',
