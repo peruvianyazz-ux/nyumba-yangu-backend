@@ -26,19 +26,19 @@ test('04B-7 tax, eTIMS, compliance and fraud handlers retain tenant and branch r
   assert.match(tax, /FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/);
   assert.match(tax, /FROM tax_categories WHERE business_id = \? AND id = \? LIMIT 1/);
 
-  assert.match(tax, /SELECT business_id, branch_id FROM exemptions WHERE id = \\? LIMIT 1/);
+  assert.match(tax, /SELECT business_id, branch_id FROM exemptions WHERE id = \? LIMIT 1/);
   assert.match(tax, /WHERE exemptions.business_id = excluded.business_id/);
-  assert.match(tax, /requirePermission\\(ctx, 'ledger\\.post', skuRow\\.branch_id\\)/);
-  assert.match(tax, /SELECT id, branch_id FROM ar_customers WHERE business_id = \\? AND id = \\? LIMIT 1/);
+  assert.match(tax, /requirePermission\(ctx, 'ledger\.post', skuRow\.branch_id\)/);
+  assert.match(tax, /SELECT id, branch_id FROM ar_customers WHERE business_id = \? AND id = \? LIMIT 1/);
 
   // eTIMS transitions and reverse-invoice inputs remain tied to the active business.
   assert.match(etims, /WHERE id = \? AND business_id = \?/);
   assert.match(etims, /WHERE id = \? AND business_id = \? AND deleted_at IS NULL/);
   assert.match(etims, /WHERE business_id = \? AND branch_id = \? AND sku_id = \?/);
 
-  assert.match(etims, /FROM vendor_sales[\\s\\S]*WHERE business_id = \\? AND branch_id = \\? AND id = \\? AND deleted_at IS NULL/);
-  assert.match(etims, /FROM journal_entries WHERE business_id = \\? AND branch_id = \\? AND id = \\?/);
-  assert.match(etims, /WHERE s.business_id = \\? AND s.branch_id = \\?/);
+  assert.match(etims, /FROM vendor_sales[\s\S]*WHERE business_id = \? AND branch_id = \? AND id = \? AND deleted_at IS NULL/);
+  assert.match(etims, /FROM journal_entries WHERE business_id = \? AND branch_id = \? AND id = \?/);
+  assert.match(etims, /WHERE s.business_id = \? AND s.branch_id = \?/);
 
   // Compliance direct-ID actions authorize the stored branch, not a client-supplied branch.
   assert.ok((compliance.match(/requirePermission\(ctx, 'reports\.view', existing\.branch_id\)/g) || []).length >= 2);
