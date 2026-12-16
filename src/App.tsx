@@ -1359,7 +1359,7 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Desktop Primary Nav (>= 768px) */}
+              {/* Desktop Primary Nav (>= 1024px) */}
               <nav
                 className="hidden lg:flex items-center gap-1 lg:gap-1.5"
                 aria-label="Primary navigation"
@@ -1535,7 +1535,7 @@ export default function App() {
                   </span>
                 )}
 
-                {/* Mobile (< 768px): Basket / Trip pill button */}
+                {/* Mobile (< 1024px): Basket / Trip pill button */}
                 <button
                   type="button"
                   onClick={() => selectMainTab('planner')}
@@ -1621,7 +1621,7 @@ export default function App() {
                   <span className="max-w-[78px] truncate">{session.username}</span>
                 </button>
 
-                {/* Mobile (< 768px): Hamburger Drawer Toggle */}
+                {/* Mobile (< 1024px): Hamburger Drawer Toggle */}
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen((prev) => !prev)}
@@ -1634,7 +1634,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Mobile Slide-Down Navigation Drawer (< 768px) */}
+            {/* Mobile Slide-Down Navigation Drawer (< 1024px) */}
             {mobileMenuOpen && (
               <div className="lg:hidden border-t border-gray-200 bg-white px-3 py-3 space-y-2 shadow-lg">
                 <div className="grid grid-cols-2 gap-2">
