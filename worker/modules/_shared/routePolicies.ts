@@ -817,7 +817,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/model-governance/fallback/toggle": {"kind":"business","permission":"reports.view","branchScope":"none"},
   "POST /api/v2/model-governance/backtest/run": {"kind":"business","permission":"reports.view","branchScope":"consolidated","allowStarBranch":true},
   "GET /api/v2/document-intelligence/config": {"kind":"business","permission":"reports.view","branchScope":"none"},
-  "POST /api/v2/document-intelligence/quota-rules": {"kind":"business","permission":"purchases.approve","branchScope":"branch"},
+  "POST /api/v2/document-intelligence/quota-rules": {"kind":"business","permission":"purchases.approve","branchScope":"consolidated"},
   "POST /api/v2/document-intelligence/extract": {"kind":"business","permission":"purchases.create","branchScope":"branch"},
   "GET /api/v2/document-intelligence/extractions": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "GET /api/v2/document-intelligence/extractions/:id": {"kind":"business","permission":"reports.view","branchScope":"none"},
