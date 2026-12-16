@@ -227,6 +227,23 @@ function assertFleetParentBranch(
   }
 }
 
+function assertFleetReferenceBranch(
+  ctx: Parameters<typeof resolveBranchId>[0],
+  expectedBranchId: string,
+  storedBranchId: unknown,
+  resource: string
+): void {
+  const cleanBranchId = cleanText(storedBranchId, 48);
+  if (!cleanBranchId) {
+    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', `${resource} not found.`);
+  }
+  if (expectedBranchId === '*') {
+    if (cleanBranchId !== '*') resolveBranchId(ctx, cleanBranchId);
+    return;
+  }
+  assertFleetParentBranch(ctx, expectedBranchId, cleanBranchId, resource, true);
+}
+
 async function ensureFleetCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
   const coa = await ensureBusinessCoa(db, businessId);
   const existing = new Set(coa.map((c) => c.account_code));
@@ -3402,14 +3419,32 @@ export const fleetModule: WorkerModule = {
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const id = cleanText(body.id, 64) || nextId('fcr');
       await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_commission_rules', id, branchId);
+      const driverId = cleanText(body.driver_id, 64) || '*';
+      const routeId = cleanText(body.route_id, 64) || '*';
+      if (driverId !== '*') {
+        const driver = await env.DB
+          .prepare('SELECT branch_id FROM fleet_drivers WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, driverId)
+          .first<{ branch_id: string }>();
+        if (!driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Driver not found.');
+        assertFleetReferenceBranch(ctx, branchId, driver.branch_id, 'Driver');
+      }
+      if (routeId !== '*') {
+        const route = await env.DB
+          .prepare('SELECT branch_id FROM fleet_routes WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, routeId)
+          .first<{ branch_id: string }>();
+        if (!route) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Route not found.');
+        assertFleetReferenceBranch(ctx, branchId, route.branch_id, 'Route');
+      }
       const nowIso = new Date().toISOString();
 
       const rule: FleetCommissionRuleRecord = {
         id,
         business_id: businessId,
         branch_id: branchId,
-        driver_id: cleanText(body.driver_id, 64) || '*',
-        route_id: cleanText(body.route_id, 64) || '*',
+        driver_id: driverId,
+        route_id: routeId,
         commission_type: commType,
         rate_bps: rateBps,
         flat_minor: flatMinor,
