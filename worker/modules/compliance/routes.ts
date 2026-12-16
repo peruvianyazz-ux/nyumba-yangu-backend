@@ -1465,6 +1465,14 @@ export const complianceModule: WorkerModule = {
         throw new GuardError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item not found.');
       }
       requirePermission(ctx, 'reports.view', existing.branch_id);
+      const parentPack = await env.DB.prepare(
+        'SELECT id FROM compliance_packs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, existing.branch_id, existing.pack_id)
+        .first<{ id: string }>();
+      if (!parentPack) {
+        throw new GuardError(404, 'COMPLIANCE_PACK_NOT_FOUND', 'Checklist parent pack does not belong to this business and branch.');
+      }
       const scopedIdempotencyKey = `${existing.branch_id}:${idempotencyKey}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
@@ -1775,6 +1783,14 @@ export const complianceModule: WorkerModule = {
         throw new GuardError(404, 'EVIDENCE_NOT_FOUND', 'Compliance evidence document not found.');
       }
       requirePermission(ctx, 'reports.view', row.branch_id);
+      const parentPack = await env.DB.prepare(
+        'SELECT id FROM compliance_packs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, row.branch_id, row.pack_id)
+        .first<{ id: string }>();
+      if (!parentPack) {
+        throw new GuardError(404, 'COMPLIANCE_PACK_NOT_FOUND', 'Evidence parent pack does not belong to this business and branch.');
+      }
       const evidenceDocument = await env.DB.prepare(
         'SELECT id FROM documents WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
