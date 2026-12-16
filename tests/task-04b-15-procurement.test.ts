@@ -410,6 +410,9 @@ test('procurement route policies and handlers retain resource branch checks', ()
   const branchRoutes = [
     'GET /api/v2/procurement/rules',
     'GET /api/v2/procurement/reorder-drafts',
+    'POST /api/v2/procurement/rules',
+    'POST /api/v2/procurement/requisitions',
+    'POST /api/v2/procurement/purchase-orders',
     'POST /api/v2/procurement/prices',
     'POST /api/v2/procurement/reorder-drafts',
     'POST /api/v2/procurement/requisitions/:id/decide',
