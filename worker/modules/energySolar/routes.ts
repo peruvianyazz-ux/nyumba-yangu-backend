@@ -3274,13 +3274,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/lcoe-scenarios', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'reports.view', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_lcoe_scenarios'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const name = cleanText(body.scenario_name, 120);
@@ -3374,13 +3377,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/licences', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'branches.manage', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_regulator_licences'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const holderName = cleanText(body.holder_name, 140);
