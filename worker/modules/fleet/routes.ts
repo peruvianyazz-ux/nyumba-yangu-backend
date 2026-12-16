@@ -3242,14 +3242,8 @@ export const fleetModule: WorkerModule = {
     // 16. Update Ticket Boarding Status
     router.post('/api/v2/fleet/tickets/boarding', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const ticketId = cleanText(body.ticket_id, 64);
       const statusRaw = cleanText(body.boarding_status, 16) as FleetBoardingStatus;
       if (!ticketId || !statusRaw || !VALID_BOARDING_STATUSES.has(statusRaw) || statusRaw === 'VOID') {
@@ -3257,39 +3251,31 @@ export const fleetModule: WorkerModule = {
       }
 
       const ticket = await env.DB
-        .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
-        .bind(businessId, ticketId, branchId)
+        .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, ticketId)
         .first<FleetTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
+      const branchId = resolveBranchId(ctx, ticket.branch_id);
+      if (body.branch_id != null && resolveBranchId(ctx, body.branch_id) !== branchId) {
+        throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
+      }
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (ticket.boarding_status === 'VOID') {
         throw new GuardError(409, 'TICKET_VOIDED', 'Cannot update boarding status on a voided ticket.');
       }
 
       const nowIso = new Date().toISOString();
-      const updated: FleetTicketRecord = {
-        ...ticket,
-        boarding_status: statusRaw,
-        updated_at: nowIso,
-      };
+      const updated: FleetTicketRecord = { ...ticket, boarding_status: statusRaw, updated_at: nowIso };
       const result = { ok: true, ticket: updated };
-
       await runBatches(env.DB, [
         env.DB
-          .prepare(
-            'UPDATE fleet_tickets SET boarding_status = ?, updated_at = ? WHERE business_id = ? AND id = ?'
-          )
-          .bind(statusRaw, nowIso, businessId, ticketId),
-        buildIdempotencyStatement(
-          env.DB,
-          businessId,
-          idempotencyKey,
-          'fleet_tickets',
-          ticketId,
-          result,
-          nowIso
-        ),
+          .prepare('UPDATE fleet_tickets SET boarding_status = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?')
+          .bind(statusRaw, nowIso, businessId, ticketId, branchId),
+        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'fleet_tickets', ticketId, result, nowIso),
       ]);
-
       return jsonResponse(result);
     });
 
@@ -3357,14 +3343,14 @@ export const fleetModule: WorkerModule = {
           .prepare(
             `UPDATE fleet_tickets
              SET boarding_status = 'VOID', void_journal_id = ?, void_reason = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(voidJournalId, voidReason, nowIso, businessId, ticketId),
+          .bind(voidJournalId, voidReason, nowIso, businessId, ticketId, branchId),
         env.DB
           .prepare(
-            "UPDATE fleet_commission_entries SET status = 'REVERSED' WHERE business_id = ? AND ticket_id = ? AND status = 'ACCRUED'"
+            "UPDATE fleet_commission_entries SET status = 'REVERSED' WHERE business_id = ? AND ticket_id = ? AND branch_id = ? AND status = 'ACCRUED'"
           )
-          .bind(businessId, ticketId)
+          .bind(businessId, ticketId, branchId)
       );
 
       const updated: FleetTicketRecord = {
