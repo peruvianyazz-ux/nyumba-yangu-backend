@@ -1958,7 +1958,7 @@ export const inventoryValuationModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = requireIdempotencyKey(request, body);
       const gitId = cleanText(body.git_id, 64);
       if (!gitId) {
         throw new GuardError(400, 'MISSING_GIT_ID', 'git_id is required.');
@@ -2135,7 +2135,7 @@ export const inventoryValuationModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay);
