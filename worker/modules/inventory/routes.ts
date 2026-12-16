@@ -1803,7 +1803,7 @@ export const inventoryValuationModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay);
