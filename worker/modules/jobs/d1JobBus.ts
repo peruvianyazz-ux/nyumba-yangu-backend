@@ -148,9 +148,15 @@ export class D1JobBus implements JobBus {
     return out;
   }
 
-  async getById(jobId: string, businessId?: string): Promise<JobRecord | null> {
+  async getById(jobId: string, businessId?: string, branchId?: string): Promise<JobRecord | null> {
     const cleanId = String(jobId || '').trim().slice(0, 96);
     if (!cleanId) return null;
+    if (businessId && branchId) {
+      return this.db
+        .prepare('SELECT * FROM jobs WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1')
+        .bind(cleanId, cleanBusinessId(businessId), cleanBranchId(branchId))
+        .first<JobRecord>();
+    }
     if (businessId) {
       return this.db
         .prepare('SELECT * FROM jobs WHERE id = ? AND business_id = ? LIMIT 1')
@@ -167,10 +173,12 @@ export class D1JobBus implements JobBus {
     businessId: string;
     status?: string;
     limit?: number;
+    branchId?: string;
   }): Promise<JobRecord[]> {
     const businessId = cleanBusinessId(opts.businessId);
     const limit = Math.max(1, Math.min(MAX_LIST_LIMIT, Math.trunc(Number(opts.limit || 50))));
     const status = String(opts.status || '').trim();
+    const branchId = opts.branchId ? cleanBranchId(opts.branchId) : null;
     if (
       status === 'pending' ||
       status === 'running' ||
@@ -181,22 +189,22 @@ export class D1JobBus implements JobBus {
       const res = await this.db
         .prepare(
           `SELECT * FROM jobs
-           WHERE business_id = ? AND status = ?
+           WHERE business_id = ? AND status = ?${branchId ? ' AND branch_id = ?' : ''}
            ORDER BY updated_at DESC
            LIMIT ?`
         )
-        .bind(businessId, status, limit)
+        .bind(...(branchId ? [businessId, status, branchId, limit] : [businessId, status, limit]))
         .all<JobRecord>();
       return res.results || [];
     }
     const res = await this.db
       .prepare(
         `SELECT * FROM jobs
-         WHERE business_id = ?
+         WHERE business_id = ?${branchId ? ' AND branch_id = ?' : ''}
          ORDER BY updated_at DESC
          LIMIT ?`
       )
-      .bind(businessId, limit)
+      .bind(...(branchId ? [businessId, branchId, limit] : [businessId, limit]))
       .all<JobRecord>();
     return res.results || [];
   }
@@ -244,8 +252,9 @@ export class D1JobBus implements JobBus {
     if (!cleanId) return null;
     const nowIso = opts.nowIso || new Date().toISOString();
     const businessId = opts.businessId ? cleanBusinessId(opts.businessId) : null;
+    const branchId = opts.branchId ? cleanBranchId(opts.branchId) : null;
 
-    const updateRes = businessId
+    const updateRes = businessId && branchId
       ? await this.db
           .prepare(
             `UPDATE jobs
@@ -256,10 +265,25 @@ export class D1JobBus implements JobBus {
                  locked_by = NULL,
                  locked_at = NULL,
                  updated_at = ?
-             WHERE id = ? AND business_id = ? AND status IN ('failed', 'dead_letter')`
+             WHERE id = ? AND business_id = ? AND branch_id = ? AND status IN ('failed', 'dead_letter')`
           )
-          .bind(nowIso, nowIso, cleanId, businessId)
+          .bind(nowIso, nowIso, cleanId, businessId, branchId)
           .run()
+      : businessId
+        ? await this.db
+            .prepare(
+              `UPDATE jobs
+               SET status = 'pending',
+                   attempts = 0,
+                   next_run_at = ?,
+                   last_error = NULL,
+                   locked_by = NULL,
+                   locked_at = NULL,
+                   updated_at = ?
+               WHERE id = ? AND business_id = ? AND status IN ('failed', 'dead_letter')`
+            )
+            .bind(nowIso, nowIso, cleanId, businessId)
+            .run()
       : await this.db
           .prepare(
             `UPDATE jobs
@@ -276,9 +300,9 @@ export class D1JobBus implements JobBus {
           .run();
 
     if (Number(updateRes.meta?.changes ?? 0) === 0) {
-      return this.getById(cleanId, businessId ?? undefined);
+      return this.getById(cleanId, businessId ?? undefined, branchId ?? undefined);
     }
-    return this.getById(cleanId, businessId ?? undefined);
+    return this.getById(cleanId, businessId ?? undefined, branchId ?? undefined);
   }
 
   async claimDueJobs(opts: {
