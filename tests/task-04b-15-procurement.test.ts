@@ -206,6 +206,21 @@ test('procurement branch rules, price comparisons and reorder drafts stay within
     assert.equal((draftA.json.purchase_orders as Array<{ branch_id: string }>)[0].branch_id, 'branch_a');
     assert.equal((draftB.json.purchase_orders as Array<{ branch_id: string }>)[0].branch_id, 'branch_b');
     assert.equal(draftB.json.deduplicated, undefined);
+
+    sqlite.prepare(`INSERT INTO sync_idempotency (
+      business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at
+    ) VALUES (?, 'legacy-reorder-key', 'purchase_orders', 'reorder_branch_a_default', 'applied', ?, ?, ?)`)
+      .run('biz_proc_scope', JSON.stringify({ ok: true, purchase_orders: [{ id: 'legacy_po_a', branch_id: 'branch_a' }] }), now, Math.floor(Date.now() / 1000) + 3600);
+    const legacyDraftA = await call(env, 'token_proc_scope', 'POST', '/api/v2/procurement/reorder-drafts', {
+      branch_id: 'branch_a', warehouse_id: 'default', as_of_date: '2026-12-17', idempotency_key: 'legacy-reorder-key',
+    }, 'staff_proc_a');
+    const legacyDraftB = await call(env, 'token_proc_scope', 'POST', '/api/v2/procurement/reorder-drafts', {
+      branch_id: 'branch_b', warehouse_id: 'default', as_of_date: '2026-12-17', idempotency_key: 'legacy-reorder-key',
+    }, 'staff_proc_b');
+    assert.equal(legacyDraftA.status, 200);
+    assert.equal(legacyDraftA.json.deduplicated, true);
+    assert.equal(legacyDraftB.status, 403);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM purchase_orders WHERE business_id = ?').get('biz_proc_scope') as {n:number}).n, 2);
   } finally {
     sqlite.close();
   }
@@ -251,6 +266,26 @@ test('supplier price quotes validate supplier and SKU branch ownership and isola
     assert.equal((quoteB.json.price_entry as { branch_id: string }).branch_id, 'branch_b');
     assert.equal(quoteB.json.deduplicated, undefined);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM supplier_price_history WHERE business_id = ? AND idempotency_key IN (?, ?)').get('biz_proc_prices', 'branch_a:same-price-key', 'branch_b:same-price-key') as {n:number}).n, 2);
+
+    sqlite.prepare(`INSERT INTO supplier_price_history (
+      id, business_id, branch_id, supplier_id, supplier_name, sku_id, item_name, unit_cost_minor,
+      currency, source_type, effective_date, idempotency_key, created_at
+    ) VALUES ('price_legacy_a', 'biz_proc_prices', 'branch_a', 'supplier_price_a', 'supplier_price_a', 'sku_price_a', 'Legacy quote', 150, 'KES', 'QUOTE', '2026-12-01', 'legacy-price-key', ?)`).run(now);
+    sqlite.prepare(`INSERT INTO sync_idempotency (
+      business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at
+    ) VALUES (?, 'legacy-price-key', 'supplier_price_history', 'price_legacy_a', 'applied', ?, ?, ?)`)
+      .run('biz_proc_prices', JSON.stringify({ ok: true, price_entry: { id: 'price_legacy_a', branch_id: 'branch_a' } }), now, Math.floor(Date.now() / 1000) + 3600);
+    const legacyQuoteA = await call(env, 'token_proc_prices', 'POST', '/api/v2/procurement/prices', {
+      branch_id: 'branch_a', supplier_id: 'supplier_price_a', sku_id: 'sku_price_a',
+      item_name: 'Legacy quote', unit_cost_minor: 150, idempotency_key: 'legacy-price-key',
+    }, 'staff_price_a');
+    const legacyQuoteB = await call(env, 'token_proc_prices', 'POST', '/api/v2/procurement/prices', {
+      branch_id: 'branch_b', supplier_id: 'supplier_price_b', sku_id: 'sku_price_b',
+      item_name: 'Different branch quote', unit_cost_minor: 250, idempotency_key: 'legacy-price-key',
+    }, 'staff_price_b');
+    assert.equal(legacyQuoteA.status, 200);
+    assert.equal(legacyQuoteA.json.deduplicated, true);
+    assert.equal(legacyQuoteB.status, 403);
   } finally {
     sqlite.close();
   }
