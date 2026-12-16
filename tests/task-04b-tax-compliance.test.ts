@@ -366,6 +366,8 @@ test('04B-7 tax, eTIMS, compliance and fraud handlers retain tenant and branch r
     compliance,
     /WHERE business_id = \? AND branch_id = \? AND pack_id = \? AND id = \?/
   );
+  assert.match(compliance, /SELECT id FROM compliance_packs WHERE business_id = \? AND branch_id = \? AND id = \? LIMIT 1/);
+  assert.match(compliance, /SELECT id FROM documents WHERE business_id = \? AND branch_id = \? AND id = \? LIMIT 1/);
 
   // POS audit events have no branch column; branch scope is derived from the owning shift.
   assert.match(
@@ -375,5 +377,7 @@ test('04B-7 tax, eTIMS, compliance and fraud handlers retain tenant and branch r
   assert.match(fraud, /WHERE pae\.tenant_id = \? AND rs\.branch_id = \? AND pae\.created_at >= \?/);
   assert.match(fraud, /Fraud alert branch is outside the requested branch scope/);
   assert.match(fraud, /Fraud evidence branch does not match its alert branch/);
+  assert.match(fraud, /function requireFraudAlertBranchAccess/);
+  assert.match(fraud, /Fraud alert not found for this business and branch/);
   assert.match(fraud, /WHERE business_id = \? AND branch_id = \?/);
 });
