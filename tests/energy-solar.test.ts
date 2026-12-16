@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
