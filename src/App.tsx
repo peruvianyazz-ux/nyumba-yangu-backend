@@ -355,7 +355,7 @@ export default function App() {
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isVendor ? '#2EAB48' : '#64748B');
+      metaTheme.setAttribute('content', isVendor ? '#2EAB48' : '#536779');
     }
     const faviconEl = document.querySelector('link[rel="icon"]');
     if (faviconEl) {
