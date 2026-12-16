@@ -2506,7 +2506,7 @@ export const procurementModule: WorkerModule = {
         ]);
         const policy = resolveProcurementPolicyBundle(rules, {
           business_id: businessId,
-          branch_id: poRow.branch_id,
+          branch_id: poBranchId,
           as_of_date: matchDate,
         });
 
@@ -2571,7 +2571,7 @@ export const procurementModule: WorkerModule = {
             id: matchId,
             business_id: businessId,
             legal_entity_id: poRow.legal_entity_id,
-            branch_id: poRow.branch_id,
+            branch_id: poBranchId,
             match_no: matchNo,
             po_id: poRow.id,
             supplier_id: poRow.supplier_id,
@@ -2666,7 +2666,7 @@ export const procurementModule: WorkerModule = {
           po_no: poRow.po_no,
           business_id: businessId,
           legal_entity_id: poRow.legal_entity_id,
-          branch_id: poRow.branch_id,
+          branch_id: poBranchId,
           match_date: matchDate,
           supplier_name: supplier.name,
           grni_cleared_minor: evalResult.grni_cleared_minor,
@@ -2857,7 +2857,7 @@ export const procurementModule: WorkerModule = {
           id: matchId,
           business_id: businessId,
           legal_entity_id: poRow.legal_entity_id,
-          branch_id: poRow.branch_id,
+          branch_id: poBranchId,
           match_no: matchNo,
           po_id: poRow.id,
           supplier_id: poRow.supplier_id,
@@ -2918,7 +2918,7 @@ export const procurementModule: WorkerModule = {
 
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId: poBranchId,
           actorUid,
           actorRole: ctx.role,
           eventType: 'procurement.three_way_match.post',
