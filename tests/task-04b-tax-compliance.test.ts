@@ -351,7 +351,7 @@ test('04B-7 tax, eTIMS, compliance and fraud handlers retain tenant and branch r
 
   // eTIMS transitions and reverse-invoice inputs remain tied to the active business.
   assert.match(etims, /WHERE id = \? AND business_id = \?/);
-  assert.match(etims, /WHERE id = \? AND business_id = \? AND deleted_at IS NULL/);
+  assert.match(etims, /WHERE business_id = \? AND branch_id = \? AND id = \? AND deleted_at IS NULL/);
   assert.match(etims, /WHERE business_id = \? AND branch_id = \? AND sku_id = \?/);
 
   assert.match(etims, /FROM vendor_sales[\s\S]*WHERE business_id = \? AND branch_id = \? AND id = \? AND deleted_at IS NULL/);
