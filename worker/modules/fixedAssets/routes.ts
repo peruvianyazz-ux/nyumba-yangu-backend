@@ -1973,7 +1973,7 @@ export const fixedAssetsModule: WorkerModule = {
           buildSyncIdempotencyStmt(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'fixed_asset_lease_post',
             nextLine.id,
             resultPayload,
