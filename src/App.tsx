@@ -2356,6 +2356,15 @@ export default function App() {
                 ref={commandInputRef}
                 value={commandQuery}
                 onChange={(event) => setCommandQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    const firstMatch = commandActions.find((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase()));
+                    if (firstMatch) {
+                      firstMatch.run();
+                      setCommandOpen(false);
+                    }
+                  }
+                }}
                 placeholder="Find a page or action..."
                 aria-label="Find a page or action"
                 className="min-w-0 flex-1 bg-transparent py-1 text-sm text-slate-900 outline-none placeholder:text-slate-400"
@@ -2380,19 +2389,7 @@ export default function App() {
                   <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5" />
                 </button>
               ))}
-              {[
-                { label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
-                { label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
-                { label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
-                { label: 'Personal finance', detail: 'Review household income and expenses', run: () => selectMainTab('finance') },
-                { label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
-                { label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
-                { label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
-                { label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
-                { label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
-                { label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
-                { label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
-              ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).length === 0 && (
+              {commandActions.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).length === 0 && (
                 <p className="px-3 py-8 text-center text-xs text-slate-500">No matching actions. Try another search.</p>
               )}
             </div>
