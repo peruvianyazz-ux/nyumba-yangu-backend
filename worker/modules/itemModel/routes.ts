@@ -1281,9 +1281,10 @@ export const itemModelModule: WorkerModule = {
         const idempotencyKey = commitPick
           ? requireIdempotencyKey(request, body)
           : cleanText(body.idempotency_key, 128) || '';
+        const scopedIdempotencyKey = idempotencyKey ? `${branchId}:${idempotencyKey}` : '';
 
-        if (commitPick && idempotencyKey) {
-          const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (commitPick && scopedIdempotencyKey) {
+          const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
           if (replay) return jsonResponse(replay);
         }
 
@@ -1364,8 +1365,8 @@ export const itemModelModule: WorkerModule = {
               env.DB.prepare(
                 `UPDATE item_batches
                  SET qty_on_hand = ?, status = ?, updated_at = ?
-                 WHERE id = ? AND business_id = ?`
-              ).bind(nextQty, nextStatus, nowIso, b.id, businessId)
+                 WHERE id = ? AND business_id = ? AND branch_id = ?`
+              ).bind(nextQty, nextStatus, nowIso, b.id, businessId, branchId)
             );
           }
           const responseBody = { ok: true, committed: true, allocation };
@@ -1374,7 +1375,7 @@ export const itemModelModule: WorkerModule = {
               buildIdempotencyStatement(
                 env.DB,
                 businessId,
-                idempotencyKey,
+                scopedIdempotencyKey,
                 'item_batches_pick',
                 skuId,
                 responseBody,
