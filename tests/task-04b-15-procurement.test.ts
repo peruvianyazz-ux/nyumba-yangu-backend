@@ -311,6 +311,10 @@ test('procurement route policies and handlers retain resource branch checks', ()
   const source = readFileSync('worker/modules/procurement/routes.ts', 'utf8');
   const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
   const branchRoutes = [
+    'GET /api/v2/procurement/rules',
+    'GET /api/v2/procurement/reorder-drafts',
+    'POST /api/v2/procurement/prices',
+    'POST /api/v2/procurement/reorder-drafts',
     'POST /api/v2/procurement/requisitions/:id/decide',
     'POST /api/v2/procurement/requisitions/:id/convert-to-po',
     'POST /api/v2/procurement/purchase-orders/:id/submit',
