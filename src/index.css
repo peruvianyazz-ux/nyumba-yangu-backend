@@ -256,7 +256,13 @@
 :root[data-maze-theme="dark"] #root .bg-slate-50,
 :root[data-maze-theme="dark"] #root .bg-gray-50,
 :root[data-maze-theme="dark"] #root .bg-slate-100,
-:root[data-maze-theme="dark"] #root .bg-gray-100 {
+:root[data-maze-theme="dark"] #root .bg-gray-100,
+:root[data-maze-theme="dark"] #root [class*="bg-[#F5F7FA]"],
+:root[data-maze-theme="dark"] #root [class*="bg-[#F8FAFC]"],
+:root[data-maze-theme="dark"] #root [class*="bg-[#F1F5F9]"],
+:root[data-maze-theme="dark"] #root [class*="bg-[#F6F6F4]"],
+:root[data-maze-theme="dark"] #root [class*="bg-[#F4F5F7]"],
+:root[data-maze-theme="dark"] #root [class*="bg-[#F9FAFB]"] {
   background-color: rgba(31, 37, 44, 0.94) !important;
   border-color: var(--maze-line) !important;
 }
@@ -273,7 +279,12 @@
 :root[data-maze-theme="dark"] #root .text-slate-600,
 :root[data-maze-theme="dark"] #root .text-gray-600,
 :root[data-maze-theme="dark"] #root .text-slate-500,
-:root[data-maze-theme="dark"] #root .text-gray-500 {
+:root[data-maze-theme="dark"] #root .text-gray-500,
+:root[data-maze-theme="dark"] #root .text-slate-800,
+:root[data-maze-theme="dark"] #root .text-gray-800,
+:root[data-maze-theme="dark"] #root [class*="text-[#334155]"],
+:root[data-maze-theme="dark"] #root [class*="text-[#475569]"],
+:root[data-maze-theme="dark"] #root [class*="text-[#64748B]"] {
   color: #A6AFB8 !important;
 }
 
