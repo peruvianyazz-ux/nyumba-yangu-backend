@@ -484,20 +484,18 @@ test('04B-10 inventory consolidated settings and direct branch-owned records den
   }
 });
 
-function routeBlock(source: string, path: string): string {
-  const marker = `'${path}'`;
-  const position = source.indexOf(marker);
-  assert.notEqual(position, -1, `missing route ${path}`);
-  const start = source.lastIndexOf('router.', position);
-  const next = source.indexOf('router.', position + marker.length);
-  assert.notEqual(start, -1, `missing router declaration for ${path}`);
+function routeBlock(source: string, method: string, path: string): string {
+  const marker = `router.${method.toLowerCase()}('${path}'`;
+  const start = source.indexOf(marker);
+  assert.notEqual(start, -1, `missing ${method.toUpperCase()} ${path}`);
+  const next = source.indexOf('router.', start + marker.length);
   return source.slice(start, next === -1 ? source.length : next);
 }
 
-function assertRouteContains(source: string, path: string, fragments: string[]): void {
-  const block = routeBlock(source, path);
+function assertRouteContains(source: string, method: string, path: string, fragments: string[]): void {
+  const block = routeBlock(source, method, path);
   for (const fragment of fragments) {
-    assert.ok(block.includes(fragment), `${path} must contain: ${fragment}`);
+    assert.ok(block.includes(fragment), `${method.toUpperCase()} ${path} must contain: ${fragment}`);
   }
 }
 
@@ -506,13 +504,26 @@ test('04B-10 inventory and warehouse route handlers keep tenant, branch and pare
   const warehouse = readFileSync(new URL('../worker/modules/warehouse/routes.ts', import.meta.url), 'utf8');
 
   for (const path of ['/api/v2/inventory/policies']) {
-    assertRouteContains(inventory, path, ['resolveConsolidatedOrBranchScope', 'require consolidated access']);
+    assertRouteContains(inventory, 'GET', path, ['resolveConsolidatedOrBranchScope', 'require consolidated access']);
   }
-  assertRouteContains(inventory, '/api/v2/inventory/standard-costs', [
+  assertRouteContains(inventory, 'POST', '/api/v2/inventory/policies', [
+    'resolveConsolidatedOrBranchScope', 'require consolidated access',
+  ]);
+  assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/reorder-rules', [
+    'resolveConsolidatedOrBranchScope', 'vendor_skus', 'warehouse_id = ? AND branch_id = ?',
+  ]);
+  assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/transfers', [
+    'resolveBranchId(ctx, body.from_branch_id)', 'resolveBranchId(ctx, body.to_branch_id)',
+    'assertWarehouseBranch', 'scopedIdempotencyKey',
+  ]);
+  assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/stocktakes', [
+    'resolveBranchId(ctx, body.branch_id)', 'assertWarehouseBranch',
+  ]);
+  assertRouteContains(inventory, 'POST', '/api/v2/inventory/standard-costs', [
     'resolveConsolidatedOrBranchScope', 'require consolidated access',
     'WHERE business_id = ? AND id = ?',
   ]);
-  assertRouteContains(inventory, '/api/v2/inventory/valuation', [
+  assertRouteContains(inventory, 'GET', '/api/v2/inventory/valuation', [
     'resolveBranchId', 'requirePermission', 'WHERE business_id = ? AND branch_id = ?',
   ]);
   for (const path of [
@@ -521,44 +532,44 @@ test('04B-10 inventory and warehouse route handlers keep tenant, branch and pare
     '/api/v2/inventory/impairments', '/api/v2/inventory/git/dispatch',
     '/api/v2/inventory/adjustments',
   ]) {
-    assertRouteContains(inventory, path, ['resolveBranchId', 'requirePermission']);
+    assertRouteContains(inventory, 'POST', path, ['resolveBranchId', 'requirePermission']);
   }
-  assertRouteContains(inventory, '/api/v2/inventory/git/receive', [
+  assertRouteContains(inventory, 'POST', '/api/v2/inventory/git/receive', [
     'resolveTenantBranchId(ctx, gitRow.branch_id)', 'requirePermission',
     'WHERE business_id = ? AND id = ? AND branch_id = ?',
   ]);
-  assertRouteContains(inventory, '/api/v2/inventory/consignment', [
+  assertRouteContains(inventory, 'POST', '/api/v2/inventory/consignment', [
     'resolveBranchId', 'scopedIdempotencyKey',
     "AND branch_id = ? AND direction = 'CONSIGNMENT_OUT'",
     "AND branch_id = ? AND direction = 'CONSIGNMENT_IN'",
   ]);
 
-  assertRouteContains(warehouse, '/api/v2/warehouse/stock', [
+  assertRouteContains(warehouse, 'GET', '/api/v2/warehouse/stock', [
     'resolveConsolidatedOrBranchScope', 'branchFilter', 'reservations:',
   ]);
-  assertRouteContains(warehouse, '/api/v2/warehouse/warehouses', [
+  assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/warehouses', [
     'existingWarehouse', 'resolveTenantBranchId(ctx, existingWarehouse.branch_id)',
     'requirePermission', 'scopedIdempotencyKey',
   ]);
-  assertRouteContains(warehouse, '/api/v2/warehouse/reorder-rules', [
+  assertRouteContains(warehouse, 'GET', '/api/v2/warehouse/reorder-rules', [
     'resolveConsolidatedOrBranchScope', 'branchClause',
   ]);
-  assertRouteContains(warehouse, '/api/v2/warehouse/reservations', [
+  assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/reservations', [
     'resolveTenantBranchId(ctx, existing.branch_id)', 'AND branch_id = ?',
     "refType === 'TRANSFER_ORDER'",
   ]);
-  assertRouteContains(warehouse, '/api/v2/warehouse/transfers', [
+  assertRouteContains(warehouse, 'GET', '/api/v2/warehouse/transfers', [
     'resolveConsolidatedOrBranchScope', 'from_branch_id', 'to_branch_id',
   ]);
-  assertRouteContains(warehouse, '/api/v2/warehouse/transfers/:id/dispatch', [
+  assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/transfers/:id/dispatch', [
     'resolveTenantBranchId(ctx, order.from_branch_id)', 'requirePermission',
     'AND from_branch_id = ?',
   ]);
-  assertRouteContains(warehouse, '/api/v2/warehouse/transfers/:id/receive', [
+  assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/transfers/:id/receive', [
     'resolveTenantBranchId(ctx, order.to_branch_id)', 'requirePermission',
     'AND to_branch_id = ?',
   ]);
-  assertRouteContains(warehouse, '/api/v2/warehouse/stocktakes', [
+  assertRouteContains(warehouse, 'GET', '/api/v2/warehouse/stocktakes', [
     'resolveConsolidatedOrBranchScope', 'branchClause', 'stocktake_lines',
   ]);
   for (const path of [
@@ -567,7 +578,7 @@ test('04B-10 inventory and warehouse route handlers keep tenant, branch and pare
     '/api/v2/warehouse/stocktakes/:id/approve',
     '/api/v2/warehouse/stocktakes/:id/post',
   ]) {
-    assertRouteContains(warehouse, path, [
+    assertRouteContains(warehouse, 'POST', path, [
       'resolveTenantBranchId(ctx, session.branch_id)', 'requirePermission',
     ]);
   }
