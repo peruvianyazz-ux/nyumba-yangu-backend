@@ -52,10 +52,10 @@ export function getCategoryPastelPalette(
     dept.includes('transport')
   ) {
     return {
-      bgHex: '#E0F2FE',
-      bgClass: 'bg-[#E0F2FE]',
-      ringHex: '#BAE6FD',
-      accentHex: '#0284C7',
+      bgHex: '#DBEAFE',
+      bgClass: 'bg-[#DBEAFE]',
+      ringHex: '#93C5FD',
+      accentHex: '#1D4ED8',
     };
   }
   if (
@@ -73,10 +73,10 @@ export function getCategoryPastelPalette(
     dept.includes('pharmacy')
   ) {
     return {
-      bgHex: '#DCFCE7',
-      bgClass: 'bg-[#DCFCE7]',
-      ringHex: '#BBF7D0',
-      accentHex: '#15803D',
+      bgHex: '#D1FAE5',
+      bgClass: 'bg-[#D1FAE5]',
+      ringHex: '#86EFAC',
+      accentHex: '#166534',
     };
   }
   if (
@@ -99,10 +99,10 @@ export function getCategoryPastelPalette(
     dept.includes('salon')
   ) {
     return {
-      bgHex: '#F3E8FF',
-      bgClass: 'bg-[#F3E8FF]',
-      ringHex: '#E9D5FF',
-      accentHex: '#7E22CE',
+      bgHex: '#FFE4E6',
+      bgClass: 'bg-[#FFE4E6]',
+      ringHex: '#FDA4AF',
+      accentHex: '#BE123C',
     };
   }
   if (
@@ -132,20 +132,20 @@ export function getCategoryPastelPalette(
     return {
       bgHex: '#FFEDD5',
       bgClass: 'bg-[#FFEDD5]',
-      ringHex: '#FED7AA',
+      ringHex: '#FDBA74',
       accentHex: '#C2410C',
     };
   }
   return {
     bgHex: '#FEF3C7',
     bgClass: 'bg-[#FEF3C7]',
-    ringHex: '#FDE68A',
-    accentHex: '#B45309',
+    ringHex: '#FCD34D',
+    accentHex: '#A16207',
   };
 }
 
 /**
- * Rich, multi-layered 120x90 category & product SVG illustrations rendered 100% client-side.
+ * Detailed, multi-layered 120x90 product pictorials rendered 100% client-side.
  * Zero Cloudflare R2 bandwidth and zero D1 reads.
  */
 function renderStudioProductSvg(
