@@ -973,8 +973,8 @@ export const fleetModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_SCHEDULE', 'vehicle_id and service_type are required.');
       }
       const veh = await env.DB
-        .prepare('SELECT id, current_odometer_km FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, vehicleId)
+        .prepare('SELECT id, current_odometer_km FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, vehicleId, branchId)
         .first<{ id: string; current_odometer_km: number }>();
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
 
@@ -1087,14 +1087,14 @@ export const fleetModule: WorkerModule = {
 
       const [veh, policiesRes] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, vehicleId)
+          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, vehicleId, branchId)
           .first<FleetVehicleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
       ]);
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
@@ -1216,9 +1216,9 @@ export const fleetModule: WorkerModule = {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE fleet_vehicles SET current_odometer_km = ?, updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE fleet_vehicles SET current_odometer_km = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?'
             )
-            .bind(odometerKm, nowIso, businessId, vehicleId)
+            .bind(odometerKm, nowIso, businessId, vehicleId, branchId)
         );
       }
 
@@ -1290,8 +1290,8 @@ export const fleetModule: WorkerModule = {
       }
 
       const veh = await env.DB
-        .prepare('SELECT id, reg_plate, current_odometer_km FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, vehicleId)
+        .prepare('SELECT id, reg_plate, current_odometer_km FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, vehicleId, branchId)
         .first<{ id: string; reg_plate: string; current_odometer_km: number }>();
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
 
@@ -1454,20 +1454,20 @@ export const fleetModule: WorkerModule = {
 
       const [veh, prevFuel, policiesRes] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, vehicleId)
+          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, vehicleId, branchId)
           .first<FleetVehicleRecord>(),
         env.DB
           .prepare(
-            'SELECT odometer_km FROM fleet_fuel_logs WHERE business_id = ? AND vehicle_id = ? ORDER BY odometer_km DESC LIMIT 1'
+            'SELECT odometer_km FROM fleet_fuel_logs WHERE business_id = ? AND vehicle_id = ? AND branch_id = ? ORDER BY odometer_km DESC LIMIT 1'
           )
-          .bind(businessId, vehicleId)
+          .bind(businessId, vehicleId, branchId)
           .first<{ odometer_km: number }>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
       ]);
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
@@ -1626,9 +1626,9 @@ export const fleetModule: WorkerModule = {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE fleet_vehicles SET current_odometer_km = ?, updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE fleet_vehicles SET current_odometer_km = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?'
             )
-            .bind(odometerKm, nowIso, businessId, vehicleId)
+            .bind(odometerKm, nowIso, businessId, vehicleId, branchId)
         );
       }
 
@@ -2157,12 +2157,12 @@ export const fleetModule: WorkerModule = {
 
       const [route, vehicle] = await Promise.all([
         env.DB
-          .prepare('SELECT id FROM fleet_routes WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, routeId)
-          .first<{ id: string }>(),
+          .prepare('SELECT id, branch_id FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1')
+          .bind(businessId, routeId, branchId)
+          .first<{ id: string; branch_id: string }>(),
         env.DB
-          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, vehicleId)
+          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, vehicleId, branchId)
           .first<FleetVehicleRecord>(),
       ]);
       if (!route) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Route not found.');
@@ -2285,20 +2285,20 @@ export const fleetModule: WorkerModule = {
 
       const [trip, policiesRes, commRulesRes] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, tripId)
+          .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, tripId, branchId)
           .first<FleetTripRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
       ]);
       if (!trip) throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
@@ -2390,8 +2390,8 @@ export const fleetModule: WorkerModule = {
               .first<{ id: string }>();
             if (!existingTripComm) {
               const driver = await env.DB
-                .prepare('SELECT id, full_name FROM fleet_drivers WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, trip.driver_id)
+                .prepare('SELECT id, full_name FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+                .bind(businessId, trip.driver_id, branchId)
                 .first<{ id: string; full_name: string }>();
               if (driver) {
                 const comm = computeDriverCommissionMinor({
@@ -2475,9 +2475,9 @@ export const fleetModule: WorkerModule = {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE fleet_vehicles SET current_odometer_km = MAX(current_odometer_km, ?), updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE fleet_vehicles SET current_odometer_km = MAX(current_odometer_km, ?), updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?'
             )
-            .bind(endOdo, nowIso, businessId, trip.vehicle_id)
+            .bind(endOdo, nowIso, businessId, trip.vehicle_id, branchId)
         );
       }
 
@@ -2853,32 +2853,32 @@ export const fleetModule: WorkerModule = {
 
       const [trip, policiesRes, taxRes, fareRes, commRulesRes] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, tripId)
+          .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, tripId, branchId)
           .first<FleetTripRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetTaxRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 100'
+            'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetFareTableRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
       ]);
       if (!trip) throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
@@ -2888,12 +2888,12 @@ export const fleetModule: WorkerModule = {
 
       const [vehicle, route, stopsRes, driver] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, trip.vehicle_id)
+          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, trip.vehicle_id, branchId)
           .first<FleetVehicleRecord>(),
         env.DB
-          .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, trip.route_id)
+          .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1')
+          .bind(businessId, trip.route_id, branchId)
           .first<FleetRouteRecord>(),
         env.DB
           .prepare(
@@ -2903,8 +2903,8 @@ export const fleetModule: WorkerModule = {
           .all<FleetRouteStopRecord>(),
         trip.driver_id
           ? env.DB
-              .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? LIMIT 1')
-              .bind(businessId, trip.driver_id)
+              .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+              .bind(businessId, trip.driver_id, branchId)
               .first<FleetDriverRecord>()
           : Promise.resolve(null),
       ]);
@@ -2981,27 +2981,27 @@ export const fleetModule: WorkerModule = {
       const [policiesRes, taxRes, fareRes, commRulesRes] = await Promise.all([
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetTaxRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 120'
+            'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 120'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetFareTableRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50'
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
       ]);
 
@@ -3047,8 +3047,8 @@ export const fleetModule: WorkerModule = {
             tripCache.set(
               tripId,
               await env.DB
-                .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, tripId)
+                .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+                .bind(businessId, tripId, branchId)
                 .first<FleetTripRecord>()
             );
           }
@@ -3067,8 +3067,8 @@ export const fleetModule: WorkerModule = {
             vehicleCache.set(
               trip.vehicle_id,
               await env.DB
-                .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, trip.vehicle_id)
+                .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+                .bind(businessId, trip.vehicle_id, branchId)
                 .first<FleetVehicleRecord>()
             );
           }
@@ -3076,8 +3076,8 @@ export const fleetModule: WorkerModule = {
             routeCache.set(
               trip.route_id,
               await env.DB
-                .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, trip.route_id)
+                .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1')
+                .bind(businessId, trip.route_id, branchId)
                 .first<FleetRouteRecord>()
             );
           }
@@ -3094,8 +3094,8 @@ export const fleetModule: WorkerModule = {
             driverCache.set(
               trip.driver_id,
               await env.DB
-                .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, trip.driver_id)
+                .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+                .bind(businessId, trip.driver_id, branchId)
                 .first<FleetDriverRecord>()
             );
           }
@@ -3195,8 +3195,8 @@ export const fleetModule: WorkerModule = {
       }
 
       const ticket = await env.DB
-        .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, ticketId)
+        .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, ticketId, branchId)
         .first<FleetTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
       if (ticket.boarding_status === 'VOID') {
@@ -3250,8 +3250,8 @@ export const fleetModule: WorkerModule = {
       if (!ticketId) throw new GuardError(400, 'INVALID_VOID', 'ticket_id is required.');
 
       const ticket = await env.DB
-        .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, ticketId)
+        .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, ticketId, branchId)
         .first<FleetTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
       if (ticket.boarding_status === 'VOID') {
