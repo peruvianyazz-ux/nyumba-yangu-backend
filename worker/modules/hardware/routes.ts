@@ -2620,6 +2620,9 @@ export const hardwareModule: WorkerModule = {
       if (quotation && invoice && quotation.project_id && invoice.project_id && quotation.project_id !== invoice.project_id) {
         throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Quotation and invoice do not belong to the same project.');
       }
+      if (quotation && invoice && quotation.contractor_id && invoice.contractor_id && quotation.contractor_id !== invoice.contractor_id) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Quotation and invoice do not belong to the same contractor.');
+      }
       const requestKey = requireIdempotencyKey(request, body);
       const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'delivery-create');
       const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId, 'delivery-create');
