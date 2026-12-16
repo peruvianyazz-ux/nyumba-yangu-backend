@@ -72,6 +72,28 @@ function cleanIsoDate(val: unknown, fallback?: string): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : (fallback ?? null);
 }
 
+/**
+ * Older businesses may still hold SKU records only in vendor-state JSON.
+ * Preserve that supported path, but never accept a normalized SKU owned by
+ * another business when the identifier is not present in this business.
+ */
+async function assertSkuBelongsToBusinessOrLegacy(
+  db: Env['DB'],
+  businessId: string,
+  skuId: string
+): Promise<void> {
+  const owned = await db.prepare(
+    'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1'
+  ).bind(businessId, skuId).first<{ id: string }>();
+  if (owned) return;
+  const foreign = await db.prepare(
+    'SELECT id FROM vendor_skus WHERE id = ? AND business_id <> ? LIMIT 1'
+  ).bind(skuId, businessId).first<{ id: string }>();
+  if (foreign) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+  }
+}
+
 function mapProfileRow(row: Record<string, unknown>): ItemModelProfile {
   return {
     business_id: String(row.business_id),
@@ -415,10 +437,7 @@ export const itemModelModule: WorkerModule = {
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
-        const sku = await env.DB.prepare(
-          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        ).bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        await assertSkuBelongsToBusinessOrLegacy(env.DB, businessId, skuId);
 
         const stockDimension = VALID_DIMENSIONS.has(body.stock_dimension as StockDimension)
           ? (body.stock_dimension as StockDimension)
@@ -614,10 +633,7 @@ export const itemModelModule: WorkerModule = {
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
-        const sku = await env.DB.prepare(
-          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        ).bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        await assertSkuBelongsToBusinessOrLegacy(env.DB, businessId, skuId);
 
         const baseUnit = cleanText(body.base_unit, 32) || 'piece';
         const rawConversions = Array.isArray(body.conversions)
@@ -770,10 +786,7 @@ export const itemModelModule: WorkerModule = {
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
-        const sku = await env.DB.prepare(
-          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        ).bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        await assertSkuBelongsToBusinessOrLegacy(env.DB, businessId, skuId);
 
         const skuCode = cleanText(body.sku_code, 40) || skuId.slice(0, 12);
         const replaceAll = body.replace_all === true;
@@ -952,10 +965,7 @@ export const itemModelModule: WorkerModule = {
 
         const warehouseId = cleanText(body.warehouse_id, 48) || 'main';
         const variantId = cleanText(body.variant_id, 80);
-        const sku = await env.DB.prepare(
-          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        ).bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        await assertSkuBelongsToBusinessOrLegacy(env.DB, businessId, skuId);
         if (variantId) {
           const variant = await env.DB.prepare(
             'SELECT id FROM item_variants WHERE business_id = ? AND id = ? AND branch_id = ? AND sku_id = ? LIMIT 1'
@@ -1114,10 +1124,7 @@ export const itemModelModule: WorkerModule = {
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
-        const sku = await env.DB.prepare(
-          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        ).bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        await assertSkuBelongsToBusinessOrLegacy(env.DB, businessId, skuId);
 
         const warehouseId = cleanText(body.warehouse_id, 48) || 'main';
         if (warehouseId !== 'main' && warehouseId !== 'default') {
@@ -1439,10 +1446,7 @@ export const itemModelModule: WorkerModule = {
               'sku_id and customer_name are required to issue a rental contract.'
             );
           }
-          const sku = await env.DB.prepare(
-            'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-          ).bind(businessId, skuId).first<{ id: string }>();
-          if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+          await assertSkuBelongsToBusinessOrLegacy(env.DB, businessId, skuId);
           const variantId = cleanText(body.variant_id, 80);
           if (variantId) {
             const variant = await env.DB.prepare(
