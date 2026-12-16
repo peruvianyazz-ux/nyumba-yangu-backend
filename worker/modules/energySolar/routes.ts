@@ -62,6 +62,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -2521,6 +2522,9 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/payg/evaluate-arrears', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
+        if (resolveConsolidatedOrBranchScope(auth, null) !== '__consolidated__') {
+          throw new GuardError(403, 'CONSOLIDATED_ACCESS_REQUIRED', 'PAYG arrears evaluation requires consolidated business access.');
+        }
         requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
         const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
@@ -2559,16 +2563,26 @@ export const energySolarModule: WorkerModule = {
 
         const nowIso = new Date().toISOString();
         const stmts: D1Statement[] = [];
+        const installmentBranchById = new Map(
+          (instRes.results || []).map((row) => [row.id, row.branch_id] as const)
+        );
+        const planBranchById = new Map(
+          (plansRes.results || []).map((row) => [row.id, row.branch_id] as const)
+        );
         for (const instPatch of evalRes.installment_patches) {
+          const installmentBranchId = installmentBranchById.get(instPatch.installment_id);
+          if (!installmentBranchId) continue;
           stmts.push(
             ctx.env.DB.prepare(
               `UPDATE energy_payg_installments
                SET status = ?, late_fee_minor = ?
-               WHERE id = ? AND business_id = ?`
-            ).bind(instPatch.status, instPatch.late_fee_minor, instPatch.installment_id, businessId)
+               WHERE id = ? AND business_id = ? AND branch_id = ?`
+            ).bind(instPatch.status, instPatch.late_fee_minor, instPatch.installment_id, businessId, installmentBranchId)
           );
         }
         for (const patch of evalRes.plan_patches) {
+          const planBranchId = planBranchById.get(patch.plan_id);
+          if (!planBranchId) continue;
           stmts.push(
             ctx.env.DB.prepare(
               `UPDATE energy_payg_plans
@@ -2580,7 +2594,7 @@ export const energySolarModule: WorkerModule = {
                    last_token_code = ?,
                    last_arrears_eval_at = ?,
                    updated_at = ?
-               WHERE id = ? AND business_id = ?`
+               WHERE id = ? AND business_id = ? AND branch_id = ?`
             ).bind(
               patch.arrears_days,
               patch.lock_status,
@@ -2591,7 +2605,8 @@ export const energySolarModule: WorkerModule = {
               nowIso,
               nowIso,
               patch.plan_id,
-              businessId
+              businessId,
+              planBranchId
             )
           );
         }
