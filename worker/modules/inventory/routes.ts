@@ -840,6 +840,15 @@ export const inventoryValuationModule: WorkerModule = {
         );
       }
 
+      const sku = await env.DB.prepare(
+        'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+      )
+        .bind(businessId, skuId)
+        .first<{ id: string }>();
+      if (!sku) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', `SKU ${skuId} not found.`);
+      }
+
       const id = nextId('isc');
       const nowIso = new Date().toISOString();
       const verificationStatus =
@@ -1956,7 +1965,7 @@ export const inventoryValuationModule: WorkerModule = {
         throw new GuardError(404, 'GIT_NOT_FOUND', `GIT shipment ${gitId} not found.`);
       }
 
-      const branchId = String(gitRow.branch_id || 'main');
+      const branchId = resolveBranchId(ctx, gitRow.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
       if (gitRow.status === 'RECEIVED') {
         throw new GuardError(409, 'ALREADY_RECEIVED', `GIT shipment ${gitId} is already received.`);
@@ -2048,7 +2057,7 @@ export const inventoryValuationModule: WorkerModule = {
             `UPDATE inventory_goods_in_transit
              SET qty_received = ?, qty_short = ?, status = ?,
                  receive_journal_id = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             nextQtyRec,
             nextQtyShort,
@@ -2056,7 +2065,8 @@ export const inventoryValuationModule: WorkerModule = {
             res.journal_input.id,
             nowIso,
             businessId,
-            gitId
+            gitId,
+            branchId
           ),
           ...buildLayerSyncStatements(
             env.DB,
@@ -2112,7 +2122,7 @@ export const inventoryValuationModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      let branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
@@ -2269,6 +2279,8 @@ export const inventoryValuationModule: WorkerModule = {
           if (!lot) {
             throw new GuardError(404, 'CONSIGNMENT_NOT_FOUND', `Consignment-out lot ${consId} not found.`);
           }
+          branchId = resolveBranchId(ctx, lot.branch_id);
+          requirePermission(ctx, 'inventory.adjust', branchId);
           const qty = Number(body.qty);
           const rem = Number(lot.qty_remaining || 0);
           if (qty <= 0 || qty - 1e-9 > rem) {
@@ -2326,8 +2338,8 @@ export const inventoryValuationModule: WorkerModule = {
                 env.DB.prepare(
                   `UPDATE inventory_consignment_lots
                    SET qty_remaining = ?, status = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
-                ).bind(nextRem, nextStatus, nowIso, businessId, consId),
+                   WHERE business_id = ? AND id = ? AND branch_id = ?`
+                ).bind(nextRem, nextStatus, nowIso, businessId, consId, branchId),
                 buildMovementInsertStatement(env.DB, {
                   id: movId,
                   businessId,
@@ -2402,8 +2414,8 @@ export const inventoryValuationModule: WorkerModule = {
                 env.DB.prepare(
                   `UPDATE inventory_consignment_lots
                    SET qty_remaining = ?, status = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
-                ).bind(nextRem, nextStatus, nowIso, businessId, consId),
+                   WHERE business_id = ? AND id = ? AND branch_id = ?`
+                ).bind(nextRem, nextStatus, nowIso, businessId, consId, branchId),
                 ...buildLayerSyncStatements(
                   env.DB,
                   loaded.prevLayers,
@@ -2552,6 +2564,8 @@ export const inventoryValuationModule: WorkerModule = {
           if (!lot) {
             throw new GuardError(404, 'CONSIGNMENT_NOT_FOUND', `Consignment-in lot ${consId} not found.`);
           }
+          branchId = resolveBranchId(ctx, lot.branch_id);
+          requirePermission(ctx, 'inventory.adjust', branchId);
           const qty = Number(body.qty);
           const rem = Number(lot.qty_remaining || 0);
           if (qty <= 0 || qty - 1e-9 > rem) {
@@ -2591,8 +2605,8 @@ export const inventoryValuationModule: WorkerModule = {
               env.DB.prepare(
                 `UPDATE inventory_consignment_lots
                  SET qty_remaining = ?, status = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
-              ).bind(nextRem, nextStatus, nowIso, businessId, consId),
+                 WHERE business_id = ? AND id = ? AND branch_id = ?`
+              ).bind(nextRem, nextStatus, nowIso, businessId, consId, branchId),
               buildMovementInsertStatement(env.DB, {
                 id: movId,
                 businessId,
@@ -2657,14 +2671,15 @@ export const inventoryValuationModule: WorkerModule = {
               env.DB.prepare(
                 `UPDATE inventory_consignment_lots
                  SET qty_remaining = ?, status = ?, journal_id = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND branch_id = ?`
               ).bind(
                 nextRem,
                 nextStatus,
                 res.journal_input.id,
                 nowIso,
                 businessId,
-                consId
+                consId,
+                branchId
               ),
               buildMovementInsertStatement(env.DB, {
                 id: movId,
