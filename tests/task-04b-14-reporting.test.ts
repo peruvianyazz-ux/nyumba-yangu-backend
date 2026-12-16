@@ -161,4 +161,6 @@ test('reporting handlers retain tenant, entity and branch predicates', () => {
   assert.ok(source.includes('jl.branch_id = ?'));
   assert.ok(source.includes("resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'))"));
   assert.ok(policies.includes('"GET /api/v2/reporting/policies": {"kind":"business","permission":"reports.view","branchScope":"consolidated"}'));
+  assert.ok(policies.includes('"GET /api/v2/reporting/statements": {"kind":"business","permission":"reports.view","branchScope":"consolidated"}'));
+  assert.ok(policies.includes('"GET /api/v2/reporting/drilldown": {"kind":"business","permission":"reports.view","branchScope":"consolidated"}'));
 });
