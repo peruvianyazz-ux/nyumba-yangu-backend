@@ -1055,6 +1055,41 @@ export const taxModule: WorkerModule = {
         typeof body.tax_category_id === 'string' && body.tax_category_id.trim()
           ? body.tax_category_id.trim()
           : null;
+      const jurisdiction = await env.DB.prepare(
+        'SELECT id FROM jurisdictions WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, jurisdictionId)
+        .first<{ id: string }>();
+      if (!jurisdiction) {
+        throw new GuardError(404, 'JURISDICTION_NOT_FOUND', 'Jurisdiction does not belong to this business.');
+      }
+      if (taxCategoryId) {
+        const category = await env.DB.prepare(
+          'SELECT id FROM tax_categories WHERE business_id = ? AND id = ? AND jurisdiction_id = ? LIMIT 1'
+        )
+          .bind(businessId, taxCategoryId, jurisdictionId)
+          .first<{ id: string }>();
+        if (!category) {
+          throw new GuardError(404, 'TAX_CATEGORY_NOT_FOUND', 'Tax category does not belong to this business and jurisdiction.');
+        }
+      }
+      if (exemptionType === 'CUSTOMER') {
+        const customer = await env.DB.prepare(
+          'SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, subjectId)
+          .first<{ id: string }>();
+        if (!customer) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'Customer does not belong to this business.');
+      } else if (exemptionType === 'PRODUCT' || exemptionType === 'TRANSACTION') {
+        if (!(exemptionType === 'TRANSACTION' && subjectId === '*')) {
+          const sku = await env.DB.prepare(
+            'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1'
+          )
+            .bind(businessId, subjectId)
+            .first<{ id: string }>();
+          if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Exemption product does not belong to this business.');
+        }
+      }
       const certificateRef =
         typeof body.certificate_ref === 'string' && body.certificate_ref.trim()
           ? body.certificate_ref.trim().slice(0, 64)
@@ -1070,6 +1105,17 @@ export const taxModule: WorkerModule = {
       const note = typeof body.note === 'string' ? body.note.trim().slice(0, 240) : null;
       const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim().slice(0, 64) : makeTaxId('ex');
       const nowIso = new Date().toISOString();
+      const existingExemption = await env.DB.prepare(
+        'SELECT business_id, branch_id FROM exemptions WHERE id = ? LIMIT 1'
+      )
+        .bind(id)
+        .first<{ business_id: string; branch_id: string }>();
+      if (
+        existingExemption &&
+        (existingExemption.business_id !== businessId || existingExemption.branch_id !== branchId)
+      ) {
+        throw new GuardError(404, 'EXEMPTION_NOT_FOUND', 'Tax exemption not found for this business and branch.');
+      }
 
       await execBatches(env.DB, [
         env.DB.prepare(
@@ -1089,7 +1135,9 @@ export const taxModule: WorkerModule = {
             verification_status = excluded.verification_status,
             active = excluded.active,
             note = excluded.note,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE exemptions.business_id = excluded.business_id
+            AND exemptions.branch_id = excluded.branch_id`
         ).bind(
           id,
           businessId,
