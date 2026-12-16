@@ -587,7 +587,15 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_RULE_KEY', 'Unsupported hardware policy rule_key.');
       }
 
-      const id = cleanText(body.id, 64) || nextId('hwp');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existing = await env.DB.prepare('SELECT branch_id FROM hw_policy_rules WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId).first<{ branch_id: string }>();
+        if (existing && existing.branch_id !== branchId) {
+          throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+        }
+      }
+      const id = requestedId || nextId('hwp');
       const nowIso = new Date().toISOString();
       const effectiveFrom = cleanIsoDate(body.effective_from, todayIsoDate());
       const effectiveTo = cleanText(body.effective_to, 16);
@@ -660,7 +668,15 @@ export const hardwareModule: WorkerModule = {
       const taxInclusive = body.tax_inclusive === 1 || body.tax_inclusive === true ? 1 : 0;
       const verStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
-      const id = cleanText(body.id, 64) || nextId('hwt');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existing = await env.DB.prepare('SELECT branch_id FROM hw_tax_rules WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId).first<{ branch_id: string }>();
+        if (existing && existing.branch_id !== branchId) {
+          throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+        }
+      }
+      const id = requestedId || nextId('hwt');
       const nowIso = new Date().toISOString();
       const result = { ok: true, id, tax_code: taxCode, rate_bps: rateBps, verification_status: verStatus };
 
@@ -728,7 +744,18 @@ export const hardwareModule: WorkerModule = {
         .prepare('SELECT id FROM hw_dimensional_items WHERE business_id = ? AND branch_id = ? AND sku_id = ? LIMIT 1')
         .bind(businessId, branchId, skuId)
         .first<{ id: string }>();
-      const id = existingItem?.id || cleanText(body.id, 64) || nextId('hwdim');
+      const requestedId = cleanText(body.id, 64);
+      if (!existingItem && requestedId) {
+        const existingById = await env.DB.prepare('SELECT branch_id, sku_id FROM hw_dimensional_items WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId).first<{ branch_id: string; sku_id: string }>();
+        if (existingById && existingById.branch_id !== branchId) {
+          throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware item not found in this branch.');
+        }
+        if (existingById && existingById.sku_id !== skuId) {
+          throw new GuardError(409, 'ITEM_ID_REUSED', 'Hardware item id is already assigned to another SKU.');
+        }
+      }
+      const id = existingItem?.id || requestedId || nextId('hwdim');
       const nowIso = new Date().toISOString();
       const result = { ok: true, id, sku_id: skuId, dimension_type: dimType };
 
@@ -1181,7 +1208,23 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_COMPANY_NAME', 'company_name is required.');
       }
 
-      const id = cleanText(body.id, 64) || nextId('hwcon');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existing = await env.DB.prepare('SELECT branch_id FROM hw_contractors WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId).first<{ branch_id: string }>();
+        if (existing && existing.branch_id !== branchId) {
+          throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+        }
+      }
+      const arCustomerId = cleanText(body.ar_customer_id, 64);
+      if (arCustomerId) {
+        const arCustomer = await env.DB.prepare('SELECT branch_id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, arCustomerId).first<{ branch_id: string }>();
+        if (!arCustomer || arCustomer.branch_id !== branchId) {
+          throw new GuardError(404, 'AR_CUSTOMER_NOT_FOUND', 'Accounts receivable customer not found in this branch.');
+        }
+      }
+      const id = requestedId || nextId('hwcon');
       const contractorCode = cleanText(body.contractor_code, 32) || genDocNo('CTR');
       const creditLimitMinor = Math.max(0, cleanInt(body.credit_limit_minor, 0));
       const paymentTermsDays = Math.max(0, Math.min(365, cleanInt(body.payment_terms_days, 30)));
@@ -1225,7 +1268,7 @@ export const hardwareModule: WorkerModule = {
             id,
             businessId,
             branchId,
-            cleanText(body.ar_customer_id, 64),
+            arCustomerId,
             contractorCode,
             companyName,
             cleanText(body.contact_name, 100),
