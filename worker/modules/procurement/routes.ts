@@ -398,27 +398,6 @@ async function assertActiveProcurementWarehouse(
   }
 }
 
-async function assertBusinessProcurementSuppliers(
-  db: Env['DB'],
-  businessId: string,
-  supplierIds: Array<string | null | undefined>
-): Promise<void> {
-  const ids = [...new Set(supplierIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))];
-  if (ids.length === 0) return;
-  const rows = await db
-    .prepare(
-      `SELECT id FROM ap_suppliers
-       WHERE business_id = ? AND id IN (${ids.map(() => '?').join(',')})`
-    )
-    .bind(businessId, ...ids)
-    .all<{ id: string }>();
-  const found = new Set((rows.results || []).map((row) => row.id));
-  const missing = ids.filter((id) => !found.has(id));
-  if (missing.length > 0) {
-    throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'One or more purchasing lines reference a supplier outside this business.');
-  }
-}
-
 async function assertBusinessProcurementSkus(
   db: Env['DB'],
   businessId: string,
@@ -862,11 +841,6 @@ export const procurementModule: WorkerModule = {
         await Promise.all([
           assertActiveProcurementWarehouse(env.DB, businessId, branchId, warehouseId),
           assertBusinessProcurementSkus(env.DB, businessId, validated.lines.map((line) => line.sku_id)),
-          assertBusinessProcurementSuppliers(
-            env.DB,
-            businessId,
-            [preferredSupplierId, ...validated.lines.map((line) => line.preferred_supplier_id)]
-          ),
         ]);
         const reqId = nextId('prq');
         const reqNo = cleanText(body.req_no, 48) || makeDocNo('PR', reqDate);
@@ -1156,7 +1130,6 @@ export const procurementModule: WorkerModule = {
         if (!supplierId) {
           throw new GuardError(400, 'MISSING_SUPPLIER_ID', 'supplier_id is required to convert PR to PO.');
         }
-        await assertBusinessProcurementSuppliers(env.DB, businessId, [supplierId]);
         const supplier = await resolveSupplierInfo(env.DB, businessId, supplierId);
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.po_date, 10) || nowIso.slice(0, 10);
@@ -1448,7 +1421,6 @@ export const procurementModule: WorkerModule = {
         await Promise.all([
           assertActiveProcurementWarehouse(env.DB, businessId, branchId, warehouseId),
           assertBusinessProcurementSkus(env.DB, businessId, poCalc.lines.map((line) => line.sku_id)),
-          assertBusinessProcurementSuppliers(env.DB, businessId, [supplierId]),
         ]);
 
         const approvalReq = evaluatePoApprovalRequirement({
@@ -3118,7 +3090,6 @@ export const procurementModule: WorkerModule = {
 
         await Promise.all([
           assertBusinessProcurementSkus(env.DB, businessId, [skuId]),
-          assertBusinessProcurementSuppliers(env.DB, businessId, [supplierId]),
         ]);
         const supplier = await resolveSupplierInfo(
           env.DB,
