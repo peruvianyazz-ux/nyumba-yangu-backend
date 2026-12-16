@@ -320,9 +320,9 @@ async function assertHardwareProjectBranch(
 ): Promise<void> {
   const [project, boqProjects] = await Promise.all([
     db.prepare('SELECT branch_id FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
-      .bind(businessId, projectId).first<{ branch_id: string }>().catch(() => null),
+      .bind(businessId, projectId).first<{ branch_id: string }>(),
     db.prepare('SELECT branch_id FROM hw_boqs WHERE business_id = ? AND project_id = ? LIMIT 20')
-      .bind(businessId, projectId).all<{ branch_id: string }>().catch(() => ({ results: [] as Array<{ branch_id: string }> })),
+      .bind(businessId, projectId).all<{ branch_id: string }>(),
   ]);
   const branches = [project?.branch_id, ...(boqProjects.results || []).map((row) => row.branch_id)].filter(Boolean);
   if (branches.some((storedBranchId) => storedBranchId !== branchId)) {
