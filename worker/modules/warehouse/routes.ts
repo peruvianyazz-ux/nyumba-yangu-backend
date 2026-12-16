@@ -1422,7 +1422,7 @@ export const warehouseModule: WorkerModule = {
         const idempotencyKey = requireIdempotencyKey(request, body);
 
         const transferId = params.id;
-        const [order, linesRes, coa] = await Promise.all([
+        const [order, linesRes] = await Promise.all([
           env.DB.prepare(
             'SELECT * FROM stock_transfer_orders WHERE business_id = ? AND id = ? LIMIT 1'
           )
@@ -1433,7 +1433,6 @@ export const warehouseModule: WorkerModule = {
           )
             .bind(businessId, transferId)
             .all<StockTransferLineRecord>(),
-          ensureBusinessCoa(env.DB, businessId),
         ]);
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
@@ -1452,6 +1451,7 @@ export const warehouseModule: WorkerModule = {
           throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The destination branch is not part of this business.');
         }
         requirePermission(ctx, 'inventory.adjust', fromBranchId);
+        const coa = await ensureBusinessCoa(env.DB, businessId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1648,7 +1648,7 @@ export const warehouseModule: WorkerModule = {
         const idempotencyKey = requireIdempotencyKey(request, body);
 
         const transferId = params.id;
-        const [order, linesRes, coa] = await Promise.all([
+        const [order, linesRes] = await Promise.all([
           env.DB.prepare(
             'SELECT * FROM stock_transfer_orders WHERE business_id = ? AND id = ? LIMIT 1'
           )
@@ -1659,7 +1659,6 @@ export const warehouseModule: WorkerModule = {
           )
             .bind(businessId, transferId)
             .all<StockTransferLineRecord>(),
-          ensureBusinessCoa(env.DB, businessId),
         ]);
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
@@ -1678,6 +1677,7 @@ export const warehouseModule: WorkerModule = {
           throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The source branch is not part of this business.');
         }
         requirePermission(ctx, 'inventory.adjust', toBranchId);
+        const coa = await ensureBusinessCoa(env.DB, businessId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2595,20 +2595,20 @@ export const warehouseModule: WorkerModule = {
         const idempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
-        const [session, linesRes, coa] = await Promise.all([
+        const [session, linesRes] = await Promise.all([
           env.DB.prepare('SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1')
             .bind(businessId, sessionId)
             .first<StocktakeSessionRecord>(),
           env.DB.prepare('SELECT * FROM stocktake_lines WHERE business_id = ? AND session_id = ? LIMIT 500')
             .bind(businessId, sessionId)
             .all<StocktakeLineRecord>(),
-          ensureBusinessCoa(env.DB, businessId),
         ]);
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
         const sessionBranchId = resolveBranchId(ctx, session.branch_id);
         requirePermission(ctx, 'inventory.adjust', sessionBranchId);
+        const coa = await ensureBusinessCoa(env.DB, businessId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
