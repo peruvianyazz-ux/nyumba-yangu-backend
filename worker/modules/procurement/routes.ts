@@ -2320,27 +2320,43 @@ export const procurementModule: WorkerModule = {
     // 5. Three-Way Matching (PO <-> GRN <-> Supplier Bill)
     router.get('/api/v2/procurement/three-way-match', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const poId = cleanText(url.searchParams.get('po_id'), 64);
-
-      const matchRes = poId
-        ? await env.DB
-            .prepare(
-              `SELECT * FROM procurement_three_way_matches
-               WHERE business_id = ? AND po_id = ?
-               ORDER BY match_date DESC, created_at DESC LIMIT 100`
-            )
-            .bind(businessId, poId)
-            .all<ThreeWayMatchRecord>()
-        : await env.DB
-            .prepare(
-              `SELECT * FROM procurement_three_way_matches
-               WHERE business_id = ?
-               ORDER BY match_date DESC, created_at DESC LIMIT 100`
-            )
-            .bind(businessId)
-            .all<ThreeWayMatchRecord>();
+      let matchRes;
+      if (poId) {
+        const poRow = await env.DB.prepare(
+          'SELECT branch_id FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, poId)
+          .first<{ branch_id: string }>();
+        if (!poRow) {
+          throw new GuardError(404, 'PURCHASE_ORDER_NOT_FOUND', `Purchase order '${poId}' not found.`);
+        }
+        const poBranchId = resolveBranchId(ctx, poRow.branch_id);
+        if (branchScope !== '__consolidated__' && poBranchId !== branchScope) {
+          throw new GuardError(404, 'PURCHASE_ORDER_NOT_FOUND', `Purchase order '${poId}' not found.`);
+        }
+        matchRes = await env.DB
+          .prepare(
+            `SELECT * FROM procurement_three_way_matches
+             WHERE business_id = ? AND po_id = ? AND branch_id = ?
+             ORDER BY match_date DESC, created_at DESC LIMIT 100`
+          )
+          .bind(businessId, poId, poBranchId)
+          .all<ThreeWayMatchRecord>();
+      } else {
+        matchRes = await env.DB
+          .prepare(
+            `SELECT * FROM procurement_three_way_matches
+             WHERE business_id = ?
+               AND (? = '__consolidated__' OR branch_id = ?)
+             ORDER BY match_date DESC, created_at DESC LIMIT 100`
+          )
+          .bind(businessId, branchScope, branchScope)
+          .all<ThreeWayMatchRecord>();
+      }
 
       return jsonResponse({
         ok: true,
