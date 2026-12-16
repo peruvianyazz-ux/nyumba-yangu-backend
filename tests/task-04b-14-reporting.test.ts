@@ -128,7 +128,7 @@ test('entity-scoped reporting access cannot read or replay another entity', asyn
     sqlite.prepare(`INSERT INTO entity_accounting_policies (id, business_id, legal_entity_id, effective_from, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`).run('policy_entity_a', 'biz_reporting_entity', 'entity_biz_reporting_entity', '2026-01-01', now, now);
     sqlite.prepare(`INSERT INTO entity_accounting_policies (id, business_id, legal_entity_id, effective_from, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`).run('policy_entity_b', 'biz_reporting_entity', 'entity_reporting_entity_b', '2026-01-01', now, now);
     sqlite.prepare(`INSERT INTO reporting_policy_rules (id, business_id, legal_entity_id, rule_code, effective_from, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run('rule_entity_b', 'biz_reporting_entity', 'entity_reporting_entity_b', 'ENTITY_B_RULE', '2026-01-01', now, now);
-    sqlite.prepare(`INSERT INTO sync_idempotency (business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at) VALUES (?, ?, 'entity_accounting_policies', ?, 'applied', ?, ?, ?)`).run('biz_reporting_entity', 'entity-b-secret-replay', 'policy_entity_b', JSON.stringify({ ok: true, secret: 'entity-b-secret' }), now, Math.floor(Date.now() / 1000) + 3600);
+    sqlite.prepare(`INSERT INTO sync_idempotency (business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at) VALUES (?, ?, 'entity_accounting_policies', ?, 'applied', ?, ?, ?)`).run('biz_reporting_entity', 'entity-b-secret-replay', 'policy_entity_b', JSON.stringify({ ok: true, legal_entity_id: 'entity_reporting_entity_b', secret: 'entity-b-secret' }), now, Math.floor(Date.now() / 1000) + 3600);
 
     const policies = await call(env, 'token_reporting_entity', 'GET', '/api/v2/reporting/policies', undefined, 'staff_reporting_entity_a');
     assert.equal(policies.status, 200);
@@ -144,6 +144,14 @@ test('entity-scoped reporting access cannot read or replay another entity', asyn
     const replay = await call(env, 'token_reporting_entity', 'POST', '/api/v2/reporting/policies', { legal_entity_id: 'entity_reporting_entity_b', effective_from: '2026-01-01', idempotency_key: 'entity-b-secret-replay' }, 'staff_reporting_entity_a');
     assert.equal(replay.status, 403);
     assert.equal(replay.json.secret, undefined);
+
+    const mismatchedReplay = await call(env, 'token_reporting_entity', 'POST', '/api/v2/reporting/policies', { legal_entity_id: 'entity_biz_reporting_entity', effective_from: '2026-02-01', idempotency_key: 'entity-b-secret-replay' }, 'staff_reporting_entity_a');
+    assert.equal(mismatchedReplay.status, 403);
+    assert.equal(mismatchedReplay.json.secret, undefined);
+
+    const crossOperationReplay = await call(env, 'token_reporting_entity', 'POST', '/api/v2/reporting/rules', { legal_entity_id: 'entity_biz_reporting_entity', rule_code: 'REPLAY_CONFLICT', idempotency_key: 'entity-b-secret-replay' }, 'staff_reporting_entity_a');
+    assert.equal(crossOperationReplay.status, 409);
+    assert.equal(crossOperationReplay.json.secret, undefined);
 
     const statement = await call(env, 'token_reporting_entity', 'GET', '/api/v2/reporting/statements?period_ym=2026-12', undefined, 'staff_reporting_entity_a');
     assert.equal(statement.status, 200);
