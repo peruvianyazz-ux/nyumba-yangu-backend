@@ -107,12 +107,22 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - CI run #218 (`49887866396`) passed all checks on head `84a156a0c3db8572951df1bf18607f789275d395`: environment isolation, secret scan, dependency audit, migration check, Firestore rules lint, TypeScript typecheck, JavaScript/TypeScript tests, Python analytics tests, production frontend build, Cloudflare Worker dry run. No deployment.
 - Combined resource-level coverage: **460/891 verified; 431 TODO remain**. No schema/migration changes.
 
+
+## TASK 04B-13 — fixed-assets resource authorization (validation pending latest combined CI)
+- Scope: all 14 resource-level TODO routes in `worker/modules/fixedAssets/routes.ts`.
+- Asset overview and register reads are branch-filtered; global categories/settings/rules and deferred-tax computation require consolidated access.
+- Asset, lease and location writes validate tenant and branch ownership of related categories/locations. Cross-business rule IDs and cross-branch location moves are rejected without changing the protected row.
+- Revaluation, impairment, disposal, lease-period posting and depreciation authorize the stored resource branch before idempotency replay or dependent-row access. Updates and depreciation selection/prior-line checks are branch-qualified; branch-owned idempotency keys are used.
+- Regression coverage: `tests/task-04b-13-fixed-assets.test.ts` covers all 14 routes through integration checks and source/policy guards.
+- Full CI runs #318 and #319 passed on earlier 04B-13 heads. Later combined run #335 passed typecheck but exposed one reporting statement permission-context test failure; that failure has been corrected by evaluating reports.view against the resolved branch. A fresh full CI run is required on the current combined head before counting these routes as verified.
+- No migrations/schema changes, production data changes, merge or deployment.
+
 ## TASK 04B-14 — reporting policies, statements and drilldown (validation pending)
 - Scope: all six resource-level TODO routes in `worker/modules/reporting/routes.ts`.
 - Consolidated reporting policy/rule/note configuration is now restricted to consolidated actors; branch-only staff cannot read or mutate business-wide configuration. Reporting configuration policies in `worker/modules/_shared/routePolicies.ts` now declare consolidated scope.
-- Policy, rule and note writes validate legal-entity ownership. Client-selected policy/rule/note IDs are checked against existing tenant ownership before upsert/insert, preventing a foreign tenant's global primary key from being overwritten. Notes now reject a legal entity belonging to another business.
-- Statements and drilldown resolve the requested branch against the authenticated actor's branch scope; omitted branch defaults to the actor's assigned branch, while consolidated actors retain consolidated reporting. A branch cannot be combined with a legal entity belonging to another branch.
+- Policy, rule and note writes validate legal-entity ownership. Client-selected policy/rule/note IDs are checked against existing tenant and assigned-entity ownership before upsert/insert, preventing both foreign-tenant and cross-entity primary-key collisions. Notes now reject a legal entity belonging to another business.
+- Statements and drilldown resolve the requested branch against the authenticated actor's branch scope; omitted branch defaults to the actor's assigned branch, while consolidated actors retain consolidated reporting. The reports.view permission is evaluated against the resolved branch rather than without branch context. A branch cannot be combined with a legal entity belonging to another branch.
 - Statements now constrain policy/rule disclosure data to the selected legal entity and filter entity/branch metadata for branch- and entity-scoped actors. Drilldown constrains journal lines by branch and legal entity and retains tenant-qualified journal/COA joins. Cash-flow counterpart aggregation retains branch filters on both cash and counterpart journal lines.
 - Added `tests/task-04b-14-reporting.test.ts`: branch-only configuration denial/no-write checks, foreign policy/rule ID collision preservation, same-tenant positive writes, foreign legal-entity note denial, branch/entity statement and drilldown access checks, and source-level predicate guards.
-- Updated `docs/maze/authz-routes.md` with reporting handler scope and test references. Coverage totals remain **460/891 verified; 431 TODO** until this batch passes full CI.
+- Updated `docs/maze/authz-routes.md` with reporting handler scope and test references. Coverage totals remain **460/891 verified; 431 TODO** until both 04B-13 and 04B-14 pass full CI.
 - Validation: pending GitHub Actions on the current PR head. No migrations, schema changes, production data changes, merge or deployment.
