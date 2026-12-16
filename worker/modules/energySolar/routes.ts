@@ -94,6 +94,71 @@ function handleDomainError(err: unknown): never {
   rethrowDomainError(err);
 }
 
+type EnergySolarReplayTable =
+  | 'energy_solar_quotes'
+  | 'energy_install_projects'
+  | 'energy_install_milestones'
+  | 'energy_install_labour_logs'
+  | 'energy_equipment_register'
+  | 'energy_warranty_claims'
+  | 'energy_maintenance_contracts'
+  | 'energy_maintenance_visits'
+  | 'energy_payg_plans'
+  | 'energy_payg_payments'
+  | 'energy_lpg_cylinders'
+  | 'energy_lpg_transactions'
+  | 'energy_fuel_pumps'
+  | 'energy_fuel_shift_reconciliations'
+  | 'energy_lcoe_scenarios'
+  | 'energy_regulator_licences'
+  | 'energy_policy_rules';
+
+async function checkEnergySolarBranchReplay(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  requestIdempotencyKey: string,
+  expectedTable: EnergySolarReplayTable
+): Promise<Record<string, unknown> | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const scopedKey = `${branchId}:${requestIdempotencyKey}`;
+  const keys = scopedKey === requestIdempotencyKey ? [scopedKey] : [scopedKey, requestIdempotencyKey];
+
+  for (const key of keys) {
+    const row = await db
+      .prepare(
+        'SELECT table_name, row_key, result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+      )
+      .bind(businessId, key, nowSec)
+      .first<{ table_name: string; row_key: string; result_json: string }>()
+      .catch(() => null);
+    if (!row) continue;
+    if (row.table_name !== expectedTable) {
+      throw new GuardError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key was already used for a different Energy & Solar operation.');
+    }
+
+    const resource = await db
+      .prepare(`SELECT branch_id FROM ${expectedTable} WHERE business_id = ? AND id = ? LIMIT 1`)
+      .bind(businessId, row.row_key)
+      .first<{ branch_id: string }>()
+      .catch(() => null);
+    if (!resource || resource.branch_id !== branchId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different Energy & Solar branch.');
+    }
+
+    try {
+      const parsed = JSON.parse(row.result_json) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+
 const VALID_PAY_METHODS = new Set<EnergyPaymentMethod>(['mpesa', 'cash', 'bank']);
 const VALID_VISIT_METHODS = new Set<EnergyVisitPaymentMethod>(['invoice', 'mpesa', 'cash', 'bank']);
 const VALID_SYSTEM_TYPES = new Set<SolarSystemType>([
