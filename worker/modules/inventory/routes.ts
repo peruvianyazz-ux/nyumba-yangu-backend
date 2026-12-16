@@ -1022,11 +1022,12 @@ export const inventoryValuationModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
       const replay = await checkIdempotencyReplay(
         env.DB,
         businessId,
-        idempotencyKey
+        scopedIdempotencyKey
       );
       if (replay) return jsonResponse(replay);
 
@@ -1131,14 +1132,14 @@ export const inventoryValuationModule: WorkerModule = {
             lotOrSerial: cleanText(body.lot_or_serial, 80),
             referenceId: receiptId,
             journalId: res.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             createdBy: actorUid,
             createdAt: nowIso,
           }),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'inventory_movements',
             movId,
             resultPayload,
@@ -1146,7 +1147,7 @@ export const inventoryValuationModule: WorkerModule = {
           ),
         ];
 
-        await postJournal(env.DB, res.journal_input, idempotencyKey, {
+        await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
           extraStatements,
         });
 
@@ -1181,11 +1182,12 @@ export const inventoryValuationModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
       const replay = await checkIdempotencyReplay(
         env.DB,
         businessId,
-        idempotencyKey
+        scopedIdempotencyKey
       );
       if (replay) return jsonResponse(replay);
 
@@ -1274,14 +1276,14 @@ export const inventoryValuationModule: WorkerModule = {
             lotOrSerial: cleanText(body.lot_or_serial, 80),
             referenceId: issueId,
             journalId: res.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             createdBy: actorUid,
             createdAt: nowIso,
           }),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'inventory_movements',
             movId,
             resultPayload,
@@ -1289,7 +1291,7 @@ export const inventoryValuationModule: WorkerModule = {
           ),
         ];
 
-        await postJournal(env.DB, res.journal_input, idempotencyKey, {
+        await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
           extraStatements,
         });
 
@@ -1324,11 +1326,12 @@ export const inventoryValuationModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
       const replay = await checkIdempotencyReplay(
         env.DB,
         businessId,
-        idempotencyKey
+        scopedIdempotencyKey
       );
       if (replay) return jsonResponse(replay);
 
@@ -1439,7 +1442,7 @@ export const inventoryValuationModule: WorkerModule = {
             cleanText(body.credit_account_code, 16) || LANDED_COST_CLEARING_CODE,
             JSON.stringify(allocRes.lines),
             allocRes.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             actorUid,
             nowIso
           ),
@@ -1479,7 +1482,7 @@ export const inventoryValuationModule: WorkerModule = {
               varianceMinor: aln.ppv_minor,
               referenceId: allocId,
               journalId: allocRes.journal_input.id,
-              idempotencyKey: `${idempotencyKey}:${aln.line_id}`,
+              idempotencyKey: `${scopedIdempotencyKey}:${aln.line_id}`,
               createdBy: actorUid,
               createdAt: nowIso,
             })
@@ -1501,7 +1504,7 @@ export const inventoryValuationModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'inventory_landed_costs',
             allocId,
             resultPayload,
@@ -1509,7 +1512,7 @@ export const inventoryValuationModule: WorkerModule = {
           )
         );
 
-        await postJournal(env.DB, allocRes.journal_input, idempotencyKey, {
+        await postJournal(env.DB, allocRes.journal_input, scopedIdempotencyKey, {
           extraStatements,
         });
 
@@ -1527,11 +1530,12 @@ export const inventoryValuationModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
       const replay = await checkIdempotencyReplay(
         env.DB,
         businessId,
-        idempotencyKey
+        scopedIdempotencyKey
       );
       if (replay) return jsonResponse(replay);
 
@@ -1596,7 +1600,7 @@ export const inventoryValuationModule: WorkerModule = {
             buildIdempotencyStatement(
               env.DB,
               businessId,
-              idempotencyKey,
+              scopedIdempotencyKey,
               'inventory_movements',
               writedownId,
               resultPayload,
@@ -1632,14 +1636,14 @@ export const inventoryValuationModule: WorkerModule = {
             reasonNote: cleanText(body.reason_note, 180) || 'NRV lower of cost and NRV',
             referenceId: writedownId,
             journalId: res.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             createdBy: actorUid,
             createdAt: nowIso,
           }),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'inventory_movements',
             movId,
             resultPayload,
@@ -1647,7 +1651,7 @@ export const inventoryValuationModule: WorkerModule = {
           ),
         ];
 
-        await postJournal(env.DB, res.journal_input, idempotencyKey, {
+        await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
           extraStatements,
         });
 
@@ -1665,11 +1669,12 @@ export const inventoryValuationModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
       const replay = await checkIdempotencyReplay(
         env.DB,
         businessId,
-        idempotencyKey
+        scopedIdempotencyKey
       );
       if (replay) return jsonResponse(replay);
 
@@ -1734,7 +1739,7 @@ export const inventoryValuationModule: WorkerModule = {
             buildIdempotencyStatement(
               env.DB,
               businessId,
-              idempotencyKey,
+              scopedIdempotencyKey,
               'inventory_movements',
               impairmentId,
               resultPayload,
@@ -1771,14 +1776,14 @@ export const inventoryValuationModule: WorkerModule = {
             reasonNote: reason,
             referenceId: impairmentId,
             journalId: res.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             createdBy: actorUid,
             createdAt: nowIso,
           }),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'inventory_movements',
             movId,
             resultPayload,
@@ -1786,7 +1791,7 @@ export const inventoryValuationModule: WorkerModule = {
           ),
         ];
 
-        await postJournal(env.DB, res.journal_input, idempotencyKey, {
+        await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
           extraStatements,
         });
 
@@ -2731,11 +2736,12 @@ export const inventoryValuationModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
       const replay = await checkIdempotencyReplay(
         env.DB,
         businessId,
-        idempotencyKey
+        scopedIdempotencyKey
       );
       if (replay) return jsonResponse(replay);
 
@@ -2876,14 +2882,14 @@ export const inventoryValuationModule: WorkerModule = {
             reasonNote: res.reason_note,
             referenceId: adjId,
             journalId: res.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             createdBy: actorUid,
             createdAt: nowIso,
           }),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'inventory_movements',
             movId,
             resultPayload,
@@ -2891,7 +2897,7 @@ export const inventoryValuationModule: WorkerModule = {
           ),
         ];
 
-        await postJournal(env.DB, res.journal_input, idempotencyKey, {
+        await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
           extraStatements,
         });
 
