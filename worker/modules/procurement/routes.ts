@@ -1001,9 +1001,6 @@ export const procurementModule: WorkerModule = {
       const reqId = String(params.id || '').trim();
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
-
       const reqRow = await env.DB
         .prepare('SELECT * FROM purchase_requisitions WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, reqId)
@@ -1012,12 +1009,22 @@ export const procurementModule: WorkerModule = {
         throw new GuardError(404, 'REQUISITION_NOT_FOUND', `Requisition '${reqId}' not found.`);
       }
 
+      const reqBranchId = resolveBranchId(ctx, reqRow.branch_id);
       const decision = String(body.decision || 'APPROVE').toUpperCase();
+      if (decision === 'SUBMIT') {
+        requirePermission(ctx, 'purchases.create', reqBranchId);
+      } else if (decision === 'APPROVE' || decision === 'REJECT') {
+        requirePermission(ctx, 'purchases.approve', reqBranchId);
+      } else {
+        throw new GuardError(400, 'INVALID_DECISION', 'decision must be SUBMIT, APPROVE, or REJECT.');
+      }
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
 
       if (decision === 'SUBMIT') {
-        requirePermission(ctx, 'purchases.create', reqRow.branch_id);
+        requirePermission(ctx, 'purchases.create', reqBranchId);
         if (reqRow.status !== 'DRAFT') {
           throw new GuardError(409, 'INVALID_PR_STATUS', 'Only DRAFT requisitions can be submitted.');
         }
@@ -1025,8 +1032,8 @@ export const procurementModule: WorkerModule = {
         const payload = { ok: true, business_id: businessId, requisition: updated };
         await runBatches(env.DB, [
           env.DB
-            .prepare('UPDATE purchase_requisitions SET status = ?, updated_at = ? WHERE business_id = ? AND id = ?')
-            .bind('SUBMITTED', nowIso, businessId, reqId),
+            .prepare('UPDATE purchase_requisitions SET status = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?')
+            .bind('SUBMITTED', nowIso, businessId, reqId, reqBranchId),
           buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'purchase_requisitions', reqId, payload, nowIso),
         ]);
         return jsonResponse(payload, 200);
@@ -1036,7 +1043,7 @@ export const procurementModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_DECISION', 'decision must be SUBMIT, APPROVE, or REJECT.');
       }
 
-      requirePermission(ctx, 'purchases.approve', reqRow.branch_id);
+      requirePermission(ctx, 'purchases.approve', reqBranchId);
       if (reqRow.status !== 'SUBMITTED' && reqRow.status !== 'DRAFT') {
         throw new GuardError(409, 'INVALID_PR_STATUS', `Requisition is ${reqRow.status} and cannot be decided.`);
       }
@@ -1071,7 +1078,7 @@ export const procurementModule: WorkerModule = {
                  approved_at = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_at END,
                  rejection_reason = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             nextStatus,
@@ -1082,7 +1089,8 @@ export const procurementModule: WorkerModule = {
             rejectionReason,
             nowIso,
             businessId,
-            reqId
+            reqId,
+            reqBranchId
           ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'purchase_requisitions', reqId, payload, nowIso),
       ]);
