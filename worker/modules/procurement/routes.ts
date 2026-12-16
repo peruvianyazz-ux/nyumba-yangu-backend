@@ -159,11 +159,22 @@ async function checkIdempotencyReplay(
   try {
     const result = JSON.parse(row.result_json) as Record<string, unknown>;
     if (expected?.branchId) {
-      const resource = Object.values(result).find(
-        (value): value is Record<string, unknown> =>
-          value !== null && typeof value === 'object' && 'branch_id' in value
-      );
-      if (!resource || resource.branch_id !== expected.branchId) {
+      const branchIds: string[] = [];
+      if (typeof result.branch_id === 'string') branchIds.push(result.branch_id);
+      for (const value of Object.values(result)) {
+        const candidates = Array.isArray(value) ? value : [value];
+        for (const candidate of candidates) {
+          if (
+            candidate !== null &&
+            typeof candidate === 'object' &&
+            'branch_id' in candidate &&
+            typeof (candidate as Record<string, unknown>).branch_id === 'string'
+          ) {
+            branchIds.push((candidate as Record<string, unknown>).branch_id as string);
+          }
+        }
+      }
+      if (branchIds.length === 0 || branchIds.some((branchId) => branchId !== expected.branchId)) {
         throw new GuardError(409, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key has already been used for a different branch resource.');
       }
     }
@@ -673,7 +684,7 @@ export const procurementModule: WorkerModule = {
       );
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { branchId });
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as ProcurementRuleKey;
@@ -3263,7 +3274,7 @@ export const procurementModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { branchId });
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
