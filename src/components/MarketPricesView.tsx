@@ -3992,7 +3992,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         {/* SUB-TAB 4: PROMOTIONS & OFFERS DIRECTORY */}
         {subTab === 'promotions' && (
           <div className="mt-4 space-y-5">
-            <div className="rounded-[12px] bg-gradient-to-r from-[#DC2626] via-[#E11D48] to-[#E85D04] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+            <div className="rounded-[12px] bg-[#C2410C] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
               <div className="space-y-1">
                 <h3 className="text-sm sm:text-base font-extrabold text-white">
                   Business Promotions &amp; Live Store Offers

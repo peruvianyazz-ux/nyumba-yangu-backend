@@ -902,12 +902,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         badgeClass: idx === 0 ? 'bg-[#DC2626] text-white' : 'bg-[#F59E0B] text-[#0F172A]',
         cardBgClass:
           idx === 0
-            ? 'bg-gradient-to-br from-[#0284C7] via-[#0EA5E9] to-[#0369A1] text-white border-[#0369A1]'
-            : 'bg-gradient-to-br from-[#0D9488] via-[#14B8A6] to-[#0F5132] text-white border-[#0F5132]',
+            ? 'bg-[#C2410C] text-white border-[#9A3412]'
+            : 'bg-[#0D9488] text-white border-[#0F5132]',
         imageUrl: resolveAdBannerImage(ad.title, ad.description, ad.image_url || matchedStore?.banner_image_url),
         ctaClass:
           idx === 0
-            ? 'bg-[#FFFFFF] hover:bg-[#F0F9FF] text-[#0369A1]'
+            ? 'bg-[#FFFFFF] hover:bg-slate-100 text-[#9A3412]'
             : 'bg-[#FFFFFF] hover:bg-[#ECFDF5] text-[#0F5132]',
         savings: savings.hasPromo ? savings : undefined,
         onShop: () => {
@@ -934,10 +934,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             : 'Verified Kenyan retailers · Direct M-Pesa Till/Paybill',
           badge: 'Promo',
           badgeClass: 'bg-[#DC2626] text-white',
-          cardBgClass: 'bg-gradient-to-br from-[#0284C7] via-[#0EA5E9] to-[#0369A1] text-white border-[#0369A1]',
+          cardBgClass: 'bg-[#C2410C] text-white border-[#9A3412]',
           imageUrl:
             resolveRenderableMediaUrl(topFlash?.image_url) || MALL_CAMPAIGN_BANNERS.flash,
-          ctaClass: 'bg-[#FFFFFF] hover:bg-[#F0F9FF] text-[#0369A1]',
+          ctaClass: 'bg-[#FFFFFF] hover:bg-slate-100 text-[#9A3412]',
           savings:
             topFlashPricing && topFlashPricing.hasDeal
               ? computePromoSavings(topFlashPricing.regular, topFlashPricing.effective)
@@ -957,7 +957,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             : 'Compare retail shelves, reserve orders & pay merchants directly',
           badge: 'Verified Shop',
           badgeClass: 'bg-[#F59E0B] text-[#0F172A]',
-          cardBgClass: 'bg-gradient-to-br from-[#0D9488] via-[#14B8A6] to-[#0F5132] text-white border-[#0F5132]',
+          cardBgClass: 'bg-[#0D9488] text-white border-[#0F5132]',
           imageUrl:
             resolveRenderableMediaUrl(stores[0]?.banner_image_url) || MALL_CAMPAIGN_BANNERS.bundles,
           ctaClass: 'bg-[#FFFFFF] hover:bg-[#ECFDF5] text-[#0F5132]',
@@ -2236,7 +2236,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 {flashDeals.length > 0 && (
                   <section
                     id="mall-flash-strip"
-                    className="rounded-xl bg-gradient-to-r from-[#E03A26] via-[#DC2626] to-[#B91C1C] p-3.5 sm:p-4 space-y-3 shadow-sm"
+                    className="rounded-xl bg-[#B91C1C] p-3.5 sm:p-4 space-y-3 shadow-sm"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">

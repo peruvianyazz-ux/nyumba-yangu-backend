@@ -1019,7 +1019,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 marketPrices,
               });
               return (
-              <div className="mt-3 p-3.5 rounded-xl bg-gradient-to-br from-[#F5F8FE] to-white border border-blue-200/80 shadow-xs">
+              <div className="mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 shadow-xs">
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex items-center gap-3 min-w-0">
                     <ProductThumbnail
