@@ -1938,8 +1938,8 @@ export const warehouseModule: WorkerModule = {
           )
             .bind(businessId, branchScope)
             .all<StocktakeSessionRecord>();
-      const sessions = sessionsRes.results || [];
-      const sessionIds = sessions.map((session) => session.id);
+      const sessionRows = sessionsRes.results || [];
+      const sessionIds = sessionRows.map((session) => session.id);
       const linesRes = sessionIds.length > 0
         ? await env.DB.prepare(
             `SELECT * FROM stocktake_lines
