@@ -3462,13 +3462,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/policies', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'branches.manage', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_policy_rules'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const ruleKey = String(body.rule_key || '').trim().toUpperCase() as EnergyPolicyRuleKey;
@@ -3517,9 +3520,16 @@ export const energySolarModule: WorkerModule = {
           ),
         ]);
 
-        const policies = await loadEnergyPolicyRules(ctx.env.DB, businessId);
+        const savedRule = await ctx.env.DB.prepare(
+          'SELECT id FROM energy_policy_rules WHERE business_id = ? AND branch_id = ? AND rule_key = ? AND effective_from = ? LIMIT 1'
+        ).bind(businessId, branchId, ruleKey, effectiveFrom).first<{ id: string }>();
+        const persistedRuleId = savedRule?.id || id;
+        const allPolicies = await loadEnergyPolicyRules(ctx.env.DB, businessId);
+        const policies = allPolicies.filter(
+          (rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*'
+        );
         const resolved = resolveEffectiveEnergyPolicy(policies, businessId, branchId);
-        const payload = { ok: true, resolved_policy: resolved, policies };
+        const payload = { ok: true, branch_id: branchId, rule_id: persistedRuleId, resolved_policy: resolved, policies };
 
         await runBatches(ctx.env.DB, [
           buildIdempotencyStatement(
@@ -3527,7 +3537,7 @@ export const energySolarModule: WorkerModule = {
             businessId,
             idempotencyKey,
             'energy_policy_rules',
-            id,
+            persistedRuleId,
             payload,
             nowIso
           ),
