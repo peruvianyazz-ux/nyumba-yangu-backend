@@ -356,6 +356,8 @@ test('04B-7 tax, eTIMS, compliance and fraud handlers retain tenant and branch r
 
   assert.match(etims, /FROM vendor_sales[\s\S]*WHERE business_id = \? AND branch_id = \? AND id = \? AND deleted_at IS NULL/);
   assert.match(etims, /FROM journal_entries WHERE business_id = \? AND branch_id = \? AND id = \?/);
+  assert.match(etims, /cleanText\(sale\.receipt_no, 80\)/);
+  assert.match(etims, /cleanText\(sale\.sale_date, 10\)/);
   assert.match(etims, /WHERE s.business_id = \? AND s.branch_id = \?/);
 
   // Compliance direct-ID actions authorize the stored branch, not a client-supplied branch.
@@ -379,5 +381,6 @@ test('04B-7 tax, eTIMS, compliance and fraud handlers retain tenant and branch r
   assert.match(fraud, /Fraud evidence branch does not match its alert branch/);
   assert.match(fraud, /function requireFraudAlertBranchAccess/);
   assert.match(fraud, /Fraud alert not found for this business and branch/);
+  assert.match(fraud, /alertBranchScope \? 'AND branch_id = \?'/);
   assert.match(fraud, /WHERE business_id = \? AND branch_id = \?/);
 });
