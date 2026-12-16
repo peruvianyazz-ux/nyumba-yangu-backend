@@ -630,22 +630,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     : 'w-full min-h-[40px] rounded-xl border border-white/35 bg-slate-900/85 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-300/45';
   const primaryBtn = isBusiness
     ? 'w-full min-h-[46px] rounded-xl text-slate-950 text-sm font-bold disabled:opacity-60 transition-all shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:brightness-105 active:scale-[0.99]'
-    : 'w-full min-h-[48px] rounded-2xl text-white text-sm font-bold tracking-wide disabled:opacity-60 transition-all shadow-[0_10px_28px_rgba(37,99,235,0.42)] hover:brightness-105 active:scale-[0.99]';
+    : 'w-full min-h-[48px] rounded-2xl text-white text-sm font-bold tracking-wide disabled:opacity-60 transition-all shadow-[0_10px_28px_rgba(15,23,42,0.28)] hover:brightness-105 active:scale-[0.99]';
   const primaryGradient = isBusiness
     ? {
         background: 'linear-gradient(90deg, #a3e635 0%, #10b981 100%)',
       }
     : {
-        background: 'linear-gradient(90deg, #3b8ec5 0%, #2563eb 52%, #1d4ed8 100%)',
+        background: '#536779',
       };
 
   return (
     <div
-      className="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-8 overflow-x-hidden"
+      className="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-8 lg:px-12 lg:py-10 overflow-x-hidden"
       style={{
         background: isBusiness
           ? 'radial-gradient(circle at 18% 18%, rgba(16, 185, 129, 0.42), transparent 46%), radial-gradient(circle at 85% 22%, rgba(163, 230, 53, 0.25), transparent 42%), linear-gradient(135deg, #062114 0%, #0d3622 52%, #07190e 100%)'
-          : 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.36), transparent 45%), radial-gradient(circle at 82% 78%, rgba(37, 99, 235, 0.32), transparent 48%), linear-gradient(135deg, #08142b 0%, #102a56 55%, #071226 100%)',
+          : '#1D2731',
       }}
     >
       {/* Full-Viewport Compressed WebP Landscape Backdrop + Atmospheric Overlay */}
@@ -660,18 +660,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           className={`absolute inset-0 ${
             isBusiness
               ? 'bg-gradient-to-br from-[#061f12]/72 via-[#0f3823]/56 to-[#05160c]/78'
-              : 'bg-gradient-to-br from-[#08152e]/68 via-[#102b59]/50 to-[#061228]/74'
+              : 'bg-[#111A23]/72'
           }`}
         />
       </div>
 
       {/* Centered Frosted Glass Auth Card */}
-      <div className="relative z-10 w-full mx-auto my-auto flex flex-col items-center justify-center py-2">
+      <div className="relative z-10 w-full max-w-6xl mx-auto my-auto grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(420px,0.95fr)] items-center gap-8 lg:gap-12 py-2">
+        <section className="hidden lg:flex min-h-[560px] flex-col justify-between rounded-[30px] border border-white/15 bg-white/[0.075] p-9 xl:p-11 text-white shadow-[0_24px_64px_rgba(2,6,23,0.28)] backdrop-blur-md">
+          <div className="flex items-center gap-3">
+            <img src={isBusiness ? '/business-icon.png' : '/icon.png'} alt="" className="h-12 w-12 rounded-2xl border border-white/25 bg-white/90 object-cover" />
+            <div>
+              <p className="text-sm font-bold tracking-tight">Maze®</p>
+              <p className="text-[11px] text-white/65">{isBusiness ? 'Business workspace' : 'Nyumba Yangu'}</p>
+            </div>
+          </div>
+          <div className="max-w-lg space-y-5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white/55">{isBusiness ? 'For your business' : 'For everyday life'}</p>
+            <h2 className="max-w-lg text-3xl xl:text-[2.65rem] font-semibold leading-[1.14] tracking-tight text-white">
+              {isBusiness ? 'Your shop, stock and accounts in one place.' : 'A simpler way to organise home and everyday spending.'}
+            </h2>
+            <p className="max-w-md text-sm leading-7 text-white/75">
+              {isBusiness
+                ? 'Manage sales, purchases, stock, tax records and daily operations from one workspace.'
+                : 'Plan shopping, compare prices, organise household expenses and keep your plans together.'}
+            </p>
+          </div>
+          <p className="text-[11px] text-white/50">Secure access to your Maze account</p>
+        </section>
         <div
           className={`isolate w-full ${
-            mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl' : 'max-w-md'
+            mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl' : 'max-w-md lg:max-w-none'
           } transition-all duration-300 ${
-            isBusiness ? 'rounded-[24px] p-5 sm:p-8' : 'rounded-[28px] p-6 sm:p-8'
+            isBusiness ? 'rounded-[24px] p-5 sm:p-8 lg:p-9' : 'rounded-[28px] p-6 sm:p-8 lg:p-9'
           } text-white shadow-[0_24px_64px_rgba(2,6,23,0.55)]`}
           style={{
             backdropFilter: isBusiness ? 'blur(18px) saturate(160%)' : 'blur(22px) saturate(155%)',
@@ -710,7 +731,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   onClick={() => onSwitchPortal('consumer')}
                   className={`px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
                     !isBusiness
-                      ? 'bg-sky-400 text-slate-950 shadow-xs'
+                      ? 'bg-slate-200 text-slate-950 shadow-xs'
                       : 'text-white/80 hover:text-white'
                   }`}
                 >
