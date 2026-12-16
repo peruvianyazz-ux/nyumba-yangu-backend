@@ -7615,8 +7615,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               className="maze-action-pill inline-flex items-center gap-2 rounded-lg border border-slate-300/80 bg-white/70 text-slate-600 backdrop-blur-md transition-all hover:border-slate-400 hover:bg-white hover:text-slate-900 hover:shadow-sm"
             >
               <Search className="h-4 w-4 shrink-0" />
-              <span className="hidden xl:inline text-xs font-semibold">Search</span>
-              <kbd className="hidden xl:inline rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-500">Ctrl F</kbd>
+              <span className="hidden md:inline text-xs font-semibold">Search</span>
+              <kbd className="hidden md:inline rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-500">Ctrl F</kbd>
             </button>
             <SyncBadge
               status={syncStatus}
