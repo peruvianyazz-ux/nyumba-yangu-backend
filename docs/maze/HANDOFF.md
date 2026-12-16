@@ -1,0 +1,70 @@
+# Handoff: Maze authorization work (WP04 / 04B) — read this first
+
+Any Claude agent (or person) can resume from this file. Update the STATUS table in the same commit as the work.
+
+## Goal
+04B: every `/api/v2` route that takes a record ID, a nested record, an export or a related record must prove it only
+touches the caller's tenant (and branch where the route declares branch scope). The gateway (`authorizeRoute`) already
+checks permission and tenant for all 908 protected routes (`tests/wp04b-route-matrix.test.ts`). What is left is the
+**handler level**: rows marked `TODO` in `docs/maze/authz-routes.md`.
+
+## Current batch: 04B-3 — receivables, payables, bank reconciliation, treasury/FX (47 routes)
+Branch: `claude/04b3-ar-ap-bank` (based on `main`). Files: `worker/modules/customerLedger/routes.ts` (ar),
+`supplierLedger/routes.ts` (ap), `bankReconciliation/routes.ts`, `treasuryFx/routes.ts`.
+
+### STATUS (update after every group; one commit per group)
+| Group | Routes | Test file | State |
+|---|---|---|---|
+| G1 ar | 17 | tests/task-04b-ar.test.ts | DONE (15 tested, 2 static review: dunning rules) |
+| G2 ap | 12 | tests/task-04b-ap.test.ts | DONE (12 tested) |
+| G3 bank-reconciliation | 9 | tests/task-04b-bank.test.ts | DONE (9 tested; 1 real bug fixed: rules upsert) |
+| G4 treasury-fx | 9 | tests/task-04b-treasury.test.ts | NOT STARTED |
+
+States: NOT STARTED, IN PROGRESS (say what is left), DONE (tests pass, mutation proof recorded, docs rows updated).
+
+## How to do a group (one whole group per commit)
+1. Read the group's handlers (grep the route paths; read only those functions). Never read `worker/index.ts` or `server.ts` whole.
+2. For each route check: tenant tables are read/written with `business_id` (and `branch_id` where branch scope is declared) from the
+   verified context, never body/query/params; a record fetched by ID is proven to belong to the tenant (and branch) before it is
+   read, changed, deleted or exported; child records match the parent's tenant and branch; list filters and exports cannot widen scope.
+   Fix gaps in place, no rewrites. If a fix needs a migration: STOP that route, mark it BLOCKED in `authz-routes.md`, tell the owner.
+3. Write the test file listed above. Seed with the helpers in `tests/ledger-reporting-integrity.test.ts` (`createMigratedTestEnv`,
+   `seedVendorTenant`, `apiJson`, copied at the top of `tests/task-04b-accounting.test.ts` — copy that header). Two tenants
+   (`biz_a`/`tok_a`, `biz_b`/`tok_b`). For each ID route: A allowed on A's record; A denied on B's record, B's rows unchanged
+   (compare counts/fields before and after) and B's values not in the response. Branch-scoped cases: see the last test in
+   `tests/task-04b-accounting.test.ts` (`seedTestStaff`, `signStaffHeaders`). Many POST routes need an `Idempotency-Key` header.
+4. Mutation proof: replace a tenant predicate (`business_id = ?`) in one or two queries with `(? IS NOT NULL)` (keeps the bind count), confirm
+   a test fails, then restore. Record it in the Mutation log below.
+5. Update the group's rows in `docs/maze/authz-routes.md`: tested routes cite the test; routes with no client-supplied ID are marked
+   "Static review <date>: ..." (not "tested"). Do not mark a row verified unless a test exercises it.
+6. Run the checks, commit, push.
+
+## Checks (all must pass before a group is DONE)
+Node 24.24.0, Bun 1.4.5: `bun install --frozen-lockfile`; `npm run lint`; the group's test file; `npm test` once at the end of the batch
+(about 6 min); `VITE_APP_ENV=production npm run build`; `bun scripts/scan-secrets.ts`; `bun scripts/audit-deps.ts`; `npm run check:migrations`.
+
+## Pitfalls seen so far
+- AI Studio / other tools have dropped `"packageManager": "bun@1.4.5"` from `package.json` three times and deleted lines of
+  `docs/maze/PROGRESS.md`. Never reformat `package.json`. Check `grep -c packageManager package.json` = 1 before every push.
+- Do not write tests against a guessed schema: copy seeds from existing passing tests. A test that was never run is not evidence.
+- A test that only adds `?business_id=other` checks the gateway, not the handler. Test the direct ID.
+- Staff headers need a signed token: use `signStaffHeaders` from `tests/helpers/staffHeaders.ts`.
+- Do NOT set `REQUIRE_STAFF_TOKEN=true` in production until a real till test is done (owner decision).
+- Do not add a migration without telling the owner first (Cloudflare may not apply it; the live D1 migration record is complete through 0087).
+
+## Follow-up scan (open): client-supplied ids upserted by primary key alone
+G3 found `POST /api/v2/bank-reconciliation/rules` accepting a client `id` with `ON CONFLICT(id) DO UPDATE` and no business guard, so tenant A could overwrite tenant B's row. Fixed in G3 (pre-check returns 404 for another tenant's id, plus `WHERE <table>.business_id = excluded.business_id` on the upsert).
+`grep -rn "ON CONFLICT(id) DO UPDATE" worker/modules/*/routes.ts` finds about 55 more. For each: is `id` taken from the request body, and is the table's primary key `id` alone? If both, apply the same two-part fix and add a collision test (B creates id X, A posts id X with other values, B's row unchanged). Do this scan in the batch that owns each module and record it in the table below.
+
+## Mutation log
+- G3 bank: removing the tenant predicate from the three statement-line-by-id lookups (manual-match, unmatch, create-journal) and the journal-line lookup each fails tests/task-04b-bank.test.ts; removing the rules pre-check fails the rule-collision test (before the fix that test failed with 200). Equivalent (second layer): the rules upsert `WHERE business_id` guard alone, and the C2B select alone (the C2B UPDATE repeats the uid check).
+- G1 ar: removing the tenant predicate from the customer-by-id lookups (7 places), invoice-by-id lookups (4) and the dunning invoice query each makes tests/task-04b-ar.test.ts fail. Removing it from the receipt-allocation invoice query alone does NOT fail (equivalent mutant: the query is also bound to the caller's own customer_id).
+- G2 ap: removing the tenant predicate from supplier-by-id (4 places), the B2C supplier lookup, the payment bills IN-list and the B2C payment lookup each fails tests/task-04b-ap.test.ts. Removing it from the credit-note bill lookup alone does NOT fail (equivalent mutant: the bill must also match the supplier).
+- G2 note: payments on the caller's own bill are parked by the rules engine (409 APPROVAL_REQUIRED); the test treats that as 'reached own bill' and requires that another tenant's bill never creates an approval.
+- G1 note: the 404 message echoes the ID the caller sent; that is not a leak. Assert on B's data (`SECRET-B...`) not on the ID.
+
+## Resume prompt (paste to any Claude agent)
+"Read docs/maze/HANDOFF.md on branch claude/04b3-ar-ap-bank of peruvianyazz-ux/nyumba-yangu-backend, continue from the STATUS table, finish the next group, update the file, commit and push to that branch. Do not push to main."
+
+## Later batches
+04B-4 .. 04B-18 are defined on the owner's prompt page (module groups, same method). After each batch the owner sends the branch name for review.
