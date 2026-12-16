@@ -176,16 +176,22 @@ async function ensureHardwareDefaultsSeeded(
   businessId: string,
   actorUid: string
 ): Promise<void> {
-  const existing = await db
-    .prepare('SELECT id FROM hw_policy_rules WHERE business_id = ? LIMIT 1')
+  const existingPolicy = await db
+    .prepare("SELECT id FROM hw_policy_rules WHERE business_id = ? AND branch_id = '*' LIMIT 1")
     .bind(businessId)
     .first<{ id: string }>()
     .catch(() => null);
-  if (existing) return;
+  const existingTax = await db
+    .prepare("SELECT id FROM hw_tax_rules WHERE business_id = ? AND branch_id = '*' LIMIT 1")
+    .bind(businessId)
+    .first<{ id: string }>()
+    .catch(() => null);
+  if (existingPolicy && existingTax) return;
 
   const nowIso = new Date().toISOString();
   const stmts: D1Statement[] = [];
 
+  if (!existingPolicy) {
   const rules: Array<[string, HardwareRuleKey, number, string | null, string, string]> = [
     ['waste', 'DEFAULT_WASTAGE_BPS', 500, null, 'bps', 'Default 5.00% BOQ wastage allowance; verify per trade'],
     ['timber', 'TIMBER_CUTTING_WASTAGE_BPS', 700, null, 'bps', 'Default 7.00% timber cutting wastage allowance'],
@@ -210,11 +216,13 @@ async function ensureHardwareDefaultsSeeded(
         .bind(`hwp_${suffix}_${businessId}`, businessId, key, valInt, valText, unit, notes, actorUid, nowIso, nowIso)
     );
   }
+  }
 
-  stmts.push(
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO hw_tax_rules (
+  if (!existingTax) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO hw_tax_rules (
           id, business_id, branch_id, tax_code, label, rate_bps, tax_inclusive,
           output_account_code, effective_from, effective_to, verification_status, active,
           notes, created_by, created_at, updated_at
@@ -244,7 +252,8 @@ async function ensureHardwareDefaultsSeeded(
         nowIso,
         nowIso
       )
-  );
+    );
+  }
 
   await runBatches(db, stmts);
 }
