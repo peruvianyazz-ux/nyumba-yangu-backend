@@ -404,15 +404,14 @@ async function assertProcurementWarehouseBranch(
 async function assertProcurementSkuTenant(
   db: Env['DB'],
   businessId: string,
-  branchId: string,
   skuId: string | null | undefined
 ): Promise<void> {
   if (!skuId) return;
   const sku = await db
-    .prepare('SELECT id, branch_id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+    .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
     .bind(businessId, skuId)
-    .first<{ id: string; branch_id: string }>();
-  if (!sku || (sku.branch_id !== branchId && sku.branch_id !== '*')) {
+    .first<{ id: string }>();
+  if (!sku) {
     throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found.');
   }
 }
@@ -866,7 +865,7 @@ export const procurementModule: WorkerModule = {
         const preferredSupplierId = cleanText(body.preferred_supplier_id, 64);
         await assertProcurementSupplierBranch(env.DB, businessId, branchId, preferredSupplierId);
         for (const line of validated.lines) {
-          await assertProcurementSkuTenant(env.DB, businessId, branchId, line.sku_id);
+          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
           await assertProcurementSupplierBranch(env.DB, businessId, branchId, line.preferred_supplier_id);
         }
 
@@ -1416,7 +1415,7 @@ export const procurementModule: WorkerModule = {
         });
 
         for (const line of poCalc.lines) {
-          await assertProcurementSkuTenant(env.DB, businessId, branchId, line.sku_id);
+          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
         }
 
         const approvalReq = evaluatePoApprovalRequirement({
@@ -2160,7 +2159,7 @@ export const procurementModule: WorkerModule = {
             ),
         ];
 
-        for (const line of validated.lines) await assertProcurementSkuTenant(env.DB, businessId, branchId, line.sku_id);
+        for (const line of validated.lines) await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
 
         const grnLineRecords: GrnLineRecord[] = [];
         for (const ln of validated.lines) {
@@ -3048,7 +3047,7 @@ export const procurementModule: WorkerModule = {
           );
         }
 
-        await assertProcurementSkuTenant(env.DB, businessId, branchId, skuId);
+        await assertProcurementSkuTenant(env.DB, businessId, skuId);
         const supplier = await resolveSupplierInfo(
           env.DB,
           businessId,
@@ -3204,7 +3203,7 @@ export const procurementModule: WorkerModule = {
           const plan = plans[idx];
           await assertProcurementSupplierBranch(env.DB, businessId, branchId, plan.supplier_id);
           for (const line of plan.lines) {
-            await assertProcurementSkuTenant(env.DB, businessId, branchId, line.sku_id);
+            await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
           }
           const poCalc = computePurchaseOrderLines({
             poDate,
@@ -3437,10 +3436,10 @@ async function computeReorderPlansForWarehouse(
         .prepare(
           `SELECT id, name, cost_price_minor, tax_ty_cd
            FROM vendor_skus
-           WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') AND deleted_at IS NULL
+           WHERE business_id = ? AND deleted_at IS NULL
            LIMIT 300`
         )
-        .bind(opts.businessId, opts.branchId)
+        .bind(opts.businessId)
         .all<{ id: string; name: string; cost_price_minor: number; tax_ty_cd: string | null }>(),
       db
         .prepare(
