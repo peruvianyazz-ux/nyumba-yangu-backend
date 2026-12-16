@@ -1441,7 +1441,18 @@ export const warehouseModule: WorkerModule = {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
         }
         const fromBranchId = resolveBranchId(ctx, order.from_branch_id);
-        resolveBranchId(ctx, order.to_branch_id);
+        if (ctx.has_branch_registry) {
+          const destinationBranch = await env.DB.prepare(
+            'SELECT id FROM branches WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1'
+          )
+            .bind(businessId, order.to_branch_id)
+            .first<{ id: string }>();
+          if (!destinationBranch) {
+            throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The destination branch is not part of this business.');
+          }
+        } else if (ctx.branch_ids.length > 0 && !ctx.branch_ids.includes(order.to_branch_id)) {
+          throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The destination branch is not part of this business.');
+        }
         requirePermission(ctx, 'inventory.adjust', fromBranchId);
 
         const nowIso = new Date().toISOString();
@@ -1656,8 +1667,19 @@ export const warehouseModule: WorkerModule = {
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
         }
-        resolveBranchId(ctx, order.from_branch_id);
         const toBranchId = resolveBranchId(ctx, order.to_branch_id);
+        if (ctx.has_branch_registry) {
+          const sourceBranch = await env.DB.prepare(
+            'SELECT id FROM branches WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1'
+          )
+            .bind(businessId, order.from_branch_id)
+            .first<{ id: string }>();
+          if (!sourceBranch) {
+            throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The source branch is not part of this business.');
+          }
+        } else if (ctx.branch_ids.length > 0 && !ctx.branch_ids.includes(order.from_branch_id)) {
+          throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The source branch is not part of this business.');
+        }
         requirePermission(ctx, 'inventory.adjust', toBranchId);
 
         const allLines = linesRes.results || [];
