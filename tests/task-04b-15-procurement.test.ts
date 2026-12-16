@@ -215,6 +215,7 @@ test('supplier price quotes validate supplier and SKU branch ownership and isola
   const { sqlite, env } = setup();
   try {
     seedBusiness(sqlite, 'biz_proc_prices', 'token_proc_prices');
+    seedBusiness(sqlite, 'biz_proc_prices_foreign', 'token_proc_prices_foreign');
     seedBranchManager(sqlite, 'biz_proc_prices', 'staff_price_a', 'branch_a');
     seedBranchManager(sqlite, 'biz_proc_prices', 'staff_price_b', 'branch_b');
     const now = new Date().toISOString();
@@ -222,6 +223,7 @@ test('supplier price quotes validate supplier and SKU branch ownership and isola
     insertSupplier(sqlite, 'biz_proc_prices', 'supplier_price_b', 'branch_b', now);
     insertSku(sqlite, 'biz_proc_prices', 'sku_price_a', 'branch_a', now);
     insertSku(sqlite, 'biz_proc_prices', 'sku_price_b', 'branch_b', now);
+    insertSku(sqlite, 'biz_proc_prices_foreign', 'sku_price_foreign', 'branch_a', now);
 
     const foreignSupplier = await call(env, 'token_proc_prices', 'POST', '/api/v2/procurement/prices', {
       branch_id: 'branch_a', supplier_id: 'supplier_price_b', sku_id: 'sku_price_a',
@@ -230,7 +232,7 @@ test('supplier price quotes validate supplier and SKU branch ownership and isola
     assert.equal(foreignSupplier.status, 404);
 
     const foreignSku = await call(env, 'token_proc_prices', 'POST', '/api/v2/procurement/prices', {
-      branch_id: 'branch_a', supplier_id: 'supplier_price_a', sku_id: 'sku_price_b',
+      branch_id: 'branch_a', supplier_id: 'supplier_price_a', sku_id: 'sku_price_foreign',
       item_name: 'Foreign branch SKU', unit_cost_minor: 100, idempotency_key: 'foreign-sku',
     }, 'staff_price_a');
     assert.equal(foreignSku.status, 404);
@@ -329,7 +331,7 @@ test('procurement route policies and handlers retain resource branch checks', ()
     const line = policies.split('\n').find((entry) => entry.includes(`"${route}":`));
     assert.ok(line?.includes('"branchScope":"branch"'), `resource action must resolve branch before handler: ${route}`);
   }
-  assert.ok(source.includes('assertProcurementSkuTenant(env.DB, businessId, branchId, skuId)'));
+  assert.ok(source.includes('assertProcurementSkuTenant(env.DB, businessId, skuId)'));
   assert.ok(source.includes('WHERE business_id = ? AND branch_id = ?'));
   assert.ok(source.includes("SELECT id, name FROM ap_suppliers WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')"));
   assert.ok(source.includes('const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;'));
