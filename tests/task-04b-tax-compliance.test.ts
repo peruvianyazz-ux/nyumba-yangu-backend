@@ -16,8 +16,7 @@ function createTestEnv() {
   applySqliteMigrations(sqlite);
   const env = {
     DB: createSqliteD1Adapter(sqlite),
-    JWT_SECRET: '04b-7-test-jwt-secret',
-    R2_SIGNING_SECRET: '04b-7-test-r2-secret',
+    JWT_SECRET: sha256Hex('maze-04b-test-jwt'),
   } as unknown as TestEnv;
   return { sqlite, env };
 }
