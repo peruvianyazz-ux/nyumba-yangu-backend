@@ -1775,6 +1775,14 @@ export const complianceModule: WorkerModule = {
         throw new GuardError(404, 'EVIDENCE_NOT_FOUND', 'Compliance evidence document not found.');
       }
       requirePermission(ctx, 'reports.view', row.branch_id);
+      const evidenceDocument = await env.DB.prepare(
+        'SELECT id FROM documents WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, row.branch_id, row.document_id)
+        .first<{ id: string }>();
+      if (!evidenceDocument) {
+        throw new GuardError(404, 'EVIDENCE_DOCUMENT_NOT_FOUND', 'Evidence document does not belong to this business and branch.');
+      }
 
       const storage = new WorkerStorageService(env);
       const signed = await storage.createSignedUrl({
