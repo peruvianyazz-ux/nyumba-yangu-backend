@@ -180,6 +180,25 @@ async function checkBranchScopedProcurementReplay(
     if (!expectedRowKey || row.row_key !== expectedRowKey) {
       throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch or warehouse.');
     }
+  } else if (expectedTable === 'procurement_rules') {
+    let resource = await db
+      .prepare('SELECT branch_id FROM procurement_rules WHERE business_id = ? AND id = ? LIMIT 1')
+      .bind(businessId, row.row_key)
+      .first<{ branch_id: string }>()
+      .catch(() => null);
+    if (!resource) {
+      // Legacy procurement-rule idempotency rows used rule_key as row_key. Only replay when
+      // exactly one branch owns that key; ambiguous multi-branch legacy rows are denied.
+      const legacyRules = await db
+        .prepare('SELECT DISTINCT branch_id FROM procurement_rules WHERE business_id = ? AND rule_key = ? LIMIT 10')
+        .bind(businessId, row.row_key)
+        .all<{ branch_id: string }>()
+        .catch(() => ({ results: [] as Array<{ branch_id: string }> }));
+      if (legacyRules.results?.length === 1) resource = legacyRules.results[0];
+    }
+    if (!resource || (resource.branch_id !== branchId && resource.branch_id !== '*')) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch.');
+    }
   } else {
     const resource = await db
       .prepare(`SELECT branch_id FROM ${expectedTable} WHERE business_id = ? AND id = ? LIMIT 1`)
@@ -825,14 +844,19 @@ export const procurementModule: WorkerModule = {
         as_of_date: effectiveFrom,
       });
 
-      const payload = { ok: true, business_id: businessId, rule_key: ruleKey, rules, policy };
+      const savedRule = await env.DB
+        .prepare('SELECT id FROM procurement_rules WHERE business_id = ? AND branch_id = ? AND rule_key = ? AND effective_from = ? LIMIT 1')
+        .bind(businessId, branchId, ruleKey, effectiveFrom)
+        .first<{ id: string }>();
+      const persistedRuleId = savedRule?.id || ruleId;
+      const payload = { ok: true, business_id: businessId, branch_id: branchId, rule_id: persistedRuleId, rule_key: ruleKey, rules, policy };
       await runBatches(env.DB, [
         buildIdempotencyStatement(
           env.DB,
           businessId,
           idempotencyKey,
           'procurement_rules',
-          ruleKey,
+          persistedRuleId,
           payload,
           nowIso
         ),
