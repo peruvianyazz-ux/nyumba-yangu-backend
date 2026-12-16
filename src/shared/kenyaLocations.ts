@@ -596,7 +596,7 @@ const RAW_COUNTY_SEEDS: RawCountySeed[] = [
       'Kahawa West', 'Zimmerman', 'Githurai 44', 'Githurai 45', 'Mirema', 'Kariobangi',
       'Dandora', 'Kayole', 'Komarock', 'Utawala', 'Ruai', 'Njiru', 'Pipeline',
       'Fedha', 'Tassia', 'Imara Daima', 'Southlands', 'Nairobi West', 'Madaraka',
-      'Makadara', 'Jogoo Road', 'Kamukunji', 'Kibera', 'Kawangware North',
+      'Makadara', 'Jogoo Road', 'Gikomba', 'Kamukunji', 'Kibera', 'Kawangware North',
       'Riruta', 'Satellite', 'Waithaka', 'Kenyatta Market', 'Mlolongo Gate',
     ],
   },
