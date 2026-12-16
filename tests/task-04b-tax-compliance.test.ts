@@ -17,6 +17,8 @@ function createTestEnv() {
   const env = {
     DB: createSqliteD1Adapter(sqlite),
     JWT_SECRET: sha256Hex('maze-04b-test-jwt'),
+    ENVIRONMENT: 'test',
+    NODE_ENV: 'test',
   } as unknown as TestEnv;
   return { sqlite, env };
 }
