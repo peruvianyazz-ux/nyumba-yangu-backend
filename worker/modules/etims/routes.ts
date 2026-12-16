@@ -605,12 +605,12 @@ export const etimsComplianceModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_RECEIPT_ID', 'receipt_id is required.');
       }
       const sale = await env.DB.prepare(
-        `SELECT id FROM vendor_sales
+        `SELECT id, receipt_no, sale_date, rcpt_ty_cd FROM vendor_sales
          WHERE business_id = ? AND branch_id = ? AND id = ? AND deleted_at IS NULL
          LIMIT 1`
       )
         .bind(businessId, branchId, receiptId)
-        .first<{ id: string }>();
+        .first<{ id: string; receipt_no: string | null; sale_date: string; rcpt_ty_cd: string }>();
       if (!sale) {
         throw new GuardError(404, 'SALE_NOT_FOUND', 'Receipt does not belong to this business and branch.');
       }
@@ -625,12 +625,12 @@ export const etimsComplianceModule: WorkerModule = {
           throw new GuardError(404, 'JOURNAL_NOT_FOUND', 'Journal entry does not belong to this business and branch.');
         }
       }
+      const salesDate = (cleanText(sale.sale_date, 10) || nowIso.slice(0, 10)).slice(0, 10);
       const rules = await ensureEtimsRegulatoryRulesSeed(env.DB, businessId, nowIso);
-      const salesDate = (cleanText(body.sales_date, 10) || nowIso.slice(0, 10)).slice(0, 10);
       const maxAttempts = getEffectiveRuleInt(rules, 'MAX_RETRY_ATTEMPTS', salesDate, 5);
       const mode =
         body.mode === 'vscu' || body.mode === 'manual_offline' ? body.mode : 'oscu';
-      const rcptTyCd = body.rcpt_ty_cd === 'R' ? 'R' : body.rcpt_ty_cd === 'P' ? 'P' : 'S';
+      const rcptTyCd = sale.rcpt_ty_cd === 'R' ? 'R' : sale.rcpt_ty_cd === 'P' ? 'P' : 'S';
       const docKind: EtimsSubmissionDocKind =
         body.doc_kind === 'CREDIT_NOTE' ||
         body.doc_kind === 'BUYER_INITIATED' ||
@@ -678,7 +678,7 @@ export const etimsComplianceModule: WorkerModule = {
             businessId,
             branchId,
             receiptId,
-            cleanText(body.receipt_no, 80) || receiptId,
+            cleanText(sale.receipt_no, 80) || receiptId,
             parseIntSafe(body.invc_no, 0),
             body.org_invc_no ? parseIntSafe(body.org_invc_no, 0) : null,
             docKind,
