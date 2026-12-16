@@ -641,7 +641,7 @@ test('Energy Solar route handlers retain branch predicates, parent checks, and s
     ["router.post('/api/v2/energy-solar/fuel/reconcile'", "router.post('/api/v2/energy-solar/lcoe-scenarios'", "ledger.post"],
     ["router.post('/api/v2/energy-solar/lcoe-scenarios'", "router.post('/api/v2/energy-solar/licences'", "reports.view"],
     ["router.post('/api/v2/energy-solar/licences'", "router.post('/api/v2/energy-solar/policies'", "branches.manage"],
-    ["router.post('/api/v2/energy-solar/policies'", "  },\n};", "branches.manage"],
+    ["router.post('/api/v2/energy-solar/policies'", "    });", "branches.manage"],
   ];
   for (const [start, end, permission] of branchWrites) {
     const block = routeBlock(start, end);
