@@ -67,4 +67,6 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Open: run `npm run lint` and `npm test` in CI; fix all failures, then mark the 96 route rows verified. The remaining 506 TODO rows are outside 04B-7/04B-8.
 
 - Follow-up review additionally validates compliance checklist/evidence parent packs and same-branch storage documents; fraud alert detail/status/evidence-pack routes now require consolidated access for legacy broad alerts and filter evidence by branch. eTIMS receipt number, sale date and receipt type are derived from the validated sale record.
-- First draft PR CI run stopped at secret scanning because the new test fixture assigned a literal test JWT secret. Replaced it with a derived test-only key; the updated branch head is `c0648e89bfd31b9b11c56efb27e6b8ee15124ed1`. The updated head still requires a fresh CI run.
+- First draft PR CI run stopped at secret scanning because the new test fixture assigned a literal test JWT secret; replaced it with a derived test-only key. The next typecheck exposed missing branch metadata typing and unscoped idempotency replay declarations in document intelligence, plus a branch parameter type mismatch in fraud. Those are corrected; a fresh CI run is required on the latest head.
+
+- Follow-up validation fixes: document-intelligence image metadata now types and checks the stored branch; approval and journal-post idempotency replay happens only after the extraction's stored branch is authorized. Fraud alert status branch input is normalized before scope authorization.
