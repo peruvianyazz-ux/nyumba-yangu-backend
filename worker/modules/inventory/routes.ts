@@ -2135,13 +2135,9 @@ export const inventoryValuationModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(
-        env.DB,
-        businessId,
-        idempotencyKey
-      );
+      const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const action = String(body.action || '').trim().toUpperCase();
@@ -2226,7 +2222,7 @@ export const inventoryValuationModule: WorkerModule = {
               qty,
               unitCost,
               res.journal_input.id,
-              idempotencyKey,
+              scopedIdempotencyKey,
               actorUid,
               nowIso,
               nowIso
@@ -2254,14 +2250,14 @@ export const inventoryValuationModule: WorkerModule = {
               lotOrSerial: cleanText(body.lot_or_serial, 80),
               referenceId: consId,
               journalId: res.journal_input.id,
-              idempotencyKey,
+              scopedIdempotencyKey,
               createdBy: actorUid,
               createdAt: nowIso,
             }),
             buildIdempotencyStatement(
               env.DB,
               businessId,
-              idempotencyKey,
+              scopedIdempotencyKey,
               'inventory_consignment_lots',
               consId,
               resultPayload,
@@ -2269,7 +2265,7 @@ export const inventoryValuationModule: WorkerModule = {
             ),
           ];
 
-          await postJournal(env.DB, res.journal_input, idempotencyKey, {
+          await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
             extraStatements,
           });
           return jsonResponse(resultPayload, 201);
@@ -2282,10 +2278,10 @@ export const inventoryValuationModule: WorkerModule = {
           }
           const lot = await env.DB.prepare(
             `SELECT * FROM inventory_consignment_lots
-             WHERE business_id = ? AND id = ? AND direction = 'CONSIGNMENT_OUT'
+             WHERE business_id = ? AND id = ? AND branch_id = ? AND direction = 'CONSIGNMENT_OUT'
              LIMIT 1`
           )
-            .bind(businessId, consId)
+            .bind(businessId, consId, branchId)
             .first<Record<string, unknown>>();
           if (!lot) {
             throw new GuardError(404, 'CONSIGNMENT_NOT_FOUND', `Consignment-out lot ${consId} not found.`);
@@ -2342,13 +2338,13 @@ export const inventoryValuationModule: WorkerModule = {
               qty_remaining: nextRem,
               status: nextStatus,
             };
-            await postJournal(env.DB, res.journal_input, idempotencyKey, {
+            await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
               extraStatements: [
                 env.DB.prepare(
                   `UPDATE inventory_consignment_lots
                    SET qty_remaining = ?, status = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
-                ).bind(nextRem, nextStatus, nowIso, businessId, consId),
+                   WHERE business_id = ? AND id = ? AND branch_id = ?`
+                ).bind(nextRem, nextStatus, nowIso, businessId, consId, branchId),
                 buildMovementInsertStatement(env.DB, {
                   id: movId,
                   businessId,
@@ -2364,14 +2360,14 @@ export const inventoryValuationModule: WorkerModule = {
                   totalCostMinor: res.cogs_minor,
                   referenceId: consId,
                   journalId: res.journal_input.id,
-                  idempotencyKey,
+                  scopedIdempotencyKey,
                   createdBy: actorUid,
                   createdAt: nowIso,
                 }),
                 buildIdempotencyStatement(
                   env.DB,
                   businessId,
-                  idempotencyKey,
+                  scopedIdempotencyKey,
                   'inventory_consignment_lots',
                   consId,
                   resultPayload,
@@ -2418,13 +2414,13 @@ export const inventoryValuationModule: WorkerModule = {
               status: nextStatus,
               qty_on_hand: res.next_state.qty_on_hand,
             };
-            await postJournal(env.DB, res.journal_input, idempotencyKey, {
+            await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
               extraStatements: [
                 env.DB.prepare(
                   `UPDATE inventory_consignment_lots
                    SET qty_remaining = ?, status = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
-                ).bind(nextRem, nextStatus, nowIso, businessId, consId),
+                   WHERE business_id = ? AND id = ? AND branch_id = ?`
+                ).bind(nextRem, nextStatus, nowIso, businessId, consId, branchId),
                 ...buildLayerSyncStatements(
                   env.DB,
                   loaded.prevLayers,
@@ -2447,14 +2443,14 @@ export const inventoryValuationModule: WorkerModule = {
                   totalCostMinor: res.returned_value_minor,
                   referenceId: consId,
                   journalId: res.journal_input.id,
-                  idempotencyKey,
+                  scopedIdempotencyKey,
                   createdBy: actorUid,
                   createdAt: nowIso,
                 }),
                 buildIdempotencyStatement(
                   env.DB,
                   businessId,
-                  idempotencyKey,
+                  scopedIdempotencyKey,
                   'inventory_consignment_lots',
                   consId,
                   resultPayload,
@@ -2521,7 +2517,7 @@ export const inventoryValuationModule: WorkerModule = {
               qty,
               qty,
               agreedRemitMinor,
-              idempotencyKey,
+              scopedIdempotencyKey,
               actorUid,
               nowIso,
               nowIso
@@ -2541,14 +2537,14 @@ export const inventoryValuationModule: WorkerModule = {
               totalCostMinor: 0,
               referenceId: consId,
               journalId: null,
-              idempotencyKey,
+              scopedIdempotencyKey,
               createdBy: actorUid,
               createdAt: nowIso,
             }),
             buildIdempotencyStatement(
               env.DB,
               businessId,
-              idempotencyKey,
+              scopedIdempotencyKey,
               'inventory_consignment_lots',
               consId,
               resultPayload,
@@ -2565,10 +2561,10 @@ export const inventoryValuationModule: WorkerModule = {
           }
           const lot = await env.DB.prepare(
             `SELECT * FROM inventory_consignment_lots
-             WHERE business_id = ? AND id = ? AND direction = 'CONSIGNMENT_IN'
+             WHERE business_id = ? AND id = ? AND branch_id = ? AND direction = 'CONSIGNMENT_IN'
              LIMIT 1`
           )
-            .bind(businessId, consId)
+            .bind(businessId, consId, branchId)
             .first<Record<string, unknown>>();
           if (!lot) {
             throw new GuardError(404, 'CONSIGNMENT_NOT_FOUND', `Consignment-in lot ${consId} not found.`);
@@ -2612,8 +2608,8 @@ export const inventoryValuationModule: WorkerModule = {
               env.DB.prepare(
                 `UPDATE inventory_consignment_lots
                  SET qty_remaining = ?, status = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
-              ).bind(nextRem, nextStatus, nowIso, businessId, consId),
+                 WHERE business_id = ? AND id = ? AND branch_id = ?`
+              ).bind(nextRem, nextStatus, nowIso, businessId, consId, branchId),
               buildMovementInsertStatement(env.DB, {
                 id: movId,
                 businessId,
@@ -2629,14 +2625,14 @@ export const inventoryValuationModule: WorkerModule = {
                 totalCostMinor: 0,
                 referenceId: consId,
                 journalId: null,
-                idempotencyKey,
+                scopedIdempotencyKey,
                 createdBy: actorUid,
                 createdAt: nowIso,
               }),
               buildIdempotencyStatement(
                 env.DB,
                 businessId,
-                idempotencyKey,
+                scopedIdempotencyKey,
                 'inventory_consignment_lots',
                 consId,
                 resultPayload,
@@ -2673,19 +2669,20 @@ export const inventoryValuationModule: WorkerModule = {
             qty_remaining: nextRem,
             status: nextStatus,
           };
-          await postJournal(env.DB, res.journal_input, idempotencyKey, {
+          await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
             extraStatements: [
               env.DB.prepare(
                 `UPDATE inventory_consignment_lots
                  SET qty_remaining = ?, status = ?, journal_id = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND branch_id = ?`
               ).bind(
                 nextRem,
                 nextStatus,
                 res.journal_input.id,
                 nowIso,
                 businessId,
-                consId
+                consId,
+                branchId
               ),
               buildMovementInsertStatement(env.DB, {
                 id: movId,
@@ -2702,14 +2699,14 @@ export const inventoryValuationModule: WorkerModule = {
                 totalCostMinor: res.remit_total_minor,
                 referenceId: consId,
                 journalId: res.journal_input.id,
-                idempotencyKey,
+                scopedIdempotencyKey,
                 createdBy: actorUid,
                 createdAt: nowIso,
               }),
               buildIdempotencyStatement(
                 env.DB,
                 businessId,
-                idempotencyKey,
+                scopedIdempotencyKey,
                 'inventory_consignment_lots',
                 consId,
                 resultPayload,
