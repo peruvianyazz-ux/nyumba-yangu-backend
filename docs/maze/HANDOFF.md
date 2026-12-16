@@ -19,6 +19,7 @@ Branch: `claude/04b3-ar-ap-bank` (based on `main`). Files: `worker/modules/custo
 | G2 ap | 12 | tests/task-04b-ap.test.ts | DONE (12 tested) |
 | G3 bank-reconciliation | 9 | tests/task-04b-bank.test.ts | DONE (9 tested; 1 real bug fixed: rules upsert) |
 | G4 treasury-fx | 9 | tests/task-04b-treasury.test.ts | DONE (9 tested; 6 handler gaps fixed: foreign legal_entity_id / parent_entity_id / treasury_account_id links, reused primary-key ids -> 409, unchecked intercompany branches) |
+| 04B-4 billing, ads, fulfillment | 43 | tests/task-04b-billing-ads.test.ts | DONE (43 routes; fixes: ad event ids, delivery-note links, pick-line ids; verified by a second agent) |
 
 States: NOT STARTED, IN PROGRESS (say what is left), DONE (tests pass, mutation proof recorded, docs rows updated).
 
@@ -111,3 +112,7 @@ Recipe (as G3 bank rules and G4 treasury accounts): (1) before the upsert, `SELE
 
 ## Later batches
 04B-4 .. 04B-18 are defined on the owner's prompt page (module groups, same method). After each batch the owner sends the branch name for review.
+
+## Open findings for the owner (not security, not fixed here)
+- **Intercompany posting fails for newer businesses.** `POST /api/v2/treasury-fx/intercompany` posts to accounts 1195 (Due-From) and 2195 (Due-To). They are in the test chart of old businesses but are not in the chart that a new business gets, so the route fails with `Unknown chart of accounts code '1195'` (HTTP 500). Fix needs the chart template or a seed change, which may need a migration: tell the owner first. The G4 cross-check test seeds the two accounts by hand for its allowed case.
+- **Root-level patch files were committed to main** by an upload (`04b3-g4-treasury.patch`, `04b4-billing-ads-fulfillment.patch`). They were applied on branch `claude/04b3-g4-04b4` and removed there.

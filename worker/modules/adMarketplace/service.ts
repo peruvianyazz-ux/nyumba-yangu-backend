@@ -1354,6 +1354,27 @@ export async function recordAdConversion(opts: {
   };
 }
 
+/** A client-supplied event id must not name another business's event. */
+export async function assertEventNotForeign(
+  db: Env['DB'],
+  businessId: string,
+  eventId: string | null
+): Promise<void> {
+  if (!eventId) return;
+  const foreign = await db
+    .prepare(
+      `SELECT 1 AS x FROM events WHERE id = ? AND owner_uid <> ?
+       UNION ALL
+       SELECT 1 AS x FROM erp_events WHERE (id = ? OR consumer_event_id = ?) AND business_id <> ?
+       LIMIT 1`
+    )
+    .bind(eventId, businessId, eventId, eventId, businessId)
+    .first<{ x: number }>();
+  if (foreign) {
+    throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found for this business.');
+  }
+}
+
 export async function createPaidEventPromoOrder(opts: {
   env: Env;
   requestUrl: string;
@@ -1381,6 +1402,7 @@ export async function createPaidEventPromoOrder(opts: {
 }> {
   const nowIso = new Date().toISOString();
   const today = nowIso.slice(0, 10);
+  await assertEventNotForeign(opts.env.DB, opts.businessId, opts.eventId);
   const [{ config }, taxRules, wallet] = await Promise.all([
     loadEffectiveAdConfig(opts.env.DB, opts.businessId, opts.branchId, today),
     loadEffectiveTaxRules(opts.env.DB, opts.businessId),
@@ -1899,9 +1921,9 @@ async function markEventFeaturedBestEffort(
 ): Promise<void> {
   await db
     .prepare(
-      'UPDATE events SET is_featured = 1, mpesa_receipt = COALESCE(?, mpesa_receipt), updated = ? WHERE id = ?'
+      'UPDATE events SET is_featured = 1, mpesa_receipt = COALESCE(?, mpesa_receipt), updated = ? WHERE id = ? AND owner_uid = ?'
     )
-    .bind(receipt, nowIso, eventId)
+    .bind(receipt, nowIso, eventId, businessId)
     .run()
     .catch(() => undefined);
 
