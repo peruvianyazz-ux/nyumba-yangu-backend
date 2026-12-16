@@ -186,7 +186,7 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
 - **Store Mini-Page (`/store/:slug`) & Bag Drawer:** Flat white/Forest Green (`#0F5132`) store banner with `StoreAvatar`, copyable share link, QR modal (`QrSvgGraphic`), right slide-over Bag drawer with fulfillment/payment selectors (`M-Pesa`, `Cash`, `Pay on Delivery`), and Claim/Message modal (`rounded-[8px]`, `#0F5132` buttons).
 
 ### B. Sponsored Placements (`SponsoredAdBanner.tsx`, `SponsoredSlotStrip.tsx`)
-- **`row_break` Banner Cadence:** Injected every **18 product cards** in Mall/Vendor feeds. Warm card surface (`#FFFBF7 → #FFF3EB`), top header bar cycling 4 saturated accent headers (`#E03A26`, `#0284C7`, `#15803D`, `#7E22CE`).
+- **`row_break` Banner Cadence:** Injected every **18 product cards** in Mall/Vendor feeds. Warm card surface (`#FFFBF7`), solid header accents in retail orange, graphite, market green and warm amber; no purple or decorative gradient.
 - **`SponsoredSlotStrip`:** Rendered separately from organic cheapest-first price lists in `border-[#FCD34D]/80 bg-[#FFFBEB]/75`, clearly tagged `Sponsored` (`#92400E`), `-X%` (`#DC2626`), and transparency notice so promoted items **never** tamper with organic price sorting.
 
 ### C. Business Dashboard, POS & SKU Workspace (`BusinessApp.tsx`)
