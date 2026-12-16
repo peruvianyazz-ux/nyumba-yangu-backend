@@ -2200,25 +2200,23 @@ export const hardwareModule: WorkerModule = {
     // 13. Release Stock Reservations on Quoted Job
     router.post('/api/v2/hardware/quotations/:id/release', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      const [quote, resRows] = await Promise.all([
-        env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<HardwareQuotationRecord>(),
-        env.DB.prepare(
-          "SELECT * FROM hw_stock_reservations WHERE business_id = ? AND quotation_id = ? AND status = 'ACTIVE' LIMIT 100"
-        )
-          .bind(businessId, params.id)
-          .all<HardwareStockReservationRecord>(),
-      ]);
-
+      const quote = await env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareQuotationRecord>();
       if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, quote.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId);
+      if (replay) return jsonResponse(replay);
+      const resRows = await env.DB.prepare(
+        "SELECT * FROM hw_stock_reservations WHERE business_id = ? AND branch_id = ? AND quotation_id = ? AND status = 'ACTIVE' LIMIT 100"
+      )
+        .bind(businessId, branchId, quote.id)
+        .all<HardwareStockReservationRecord>();
       const nowIso = new Date().toISOString();
       const stmts: D1Statement[] = [];
 
@@ -2236,9 +2234,9 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_stock_reservations
                SET status = 'RELEASED', released_at = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(nowIso, nowIso, businessId, r.id)
+            .bind(nowIso, nowIso, businessId, branchId, r.id)
         );
       }
 
@@ -2247,9 +2245,9 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_quotations
              SET stock_reserved = 0, status = CASE WHEN status = 'RESERVED' THEN 'SENT' ELSE status END, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(nowIso, businessId, quote.id),
+          .bind(nowIso, businessId, branchId, quote.id),
         env.DB
           .prepare('UPDATE hw_quotation_lines SET reserved_qty_milli = 0 WHERE business_id = ? AND quotation_id = ?')
           .bind(businessId, quote.id)
