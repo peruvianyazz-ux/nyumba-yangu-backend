@@ -570,15 +570,16 @@ export const hardwareModule: WorkerModule = {
     // 2. Policy Rules Upsert
     router.post('/api/v2/hardware/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId =
         String(body.branch_id || '*').trim() === '*'
           ? '*'
           : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requireHardwareBranchPermission(ctx, 'branches.manage', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_policy_rules', branchId);
       if (replay) return jsonResponse(replay);
 
       const ruleKey = String(body.rule_key || '').trim().toUpperCase() as HardwareRuleKey;
@@ -640,15 +641,16 @@ export const hardwareModule: WorkerModule = {
     // 3. Tax Rules Upsert
     router.post('/api/v2/hardware/tax-rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId =
         String(body.branch_id || '*').trim() === '*'
           ? '*'
           : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requireHardwareBranchPermission(ctx, 'branches.manage', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_tax_rules', branchId);
       if (replay) return jsonResponse(replay);
 
       const taxCode = (cleanText(body.tax_code, 24) || 'STD').toUpperCase();
@@ -705,12 +707,13 @@ export const hardwareModule: WorkerModule = {
     // 4. Dimensional Item Specs Upsert
     router.post('/api/v2/hardware/items', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_dimensional_items', branchId);
       if (replay) return jsonResponse(replay);
 
       const itemName = cleanText(body.item_name, 140);
@@ -721,7 +724,11 @@ export const hardwareModule: WorkerModule = {
       }
 
       const skuId = cleanText(body.sku_id, 64) || nextId('hwsku');
-      const id = cleanText(body.id, 64) || nextId('hwdim');
+      const existingItem = await env.DB
+        .prepare('SELECT id FROM hw_dimensional_items WHERE business_id = ? AND branch_id = ? AND sku_id = ? LIMIT 1')
+        .bind(businessId, branchId, skuId)
+        .first<{ id: string }>();
+      const id = existingItem?.id || cleanText(body.id, 64) || nextId('hwdim');
       const nowIso = new Date().toISOString();
       const result = { ok: true, id, sku_id: skuId, dimension_type: dimType };
 
@@ -793,12 +800,30 @@ export const hardwareModule: WorkerModule = {
     // 5. Add Parent Stock Piece or Offcut to Cutting Pool
     router.post('/api/v2/hardware/stock-pieces', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const parentPieceId = cleanText(body.parent_piece_id, 64);
+      if (parentPieceId) {
+        const parent = await env.DB.prepare('SELECT branch_id FROM hw_stock_pieces WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, parentPieceId).first<{ branch_id: string }>();
+        if (!parent || parent.branch_id !== branchId) throw new GuardError(404, 'PARENT_PIECE_NOT_FOUND', 'Parent stock piece not found in this branch.');
+      }
+      const reservedProjectId = cleanText(body.reserved_project_id, 64);
+      if (reservedProjectId) {
+        const project = await env.DB.prepare('SELECT branch_id FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, reservedProjectId).first<{ branch_id: string }>();
+        if (!project || project.branch_id !== branchId) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Reserved project not found in this branch.');
+      }
+      const skuRows = await env.DB.prepare('SELECT branch_id FROM hw_dimensional_items WHERE business_id = ? AND sku_id = ?')
+        .bind(businessId, cleanText(body.sku_id, 64)).all<{ branch_id: string }>();
+      if ((skuRows.results || []).length > 0 && !(skuRows.results || []).some((row) => row.branch_id === branchId)) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_stock_pieces', branchId);
       if (replay) return jsonResponse(replay);
 
       const skuId = cleanText(body.sku_id, 64);
@@ -854,8 +879,8 @@ export const hardwareModule: WorkerModule = {
               unitCostMinor,
               unitCostMinor,
               isOffcut,
-              cleanText(body.parent_piece_id, 64),
-              cleanText(body.reserved_project_id, 64),
+              parentPieceId,
+              reservedProjectId,
               cleanText(body.location_bin, 48),
               actor,
               nowIso,
@@ -883,12 +908,25 @@ export const hardwareModule: WorkerModule = {
     // 6. Execute Cutting & Offcut Allocation Job (posts wastage journal if scrap > 0)
     router.post('/api/v2/hardware/cutting-jobs', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const projectId = cleanText(body.project_id, 64);
+      if (projectId) {
+        const project = await env.DB.prepare('SELECT branch_id FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, projectId).first<{ branch_id: string }>();
+        if (!project || project.branch_id !== branchId) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found in this branch.');
+      }
+      const quotationId = cleanText(body.quotation_id, 64);
+      if (quotationId) {
+        const quotation = await env.DB.prepare('SELECT branch_id FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, quotationId).first<{ branch_id: string }>();
+        if (!quotation || quotation.branch_id !== branchId) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found in this branch.');
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_cutting_jobs', branchId);
       if (replay) return jsonResponse(replay);
 
       const skuId = cleanText(body.sku_id, 64);
@@ -927,9 +965,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId, skuId, mode)
           .all<HardwareStockPieceRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50'
+          `SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
       ]);
 
@@ -987,7 +1025,6 @@ export const hardwareModule: WorkerModule = {
       const jobId = nextId('hwcut');
       const jobNo = genDocNo('CUT');
       const nowIso = new Date().toISOString();
-      const projectId = cleanText(body.project_id, 64);
       const stmts: D1Statement[] = [];
       let journalId: string | null = null;
 
@@ -1037,7 +1074,7 @@ export const hardwareModule: WorkerModule = {
             skuId,
             itemName,
             projectId,
-            cleanText(body.quotation_id, 64),
+            quotationId,
             mode,
             kerfMm,
             plan.total_cuts_count,
@@ -1068,7 +1105,7 @@ export const hardwareModule: WorkerModule = {
                    is_offcut = CASE WHEN ? = 1 THEN 1 ELSE is_offcut END,
                    status = ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
             .bind(
               alloc.remnant_length_mm,
@@ -1079,6 +1116,7 @@ export const hardwareModule: WorkerModule = {
               alloc.new_piece_status,
               nowIso,
               businessId,
+              branchId,
               alloc.source_piece_id
             ),
           env.DB
@@ -1129,12 +1167,13 @@ export const hardwareModule: WorkerModule = {
     // 7. Create / Update Contractor Account with Credit & Project Tags
     router.post('/api/v2/hardware/contractors', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_contractors', branchId);
       if (replay) return jsonResponse(replay);
 
       const companyName = cleanText(body.company_name, 140);
