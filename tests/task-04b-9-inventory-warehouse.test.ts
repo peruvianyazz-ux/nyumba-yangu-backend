@@ -251,6 +251,18 @@ test('04B-9 inventory and warehouse mutations deny foreign-branch records withou
     seedReservation(sqlite, businessId, 'reservation_b', 'branch_b');
     seedTransfer(sqlite, businessId, 'transfer_b', 'branch_b', 'branch_c', 'DRAFT');
     seedStocktake(sqlite, businessId, 'stocktake_b', 'branch_b');
+    const now = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO sales_orders (
+      id, business_id, branch_id, order_no, customer_id, order_date, status,
+      currency, subtotal_minor, tax_minor, total_minor, invoiced_minor, deposit_applied_minor,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('order_b', ?, 'branch_b', 'SO-B', 'customer-b', ?, 'CONFIRMED',
+      'KES', 1000, 0, 1000, 0, 0, 'order-b-idem', ?, ?)`).run(businessId, now.slice(0, 10), now, now);
+    sqlite.prepare(`INSERT INTO sales_quotations (
+      id, business_id, branch_id, quote_no, customer_id, quote_date, valid_until, status,
+      currency, subtotal_minor, tax_minor, total_minor, idempotency_key, created_at, updated_at
+    ) VALUES ('quote_b', ?, 'branch_b', 'QT-B', 'customer-b', ?, ?, 'SENT',
+      'KES', 1000, 0, 1000, 'quote-b-idem', ?, ?)`).run(businessId, now.slice(0, 10), now.slice(0, 10), now, now);
 
     const reservationBefore = sqlite.prepare(
       'SELECT status, qty_fulfilled FROM stock_reservations WHERE business_id = ? AND id = ?'
@@ -264,6 +276,43 @@ test('04B-9 inventory and warehouse mutations deny foreign-branch records withou
       sqlite.prepare('SELECT status, qty_fulfilled FROM stock_reservations WHERE business_id = ? AND id = ?')
         .get(businessId, 'reservation_b'),
       reservationBefore
+    );
+
+    const foreignOrderReservation = await requestJson(env, {
+      token, method: 'POST', path: '/api/v2/warehouse/reservations',
+      staffId: 'authz_manager_wh_writes',
+      body: {
+        business_id: businessId, branch_id: 'branch_a', warehouse_id: 'default',
+        sku_id: 'sku_main', reference_type: 'SALES_ORDER', reference_id: 'order_b',
+        qty: 1, idempotency_key: 'reserve-order-foreign',
+      },
+    });
+    assert.equal(foreignOrderReservation.status, 404);
+    const foreignQuoteReservation = await requestJson(env, {
+      token, method: 'POST', path: '/api/v2/warehouse/reservations',
+      staffId: 'authz_manager_wh_writes',
+      body: {
+        business_id: businessId, branch_id: 'branch_a', warehouse_id: 'default',
+        sku_id: 'sku_main', reference_type: 'QUOTE', reference_id: 'quote_b',
+        qty: 1, idempotency_key: 'reserve-quote-foreign',
+      },
+    });
+    assert.equal(foreignQuoteReservation.status, 404);
+    const unsupportedHold = await requestJson(env, {
+      token, method: 'POST', path: '/api/v2/warehouse/reservations',
+      staffId: 'authz_manager_wh_writes',
+      body: {
+        business_id: businessId, branch_id: 'branch_a', warehouse_id: 'default',
+        sku_id: 'sku_main', reference_type: 'POS_HOLD', reference_id: 'pos-hold-unknown',
+        qty: 1, idempotency_key: 'reserve-pos-hold-unverified',
+      },
+    });
+    assert.equal(unsupportedHold.status, 404);
+    assert.equal(
+      Number((sqlite.prepare(
+        'SELECT COUNT(*) AS count FROM stock_reservations WHERE business_id = ? AND idempotency_key IN (?, ?, ?)'
+      ).get(businessId, 'branch_a:reserve-order-foreign', 'branch_a:reserve-quote-foreign', 'branch_a:reserve-pos-hold-unverified') as { count: number }).count),
+      0
     );
 
     const transferBefore = sqlite.prepare(
