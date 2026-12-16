@@ -2744,15 +2744,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/lpg/transactions', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const cylinderId = cleanText(body.cylinder_id, 60);
         const txTypeRaw = String(body.tx_type || 'SWAP_REFILL').toUpperCase() as LpgTransactionType;
         const txType = VALID_LPG_TX.has(txTypeRaw) ? txTypeRaw : 'SWAP_REFILL';
@@ -2769,6 +2762,19 @@ export const energySolarModule: WorkerModule = {
         if (!cyl) {
           throw new GuardError(404, 'CYLINDER_NOT_FOUND', 'LPG cylinder record not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, cyl.branch_id);
+        if (requestedBranchId && requestedBranchId !== cyl.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'LPG cylinder belongs to a different branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_lpg_transactions'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         await ensureEnergyCoaAndPolicySeeds(ctx.env.DB, businessId);
         const policies = await loadEnergyPolicyRules(ctx.env.DB, businessId);
@@ -2942,7 +2948,7 @@ export const energySolarModule: WorkerModule = {
                  issued_customer_deposits_qty = ?,
                  total_deposit_liability_minor = ?,
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             nextFullQty,
             nextEmptyQty,
@@ -2950,7 +2956,8 @@ export const energySolarModule: WorkerModule = {
             nextDepositLiability,
             nowIso,
             cyl.id,
-            businessId
+            businessId,
+            branchId
           ),
           buildIdempotencyStatement(
             ctx.env.DB,
