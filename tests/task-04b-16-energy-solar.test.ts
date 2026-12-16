@@ -3,7 +3,8 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
-import { createSqliteD1Adapter, applySqliteMigrations } from './helpers/testDb.ts';
+import { createSqliteD1Adapter } from './helpers/testDb.ts';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 type TestEnv = Parameters<typeof workerApp.fetch>[1];
