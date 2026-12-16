@@ -1436,7 +1436,7 @@ export function computeVerticalSpecificKpis(opts: {
         subtitle:
           vertical === 'Energy'
             ? 'Active PAYG solar & battery balances'
-            : 'Active Lipa-Polepole & Hire Purchase balances',
+            : 'Active installment and hire-purchase balances',
         account_code: '1120',
         tone: 'neutral',
       },
