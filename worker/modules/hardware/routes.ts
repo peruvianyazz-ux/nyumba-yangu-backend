@@ -343,6 +343,50 @@ async function assertHardwareProjectBranch(
   }
 }
 
+type HardwareBranchResourceTable =
+  | 'hw_contractors'
+  | 'hw_boqs'
+  | 'hw_quotations'
+  | 'hw_project_invoices'
+  | 'hw_deliveries'
+  | 'hw_supplier_quotes'
+  | 'hw_dimensional_items'
+  | 'hw_stock_pieces'
+  | 'hw_policy_rules'
+  | 'hw_tax_rules';
+
+async function assertHardwareResourceBranch(
+  db: Env['DB'],
+  businessId: string,
+  table: HardwareBranchResourceTable,
+  id: string,
+  branchId: string
+): Promise<void> {
+  const resource = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<{ branch_id: string }>();
+  if (!resource || resource.branch_id !== branchId) {
+    throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+  }
+}
+
+async function assertHardwareSkuBranchIfExists(
+  db: Env['DB'],
+  businessId: string,
+  skuId: string,
+  branchId: string
+): Promise<void> {
+  const rows = await db
+    .prepare('SELECT branch_id FROM hw_dimensional_items WHERE business_id = ? AND sku_id = ?')
+    .bind(businessId, skuId)
+    .all<{ branch_id: string }>();
+  const found = rows.results || [];
+  if (found.length > 0 && !found.some((row) => row.branch_id === branchId)) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+  }
+}
+
 async function checkHardwareBranchReplay(
   db: Env['DB'],
   businessId: string,
