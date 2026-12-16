@@ -72,6 +72,11 @@ test('reporting policy and rule IDs cannot overwrite another business', async ()
     assert.equal(policy.status, 409);
     const rule = await call(env, 'token_reporting_a', 'POST', '/api/v2/reporting/rules', { id: ruleId, rule_code: 'ATTACK_RULE', rule_value_text: 'overwritten', idempotency_key: 'foreign-rule-id' });
     assert.equal(rule.status, 409);
+
+    const ownPolicy = await call(env, 'token_reporting_a', 'POST', '/api/v2/reporting/policies', { id: 'reporting_policy_own_a', legal_entity_id: 'entity_biz_reporting_a', reporting_framework: 'IFRS_SME', effective_from: '2026-01-01', idempotency_key: 'own-policy-id' });
+    assert.equal(ownPolicy.status, 200);
+    const ownRule = await call(env, 'token_reporting_a', 'POST', '/api/v2/reporting/rules', { id: 'reporting_rule_own_a', rule_code: 'OWN_RULE', rule_value_text: 'valid', idempotency_key: 'own-rule-id' });
+    assert.equal(ownRule.status, 200);
     assert.deepEqual({ ...(sqlite.prepare('SELECT business_id, legal_entity_id, reporting_framework FROM entity_accounting_policies WHERE id = ?').get(policyId) as Record<string, unknown>) }, { ...beforePolicy });
     assert.deepEqual({ ...(sqlite.prepare('SELECT business_id, rule_code, rule_value_text FROM reporting_policy_rules WHERE id = ?').get(ruleId) as Record<string, unknown>) }, { ...beforeRule });
   } finally { sqlite.close(); }
@@ -85,6 +90,9 @@ test('reporting notes reject legal entities owned by another business', async ()
     const response = await call(env, 'token_reporting_a', 'POST', '/api/v2/reporting/notes', { legal_entity_id: 'entity_biz_reporting_b', note_code: 'FOREIGN_ENTITY_NOTE', title: 'Foreign note', narrative: 'Must not be written', idempotency_key: 'foreign-entity-note' });
     assert.equal(response.status, 404);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM entity_note_disclosures WHERE note_code = ?').get('FOREIGN_ENTITY_NOTE') as {n:number}).n, 0);
+    const ownNote = await call(env, 'token_reporting_a', 'POST', '/api/v2/reporting/notes', { legal_entity_id: 'entity_biz_reporting_a', note_code: 'OWN_ENTITY_NOTE', title: 'Own entity note', narrative: 'Valid same-tenant disclosure', idempotency_key: 'own-entity-note' });
+    assert.equal(ownNote.status, 200);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM entity_note_disclosures WHERE business_id = ? AND note_code = ?').get('biz_reporting_a', 'OWN_ENTITY_NOTE') as {n:number}).n, 1);
   } finally { sqlite.close(); }
 });
 
@@ -92,13 +100,20 @@ test('statements and drilldown default to assigned branch and reject another bra
   const { sqlite, env } = setup();
   try {
     seedBusiness(sqlite, 'biz_reporting_scope', 'token_reporting_scope');
+    const now = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)`).run('entity_reporting_scope_b', 'org_biz_reporting_scope', 'biz_reporting_scope', 'Secondary Entity', now, now);
+    sqlite.prepare(`UPDATE branches SET legal_entity_id = ? WHERE business_id = ? AND id = 'branch_b'`).run('entity_reporting_scope_b', 'biz_reporting_scope');
     seedBranchManager(sqlite, 'biz_reporting_scope', 'staff_reporting_scope_a');
     const statement = await call(env, 'token_reporting_scope', 'GET', '/api/v2/reporting/statements?period_ym=2026-12', undefined, 'staff_reporting_scope_a');
     assert.equal(statement.status, 200);
     assert.equal((statement.json.report as Record<string, unknown>).branch_id, 'branch_a');
+    assert.deepEqual((statement.json.branches as Array<{id:string}>).map((row) => row.id), ['branch_a']);
+    assert.deepEqual((statement.json.entities as Array<{id:string}>).map((row) => row.id), ['entity_biz_reporting_scope']);
     assert.equal((await call(env, 'token_reporting_scope', 'GET', '/api/v2/reporting/statements?period_ym=2026-12&branch_id=branch_b', undefined, 'staff_reporting_scope_a')).status, 403);
+    assert.equal((await call(env, 'token_reporting_scope', 'GET', '/api/v2/reporting/statements?period_ym=2026-12&legal_entity_id=entity_reporting_scope_b', undefined, 'staff_reporting_scope_a')).status, 403);
     assert.equal((await call(env, 'token_reporting_scope', 'GET', '/api/v2/reporting/drilldown?account_code=1000&period_ym=2026-12', undefined, 'staff_reporting_scope_a')).status, 200);
     assert.equal((await call(env, 'token_reporting_scope', 'GET', '/api/v2/reporting/drilldown?account_code=1000&period_ym=2026-12&branch_id=branch_b', undefined, 'staff_reporting_scope_a')).status, 403);
+    assert.equal((await call(env, 'token_reporting_scope', 'GET', '/api/v2/reporting/drilldown?account_code=1000&period_ym=2026-12&legal_entity_id=entity_reporting_scope_b', undefined, 'staff_reporting_scope_a')).status, 403);
   } finally { sqlite.close(); }
 });
 
