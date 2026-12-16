@@ -1332,7 +1332,7 @@ export default function App() {
         </React.Suspense>
       ) : (
         <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-8">
-          {/* Adaptive Top Bar (<768px compact bar + drawer; >=768px desktop primary nav + More dropdown) */}
+          {/* Adaptive Top Bar (<1024px compact bar + drawer; >=1024px desktop primary nav + More dropdown) */}
           <header className="sticky top-0 z-30 safe-top bg-white border-b border-gray-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="maze-container px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
               {/* Brand Left */}
@@ -1526,7 +1526,7 @@ export default function App() {
                 </div>
               </nav>
 
-              {/* Right Utility Strip: Mobile (<768px) shows Basket/Trip + Hamburger; Desktop (>=768px) shows Sync/Messages/Account */}
+              {/* Right Utility Strip: Mobile (<1024px) shows Basket/Trip + Hamburger; Desktop (>=1024px) shows Sync/Messages/Account */}
               <div className="flex items-center gap-1.5 shrink-0">
                 {!isOnline && (
                   <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C2410C] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg">
