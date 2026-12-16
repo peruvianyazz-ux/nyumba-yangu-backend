@@ -1596,9 +1596,6 @@ export const procurementModule: WorkerModule = {
       const poId = String(params.id || '').trim();
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
-
       try {
         const poRow = await env.DB
           .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1607,14 +1604,17 @@ export const procurementModule: WorkerModule = {
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.create', poRow.branch_id);
+        const poBranchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.create', poBranchId);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const actorUid = effectiveActorUid(ctx);
         const nowIso = new Date().toISOString();
         const rules = await ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid);
         const policy = resolveProcurementPolicyBundle(rules, {
           business_id: businessId,
-          branch_id: poRow.branch_id,
+          branch_id: poBranchId,
           as_of_date: poRow.po_date,
         });
 
@@ -1662,7 +1662,7 @@ export const procurementModule: WorkerModule = {
                    approved_by = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_by END,
                    approved_at = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_at END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               transition.next_status,
@@ -1676,7 +1676,8 @@ export const procurementModule: WorkerModule = {
               nowIso,
               nowIso,
               businessId,
-              poId
+              poId,
+              poBranchId
             )
         );
 
@@ -1703,7 +1704,7 @@ export const procurementModule: WorkerModule = {
         await runBatches(env.DB, stmts);
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId: poBranchId,
           actorUid,
           actorRole: ctx.role,
           eventType: 'procurement.po.submit',
@@ -1724,9 +1725,6 @@ export const procurementModule: WorkerModule = {
       const poId = String(params.id || '').trim();
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
-
       try {
         const poRow = await env.DB
           .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1735,7 +1733,21 @@ export const procurementModule: WorkerModule = {
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.approve', poRow.branch_id);
+        const poBranchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.approve', poBranchId);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+        if (poRow.approval_id) {
+          const approvalRow = await env.DB.prepare(
+            'SELECT entity_type, entity_id, branch_id FROM approvals WHERE business_id = ? AND id = ? LIMIT 1'
+          )
+            .bind(businessId, poRow.approval_id)
+            .first<{ entity_type: string; entity_id: string; branch_id: string }>();
+          if (!approvalRow || approvalRow.entity_type !== 'purchase_order' ||
+            approvalRow.entity_id !== poRow.id || approvalRow.branch_id !== poBranchId) {
+            throw new GuardError(409, 'APPROVAL_SCOPE_MISMATCH', 'The approval does not belong to this purchase order and branch.');
+          }
+        }
 
         const actorUid = effectiveActorUid(ctx);
         const nowIso = new Date().toISOString();
@@ -1762,7 +1774,7 @@ export const procurementModule: WorkerModule = {
                    approved_by = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_by END,
                    approved_at = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_at END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               outcome.next_status,
@@ -1774,7 +1786,8 @@ export const procurementModule: WorkerModule = {
               nowIso,
               nowIso,
               businessId,
-              poId
+              poId,
+              poBranchId
             ),
         ];
 
@@ -1790,7 +1803,7 @@ export const procurementModule: WorkerModule = {
               .prepare(
                 `UPDATE approvals
                  SET status = ?, decided_by_uid = ?, decided_at = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND entity_type = 'purchase_order' AND entity_id = ? AND branch_id = ?`
               )
               .bind(
                 aprStatus,
@@ -1798,7 +1811,9 @@ export const procurementModule: WorkerModule = {
                 outcome.completed ? nowIso : null,
                 nowIso,
                 businessId,
-                poRow.approval_id
+                poRow.approval_id,
+                poRow.id,
+                poBranchId
               )
           );
         }
@@ -1824,7 +1839,7 @@ export const procurementModule: WorkerModule = {
         await runBatches(env.DB, stmts);
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId: poBranchId,
           actorUid,
           actorRole: ctx.role,
           eventType: decision === 'APPROVE' ? 'procurement.po.approve' : 'procurement.po.reject',
@@ -1845,9 +1860,6 @@ export const procurementModule: WorkerModule = {
       const poId = String(params.id || '').trim();
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
-
       try {
         const poRow = await env.DB
           .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1856,7 +1868,10 @@ export const procurementModule: WorkerModule = {
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.approve', poRow.branch_id);
+        const poBranchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.approve', poBranchId);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         if (poRow.status !== 'APPROVED') {
           throw new GuardError(
@@ -1881,9 +1896,9 @@ export const procurementModule: WorkerModule = {
             .prepare(
               `UPDATE purchase_orders
                SET status = 'ISSUED', issued_by = ?, issued_at = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
-            .bind(actorUid, nowIso, nowIso, businessId, poId),
+            .bind(actorUid, nowIso, nowIso, businessId, poId, poBranchId),
         ];
 
         for (const ln of poLines) {
@@ -1930,7 +1945,7 @@ export const procurementModule: WorkerModule = {
         await runBatches(env.DB, stmts);
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId: poBranchId,
           actorUid,
           actorRole: ctx.role,
           eventType: 'procurement.po.issue',
@@ -1951,9 +1966,6 @@ export const procurementModule: WorkerModule = {
       const poId = String(params.id || '').trim();
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
-
       const poRow = await env.DB
         .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, poId)
@@ -1961,7 +1973,10 @@ export const procurementModule: WorkerModule = {
       if (!poRow) {
         throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
       }
-      requirePermission(ctx, 'purchases.approve', poRow.branch_id);
+      const poBranchId = resolveBranchId(ctx, poRow.branch_id);
+      requirePermission(ctx, 'purchases.approve', poBranchId);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       if (
         poRow.status !== 'DRAFT' &&
@@ -1980,8 +1995,8 @@ export const procurementModule: WorkerModule = {
       const payload = { ok: true, business_id: businessId, purchase_order: updatedPo };
       await runBatches(env.DB, [
         env.DB
-          .prepare(`UPDATE purchase_orders SET status = 'CANCELLED', updated_at = ? WHERE business_id = ? AND id = ?`)
-          .bind(nowIso, businessId, poId),
+          .prepare(`UPDATE purchase_orders SET status = 'CANCELLED', updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?`)
+          .bind(nowIso, businessId, poId, poBranchId),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'purchase_orders', poId, payload, nowIso),
       ]);
       return jsonResponse(payload, 200);
@@ -2061,9 +2076,6 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
-
       try {
         const poId = cleanText(body.po_id, 64);
         if (!poId) {
@@ -2085,7 +2097,10 @@ export const procurementModule: WorkerModule = {
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.create', poRow.branch_id);
+        const poBranchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.create', poBranchId);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const poLines = poLinesRes.results || [];
         const grnInputs = (Array.isArray(body.lines) ? body.lines : []) as GrnLineInput[];
@@ -2172,14 +2187,15 @@ export const procurementModule: WorkerModule = {
                SET status = ?,
                    received_value_minor = received_value_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               validated.next_po_status,
               validated.accepted_value_minor,
               nowIso,
               businessId,
-              poRow.id
+              poRow.id,
+              poBranchId
             ),
         ];
 
@@ -2239,14 +2255,15 @@ export const procurementModule: WorkerModule = {
               .prepare(
                 `UPDATE purchase_order_lines
                  SET qty_received = ?, qty_rejected = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND po_id = ?`
               )
               .bind(
                 ln.next_po_qty_received,
                 ln.next_po_qty_rejected,
                 nowIso,
                 businessId,
-                ln.po_line_id
+                ln.po_line_id,
+                poRow.id
               )
           );
 
@@ -2431,9 +2448,6 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
-
       try {
         const poId = cleanText(body.po_id, 64);
         const billNo = cleanText(body.bill_no, 64);
@@ -2459,10 +2473,10 @@ export const procurementModule: WorkerModule = {
           env.DB
             .prepare(
               `SELECT * FROM goods_received_notes
-               WHERE business_id = ? AND po_id = ? AND status != 'VOID'
+               WHERE business_id = ? AND po_id = ? AND branch_id = ? AND status != 'VOID'
                ORDER BY received_date ASC LIMIT 100`
             )
-            .bind(businessId, poId)
+            .bind(businessId, poId, poRow.branch_id)
             .all<GoodsReceivedNoteRecord>(),
           env.DB
             .prepare(
@@ -2477,11 +2491,21 @@ export const procurementModule: WorkerModule = {
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.approve', poRow.branch_id);
+        const poBranchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.approve', poBranchId);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const poLines = poLinesRes.results || [];
         const grns = grnsRes.results || [];
         const grnLines = grnLinesRes.results || [];
+        if (grns.some((grn) => grn.branch_id !== poBranchId || grn.po_id !== poRow.id)) {
+          throw new GuardError(409, 'GRN_SCOPE_MISMATCH', 'A goods receipt is not linked to this purchase order and branch.');
+        }
+        const grnIds = new Set(grns.map((grn) => grn.id));
+        if (grnLines.some((line) => line.po_id !== poRow.id || !grnIds.has(line.grn_id))) {
+          throw new GuardError(409, 'GRN_LINE_SCOPE_MISMATCH', 'A receipt line is not linked to this purchase order and its selected receipts.');
+        }
         if (grns.length === 0 || grnLines.length === 0) {
           throw new GuardError(
             409,
@@ -2740,9 +2764,9 @@ export const procurementModule: WorkerModule = {
                 .prepare(
                   `UPDATE goods_received_note_lines
                    SET qty_matched = MIN(qty_accepted, qty_matched + ?)
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND id = ? AND po_id = ?`
                 )
-                .bind(ln.bill_qty, businessId, ln.grn_line_id)
+                .bind(ln.bill_qty, businessId, ln.grn_line_id, poRow.id)
             );
           }
           baseStatements.push(
@@ -2750,9 +2774,9 @@ export const procurementModule: WorkerModule = {
               .prepare(
                 `UPDATE purchase_order_lines
                  SET qty_billed = qty_billed + ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND po_id = ?`
               )
-              .bind(ln.bill_qty, nowIso, businessId, ln.po_line_id)
+              .bind(ln.bill_qty, nowIso, businessId, ln.po_line_id, poRow.id)
           );
           if (ln.sku_id) {
             baseStatements.push(
@@ -2796,22 +2820,23 @@ export const procurementModule: WorkerModule = {
                SET billed_value_minor = billed_value_minor + ?,
                    status = CASE WHEN ? = 1 THEN 'CLOSED' ELSE status END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               evalResult.bill_total_minor,
               allPoLinesBilled ? 1 : 0,
               nowIso,
               businessId,
-              poRow.id
+              poRow.id,
+              poBranchId
             ),
           env.DB
             .prepare(
               `UPDATE goods_received_notes
                SET status = 'MATCHED'
-               WHERE business_id = ? AND po_id = ? AND status = 'POSTED'`
+               WHERE business_id = ? AND po_id = ? AND branch_id = ? AND status = 'POSTED'`
             )
-            .bind(businessId, poRow.id)
+            .bind(businessId, poRow.id, poBranchId)
         );
 
         baseStatements.unshift(
