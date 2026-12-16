@@ -1617,15 +1617,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/equipment/:id/claims', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const equip = await ctx.env.DB.prepare(
           `SELECT * FROM energy_equipment_register WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -1634,6 +1627,19 @@ export const energySolarModule: WorkerModule = {
         if (!equip) {
           throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment serial record not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, equip.branch_id);
+        if (requestedBranchId && requestedBranchId !== equip.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Equipment belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_warranty_claims'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const issueSummary = cleanText(body.issue_summary, 240);
         if (!issueSummary) {
@@ -1725,8 +1731,8 @@ export const energySolarModule: WorkerModule = {
             claim.updated_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE energy_equipment_register SET status = ?, updated_at = ? WHERE id = ? AND business_id = ?`
-          ).bind(nextEquipStatus, nowIso, equip.id, businessId),
+            `UPDATE energy_equipment_register SET status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(nextEquipStatus, nowIso, equip.id, businessId, branchId),
           buildIdempotencyStatement(
             ctx.env.DB,
             businessId,
