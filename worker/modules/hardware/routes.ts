@@ -2563,12 +2563,21 @@ export const hardwareModule: WorkerModule = {
     // 15. Schedule Site Delivery
     router.post('/api/v2/hardware/deliveries', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const projectId = cleanText(body.project_id, 64);
+      if (projectId) await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, false);
+      const contractorId = cleanText(body.contractor_id, 64);
+      if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
+      const quotationId = cleanText(body.quotation_id, 64);
+      if (quotationId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_quotations', quotationId, branchId);
+      const invoiceId = cleanText(body.invoice_id, 64);
+      if (invoiceId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_project_invoices', invoiceId, branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId);
       if (replay) return jsonResponse(replay);
 
       const siteAddress = cleanText(body.site_address, 180);
@@ -2610,12 +2619,12 @@ export const hardwareModule: WorkerModule = {
             businessId,
             branchId,
             deliveryNo,
-            cleanText(body.project_id, 64),
+            projectId,
             cleanText(body.project_name, 140),
-            cleanText(body.contractor_id, 64),
+            contractorId,
             cleanText(body.contractor_name, 120),
-            cleanText(body.quotation_id, 64),
-            cleanText(body.invoice_id, 64),
+            quotationId,
+            invoiceId,
             cleanIsoDate(body.scheduled_date, todayIsoDate()),
             timeWindow,
             siteAddress,
@@ -2641,23 +2650,24 @@ export const hardwareModule: WorkerModule = {
     // 16. Update Delivery Dispatch / POD Status
     router.post('/api/v2/hardware/deliveries/:id/status', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const existing = await env.DB
+        .prepare('SELECT * FROM hw_deliveries WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareDeliveryRecord>();
+      if (!existing) throw new GuardError(404, 'DELIVERY_NOT_FOUND', 'Delivery schedule not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, existing.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId);
       if (replay) return jsonResponse(replay);
 
       const nextStatus = String(body.status || '').trim().toUpperCase();
       if (!['LOADING', 'IN_TRANSIT', 'DELIVERED', 'PARTIAL', 'CANCELLED'].includes(nextStatus)) {
         throw new GuardError(400, 'INVALID_STATUS', 'Unsupported delivery status.');
       }
-
-      const existing = await env.DB
-        .prepare('SELECT * FROM hw_deliveries WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, params.id)
-        .first<HardwareDeliveryRecord>();
-      if (!existing) throw new GuardError(404, 'DELIVERY_NOT_FOUND', 'Delivery schedule not found.');
 
       const nowIso = new Date().toISOString();
       const dispatchedAt =
@@ -2677,7 +2687,7 @@ export const hardwareModule: WorkerModule = {
                  delivered_at = ?,
                  signed_by = COALESCE(?, signed_by),
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
           .bind(
             nextStatus,
@@ -2688,6 +2698,7 @@ export const hardwareModule: WorkerModule = {
             cleanText(body.signed_by, 100),
             nowIso,
             businessId,
+            branchId,
             existing.id
           ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'hw_deliveries', existing.id, result, nowIso),
