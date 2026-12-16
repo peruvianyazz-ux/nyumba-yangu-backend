@@ -153,7 +153,7 @@ async function checkEnergySolarBranchReplay(
         ? parsed as Record<string, unknown>
         : null;
     } catch {
-      return null;
+      throw new GuardError(409, 'IDEMPOTENCY_REPLAY_INVALID', 'Stored Energy & Solar idempotency result is invalid.');
     }
   }
   return null;
@@ -188,7 +188,7 @@ async function checkEnergySolarConsolidatedReplay(
         ? parsed as Record<string, unknown>
         : null;
     } catch {
-      return null;
+      throw new GuardError(409, 'IDEMPOTENCY_REPLAY_INVALID', 'Stored PAYG arrears idempotency result is invalid.');
     }
   }
   return null;
