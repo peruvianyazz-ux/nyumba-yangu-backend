@@ -42,7 +42,6 @@ import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import {
-  CONSUMER_GALLERY_BANNERS,
   SHOWCASE_CATEGORY_TILES,
   VISUAL_BANNERS,
 } from '../lib/visualAssets.ts';
@@ -720,25 +719,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Editorial Pantry Showcase Hero & Quick Controls */}
-      <div className="relative overflow-hidden rounded-3xl border border-[#194EB0]/25 bg-[#0F172A] shadow-md shadow-[#1F5FCF]/10">
+      <div className="relative overflow-hidden rounded-2xl border border-slate-200/75 bg-white/78 shadow-sm backdrop-blur-xl">
         <img
           src={VISUAL_BANNERS.homePantry}
           alt="Organized East African home pantry with fresh produce and kitchen staples"
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-80"
+          className="absolute right-0 top-0 hidden h-full w-[34%] object-cover object-center sm:block"
           referrerPolicy="no-referrer"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/94 via-[#152B56]/84 to-[#152B56]/35" />
 
-        <div className="relative z-10 p-4 sm:p-5 flex flex-col gap-4">
+        <div className="relative z-10 p-4 sm:p-5 sm:pr-[36%] flex flex-col gap-4">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-200">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">
                 Pantry &amp; Household Ledger
               </p>
-              <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-white tracking-tight">
+              <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
                 {MONTH_NAMES[viewMonth]} {viewYear} Household Overview
               </h2>
-              <p className="mt-0.5 text-xs text-blue-100/90 tabular-nums">
+              <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
                 {data.products.length} tracked items · {data.purchases.length} purchases logged ·{' '}
                 {(data.subscriptions || []).length} recurring bills · {dailyHabitsDone}/{dailyHabitsTotal} habits today
               </p>
@@ -759,8 +757,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   onClick={() => handleSelectPanelTab(btn.id)}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold min-h-[38px] transition-colors ${
                     panelTab === btn.id
-                      ? 'bg-[#1F5FCF] border-blue-300/60 text-white shadow-sm'
-                      : 'bg-white/12 border-white/25 text-white hover:bg-white/20 backdrop-blur-sm'
+                      ? 'bg-[#536779] border-slate-500 text-white shadow-sm'
+                      : 'bg-white/75 border-slate-200 text-slate-700 hover:bg-white backdrop-blur-sm'
                   }`}
                 >
                   {btn.icon}
@@ -776,11 +774,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
 
           {!readOnly && (
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/15">
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
               <button
                 type="button"
                 onClick={() => openPurchaseModal()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-sm min-h-[38px]"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] shadow-sm min-h-[38px]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Record Purchase
@@ -788,7 +786,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <button
                 type="button"
                 onClick={openSubscriptionModal}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/30 bg-white/95 text-[#1F5FCF] text-xs font-semibold hover:bg-white min-h-[38px]"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white/85 text-[#536779] text-xs font-semibold hover:bg-white min-h-[38px]"
               >
                 <CreditCard className="w-3.5 h-3.5" />
                 Record Subscription
@@ -814,7 +812,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     error: '',
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/30 bg-white/15 text-white text-xs font-semibold hover:bg-white/25 backdrop-blur-sm min-h-[38px]"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white/75 text-slate-700 text-xs font-semibold hover:bg-white backdrop-blur-sm min-h-[38px]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 New Product
@@ -847,36 +845,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             } bento-glass p-4 sm:p-5 flex-col`}
           >
             {/* Vibrant Grocery Aisle Showcase Header */}
-            <div className="relative overflow-hidden rounded-2xl bg-[#0F172A] text-white p-4 shadow-sm border border-blue-400/20">
-              <img
-                src={CONSUMER_GALLERY_BANNERS.freshGroceryAisles}
-                alt="Fresh grocery aisles and organized household shelves"
-                className="absolute inset-0 w-full h-full object-cover object-center opacity-75"
-                referrerPolicy="no-referrer"
-              />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45" />
+            <div className="relative overflow-hidden rounded-2xl bg-white/78 text-slate-900 p-4 shadow-sm border border-slate-200/75 backdrop-blur-xl">
               <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-sky-300">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
                     Pantry Aisles &amp; Stock
                   </p>
-                  <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight mt-0.5">
+                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight mt-0.5">
                     Product Catalog
                   </h2>
-                  <p className="text-xs text-blue-100/90 mt-0.5 tabular-nums">
+                  <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
                     {filteredProducts.length} of {data.products.length} items · Active date:{' '}
                     {formatDisplayDate(selectedIso)}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/25 backdrop-blur-md px-3 py-1 text-[11px] font-semibold text-white">
+                  <label className="inline-flex items-center gap-1.5 rounded-full bg-white border border-slate-200 px-3 py-1 text-[11px] font-semibold text-slate-700">
                     <span>Date:</span>
                     <input
                       type="date"
                       aria-label="Product action date"
                       value={selectedIso}
                       onChange={(e) => setDateFromIso(e.target.value)}
-                      className="bg-transparent text-xs font-mono text-white focus:outline-none [color-scheme:dark]"
+                      className="bg-transparent text-xs font-mono text-slate-700 focus:outline-none"
                     />
                   </label>
                   {!readOnly && (
@@ -894,7 +885,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           error: '',
                         })
                       }
-                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0 min-h-[36px] shadow-sm border border-blue-300/40"
+                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] whitespace-nowrap shrink-0 min-h-[36px] shadow-sm border border-slate-500/40"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       New Product
@@ -924,7 +915,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     }}
                     className={`group text-left rounded-xl border p-2 transition-all flex items-center gap-2 ${
                       isTileActive
-                        ? 'ring-2 ring-[#1F5FCF] border-[#1F5FCF] bg-blue-50/70 shadow-xs'
+                        ? 'ring-2 ring-slate-400 border-slate-500 bg-slate-100/80 shadow-xs'
                         : tile.cardBg
                     }`}
                   >
@@ -1028,7 +1019,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 marketPrices,
               });
               return (
-              <div className="mt-3 p-3.5 rounded-xl bg-gradient-to-br from-[#F5F8FE] to-white border border-blue-200/80 shadow-xs">
+              <div className="mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 shadow-xs">
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex items-center gap-3 min-w-0">
                     <ProductThumbnail
@@ -1155,38 +1146,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </section>
         )}
 
-        {/* Calendar Card (Glassmorphic Ocean-Teal + Warm Golden Aura) */}
+        {/* Calendar Card (Frosted Graphite) */}
         {showCalendarSection && (
           <section
             ref={calendarSectionRef}
             aria-label="Purchase, Subscription and Restock Calendar"
             className="lg:col-span-7 relative overflow-hidden rounded-[28px] p-4 sm:p-6 shadow-[0_24px_60px_rgba(9,32,42,0.28)] flex flex-col"
             style={{
-              background: 'linear-gradient(155deg, #0E3A47 0%, #0C2B37 48%, #091E29 100%)',
+              background: '#26343D',
             }}
           >
-            {/* Ambient warm golden orbs glowing softly behind the frosted glass */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-2 right-3 sm:top-4 sm:right-5 w-32 h-32 sm:w-40 sm:h-40 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(235, 203, 126, 0.92) 0%, rgba(217, 180, 92, 0.52) 55%, rgba(217, 180, 92, 0) 76%)',
-                filter: 'blur(2px)',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-16 -right-12 w-72 h-72 sm:w-88 sm:h-88 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(214, 177, 94, 0.55) 0%, rgba(192, 152, 72, 0.28) 48%, rgba(192, 152, 72, 0) 75%)',
-                filter: 'blur(28px)',
-              }}
-            />
-
             {/* Main Frosted Glass Calendar Frame */}
-            <div className="relative z-10 rounded-[26px] border border-white/25 bg-[#123D49]/35 backdrop-blur-2xl px-4 py-4 sm:px-6 sm:py-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_18px_42px_rgba(6,22,30,0.34)]">
+            <div className="relative z-10 rounded-[26px] border border-white/25 bg-white/[0.055] backdrop-blur-2xl px-4 py-4 sm:px-6 sm:py-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_18px_42px_rgba(6,22,30,0.34)]">
               {/* Top Colored-Dot Legend (Bought · Depleted · Trip / Plan + Sub · Event) */}
               <div
                 aria-label="Calendar dot color legend"
@@ -1823,7 +1794,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 value={productModal.name}
                 disabled={Boolean(productModal.editingName)}
                 onChange={(e) => setProductModal((s) => ({ ...s, name: e.target.value }))}
-                placeholder="e.g. White Maize Flour (Unga)"
+                placeholder="e.g. White Maize Flour"
                 className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
               />
             </div>

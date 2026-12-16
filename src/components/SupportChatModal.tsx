@@ -162,7 +162,7 @@ function renderStatusTicks(opts: {
   if (opts.read) {
     return (
       <span
-        className="inline-flex items-center gap-0.5 text-[#38BDF8] drop-shadow-[0_0_5px_rgba(56,189,248,0.6)]"
+        className="inline-flex items-center gap-0.5 text-slate-300 drop-shadow-[0_0_5px_rgba(203,213,225,0.25)]"
         title="Read"
         aria-label="Read"
       >
@@ -197,26 +197,26 @@ function renderStatusTicks(opts: {
 
 const CHAT_THEMES = {
   consumer: {
-    shellBg: '#090D16',
-    shadow: 'shadow-slate-950/75',
-    auraTop: 'radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(79,70,229,0.08) 55%, rgba(9,13,22,0) 75%)',
-    sidebarBg: '#0D1320',
-    headerBg: 'rgba(13, 19, 32, 0.92)',
-    activeRowBg: 'rgba(37, 99, 235, 0.18)',
-    activeRowBorder: 'rgba(56, 189, 248, 0.42)',
-    unreadPill: 'bg-[#38BDF8] text-slate-950',
-    unreadTime: 'text-[#38BDF8]',
-    accentText: 'text-sky-300',
+    shellBg: '#111418',
+    shadow: 'shadow-black/55',
+    auraTop: 'radial-gradient(circle, rgba(202,210,218,0.12) 0%, rgba(125,137,149,0.055) 55%, rgba(17,20,24,0) 78%)',
+    sidebarBg: '#171B20',
+    headerBg: 'rgba(23, 27, 32, 0.90)',
+    activeRowBg: 'rgba(210, 218, 225, 0.09)',
+    activeRowBorder: 'rgba(210, 218, 225, 0.18)',
+    unreadPill: 'bg-[#D9E0E6] text-[#20262C]',
+    unreadTime: 'text-[#D9E0E6]',
+    accentText: 'text-[#D9E0E6]',
     accentSub: 'text-slate-300/75',
-    myBubbleBg: 'linear-gradient(135deg, #2563EB 0%, #4F46E5 100%)',
-    myBubbleBorder: '1px solid rgba(129, 140, 248, 0.30)',
-    otherBubbleBg: '#162033',
-    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.09)',
-    composerBg: '#11192A',
-    composerBorder: '1px solid rgba(148, 163, 184, 0.22)',
-    sendBtnBg: 'linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%)',
-    plusFabBg: 'linear-gradient(135deg, #38BDF8 0%, #2563EB 100%)',
-    badgeLabel: 'Maze Direct & Stores',
+    myBubbleBg: '#24292F',
+    myBubbleBorder: '1px solid rgba(255, 255, 255, 0.08)',
+    otherBubbleBg: '#353C44',
+    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.10)',
+    composerBg: '#20252B',
+    composerBorder: '1px solid rgba(220, 228, 235, 0.14)',
+    sendBtnBg: '#D6DDE3',
+    plusFabBg: '#D6DDE3',
+    badgeLabel: 'Maze Messages',
   },
   business: {
     shellBg: '#0B141A',
@@ -715,16 +715,18 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     ? isAdmin
       ? 'Broadcast important updates to everyone on Maze'
       : 'Official platform notices · Admin posts only'
-    : isPeerThread && (activeThreadSummary?.shop_name || activeSearchPeer?.shop_name)
-      ? `@${activeThreadSummary?.username || activeSearchPeer?.username} · Verified Business Chat`
-      : theme.badgeLabel;
+    : isPeerThread && (activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor')
+      ? activeThreadSummary?.subtitle || 'Ask about products, availability, prices or services.'
+      : isPeerThread
+        ? 'A place to catch up, share ideas and stay connected.'
+        : theme.badgeLabel;
 
   const totalUnread = threads.reduce((acc, t) => acc + (t.unread || 0), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/72 backdrop-blur-md p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-stretch justify-stretch bg-slate-950/82 backdrop-blur-xl p-0">
       <div
-        className={`relative w-full max-w-4xl rounded-[26px] border border-white/15 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[330px_1fr] md:grid-rows-[minmax(0,1fr)] h-[90vh] max-h-[760px] overflow-hidden text-white`}
+        className={`relative w-full max-w-none rounded-none border-0 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] h-[100dvh] min-h-0 max-h-none overflow-hidden text-white`}
         style={{ background: theme.shellBg }}
         role="dialog"
         aria-modal="true"
@@ -891,7 +893,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="text-sm font-bold text-white truncate">{label}</span>
                           {isAnn && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-cyan-400/20 border border-cyan-300/35 text-cyan-200 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-md bg-white/10 border border-white/15 text-slate-200 text-[9px] font-bold uppercase tracking-wide shrink-0">
                               Official
                             </span>
                           )}
@@ -954,9 +956,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               }}
               title="Open Maze Support & Assistant"
               aria-label="Open Maze Support"
-              className="pointer-events-auto p-0.5 rounded-full bg-black/80 border border-sky-400/35 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
+              className="pointer-events-auto p-0.5 rounded-full bg-black/80 border border-white/20 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
             >
-              <EnergyOrb size="sm" active={sending || loading} />
+              <EnergyOrb size="sm" tone={appMode === "business" ? "business" : "neutral"} active={sending || loading} />
             </button>
             <button
               type="button"
@@ -1001,8 +1003,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           }}
         >
           {dragOverFeed && (
-            <div className="pointer-events-none absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-sky-300/80 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-center p-6">
-              <Paperclip className="w-8 h-8 text-sky-300" />
+            <div className="pointer-events-none absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-slate-300/70 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-center p-6">
+              <Paperclip className="w-8 h-8 text-slate-200" />
               <p className="text-sm font-bold text-white">Drop photos, videos, audio or documents to stage</p>
               <p className="text-xs text-white/70">Local browser preview only until cloud storage is enabled</p>
             </div>
@@ -1023,7 +1025,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               </button>
 
               {!isAnnouncements && !isPeerThread && !isAdmin ? (
-                <EnergyOrb size="sm" active={sending || loading || Boolean(draft.trim())} />
+                <EnergyOrb size="sm" tone={appMode === "business" ? "business" : "neutral"} active={sending || loading || Boolean(draft.trim())} />
               ) : (
                 <StoreAvatar
                   icon={
@@ -1052,7 +1054,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                   )}
                   {isAnnouncements && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-400/20 border border-cyan-300/35 text-cyan-200 text-[10px] font-bold shrink-0">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/10 border border-white/15 text-slate-200 text-[10px] font-bold shrink-0">
                       <Megaphone className="w-3 h-3" />
                       All Users
                     </span>
@@ -1182,6 +1184,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 ) : (
                   <EnergyOrb
                     size="lg"
+                    tone={appMode === 'business' ? 'business' : 'neutral'}
                     active={sending || loading || Boolean(draft.trim())}
                     className="mb-5"
                   />
@@ -1199,15 +1202,19 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     ? isAdmin
                       ? 'Broadcast updates, promos, or system alerts below. Every consumer and business user on Maze receives them here.'
                       : 'Important updates, maintenance alerts, and official news from Maze Admin will appear right here.'
-                    : isPeerThread && !activeThreadSummary
-                      ? 'Send your message below to start the direct chat with this vendor or member.'
+                    : isPeerThread
+                      ? activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor'
+                        ? `Ask ${headerTitle} about products, availability, prices or services.`
+                        : `A good conversation starts with a simple hello. Share a question, recommendation or useful tip with ${headerTitle}.`
                       : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting with multiple stores & members.`}
                 </p>
 
                 {!isAnnouncements && (
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-md">
                     {(isPeerThread
-                      ? ['Is this item in stock today?', 'What is delivery fee & ETA?', 'Share wholesale price']
+                      ? activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor'
+                        ? ['Is this item in stock today?', 'What is the delivery fee and ETA?', 'Share your current prices']
+                        : ['What have you been up to?', 'Share a recommendation', 'Let’s plan something together']
                       : ['Check order or payment status', 'How do I verify my storefront?', 'Report a pricing issue']
                     ).map((prompt) => (
                       <button
@@ -1293,7 +1300,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                       </div>
                     )}
                     <div
-                      className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
+                      className={`maze-chat-result-enter flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
                     >
                       {!mine && (
                         <StoreAvatar
@@ -1328,7 +1335,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                               <BadgeCheck className="w-3 h-3 text-emerald-400 shrink-0" />
                             )}
                             {isAnnouncements && (
-                              <span className="px-1.5 py-0.2 rounded bg-cyan-400/20 text-cyan-200 text-[9px] font-bold">
+                              <span className="px-1.5 py-0.2 rounded bg-white/10 text-slate-200 text-[9px] font-bold">
                                 ADMIN
                               </span>
                             )}
@@ -1385,7 +1392,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           {isReadOnlyChannel ? (
             <div className="relative z-10 p-3.5 sm:p-4 border-t border-white/12 bg-slate-950/35 backdrop-blur-md shrink-0">
               <div className="flex items-center justify-center gap-2 rounded-full border border-white/18 bg-white/[0.07] px-4 py-2.5 text-xs text-white/80">
-                <Lock className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-slate-300 shrink-0" />
                 <span>Only Maze Admin can send messages in this announcements channel.</span>
               </div>
             </div>
@@ -1522,7 +1529,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           }}
                           className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-white/10 border border-white/20 text-slate-200 flex items-center justify-center shrink-0">
                             <ImageIcon className="w-4 h-4" />
                           </span>
                           <div>

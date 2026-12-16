@@ -54,8 +54,8 @@ export const SYSTEM_ROLE_DEFINITIONS: readonly SystemRoleDefinition[] = [
   { key: 'cash', label: 'Cash in Till', account_type: 'ASSET', default_code: '1010', description: 'Physical till, cash drawer, and cash refunds' },
   { key: 'mpesa', label: 'M-Pesa / Mobile Wallet', account_type: 'ASSET', default_code: '1020', description: 'M-Pesa Till, Paybill, and QR collections' },
   { key: 'bank', label: 'Bank & PDQ Settlement', account_type: 'ASSET', default_code: '1030', description: 'Bank accounts and card PDQ settlements' },
-  { key: 'receivables', label: 'Accounts Receivable (Deni)', account_type: 'ASSET', default_code: '1100', description: 'Standard customer credit invoices' },
-  { key: 'installment_receivables', label: 'Installment Receivables', account_type: 'ASSET', default_code: '1120', description: 'Hire-purchase / Lipa-Polepole receivables' },
+  { key: 'receivables', label: 'Accounts Receivable', account_type: 'ASSET', default_code: '1100', description: 'Standard customer credit invoices' },
+  { key: 'installment_receivables', label: 'Installment Receivables', account_type: 'ASSET', default_code: '1120', description: 'Hire-purchase and installment receivables' },
   { key: 'ecl_allowance', label: 'ECL Allowance (Contra-AR)', account_type: 'ASSET', default_code: '1150', description: 'Expected credit loss provision' },
   { key: 'inter_branch_due_from', label: 'Inter-Branch Due-From', account_type: 'ASSET', default_code: '1190', description: 'Inter-branch transfer receivable' },
   { key: 'inventory', label: 'Inventory Asset (WAC)', account_type: 'ASSET', default_code: '1300', description: 'Stock on hand valued at weighted average cost' },
@@ -178,7 +178,7 @@ export const CORE_IFRS_SME_ACCOUNTS: readonly CoaAccountSeedSpec[] = [
   { account_code: '1010', name: 'Cash in Till & Drawer', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1005', level: 3, is_postable: true, subtype: 'cash', tags: ['core', 'cash', 'pos'], system_role: 'cash', vertical_tag: 'core' },
   { account_code: '1020', name: 'M-Pesa Till / Paybill Wallet', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1005', level: 3, is_postable: true, subtype: 'cash', tags: ['core', 'cash', 'mpesa'], system_role: 'mpesa', vertical_tag: 'core' },
   { account_code: '1030', name: 'Bank & PDQ Settlement Account', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1005', level: 3, is_postable: true, subtype: 'cash', tags: ['core', 'cash', 'bank'], system_role: 'bank', vertical_tag: 'core' },
-  { account_code: '1100', name: 'Accounts Receivable (Deni)', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1105', level: 3, is_postable: true, subtype: 'receivable', tags: ['core', 'receivable', 'deni'], system_role: 'receivables', vertical_tag: 'core' },
+  { account_code: '1100', name: 'Accounts Receivable', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1105', level: 3, is_postable: true, subtype: 'receivable', tags: ['core', 'receivable', 'deni'], system_role: 'receivables', vertical_tag: 'core' },
   { account_code: '1150', name: 'Allowance for Expected Credit Loss (ECL)', account_type: 'ASSET', normal_side: 'CREDIT', normal_balance: 'CREDIT', parent_code: '1105', level: 3, is_postable: true, subtype: 'contra_receivable', tags: ['core', 'ecl', 'contra'], system_role: 'ecl_allowance', vertical_tag: 'core' },
   { account_code: '1300', name: 'Inventory Asset (WAC)', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1200', level: 3, is_postable: true, subtype: 'inventory', tags: ['core', 'inventory', 'wac'], system_role: 'inventory', vertical_tag: 'core' },
   { account_code: '1350', name: 'Input VAT Receivable & Prepayments', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1340', level: 3, is_postable: true, subtype: 'tax_asset', tags: ['core', 'vat', 'etims'], system_role: 'vat_input', vertical_tag: 'core' },
@@ -269,7 +269,7 @@ const VERTICAL_ADDONS_AND_ROLES: Record<
     ],
   },
   Groceries: {
-    description: 'Fresh mama mboga, greengrocers, and perishable produce markets',
+    description: 'Fresh produce vendors, greengrocers, and perishable goods retailers',
     addons: [
       { account_code: '1210', name: 'Fresh Produce & Perishable Crate Stock', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1300', subtype: 'inventory', tags: ['vertical', 'groceries', 'produce'] },
       { account_code: '5015', name: 'Cold-Storage & Crate Packaging', account_type: 'EXPENSE', normal_side: 'DEBIT', parent_code: '5010', subtype: 'cogs', tags: ['vertical', 'groceries', 'packaging'] },
@@ -286,9 +286,9 @@ const VERTICAL_ADDONS_AND_ROLES: Record<
     roleOverrides: { security_deposits: '2310' },
   },
   Electronics: {
-    description: 'Phones, laptops, home appliances, and Lipa-Polepole dealers',
+    description: 'Phones, laptops, home appliances, and installment-payment retailers',
     addons: [
-      { account_code: '1120', name: 'Device Lipa-Polepole Installment Receivables', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1100', subtype: 'receivable', tags: ['vertical', 'electronics', 'installment'], system_role: 'installment_receivables' },
+      { account_code: '1120', name: 'Device Installment Receivables', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1100', subtype: 'receivable', tags: ['vertical', 'electronics', 'installment'], system_role: 'installment_receivables' },
       { account_code: '1210', name: 'Serialized Phones & Appliance Stock', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1300', subtype: 'inventory', tags: ['vertical', 'electronics', 'serialized'] },
       { account_code: '5235', name: 'Repair Bench & Warranty Parts Cost', account_type: 'EXPENSE', normal_side: 'DEBIT', parent_code: '5230', subtype: 'operating_opex', tags: ['vertical', 'electronics', 'warranty'] },
     ],

@@ -767,7 +767,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
             id: 'gr_farm',
             title: 'Farm Intake Batches & Quality Grades',
             badge: 'Fresh Supply',
-            description: 'Receive crates and sacks from farmers or Wakulima/Marikiti brokers by Grade 1/2, harvest batch, and freshness window.',
+            description: 'Receive crates and sacks from farmers or wholesale produce suppliers by Grade 1/2, harvest batch, and freshness window.',
             actionLabel: 'Open Produce & Scale Desk',
             icon: Scale,
             onAction: () => onOpenErpModule('produce'),

@@ -73,7 +73,7 @@ export const PROJECT_PLAN_TYPE_META: Record<ProjectPlanType, ProjectPlanTypeMeta
     defaultCadence: 'MONTHLY',
     accentHex: '#1F5FCF',
     starterItems: [
-      { product_name: 'Maize Meal (Unga) 2kg', category: 'Dry Goods', quantity: 4, unit: 'pkt', est_unit_price_kes: 175 },
+      { product_name: 'Maize Flour 2kg', category: 'Dry Goods', quantity: 4, unit: 'pkt', est_unit_price_kes: 175 },
       { product_name: 'Basmati / Pishori Rice 2kg', category: 'Dry Goods', quantity: 2, unit: 'pkt', est_unit_price_kes: 420 },
       { product_name: 'Cooking Oil 2L', category: 'Pantry', quantity: 1, unit: 'bottle', est_unit_price_kes: 680 },
       { product_name: 'Washing Detergent 1kg', category: 'Cleaning', quantity: 2, unit: 'pkt', est_unit_price_kes: 360 },

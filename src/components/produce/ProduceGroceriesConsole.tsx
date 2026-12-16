@@ -103,7 +103,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
   const [batGradeCode, setBatGradeCode] = useState('GRADE_1');
   const [batFarmer, setBatFarmer] = useState('');
   const [batCounty, setBatCounty] = useState(county || 'Kiambu');
-  const [batMarketSource, setBatMarketSource] = useState('Wakulima Wholesale');
+  const [batMarketSource, setBatMarketSource] = useState('Wholesale Produce Market');
   const [batHarvestDate, setBatHarvestDate] = useState(todayIso);
   const [batIntakeDate, setBatIntakeDate] = useState(todayIso);
   const [batGrossKg, setBatGrossKg] = useState('50');
@@ -137,7 +137,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
   // Market price comparison form
   const [mktSkuId, setMktSkuId] = useState('');
   const [mktProduct, setMktProduct] = useState('');
-  const [mktMarketName, setMktMarketName] = useState('Wakulima Market');
+  const [mktMarketName, setMktMarketName] = useState('Wholesale Produce Market');
   const [mktCounty, setMktCounty] = useState(county || 'Nairobi');
   const [mktQty, setMktQty] = useState('1');
   const [mktUnit, setMktUnit] = useState('kg');
@@ -1181,7 +1181,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                 type="text"
                 value={repriceReason}
                 onChange={(e) => setRepriceReason(e.target.value)}
-                placeholder="Reason (e.g. Wakulima morning rate)"
+                placeholder="Reason (e.g. wholesale morning rate)"
                 className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] w-52"
               />
               <button
@@ -1648,7 +1648,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                   required
                   value={mktMarketName}
                   onChange={(e) => setMktMarketName(e.target.value)}
-                  placeholder="e.g. Wakulima Market"
+                  placeholder="e.g. Wholesale Produce Market"
                   className="w-full px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0]"
                 />
               </div>

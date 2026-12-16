@@ -1365,10 +1365,10 @@ test('Item thumbnails survive consumer household sync, resolve across sources, a
   // 1. Default catalog product with an attached image_url must NOT be stripped on sync
   const baseData = withStaticProducts(emptyHouseholdData());
   baseData.products = baseData.products.map((p) =>
-    p.name === 'White Maize Flour (Unga)' ? { ...p, image_url: customThumb } : p
+    p.name === 'White Maize Flour' ? { ...p, image_url: customThumb } : p
   );
   const stripped = stripStaticProducts(baseData);
-  const ungaAfterStrip = stripped.products.find((p) => p.name === 'White Maize Flour (Unga)');
+  const ungaAfterStrip = stripped.products.find((p) => p.name === 'White Maize Flour');
   assert.ok(ungaAfterStrip, 'Default product with thumbnail should survive stripStaticProducts');
   assert.equal(ungaAfterStrip?.image_url, customThumb);
   assert.equal(
@@ -1378,7 +1378,7 @@ test('Item thumbnails survive consumer household sync, resolve across sources, a
   );
 
   const restored = withStaticProducts(stripped);
-  const ungaAfterRestore = restored.products.find((p) => p.name === 'White Maize Flour (Unga)');
+  const ungaAfterRestore = restored.products.find((p) => p.name === 'White Maize Flour');
   assert.equal(ungaAfterRestore?.image_url, customThumb);
 
   // 2. resolveProductThumbnailUrl matches across direct URL, vendorListingId, barcode, canonical key, and extraCatalog

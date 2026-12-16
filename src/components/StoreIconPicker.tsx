@@ -46,7 +46,7 @@ import {
 export interface StoreIconPreset {
   id: string;
   label: string;
-  gradient: string;
+  surfaceClass: string;
   renderIcon: (cls: string) => React.ReactNode;
 }
 
@@ -54,199 +54,199 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
   {
     id: 'icon:mart-bag',
     label: 'Minimart Bag',
-    gradient: 'from-emerald-500 to-teal-700',
+    surfaceClass: 'bg-emerald-600',
     renderIcon: (cls) => <ShoppingBag className={cls} />,
   },
   {
     id: 'icon:grocery-basket',
     label: 'Fresh Grocery',
-    gradient: 'from-lime-500 to-emerald-700',
+    surfaceClass: 'bg-lime-600',
     renderIcon: (cls) => <ShoppingBasket className={cls} />,
   },
   {
     id: 'icon:general-store',
     label: 'Duka / Storefront',
-    gradient: 'from-emerald-600 to-green-800',
+    surfaceClass: 'bg-emerald-700',
     renderIcon: (cls) => <Store className={cls} />,
   },
   {
     id: 'icon:fruit-stand',
-    label: 'Mama Mboga',
-    gradient: 'from-green-500 to-lime-600',
+    label: 'Fresh Produce Vendor',
+    surfaceClass: 'bg-green-600',
     renderIcon: (cls) => <Apple className={cls} />,
   },
   {
     id: 'icon:hardware-hammer',
     label: 'Hardware & Timber',
-    gradient: 'from-amber-500 to-orange-700',
+    surfaceClass: 'bg-amber-600',
     renderIcon: (cls) => <Hammer className={cls} />,
   },
   {
     id: 'icon:wrench-tools',
     label: 'Spares & Tools',
-    gradient: 'from-slate-600 to-slate-800',
+    surfaceClass: 'bg-slate-700',
     renderIcon: (cls) => <Wrench className={cls} />,
   },
   {
     id: 'icon:paint-roller',
     label: 'Paint & Finish',
-    gradient: 'from-orange-500 to-rose-600',
+    surfaceClass: 'bg-orange-600',
     renderIcon: (cls) => <PaintRoller className={cls} />,
   },
   {
     id: 'icon:fashion-hanger',
     label: 'Clothes & Boutique',
-    gradient: 'from-fuchsia-500 to-purple-700',
+    surfaceClass: 'bg-rose-600',
     renderIcon: (cls) => <Shirt className={cls} />,
   },
   {
     id: 'icon:sneaker',
     label: 'Shoes & Footwear',
-    gradient: 'from-sky-500 to-indigo-700',
+    surfaceClass: 'bg-sky-600',
     renderIcon: (cls) => <Footprints className={cls} />,
   },
   {
     id: 'icon:tailor-scissors',
     label: 'Tailor & Textiles',
-    gradient: 'from-violet-500 to-purple-700',
+    surfaceClass: 'bg-amber-600',
     renderIcon: (cls) => <Scissors className={cls} />,
   },
   {
     id: 'icon:burger',
     label: 'Fast Food & Grill',
-    gradient: 'from-red-500 to-orange-600',
+    surfaceClass: 'bg-red-600',
     renderIcon: (cls) => <Pizza className={cls} />,
   },
   {
     id: 'icon:chef-hat',
     label: 'Hotel & Eatery',
-    gradient: 'from-amber-500 to-red-600',
+    surfaceClass: 'bg-amber-700',
     renderIcon: (cls) => <ChefHat className={cls} />,
   },
   {
     id: 'icon:dining-plate',
     label: 'Restaurant',
-    gradient: 'from-orange-500 to-amber-700',
+    surfaceClass: 'bg-orange-600',
     renderIcon: (cls) => <UtensilsCrossed className={cls} />,
   },
   {
     id: 'icon:coffee-cup',
     label: 'Cafe & Chai',
-    gradient: 'from-amber-700 to-stone-900',
+    surfaceClass: 'bg-amber-800',
     renderIcon: (cls) => <Coffee className={cls} />,
   },
   {
     id: 'icon:bakery-bread',
     label: 'Bakery & Cereals',
-    gradient: 'from-yellow-500 to-amber-700',
+    surfaceClass: 'bg-yellow-600',
     renderIcon: (cls) => <Wheat className={cls} />,
   },
   {
     id: 'icon:butchery-meat',
     label: 'Butchery & Nyama',
-    gradient: 'from-rose-600 to-red-800',
+    surfaceClass: 'bg-rose-700',
     renderIcon: (cls) => <Beef className={cls} />,
   },
   {
     id: 'icon:fish-market',
     label: 'Fish & Tilapia',
-    gradient: 'from-cyan-500 to-blue-700',
+    surfaceClass: 'bg-cyan-600',
     renderIcon: (cls) => <Fish className={cls} />,
   },
   {
     id: 'icon:pharmacy-cross',
     label: 'Chemist & Pharmacy',
-    gradient: 'from-emerald-500 to-cyan-700',
+    surfaceClass: 'bg-emerald-600',
     renderIcon: (cls) => <Cross className={cls} />,
   },
   {
     id: 'icon:electronics',
     label: 'Electronics',
-    gradient: 'from-blue-600 to-indigo-800',
+    surfaceClass: 'bg-blue-700',
     renderIcon: (cls) => <Laptop className={cls} />,
   },
   {
     id: 'icon:phone-tech',
     label: 'Phones & Accessories',
-    gradient: 'from-indigo-500 to-blue-700',
+    surfaceClass: 'bg-blue-700',
     renderIcon: (cls) => <Smartphone className={cls} />,
   },
   {
     id: 'icon:gas-cylinder',
     label: 'LPG Gas & Energy',
-    gradient: 'from-orange-500 to-red-700',
+    surfaceClass: 'bg-orange-600',
     renderIcon: (cls) => <Flame className={cls} />,
   },
   {
     id: 'icon:water-drop',
     label: 'Water Refill',
-    gradient: 'from-sky-400 to-blue-600',
+    surfaceClass: 'bg-sky-600',
     renderIcon: (cls) => <Droplets className={cls} />,
   },
   {
     id: 'icon:home-bedding',
     label: 'Home & Beddings',
-    gradient: 'from-teal-500 to-emerald-700',
+    surfaceClass: 'bg-teal-600',
     renderIcon: (cls) => <Home className={cls} />,
   },
   {
     id: 'icon:laundry-sparkle',
     label: 'Cosmetics & Care',
-    gradient: 'from-pink-500 to-rose-700',
+    surfaceClass: 'bg-pink-600',
     renderIcon: (cls) => <Sparkles className={cls} />,
   },
   {
     id: 'icon:bookshop',
     label: 'Bookshop & Stationery',
-    gradient: 'from-blue-500 to-sky-700',
+    surfaceClass: 'bg-blue-600',
     renderIcon: (cls) => <BookOpen className={cls} />,
   },
   {
     id: 'icon:pet-paw',
     label: 'Agrovet & Feeds',
-    gradient: 'from-lime-600 to-green-800',
+    surfaceClass: 'bg-lime-700',
     renderIcon: (cls) => <PawPrint className={cls} />,
   },
   {
     id: 'icon:agri-seed',
     label: 'Farm & Seeds',
-    gradient: 'from-green-600 to-emerald-800',
+    surfaceClass: 'bg-green-700',
     renderIcon: (cls) => <Sprout className={cls} />,
   },
   {
     id: 'icon:solar-energy',
     label: 'Solar & Lights',
-    gradient: 'from-amber-400 to-orange-600',
+    surfaceClass: 'bg-amber-500',
     renderIcon: (cls) => <Sun className={cls} />,
   },
   {
     id: 'icon:delivery-bike',
     label: 'Boda & Delivery',
-    gradient: 'from-cyan-600 to-teal-800',
+    surfaceClass: 'bg-cyan-700',
     renderIcon: (cls) => <Bike className={cls} />,
   },
   {
     id: 'icon:wholesale-box',
     label: 'Wholesale Depot',
-    gradient: 'from-stone-600 to-stone-800',
+    surfaceClass: 'bg-stone-700',
     renderIcon: (cls) => <Boxes className={cls} />,
   },
   {
     id: 'icon:pos-register',
     label: 'Supermarket Till',
-    gradient: 'from-emerald-600 to-teal-900',
+    surfaceClass: 'bg-emerald-700',
     renderIcon: (cls) => <Calculator className={cls} />,
   },
   {
     id: 'icon:audio-tech',
     label: 'Sound & Gadgets',
-    gradient: 'from-purple-600 to-indigo-900',
+    surfaceClass: 'bg-rose-700',
     renderIcon: (cls) => <Headphones className={cls} />,
   },
   {
     id: 'icon:real-estate',
     label: 'Real Estate & Homes',
-    gradient: 'from-indigo-600 to-violet-800',
+    surfaceClass: 'bg-teal-700',
     renderIcon: (cls) => <Building2 className={cls} />,
   },
 ];
@@ -371,32 +371,32 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
     />
   ) : preset ? (
     <div
-      className={`${dims.box} bg-gradient-to-br ${preset.gradient} text-white flex items-center justify-center shadow-sm border border-white/20`}
+      className={`${dims.box} ${preset.surfaceClass} text-white flex items-center justify-center shadow-sm border border-white/20`}
       aria-label={preset.label}
     >
       {preset.renderIcon(dims.icon)}
     </div>
   ) : isAnnouncements ? (
     <div
-      className={`${dims.box} bg-gradient-to-br from-cyan-400 via-blue-600 to-violet-600 text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
+      className={`${dims.box} bg-[#64748B] text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
     >
       <Megaphone className={dims.icon} />
     </div>
   ) : isSupport ? (
     <div
-      className={`${dims.box} bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shadow-sm border border-white/25`}
+      className={`${dims.box} bg-[#536779] text-white flex items-center justify-center shadow-sm border border-white/25`}
     >
       <Sparkles className={dims.icon} />
     </div>
   ) : role === 'vendor' ? (
     <div
-      className={`${dims.box} bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shadow-sm border border-white/20`}
+      className={`${dims.box} bg-emerald-600 text-white flex items-center justify-center shadow-sm border border-white/20`}
     >
       <Store className={dims.icon} />
     </div>
   ) : (
     <div
-      className={`${dims.box} bg-gradient-to-br from-slate-600 to-slate-800 text-white font-bold ${dims.text} flex items-center justify-center shadow-sm border border-white/20`}
+      className={`${dims.box} bg-slate-700 text-white font-bold ${dims.text} flex items-center justify-center shadow-sm border border-white/20`}
     >
       {initials}
     </div>
@@ -572,7 +572,7 @@ export const StoreIconPicker: React.FC<StoreIconPickerProps> = ({
                   setUploadErr('');
                   onChange(preset.id);
                 }}
-                className={`group relative aspect-square rounded-[12px] bg-gradient-to-br ${preset.gradient} text-white flex items-center justify-center transition-opacity ${
+                className={`group relative aspect-square rounded-[12px] ${preset.surfaceClass} text-white flex items-center justify-center transition-opacity ${
                   active
                     ? 'ring-2 ring-offset-2 ring-[#2EAB48] shadow-md opacity-100'
                     : 'opacity-85 hover:opacity-100'

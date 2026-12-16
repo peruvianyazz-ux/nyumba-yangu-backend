@@ -86,7 +86,7 @@ export const SHOWCASE_CATEGORY_TILES: ShowcaseCategoryTile[] = [
   {
     id: 'pantry',
     title: 'Pantry & Grains',
-    subtitle: 'Unga, rice, oil & sugar',
+    subtitle: 'Maize flour, rice, oil & sugar',
     categoryFilter: 'Pantry & Kitchen',
     searchQuery: '',
     sampleProduct: 'White Maize Flour',

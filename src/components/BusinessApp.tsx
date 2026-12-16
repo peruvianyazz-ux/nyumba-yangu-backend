@@ -391,6 +391,9 @@ interface BusinessAppProps {
   isOnline: boolean;
   mediaStorageMode?: MediaStorageMode;
   onSwitchToHousehold?: () => void;
+  onOpenCommandPalette?: () => void;
+  onVisibleBusinessTabsChange?: (tabs: BizTab[]) => void;
+  navigationRequest?: { tab: BizTab; requestId: number } | null;
   onUpdateSessionProfile: (next: Partial<SessionInfo>) => void;
   onRefreshVendorMarket: () => Promise<void>;
   onOpenChat: (target?: { uid: string; username: string; topic?: string }) => void;
@@ -590,6 +593,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   isOnline,
   mediaStorageMode = 'd1_inline_webp',
   onSwitchToHousehold,
+  onOpenCommandPalette,
+  onVisibleBusinessTabsChange,
+  navigationRequest,
   onUpdateSessionProfile,
   onRefreshVendorMarket,
   onOpenChat,
@@ -635,6 +641,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     },
     [tab, scrollViewportToTop]
   );
+
+  const lastNavigationRequestRef = useRef(0);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -7518,11 +7526,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     Number(tenderedCash) >= saleDraftTotal
       ? Number(tenderedCash) - saleDraftTotal
       : 0;
+  useEffect(() => {
+    if (!navigationRequest || navigationRequest.requestId === lastNavigationRequestRef.current || isCashierLocked) return;
+    const allowedTabs = DESKTOP_NAV_ITEMS.map((item) => item.id);
+    const targetTab = allowedTabs.includes(navigationRequest.tab) ? navigationRequest.tab : allowedTabs[0];
+    if (!targetTab) return;
+    lastNavigationRequestRef.current = navigationRequest.requestId;
+    selectTab(targetTab);
+  }, [navigationRequest, selectTab, isCashierLocked, isReadOnlyFinanceRole, isWholesalerOrSupplier, incomingB2bOrders.length, vertical.id]);
+
+
+  useEffect(() => {
+    onVisibleBusinessTabsChange?.(isCashierLocked ? [] : DESKTOP_NAV_ITEMS.map((item) => item.id));
+  }, [isCashierLocked, isReadOnlyFinanceRole, isWholesalerOrSupplier, incomingB2bOrders.length, vertical.id, onVisibleBusinessTabsChange]);
+
 
   return (
     <div className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
       {/* Top Bar: Crisp 3-Zone Navigation */}
-      <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
+      <header className="sticky top-1.5 z-30 safe-top maze-header-shell maze-header-floating bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
         <div className="maze-header-inner">
           {/* Zone 1: Brand Left */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">
@@ -7596,6 +7618,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
           {/* Zone 3: Crisp Action Buttons */}
           <div className="maze-header-right">
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              aria-label="Search business actions"
+              title="Search actions (Ctrl+F)"
+              className="maze-action-pill inline-flex items-center gap-2 rounded-lg border border-slate-300/80 bg-white/70 text-slate-600 backdrop-blur-md transition-all hover:border-slate-400 hover:bg-white hover:text-slate-900 hover:shadow-sm"
+            >
+              <Search className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline text-xs font-semibold">Search</span>
+              <kbd className="hidden md:inline rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-500">Ctrl F</kbd>
+            </button>
             <SyncBadge
               status={syncStatus}
               isOnline={isOnline}
@@ -18881,7 +18914,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       {!isCashierLocked && (
         <nav
           aria-label="Business mobile navigation"
-          className={`lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] px-1.5 pt-1.5 safe-bottom grid shadow-[0_-4px_16px_rgba(15,23,42,0.04)] ${
+          className={`lg:hidden fixed bottom-[calc(8px+env(safe-area-inset-bottom,0px))] left-3 right-3 z-40 bg-white/78 backdrop-blur-xl border border-[#E2E8F0]/85 rounded-2xl px-1.5 pt-1.5 pb-1.5 grid shadow-[0_10px_32px_rgba(15,23,42,0.12)] ${
             isReadOnlyFinanceRole ? 'grid-cols-2' : 'grid-cols-5'
           } gap-1`}
         >

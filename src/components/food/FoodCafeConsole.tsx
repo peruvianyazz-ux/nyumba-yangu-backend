@@ -913,7 +913,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                       <option value="mpesa">M-Pesa</option>
                       <option value="cash">Cash</option>
                       <option value="bank">Bank / Card</option>
-                      <option value="credit">Credit (Deni)</option>
+                      <option value="credit">Credit</option>
                     </select>
                   )}
                 </div>

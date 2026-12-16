@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Receipt,
   RefreshCw,
+  Search,
   Shield,
   ShoppingBag,
   ShoppingCart,
@@ -47,6 +48,7 @@ import {
   wrapDekWithPassword,
 } from './lib/crypto.ts';
 import { firebaseSignOut, testConnection } from './lib/firebase.ts';
+import { applyUiThemePreference, getUiThemePreference } from './lib/uiPreferences.ts';
 import {
   IS_BUSINESS_FLAVOR,
   IS_CONSUMER_FLAVOR,
@@ -175,6 +177,38 @@ export default function App() {
   const [policies, setPolicies] = useState<Policies>(defaultPolicies);
   const [activeTab, setActiveTab] = useState<MainTab>('calendar');
   const [calendarResetSeq, setCalendarResetSeq] = useState(0);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [businessNavRequest, setBusinessNavRequest] = useState<{ tab: 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'; requestId: number } | null>(null);
+  const [businessVisibleTabs, setBusinessVisibleTabs] = useState<Array<'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'>>([]);
+  const handleBusinessVisibleTabsChange = useCallback((tabs: Array<'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'>) => {
+    setBusinessVisibleTabs((current) => current.join('|') === tabs.join('|') ? current : tabs);
+  }, []);
+  const [commandQuery, setCommandQuery] = useState('');
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    applyUiThemePreference(getUiThemePreference());
+  }, []);
+
+  useEffect(() => {
+    const handleGlobalShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setCommandOpen(true);
+      }
+      if (event.key === 'Escape') setCommandOpen(false);
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, []);
+
+  useEffect(() => {
+    if (commandOpen) {
+      window.requestAnimationFrame(() => commandInputRef.current?.focus());
+    } else {
+      setCommandQuery('');
+    }
+  }, [commandOpen]);
 
   const scrollViewportToTop = useCallback((smooth = false) => {
     if (typeof window === 'undefined') return;
@@ -227,7 +261,7 @@ export default function App() {
   const [hasUnreadChat, setHasUnreadChat] = useState(false);
   const [accountModal, setAccountModal] = useState<{
     open: boolean;
-    tab: 'account' | 'help' | 'admin';
+    tab: 'account' | 'help' | 'admin' | 'personalization';
   }>({ open: false, tab: 'account' });
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const [purchasePrefill, setPurchasePrefill] = useState<PurchasePrefill | null>(null);
@@ -325,7 +359,7 @@ export default function App() {
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isVendor ? '#2EAB48' : '#1F5FCF');
+      metaTheme.setAttribute('content', isVendor ? '#2EAB48' : '#536779');
     }
     const faviconEl = document.querySelector('link[rel="icon"]');
     if (faviconEl) {
@@ -360,6 +394,10 @@ export default function App() {
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (portal !== 'vendor') setBusinessVisibleTabs([]);
+  }, [portal]);
 
   const openDownloads = useCallback(() => {
     setShowDownloads(true);
@@ -1158,6 +1196,36 @@ export default function App() {
     [cache.local.shopping_items]
   );
 
+  const navigateBusinessTab = (tab: 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more') => {
+    setBusinessNavRequest((current) => ({ tab, requestId: (current?.requestId || 0) + 1 }));
+    if (portal !== 'vendor') navigatePortal('vendor');
+  };
+
+  const commandActions: Array<{ scope: 'consumer' | 'business' | 'all'; tab?: 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'; label: string; detail: string; run: () => void }> = [
+    { scope: 'consumer', label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
+    { scope: 'consumer', label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
+    { scope: 'consumer', label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
+    { scope: 'consumer', label: 'Personal finance', detail: 'Review household income and expenses', run: () => selectMainTab('finance') },
+    { scope: 'consumer', label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
+    { scope: 'consumer', label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
+    { scope: 'consumer', label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
+    { scope: 'business', tab: 'sales', label: 'Quick POS', detail: 'Open the sales counter and checkout', run: () => navigateBusinessTab('sales') },
+    { scope: 'business', tab: 'inventory', label: 'Inventory & stock', detail: 'Manage products, quantities and stock movements', run: () => navigateBusinessTab('inventory') },
+    { scope: 'business', tab: 'purchases', label: 'Purchases & suppliers', detail: 'Receive stock and manage supplier purchases', run: () => navigateBusinessTab('purchases') },
+    { scope: 'business', tab: 'market', label: 'Vendor market', detail: 'Manage published listings and market activity', run: () => navigateBusinessTab('market') },
+    { scope: 'business', tab: 'b2b_inbox', label: 'Incoming B2B orders', detail: 'Review wholesale and business orders', run: () => navigateBusinessTab('b2b_inbox') },
+    { scope: 'business', tab: 'summary', label: 'Business reports', detail: 'View sales and operating summaries', run: () => navigateBusinessTab('summary') },
+    { scope: 'business', tab: 'erp', label: 'Accounting & ERP', detail: 'Open grouped accounting, tax and operations tools', run: () => navigateBusinessTab('erp') },
+    { scope: 'business', tab: 'more', label: 'More business tools', detail: 'Open the complete tools and settings area', run: () => navigateBusinessTab('more') },
+    { scope: 'all', label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
+    { scope: 'all', label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
+    { scope: 'all', label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
+    { scope: 'all', label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
+    ...(IS_UNIFIED_FLAVOR && portal !== 'vendor' ? [{ scope: 'all' as const, label: 'Switch to Business', detail: 'Open the business workspace', run: () => navigateBusinessTab(businessVisibleTabs.includes('inventory') ? 'inventory' : 'erp') }] : []),
+    ...(IS_UNIFIED_FLAVOR && portal === 'vendor' ? [{ scope: 'all' as const, label: 'Switch to Household', detail: 'Return to the household app', run: () => navigatePortal('consumer') }] : []),
+  ];
+  const visibleCommandActions = commandActions.filter((item) => item.scope === 'all' || (item.scope === (portal === 'vendor' ? 'business' : 'consumer') && (item.scope !== 'business' || (item.tab !== undefined && businessVisibleTabs.includes(item.tab)))));
+
   if (showDownloads) {
     return (
       <DownloadsView
@@ -1312,6 +1380,9 @@ export default function App() {
               isOnline={isOnline}
               mediaStorageMode={policies.storage_mode || 'd1_inline_webp'}
               onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
+              navigationRequest={businessNavRequest}
+              onOpenCommandPalette={() => setCommandOpen(true)}
+              onVisibleBusinessTabsChange={handleBusinessVisibleTabsChange}
               onUpdateSessionProfile={(next) =>
                 setSession((cur) => (cur ? { ...cur, ...next } : cur))
               }
@@ -1331,9 +1402,9 @@ export default function App() {
           )}
         </React.Suspense>
       ) : (
-        <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-8">
+        <div className="warm-bento-canvas consumer-app-shell min-h-screen text-[#111827] flex flex-col pb-8">
           {/* Adaptive Top Bar (<768px compact bar + drawer; >=768px desktop primary nav + More dropdown) */}
-          <header className="sticky top-0 z-30 safe-top bg-white border-b border-gray-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <header className="sticky top-1.5 z-30 safe-top maze-header-shell maze-header-floating bg-white/75 backdrop-blur-xl border-b border-gray-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.035)]">
             <div className="maze-container px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
               {/* Brand Left */}
               <div className="flex items-center gap-2 shrink-0">
@@ -1358,6 +1429,18 @@ export default function App() {
                   </div>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                aria-label="Search actions"
+                title="Search actions (Ctrl+F)"
+                className="group inline-flex items-center gap-2 rounded-xl border border-slate-300/80 bg-white/65 px-2.5 py-2 text-slate-600 shadow-sm backdrop-blur-md transition-all hover:border-slate-400 hover:bg-white hover:text-slate-900 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
+              >
+                <Search className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline text-xs font-semibold">Search</span>
+                <kbd className="hidden md:inline rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">Ctrl F</kbd>
+              </button>
 
               {/* Desktop Primary Nav (>= 768px) */}
               <nav
@@ -2279,6 +2362,70 @@ export default function App() {
               </div>
             )}
           </main>
+        </div>
+      )}
+
+      {commandOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-start justify-center bg-slate-950/35 px-3 pt-[12vh] backdrop-blur-sm sm:pt-[16vh]"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCommandOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search actions"
+            className="maze-glass-panel w-full max-w-xl overflow-hidden rounded-2xl border border-white/50 shadow-2xl"
+          >
+            <div className="flex items-center gap-3 border-b border-slate-200/70 px-4 py-3">
+              <Search className="h-5 w-5 shrink-0 text-slate-500" />
+              <input
+                ref={commandInputRef}
+                value={commandQuery}
+                onChange={(event) => setCommandQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    const firstMatch = visibleCommandActions.find((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase()));
+                    if (firstMatch) {
+                      firstMatch.run();
+                      setCommandOpen(false);
+                    }
+                  }
+                }}
+                placeholder="Find a page or action..."
+                aria-label="Find a page or action"
+                className="min-w-0 flex-1 bg-transparent py-1 text-sm text-slate-900 outline-none placeholder:text-slate-400"
+              />
+              <kbd className="rounded-md border border-slate-200 bg-white/80 px-1.5 py-1 text-[10px] text-slate-500">ESC</kbd>
+            </div>
+            <div className="max-h-[min(56vh,460px)] overflow-y-auto p-2">
+              {visibleCommandActions.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => {
+                    item.run();
+                    setCommandOpen(false);
+                  }}
+                  className="group flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-slate-900/[0.055] focus-visible:bg-slate-900/[0.055] focus-visible:outline-none"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-slate-800">{item.label}</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">{item.detail}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5" />
+                </button>
+              ))}
+              {visibleCommandActions.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).length === 0 && (
+                <p className="px-3 py-8 text-center text-xs text-slate-500">No matching actions. Try another search.</p>
+              )}
+            </div>
+            <div className="flex items-center justify-between border-t border-slate-200/70 px-4 py-2.5 text-[10px] text-slate-500">
+              <span>Navigate directly to a feature</span>
+              <span>Enter to select · Esc to close</span>
+            </div>
+          </section>
         </div>
       )}
 

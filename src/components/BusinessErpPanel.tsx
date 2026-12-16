@@ -2,6 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Camera,
+  ChevronDown,
+  Wallet,
+  Package,
+  ShieldCheck,
   Check,
   Copy,
   Download,
@@ -244,12 +248,12 @@ type ErpWidgetId =
   | 'coa'
   | 'storefront_roi';
 
-const ERP_CATEGORIES: ReadonlyArray<{ id: ErpCategoryId; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'ledgers', label: 'Ledgers & Cash' },
-  { id: 'operations', label: 'Stock & Assets' },
-  { id: 'compliance', label: 'Tax & Payroll' },
-  { id: 'planning', label: 'Budgets & FX' },
+const ERP_CATEGORIES: ReadonlyArray<{ id: ErpCategoryId; label: string; icon: React.ReactNode }> = [
+  { id: 'overview', label: 'Overview', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
+  { id: 'operations', label: 'Stock & Assets', icon: <Package className="h-3.5 w-3.5" /> },
+  { id: 'ledgers', label: 'Ledgers & Cash', icon: <Wallet className="h-3.5 w-3.5" /> },
+  { id: 'compliance', label: 'Tax & Payroll', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+  { id: 'planning', label: 'Budgets & FX', icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
 ];
 
 const WORKSPACE_TABS: ReadonlyArray<{
@@ -285,7 +289,7 @@ const WORKSPACE_TABS: ReadonlyArray<{
     label: 'Customer Ledger (AR)',
     shortLabel: 'Receivables',
     category: 'ledgers',
-    description: 'Customer invoices, credit balances & Deni collections',
+    description: 'Customer invoices, credit balances & collections',
   },
   {
     id: 'crm_sales',
@@ -616,7 +620,7 @@ const ERP_WIDGET_CATALOG: ReadonlyArray<{
   { id: 'statements', label: 'Financial Statements', description: 'P&L, Balance Sheet, Cash Flow & Trial Balance', tier: 'growth' },
   { id: 'mpesa_recon', label: 'M-Pesa CSV Reconciler', description: 'Compare Till/Paybill CSV against POS sales', tier: 'growth' },
   { id: 'cash_runway', label: '90-Day Cash Runway', description: 'Cash forecast, sensitivity slider & loan dossier', tier: 'enterprise' },
-  { id: 'ecl_aging', label: 'Deni ECL Aging', description: 'Customer credit loss buckets & net receivables', tier: 'enterprise' },
+  { id: 'ecl_aging', label: 'Credit Loss Aging', description: 'Customer credit loss buckets & net receivables', tier: 'enterprise' },
   { id: 'fixed_assets', label: 'Fixed Asset Register', description: 'Equipment cost, depreciation & book value', tier: 'enterprise' },
   { id: 'coa', label: 'Chart of Accounts', description: 'Ledger accounts, hierarchy & system roles', tier: 'starter' },
   { id: 'storefront_roi', label: 'Mall Storefront & Affiliate ROI', description: 'Store link, local delivery & promo attribution', tier: 'starter' },
@@ -968,6 +972,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   const [activeCategory, setActiveCategory] = useState<ErpCategoryId>(
     () => activeModuleMeta.category
   );
+  const [collapsedCategories, setCollapsedCategories] = useState<Partial<Record<ErpCategoryId, boolean>>>({});
 
   useEffect(() => {
     setActiveCategory(activeModuleMeta.category);
@@ -975,11 +980,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
   const selectWorkspaceModule = useCallback(
     (nextTab: ErpWorkspaceTab, categoryOverride?: ErpCategoryId) => {
-      if (categoryOverride) {
-        setActiveCategory(categoryOverride);
-      } else {
-        const mod = WORKSPACE_TABS.find((t) => t.id === nextTab);
-        if (mod) setActiveCategory(mod.category);
+      const mod = WORKSPACE_TABS.find((t) => t.id === nextTab);
+      const targetCategory = categoryOverride || mod?.category;
+      if (targetCategory) {
+        setActiveCategory(targetCategory);
+        setCollapsedCategories((current) => ({ ...current, [targetCategory]: false }));
       }
       setWorkspaceTab(nextTab);
       scrollToTarget('erp-workspace-stage');
@@ -1448,7 +1453,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
       },
       {
         figure_key: `erp_ecl_aging_net_${periodYm}`,
-        figure_label: 'Deni Net Realizable Receivables (ECL Aging)',
+        figure_label: 'Net Realizable Receivables (ECL Aging)',
         domain: 'risk',
         branch_id: '__consolidated__',
         point_value_text: fmtMoneyCur(erp.ecl_aging.total_net_kes, currency),
@@ -1462,7 +1467,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         training_window_start: winStart,
         training_window_end: calcDate,
         validation_metrics: { bucket_count: erp.ecl_aging.buckets.length },
-        known_limitations: ['Provision matrix uses ageing bucket rates applied to open Deni invoices.'],
+        known_limitations: ['Provision matrix uses ageing bucket rates applied to open credit invoices.'],
         inputs: erp.ecl_aging.buckets.map((b) => ({
           name: `${b.bucket}d (${b.ecl_rate_pct}%)`,
           value_text: `Gross ${fmtMoneyCur(b.gross_receivable_kes, currency)} · ECL ${fmtMoneyCur(b.ecl_allowance_kes, currency)}`,
@@ -1783,10 +1788,21 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             const mods = WORKSPACE_TABS.filter((t) => t.category === cat.id);
             return (
               <div key={cat.id} className="space-y-1">
-                <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                  {cat.label}
-                </p>
-                <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => setCollapsedCategories((current) => ({ ...current, [cat.id]: !current[cat.id] }))}
+                  aria-expanded={!collapsedCategories[cat.id]}
+                  aria-controls={`erp-category-${cat.id}`}
+                  title={collapsedCategories[cat.id] ? `Expand ${cat.label}` : `Collapse ${cat.label}`}
+                  className="group flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[10px] font-bold uppercase tracking-wider text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#334155]"
+                >
+                  <span className="text-[#64748B]">{cat.icon}</span>
+                  <span>{cat.label}</span>
+                  <span className="ml-auto font-mono tabular-nums text-[9px] text-[#94A3B8]">{mods.length}</span>
+                  <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${collapsedCategories[cat.id] ? '-rotate-90' : ''}`} />
+                </button>
+                {!collapsedCategories[cat.id] && (
+                <div id={`erp-category-${cat.id}`} className="space-y-0.5">
                   {mods.map((mod) => {
                     const active = workspaceTab === mod.id;
                     return (
@@ -1794,6 +1810,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                         key={mod.id}
                         type="button"
                         onClick={() => selectWorkspaceModule(mod.id, cat.id)}
+                        title={mod.description}
+                        aria-label={`${mod.label}. ${mod.description}`}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[7px] text-xs font-semibold text-left transition-colors ${
                           active
                             ? 'bg-[#ECFDF5] text-[#0F5132] font-bold'
@@ -1808,6 +1826,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     );
                   })}
                 </div>
+                )}
               </div>
             );
           })}
@@ -2455,7 +2474,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     Unlock Live IFRS Double-Entry Accounting &amp; Cash Flow
                   </h3>
                   <p className="text-sm text-slate-600 max-w-2xl">
-                    Every POS sale, restock, Deni repayment, and KRA eTIMS credit note is already
+                    Every POS sale, restock, credit repayment, and KRA eTIMS credit note is already
                     posting automatically to your ledger. Upgrade to Starter for 7-day rolling P&amp;L
                     and break-even tracking, or Growth/Business for full statutory statements, M-Pesa
                     CSV auto-reconciliation, and Bank Loan Dossiers.
@@ -3242,7 +3261,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                 </section>
                 )}
 
-                {/* Deni ECL Aging Table */}
+                {/* Credit Loss Aging Table */}
                 {isWidgetVisible('ecl_aging') && (
                 <section
                   className={`${
@@ -3252,7 +3271,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-bold text-slate-900">
-                        Deni Expected Credit Loss (ECL Aging)
+                        Customer Credit Expected Credit Loss (ECL Aging)
                       </h3>
                       <AboutNumberTrigger
                         compact
