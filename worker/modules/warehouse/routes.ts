@@ -1061,7 +1061,25 @@ export const warehouseModule: WorkerModule = {
           }
         }
 
-        if (refType === 'TRANSFER_ORDER') {
+        if (refType === 'SALES_ORDER') {
+          const order = await env.DB.prepare(
+            'SELECT id FROM sales_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+          )
+            .bind(businessId, refId, branchId)
+            .first<{ id: string }>();
+          if (!order) {
+            throw new GuardError(404, 'ORDER_NOT_FOUND', 'Sales order was not found in this branch.');
+          }
+        } else if (refType === 'QUOTE') {
+          const quote = await env.DB.prepare(
+            'SELECT id FROM sales_quotations WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+          )
+            .bind(businessId, refId, branchId)
+            .first<{ id: string }>();
+          if (!quote) {
+            throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation was not found in this branch.');
+          }
+        } else if (refType === 'TRANSFER_ORDER') {
           const transfer = await env.DB.prepare(
             'SELECT id FROM stock_transfer_orders WHERE business_id = ? AND id = ? AND from_branch_id = ? LIMIT 1'
           )
@@ -1070,6 +1088,10 @@ export const warehouseModule: WorkerModule = {
           if (!transfer) {
             throw new GuardError(404, 'TRANSFER_NOT_FOUND', 'Transfer order was not found in this branch.');
           }
+        } else if (refType === 'POS_HOLD') {
+          // No persisted POS-hold entity exists in this project; do not accept an
+          // unverifiable parent identifier until that workflow has an owned record.
+          throw new GuardError(404, 'POS_HOLD_NOT_FOUND', 'POS hold was not found.');
         }
 
         const stockRow = await env.DB.prepare(
