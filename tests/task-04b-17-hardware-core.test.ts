@@ -1,0 +1,379 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import workerApp from '../worker/index.ts';
+import { createSqliteD1Adapter } from './helpers/testDb.ts';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
+
+type TestEnv = Parameters<typeof workerApp.fetch>[1];
+const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+
+function setup() {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const env = {
+    DB: createSqliteD1Adapter(sqlite),
+    JWT_SECRET: sha256('maze-04b-17-hardware-test-secret'),
+    ENVIRONMENT: 'test',
+    NODE_ENV: 'test',
+  } as unknown as TestEnv;
+  return { sqlite, env };
+}
+
+function seedHardwareBusiness(sqlite: DatabaseSync, businessId: string, token: string) {
+  const now = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const profile = JSON.stringify({
+    shop_name: 'Hardware Test Business',
+    county: 'Nairobi',
+    town: 'Nairobi',
+    business_type: 'Hardware',
+    tax_regime: 'vat_registered',
+    branch_ids: ['main', 'branch_b'],
+  });
+  const paidUntil = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const state = JSON.stringify({
+    skus: [], sales: [], restocks: [], dispatches: [],
+    subscription_tier: 'enterprise', subscription_billing: 'monthly',
+    subscription_paid_until: paidUntil,
+  });
+  sqlite.prepare(`INSERT INTO users (
+    uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile,
+    approved, email, email_verified, pending, created, created_ts
+  ) VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`)
+    .run(businessId, businessId, profile, `${businessId}@example.test`, now, nowSec);
+  sqlite.prepare(`INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+    VALUES (?, ?, ?, ?, 'test', ?, ?)`)
+    .run(sha256(token), `sess_${businessId}`, businessId, nowSec + 86_400, now, now);
+  sqlite.prepare(`INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev)
+    VALUES (?, ?, ?, 'dual', 1)`).run(businessId, state, now);
+  sqlite.prepare(`INSERT INTO organisations (id, owner_uid, name, created_at, updated_at)
+    VALUES (?, ?, 'Hardware Test Business', ?, ?)`).run(`org_${businessId}`, businessId, now, now);
+  sqlite.prepare(`INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at)
+    VALUES (?, ?, ?, 'Hardware Test Business', 1, ?, ?)`)
+    .run(`entity_${businessId}`, `org_${businessId}`, businessId, now, now);
+  sqlite.prepare(`INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'Hardware', 'Hardware Test Business', 'ACTIVE', ?, ?)`)
+    .run(businessId, businessId, `org_${businessId}`, `entity_${businessId}`, now, now);
+  sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'main', ?, 'MAIN', 'Main Branch', 1, 1, ?, ?)`)
+    .run(businessId, `entity_${businessId}`, now, now);
+  sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'branch_b', ?, 'B', 'Branch B', 0, 1, ?, ?)`)
+    .run(businessId, `entity_${businessId}`, now, now);
+}
+
+function seedBranchManager(sqlite: DatabaseSync, businessId: string, staffId: string) {
+  seedTestStaff(sqlite, { businessId, staffId, role: 'manager' });
+  sqlite.prepare("UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main' WHERE id = ? AND business_id = ?")
+    .run(`ra_${businessId}_${staffId}`, businessId);
+}
+
+async function call(
+  env: TestEnv,
+  token: string,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: Record<string, unknown>,
+  staffId?: string
+) {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/json',
+  };
+  if (method === 'POST') headers['Content-Type'] = 'application/json';
+  if (staffId) {
+    headers['x-staff-id'] = staffId;
+    Object.assign(headers, await signStaffHeaders(env, headers));
+  }
+  const response = await workerApp.fetch(
+    new Request(`https://maze-hardware.test${path}`, {
+      method,
+      headers,
+      body: method === 'POST' ? JSON.stringify(body || {}) : undefined,
+    }),
+    env,
+  );
+  const raw = await response.text();
+  return { status: response.status, data: raw ? JSON.parse(raw) as Record<string, unknown> : {} };
+}
+
+function seedProject(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO projects (
+    id, business_id, legal_entity_id, branch_id, project_code, name, start_date,
+    created_by, idempotency_key, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, 'Test project', '2026-12-17', 'seed', ?, ?, ?)`)
+    .run(id, businessId, `entity_${businessId}`, branchId, `PRJ-${id}`, `seed-${id}`, now, now);
+}
+
+function seedItem(sqlite: DatabaseSync, businessId: string, id: string, branchId: string, skuId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_dimensional_items (
+    id, business_id, branch_id, sku_id, item_name, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'Test item', ?, ?)`)
+    .run(id, businessId, branchId, skuId, now, now);
+}
+
+function seedStockPiece(sqlite: DatabaseSync, businessId: string, id: string, branchId: string, skuId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_stock_pieces (
+    id, business_id, branch_id, sku_id, item_name, piece_code, original_length_mm,
+    remaining_length_mm, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'Test stock', ?, 1000, 1000, ?, ?)`)
+    .run(id, businessId, branchId, skuId, `PC-${id}`, now, now);
+}
+
+function seedProjectQuote(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_quotations (
+    id, business_id, branch_id, quote_no, quote_date, valid_until,
+    idempotency_key, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, '2026-12-17', '2027-01-17', ?, ?, ?)`)
+    .run(id, businessId, branchId, `Q-${id}`, `seed-${id}`, now, now);
+}
+
+function seedContractor(sqlite: DatabaseSync, businessId: string, id: string, branchId: string, creditUsed = 0) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_contractors (
+    id, business_id, branch_id, contractor_code, company_name, credit_used_minor, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'Test contractor', ?, ?, ?)`)
+    .run(id, businessId, branchId, `CTR-${id}`, creditUsed, now, now);
+}
+
+function seedInvoice(sqlite: DatabaseSync, businessId: string, id: string, branchId: string, contractorId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_project_invoices (
+    id, business_id, legal_entity_id, branch_id, invoice_no, invoice_date, due_date,
+    contractor_id, total_minor, paid_minor, balance_minor, status, idempotency_key,
+    created_by, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, '2026-12-01', '2026-12-31', ?, 5000, 0, 5000, 'OPEN', ?, 'seed', ?, ?)`)
+    .run(id, businessId, `entity_${businessId}`, branchId, `INV-${id}`, contractorId, `seed-${id}`, now, now);
+}
+
+function seedBoq(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_boqs (
+    id, business_id, branch_id, boq_no, project_name, idempotency_key, created_by, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'Test project', ?, 'seed', ?, ?)`)
+    .run(id, businessId, branchId, `BOQ-${id}`, `seed-${id}`, now, now);
+}
+
+function seedBoqLine(sqlite: DatabaseSync, businessId: string, id: string, boqId: string, lineNo = 1) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_boq_lines (
+    id, business_id, boq_id, line_no, item_name, net_qty_milli, gross_qty_milli, created_at
+  ) VALUES (?, ?, ?, ?, 'Test line', 1000, 1000, ?)`)
+    .run(id, businessId, boqId, lineNo, now);
+}
+
+function seedQuotationLine(sqlite: DatabaseSync, businessId: string, id: string, quotationId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_quotation_lines (
+    id, business_id, quotation_id, line_no, item_name, qty_milli, created_at
+  ) VALUES (?, ?, ?, 1, 'Test line', 1000, ?)`)
+    .run(id, businessId, quotationId, now);
+}
+
+function seedPolicyRule(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_policy_rules (
+    id, business_id, branch_id, rule_key, value_int, effective_from, created_at, updated_at
+  ) VALUES (?, ?, ?, 'KERF_WIDTH_MM', 3, '2026-01-01', ?, ?)`)
+    .run(id, businessId, branchId, now, now);
+}
+
+function seedTaxRule(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_tax_rules (
+    id, business_id, branch_id, tax_code, label, rate_bps, effective_from, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'Test tax', 1600, '2026-01-01', ?, ?)`)
+    .run(id, businessId, branchId, `TAX-${id}`, now, now);
+}
+
+function seedSupplierQuote(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_supplier_quotes (
+    id, business_id, branch_id, item_name, supplier_name, quoted_price_minor,
+    normalized_base_price_minor, valid_from, idempotency_key, created_by, created_at, updated_at
+  ) VALUES (?, ?, ?, 'Test material', 'Test supplier', 1000, 1000, '2026-12-01', ?, 'seed', ?, ?)`)
+    .run(id, businessId, branchId, `seed-${id}`, now, now);
+}
+
+test('Hardware bootstrap returns only the selected branch and parent-owned BOQ/quotation lines', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedHardwareBusiness(sqlite, 'biz_hw_bootstrap', 'token_hw_bootstrap');
+    seedBranchManager(sqlite, 'biz_hw_bootstrap', 'staff_hw_bootstrap');
+    seedPolicyRule(sqlite, 'biz_hw_bootstrap', 'policy_main', 'main');
+    seedPolicyRule(sqlite, 'biz_hw_bootstrap', 'policy_b', 'branch_b');
+    seedTaxRule(sqlite, 'biz_hw_bootstrap', 'tax_main', 'main');
+    seedTaxRule(sqlite, 'biz_hw_bootstrap', 'tax_b', 'branch_b');
+    seedItem(sqlite, 'biz_hw_bootstrap', 'item_main', 'main', 'SKU-MAIN');
+    seedItem(sqlite, 'biz_hw_bootstrap', 'item_b', 'branch_b', 'SKU-B');
+    seedContractor(sqlite, 'biz_hw_bootstrap', 'contractor_main', 'main');
+    seedContractor(sqlite, 'biz_hw_bootstrap', 'contractor_b', 'branch_b');
+    seedBoq(sqlite, 'biz_hw_bootstrap', 'boq_main', 'main');
+    seedBoq(sqlite, 'biz_hw_bootstrap', 'boq_b', 'branch_b');
+    seedBoqLine(sqlite, 'biz_hw_bootstrap', 'boq_line_main', 'boq_main');
+    seedBoqLine(sqlite, 'biz_hw_bootstrap', 'boq_line_b', 'boq_b');
+    seedBoqLine(sqlite, 'biz_hw_bootstrap', 'boq_line_wrong_parent', 'boq_b', 2);
+    seedProjectQuote(sqlite, 'biz_hw_bootstrap', 'quote_main', 'main');
+    seedProjectQuote(sqlite, 'biz_hw_bootstrap', 'quote_b', 'branch_b');
+    seedQuotationLine(sqlite, 'biz_hw_bootstrap', 'quote_line_main', 'quote_main');
+    seedQuotationLine(sqlite, 'biz_hw_bootstrap', 'quote_line_b', 'quote_b');
+    seedSupplierQuote(sqlite, 'biz_hw_bootstrap', 'supplier_main', 'main');
+    seedSupplierQuote(sqlite, 'biz_hw_bootstrap', 'supplier_b', 'branch_b');
+
+    const response = await call(
+      env, 'token_hw_bootstrap', 'GET',
+      '/api/v2/hardware/bootstrap?branch_id=main',
+      undefined, 'staff_hw_bootstrap'
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual((response.data.dimensional_items as Array<{id:string}>).map((x) => x.id), ['item_main']);
+    assert.deepEqual((response.data.contractors as Array<{id:string}>).map((x) => x.id), ['contractor_main']);
+    const boqs = response.data.boqs as Array<{id:string;lines:Array<{id:string}>}>;
+    assert.deepEqual(boqs.map((x) => x.id), ['boq_main']);
+    assert.deepEqual(boqs[0].lines.map((x) => x.id), ['boq_line_main']);
+    const quotations = response.data.quotations as Array<{id:string;lines:Array<{id:string}>}>;
+    assert.deepEqual(quotations.map((x) => x.id), ['quote_main']);
+    assert.deepEqual(quotations[0].lines.map((x) => x.id), ['quote_line_main']);
+    assert.ok((response.data.supplier_quotes as Array<{branch_id:string}>).every((x) => x.branch_id === 'main'));
+    assert.ok((response.data.policy_rules as Array<{branch_id:string}>).every((x) => x.branch_id === 'main' || x.branch_id === '*'));
+    assert.ok((response.data.tax_rules as Array<{branch_id:string}>).every((x) => x.branch_id === 'main' || x.branch_id === '*'));
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('branch-restricted Hardware staff cannot create stock or cutting records using foreign parent IDs', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedHardwareBusiness(sqlite, 'biz_hw_parent', 'token_hw_parent');
+    seedBranchManager(sqlite, 'biz_hw_parent', 'staff_hw_parent');
+    seedItem(sqlite, 'biz_hw_parent', 'item_b', 'branch_b', 'SKU-B');
+    seedStockPiece(sqlite, 'biz_hw_parent', 'piece_b', 'branch_b', 'SKU-B');
+    seedProject(sqlite, 'biz_hw_parent', 'project_b', 'branch_b');
+    seedProjectQuote(sqlite, 'biz_hw_parent', 'quote_b', 'branch_b');
+
+    const actions: Array<[string, Record<string, unknown>]> = [
+      ['/api/v2/hardware/stock-pieces', { branch_id: 'main', sku_id: 'SKU-OTHER', item_name: 'Stock', length_mm: 1000, qty: 1, parent_piece_id: 'piece_b', idempotency_key: 'parent-piece-b' }],
+      ['/api/v2/hardware/stock-pieces', { branch_id: 'main', sku_id: 'SKU-OTHER', item_name: 'Stock', length_mm: 1000, qty: 1, reserved_project_id: 'project_b', idempotency_key: 'reserved-project-b' }],
+      ['/api/v2/hardware/stock-pieces', { branch_id: 'main', sku_id: 'SKU-B', item_name: 'Stock', length_mm: 1000, qty: 1, idempotency_key: 'foreign-sku-b' }],
+      ['/api/v2/hardware/cutting-jobs', { branch_id: 'main', sku_id: 'SKU-B', project_id: 'project_b', cuts: [{ length_mm: 200, qty: 1 }], idempotency_key: 'foreign-project-cut' }],
+      ['/api/v2/hardware/cutting-jobs', { branch_id: 'main', sku_id: 'SKU-B', quotation_id: 'quote_b', cuts: [{ length_mm: 200, qty: 1 }], idempotency_key: 'foreign-quote-cut' }],
+    ];
+    for (const [path, body] of actions) {
+      const response = await call(env, 'token_hw_parent', 'POST', path, body, 'staff_hw_parent');
+      assert.ok(response.status === 403 || response.status === 404, `${path}: ${response.status}`);
+    }
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_stock_pieces WHERE business_id = ?').get('biz_hw_parent') as {n:number}).n, 1);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_cutting_jobs WHERE business_id = ?').get('biz_hw_parent') as {n:number}).n, 0);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Hardware contractor settlement rejects a foreign contractor before posting or changing balances', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedHardwareBusiness(sqlite, 'biz_hw_payment', 'token_hw_payment');
+    seedBranchManager(sqlite, 'biz_hw_payment', 'staff_hw_payment');
+    seedContractor(sqlite, 'biz_hw_payment', 'contractor_b', 'branch_b', 5000);
+    seedInvoice(sqlite, 'biz_hw_payment', 'invoice_b', 'branch_b', 'contractor_b');
+
+    const response = await call(env, 'token_hw_payment', 'POST', '/api/v2/hardware/contractors/contractor_b/payments', {
+      branch_id: 'main', amount_minor: 1000, entry_date: '2026-12-17', payment_method: 'cash', idempotency_key: 'foreign-contractor-payment',
+    }, 'staff_hw_payment');
+    assert.ok(response.status === 403 || response.status === 404);
+    assert.equal((sqlite.prepare('SELECT credit_used_minor FROM hw_contractors WHERE id = ?').get('contractor_b') as {credit_used_minor:number}).credit_used_minor, 5000);
+    assert.equal((sqlite.prepare('SELECT paid_minor FROM hw_project_invoices WHERE id = ?').get('invoice_b') as {paid_minor:number}).paid_minor, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM ledger_journals WHERE business_id = ?').get('biz_hw_payment') as {n:number}).n, 0);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Hardware idempotency is branch-scoped and global policy writes require consolidated access', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedHardwareBusiness(sqlite, 'biz_hw_replay', 'token_hw_replay');
+    seedBranchManager(sqlite, 'biz_hw_replay', 'staff_hw_replay');
+    seedPolicyRule(sqlite, 'biz_hw_replay', 'policy_b', 'branch_b');
+
+    const itemBody = (branchId: string) => ({
+      branch_id: branchId, sku_id: 'SKU-SHARED', item_name: 'Shared SKU',
+      dimension_type: 'UNIT', unit_price_minor: 1000, unit_cost_minor: 500,
+      idempotency_key: 'shared-hardware-key',
+    });
+    const mainCreate = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/items', itemBody('main'));
+    const branchCreate = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/items', itemBody('branch_b'));
+    assert.equal(mainCreate.status, 201);
+    assert.equal(branchCreate.status, 201);
+    const mainReplay = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/items', itemBody('main'));
+    const branchReplay = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/items', itemBody('branch_b'));
+    assert.equal(mainReplay.status, 200);
+    assert.equal(branchReplay.status, 200);
+    assert.notEqual(mainCreate.data.id, branchCreate.data.id);
+
+    const wrongOperation = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/stock-pieces', {
+      branch_id: 'main', sku_id: 'SKU-SHARED', item_name: 'Shared SKU', length_mm: 1000,
+      qty: 1, idempotency_key: 'shared-hardware-key',
+    });
+    assert.equal(wrongOperation.status, 409);
+
+    const deniedGlobal = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/rules', {
+      branch_id: '*', rule_key: 'KERF_WIDTH_MM', value_int: 4, idempotency_key: 'global-rule-denied',
+    }, 'staff_hw_replay');
+    assert.equal(deniedGlobal.status, 403);
+
+    const globalRule = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/rules', {
+      branch_id: '*', rule_key: 'KERF_WIDTH_MM', value_int: 4, idempotency_key: 'global-rule-owner',
+    });
+    assert.equal(globalRule.status, 201);
+    const globalReplay = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/rules', {
+      branch_id: '*', rule_key: 'KERF_WIDTH_MM', value_int: 4, idempotency_key: 'global-rule-owner',
+    });
+    assert.equal(globalReplay.status, 200);
+
+    const crossBranchId = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/rules', {
+      branch_id: 'main', id: 'policy_b', rule_key: 'KERF_WIDTH_MM', value_int: 8, idempotency_key: 'cross-branch-rule-id',
+    }, 'staff_hw_replay');
+    assert.ok(crossBranchId.status === 403 || crossBranchId.status === 404);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Hardware core routes keep branch-scoped policies, queries, and idempotency checks', () => {
+  const source = readFileSync('worker/modules/hardware/routes.ts', 'utf8');
+  const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
+  const routePaths = [
+    '/api/v2/hardware/bootstrap',
+    '/api/v2/hardware/rules',
+    '/api/v2/hardware/tax-rules',
+    '/api/v2/hardware/items',
+    '/api/v2/hardware/stock-pieces',
+    '/api/v2/hardware/cutting-jobs',
+    '/api/v2/hardware/contractors',
+    '/api/v2/hardware/contractors/:id/payments',
+  ];
+  for (const path of routePaths) {
+    assert.ok(policies.includes(`"${path.startsWith('/api') ? (path.includes(':id') ? 'POST' : path.endsWith('bootstrap') ? 'GET' : 'POST') : 'POST'} ${path}"`), path);
+  }
+  assert.match(source, /requirePermission\(ctx, 'reports\.view', branchId\)/);
+  assert.match(source, /requireHardwareBranchPermission\(ctx, 'branches\.manage', branchId\)/);
+  assert.match(source, /SELECT \* FROM hw_contractors WHERE business_id = \? AND branch_id = \?/);
+  assert.match(source, /INNER JOIN hw_boqs b ON b\.business_id = l\.business_id AND b\.id = l\.boq_id WHERE l\.business_id = \? AND b\.branch_id = \?/);
+  assert.match(source, /INNER JOIN hw_quotations q ON q\.business_id = l\.business_id AND q\.id = l\.quotation_id WHERE l\.business_id = \? AND q\.branch_id = \?/);
+  assert.match(source, /WHERE business_id = \? AND branch_id = \? AND contractor_id = \? AND status IN \('OPEN', 'PARTIAL'\)/);
+  assert.match(source, /WHERE business_id = \? AND branch_id = \? AND id = \?/);
+  assert.match(source, /checkHardwareBranchReplay\(env\.DB, businessId, requestKey, 'hw_stock_pieces', branchId\)/);
+  assert.match(source, /resolveConsolidatedOrBranchScope\(ctx, null\)/);
+  assert.match(source, /parentPieceId/);
+  assert.match(source, /reservedProjectId/);
+});
