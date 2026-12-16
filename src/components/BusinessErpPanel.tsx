@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Camera,
+  Wallet,
+  Package,
+  ShieldCheck,
   Check,
   Copy,
   Download,
@@ -244,12 +247,12 @@ type ErpWidgetId =
   | 'coa'
   | 'storefront_roi';
 
-const ERP_CATEGORIES: ReadonlyArray<{ id: ErpCategoryId; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'ledgers', label: 'Ledgers & Cash' },
-  { id: 'operations', label: 'Stock & Assets' },
-  { id: 'compliance', label: 'Tax & Payroll' },
-  { id: 'planning', label: 'Budgets & FX' },
+const ERP_CATEGORIES: ReadonlyArray<{ id: ErpCategoryId; label: string; icon: React.ReactNode }> = [
+  { id: 'overview', label: 'Overview', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
+  { id: 'ledgers', label: 'Ledgers & Cash', icon: <Wallet className="h-3.5 w-3.5" /> },
+  { id: 'operations', label: 'Stock & Assets', icon: <Package className="h-3.5 w-3.5" /> },
+  { id: 'compliance', label: 'Tax & Payroll', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+  { id: 'planning', label: 'Budgets & FX', icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
 ];
 
 const WORKSPACE_TABS: ReadonlyArray<{
@@ -1783,9 +1786,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             const mods = WORKSPACE_TABS.filter((t) => t.category === cat.id);
             return (
               <div key={cat.id} className="space-y-1">
-                <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                  {cat.label}
-                </p>
+                <div className="flex items-center gap-2 px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                  <span className="text-[#64748B]">{cat.icon}</span>
+                  <span>{cat.label}</span>
+                  <span className="ml-auto font-mono tabular-nums text-[9px] text-[#94A3B8]">{mods.length}</span>
+                </div>
                 <div className="space-y-0.5">
                   {mods.map((mod) => {
                     const active = workspaceTab === mod.id;

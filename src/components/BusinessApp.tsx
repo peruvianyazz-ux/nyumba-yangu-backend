@@ -18881,7 +18881,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       {!isCashierLocked && (
         <nav
           aria-label="Business mobile navigation"
-          className={`lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] px-1.5 pt-1.5 safe-bottom grid shadow-[0_-4px_16px_rgba(15,23,42,0.04)] ${
+          className={`lg:hidden fixed bottom-[calc(8px+env(safe-area-inset-bottom,0px))] left-3 right-3 z-40 bg-white/78 backdrop-blur-xl border border-[#E2E8F0]/85 rounded-2xl px-1.5 pt-1.5 pb-1.5 grid shadow-[0_10px_32px_rgba(15,23,42,0.12)] ${
             isReadOnlyFinanceRole ? 'grid-cols-2' : 'grid-cols-5'
           } gap-1`}
         >
