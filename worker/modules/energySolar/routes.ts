@@ -158,6 +158,41 @@ async function checkEnergySolarBranchReplay(
   return null;
 }
 
+async function checkEnergySolarConsolidatedReplay(
+  db: Env['DB'],
+  businessId: string,
+  requestIdempotencyKey: string,
+  expectedTable: 'energy_payg_plans',
+  expectedRowKey: string
+): Promise<Record<string, unknown> | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const scopedKey = `consolidated:payg-arrears:${requestIdempotencyKey}`;
+  const keys = [scopedKey, requestIdempotencyKey];
+
+  for (const key of keys) {
+    const row = await db
+      .prepare(
+        'SELECT table_name, row_key, result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+      )
+      .bind(businessId, key, nowSec)
+      .first<{ table_name: string; row_key: string; result_json: string }>()
+      .catch(() => null);
+    if (!row) continue;
+    if (row.table_name !== expectedTable || row.row_key !== expectedRowKey) {
+      throw new GuardError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key was already used for a different Energy PAYG operation.');
+    }
+    try {
+      const parsed = JSON.parse(row.result_json) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 
 const VALID_PAY_METHODS = new Set<EnergyPaymentMethod>(['mpesa', 'cash', 'bank']);
 const VALID_VISIT_METHODS = new Set<EnergyVisitPaymentMethod>(['invoice', 'mpesa', 'cash', 'bank']);
