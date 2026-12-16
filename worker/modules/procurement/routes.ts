@@ -380,6 +380,45 @@ async function ensureProcurementCoa(
   return coa;
 }
 
+async function assertActiveProcurementWarehouse(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  warehouseId: string
+): Promise<void> {
+  if (!warehouseId || warehouseId === 'default') return;
+  const warehouse = await db
+    .prepare(
+      'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+    )
+    .bind(businessId, warehouseId, branchId)
+    .first<{ id: string }>();
+  if (!warehouse) {
+    throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse is not active in the selected purchasing branch.');
+  }
+}
+
+async function assertBusinessProcurementSkus(
+  db: Env['DB'],
+  businessId: string,
+  skuIds: Array<string | null | undefined>
+): Promise<void> {
+  const ids = [...new Set(skuIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))];
+  if (ids.length === 0) return;
+  const rows = await db
+    .prepare(
+      `SELECT id FROM vendor_skus
+       WHERE business_id = ? AND deleted_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`
+    )
+    .bind(businessId, ...ids)
+    .all<{ id: string }>();
+  const found = new Set((rows.results || []).map((row) => row.id));
+  const missing = ids.filter((id) => !found.has(id));
+  if (missing.length > 0) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'One or more purchasing lines reference a SKU outside this business.');
+  }
+}
+
 async function resolveSupplierInfo(
   db: Env['DB'],
   businessId: string,
