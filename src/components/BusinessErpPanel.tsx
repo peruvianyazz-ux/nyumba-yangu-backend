@@ -250,8 +250,8 @@ type ErpWidgetId =
 
 const ERP_CATEGORIES: ReadonlyArray<{ id: ErpCategoryId; label: string; icon: React.ReactNode }> = [
   { id: 'overview', label: 'Overview', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
-  { id: 'ledgers', label: 'Ledgers & Cash', icon: <Wallet className="h-3.5 w-3.5" /> },
   { id: 'operations', label: 'Stock & Assets', icon: <Package className="h-3.5 w-3.5" /> },
+  { id: 'ledgers', label: 'Ledgers & Cash', icon: <Wallet className="h-3.5 w-3.5" /> },
   { id: 'compliance', label: 'Tax & Payroll', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
   { id: 'planning', label: 'Budgets & FX', icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
 ];
