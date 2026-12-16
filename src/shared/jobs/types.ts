@@ -78,6 +78,7 @@ export interface ListFailedJobsOptions {
 
 export interface RetryJobOptions {
   businessId?: string;
+  branchId?: string;
   nowIso?: string;
 }
 
