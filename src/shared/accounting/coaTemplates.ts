@@ -209,6 +209,8 @@ export const CORE_IFRS_SME_ACCOUNTS: readonly CoaAccountSeedSpec[] = [
 export const EXTENDED_SYSTEM_ACCOUNTS: readonly CoaAccountSeedSpec[] = [
   { account_code: '1190', name: 'Inter-Branch Due-From (Receivable)', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1105', level: 3, is_postable: true, subtype: 'inter_branch', tags: ['core', 'inter_branch'], system_role: 'inter_branch_due_from', vertical_tag: 'core' },
   { account_code: '2190', name: 'Inter-Branch Due-To (Payable)', account_type: 'LIABILITY', normal_side: 'CREDIT', normal_balance: 'CREDIT', parent_code: '2005', level: 3, is_postable: true, subtype: 'inter_branch', tags: ['core', 'inter_branch'], system_role: 'inter_branch_due_to', vertical_tag: 'core' },
+  { account_code: '1195', name: 'Intercompany Due-From (Group Receivable)', account_type: 'ASSET', normal_side: 'DEBIT', normal_balance: 'DEBIT', parent_code: '1105', level: 3, is_postable: true, subtype: 'intercompany', tags: ['core', 'intercompany', 'consolidation'], system_role: null, vertical_tag: 'core' },
+  { account_code: '2195', name: 'Intercompany Due-To (Group Payable)', account_type: 'LIABILITY', normal_side: 'CREDIT', normal_balance: 'CREDIT', parent_code: '2005', level: 3, is_postable: true, subtype: 'intercompany', tags: ['core', 'intercompany', 'consolidation'], system_role: null, vertical_tag: 'core' },
   { account_code: '2990', name: 'Suspense & Unclassified Clearing', account_type: 'LIABILITY', normal_side: 'CREDIT', normal_balance: 'CREDIT', parent_code: '2005', level: 3, is_postable: true, subtype: 'suspense', tags: ['core', 'suspense'], system_role: 'suspense', vertical_tag: 'core' },
 ];
 
