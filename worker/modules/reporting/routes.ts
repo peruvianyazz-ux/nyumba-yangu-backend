@@ -945,6 +945,18 @@ export const reportingModule: WorkerModule = {
         throw new GuardError(404, 'BRANCH_NOT_FOUND', 'Branch not found for this business.');
       }
 
+      const branchEntityId = requestedBranchId
+        ? String(meta.branches.find((b) => String(b.id) === requestedBranchId)?.legal_entity_id || '') || null
+        : null;
+      if (requestedEntityId && branchEntityId && requestedEntityId !== branchEntityId) {
+        throw new GuardError(403, 'FORBIDDEN', 'The requested legal entity is outside the selected branch.');
+      }
+      if (!requestedEntityId && branchEntityId) {
+        activeEntityId = branchEntityId;
+        const branchEntity = meta.entities.find((e) => String(e.id) === branchEntityId);
+        activeEntityName = String(branchEntity?.legal_name || 'Legal Entity');
+      }
+
       const entityCount = meta.entities.length;
       const queryOptsBase = {
         businessId,
@@ -1055,11 +1067,18 @@ export const reportingModule: WorkerModule = {
         period_days_override: periodDaysOverride,
       });
 
+      const visibleEntities = requestedBranchId
+        ? meta.entities.filter((entity) => String(entity.id) === activeEntityId)
+        : meta.entities;
+      const visibleBranches = requestedBranchId
+        ? meta.branches.filter((branch) => String(branch.id) === requestedBranchId)
+        : meta.branches;
+
       return jsonResponse({
         ok: true,
         max_range_months: MAX_REPORTING_RANGE_MONTHS,
-        entities: meta.entities,
-        branches: meta.branches,
+        entities: visibleEntities,
+        branches: visibleBranches,
         policies: entityPolicies.map(mapPolicyRow),
         rules: entityRules.map(mapRuleRow),
         report,
@@ -1105,6 +1124,12 @@ export const reportingModule: WorkerModule = {
         const found = meta.entities.find((e) => String(e.id) === requestedEntityId);
         if (!found) {
           throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found.');
+        }
+      }
+      if (requestedEntityId && scopedBranchId) {
+        const branchEntityId = String(meta.branches.find((b) => String(b.id) === scopedBranchId)?.legal_entity_id || '');
+        if (branchEntityId && branchEntityId !== requestedEntityId) {
+          throw new GuardError(403, 'FORBIDDEN', 'The requested legal entity is outside the selected branch.');
         }
       }
       if (scopedBranchId && !meta.branches.some((b) => String(b.id) === scopedBranchId)) {
