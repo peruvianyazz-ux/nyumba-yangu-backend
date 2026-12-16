@@ -922,10 +922,6 @@ export const warehouseModule: WorkerModule = {
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const action = String(body.action || 'RESERVE').trim().toUpperCase();
         const nowIso = new Date().toISOString();
 
@@ -942,7 +938,11 @@ export const warehouseModule: WorkerModule = {
           if (!existing) {
             throw new GuardError(404, 'RESERVATION_NOT_FOUND', `Reservation ${reservationId} not found.`);
           }
-          requirePermission(ctx, 'inventory.adjust', existing.branch_id);
+          const branchId = resolveTenantBranchId(ctx, existing.branch_id);
+          requirePermission(ctx, 'inventory.adjust', branchId);
+          const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+          const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+          if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
           const transition = applyReservationTransition(existing, {
             action: action === 'RELEASE' ? 'RELEASE' : 'FULFILL',
@@ -955,13 +955,14 @@ export const warehouseModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE stock_reservations
                SET qty_fulfilled = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             ).bind(
               transition.next_reservation.qty_fulfilled,
               transition.next_reservation.status,
               nowIso,
               businessId,
-              reservationId
+              reservationId,
+              branchId
             ),
             env.DB.prepare(
               `UPDATE vendor_stock_levels
@@ -979,7 +980,7 @@ export const warehouseModule: WorkerModule = {
             buildIdempotencyStatement(
               env.DB,
               businessId,
-              idempotencyKey,
+              scopedIdempotencyKey,
               'stock_reservations',
               reservationId,
               payload,
@@ -993,6 +994,9 @@ export const warehouseModule: WorkerModule = {
         // Create new RESERVE
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${scopedIdempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
         const skuId = cleanText(body.sku_id, 64);
         const refId = cleanText(body.reference_id, 64);
@@ -1005,6 +1009,36 @@ export const warehouseModule: WorkerModule = {
         ) as StockReservationRefType;
         if (!skuId || !refId) {
           throw new GuardError(400, 'INVALID_RESERVATION', 'sku_id and reference_id are required.');
+        }
+
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        )
+          .bind(businessId, skuId)
+          .first<{ id: string }>();
+        if (!sku) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        }
+        if (warehouseId !== 'default') {
+          const warehouse = await env.DB.prepare(
+            'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+          )
+            .bind(businessId, warehouseId, branchId)
+            .first<{ id: string }>();
+          if (!warehouse) {
+            throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+          }
+        }
+
+        if (refType === 'TRANSFER_ORDER') {
+          const transfer = await env.DB.prepare(
+            'SELECT id FROM stock_transfer_orders WHERE business_id = ? AND id = ? AND from_branch_id = ? LIMIT 1'
+          )
+            .bind(businessId, refId, branchId)
+            .first<{ id: string }>();
+          if (!transfer) {
+            throw new GuardError(404, 'TRANSFER_NOT_FOUND', 'Transfer order was not found in this branch.');
+          }
         }
 
         const stockRow = await env.DB.prepare(
@@ -1036,7 +1070,7 @@ export const warehouseModule: WorkerModule = {
           expires_at: cleanText(body.expires_at, 32),
           note: cleanText(body.note, 200),
           created_by: effectiveActorUid(ctx),
-          idempotency_key: idempotencyKey,
+          idempotency_key: scopedIdempotencyKey,
           created_at: nowIso,
           updated_at: nowIso,
         };
@@ -1085,7 +1119,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stock_reservations',
             reservation.id,
             payload,
