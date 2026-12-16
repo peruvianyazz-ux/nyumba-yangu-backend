@@ -755,17 +755,20 @@ export const warehouseModule: WorkerModule = {
     // 3. Reorder rules (effective-dated per branch + warehouse + sku)
     router.get('/api/v2/warehouse/reorder-rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
+      const branchClause = branchId ? " AND (branch_id = ? OR branch_id = '*')" : '';
       const res = await env.DB.prepare(
         `SELECT * FROM warehouse_reorder_rules
-         WHERE business_id = ?
+         WHERE business_id = ?${branchClause}
          ORDER BY effective_from DESC, updated_at DESC
          LIMIT 500`
       )
-        .bind(businessId)
+        .bind(...(branchId ? [businessId, branchId] : [businessId]))
         .all<WarehouseReorderRuleRecord>();
-      return jsonResponse({ ok: true, business_id: businessId, rules: res.results || [] });
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: branchId || '__consolidated__', rules: res.results || [] });
     });
 
     router.post('/api/v2/warehouse/reorder-rules', async ({ request, env }) => {
@@ -1071,26 +1074,30 @@ export const warehouseModule: WorkerModule = {
     // 5. Transfer Orders: list & create DRAFT
     router.get('/api/v2/warehouse/transfers', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
       const statusFilter = cleanText(url.searchParams.get('status'), 32);
+      const branchClause = branchId ? ' AND (from_branch_id = ? OR to_branch_id = ?)' : '';
+      const baseBindings = branchId ? [businessId, branchId, branchId] : [businessId];
 
       const ordersRes = statusFilter
         ? await env.DB.prepare(
             `SELECT * FROM stock_transfer_orders
-             WHERE business_id = ? AND status = ?
+             WHERE business_id = ?${branchClause} AND status = ?
              ORDER BY transfer_date DESC, created_at DESC
              LIMIT 100`
           )
-            .bind(businessId, statusFilter)
+            .bind(...(branchId ? [businessId, branchId, branchId, statusFilter] : [businessId, statusFilter]))
             .all<StockTransferOrderRecord>()
         : await env.DB.prepare(
             `SELECT * FROM stock_transfer_orders
-             WHERE business_id = ?
+             WHERE business_id = ?${branchClause}
              ORDER BY transfer_date DESC, created_at DESC
              LIMIT 100`
           )
-            .bind(businessId)
+            .bind(...baseBindings)
             .all<StockTransferOrderRecord>();
 
       const orders = ordersRes.results || [];
@@ -1116,6 +1123,7 @@ export const warehouseModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
+        branch_id: branchId || '__consolidated__',
         transfers: orders.map((o) => ({
           ...o,
           lines: linesByTransfer.get(o.id) || [],
@@ -1833,25 +1841,29 @@ export const warehouseModule: WorkerModule = {
     // 8. Stocktake & Cycle-Count Sessions: list (with blind redaction!)
     router.get('/api/v2/warehouse/stocktakes', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
       const [sessionsRes, linesRes] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM stocktake_sessions
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY count_date DESC, created_at DESC
            LIMIT 50`
         )
-          .bind(businessId)
+          .bind(...(branchId ? [businessId, branchId] : [businessId]))
           .all<StocktakeSessionRecord>(),
         env.DB.prepare(
           `SELECT * FROM stocktake_lines
-           WHERE business_id = ?
+           WHERE business_id = ? AND session_id IN (
+             SELECT id FROM stocktake_sessions WHERE business_id = ?${branchClause}
+           )
            ORDER BY sku_name ASC
            LIMIT 1000`
         )
-          .bind(businessId)
+          .bind(...(branchId ? [businessId, businessId, branchId] : [businessId, businessId]))
           .all<StocktakeLineRecord>(),
       ]);
 
@@ -1868,7 +1880,7 @@ export const warehouseModule: WorkerModule = {
         lines: redactBlindStocktakeLines(sess, linesBySession.get(sess.id) || []),
       }));
 
-      return jsonResponse({ ok: true, business_id: businessId, sessions });
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: branchId || '__consolidated__', sessions });
     });
 
     // 9. Create Stocktake or Cycle-Count Session (snapshot system qty for blind/open count)
