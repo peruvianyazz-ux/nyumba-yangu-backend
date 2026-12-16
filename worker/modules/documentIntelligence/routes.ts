@@ -37,6 +37,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -634,6 +635,7 @@ export const documentIntelligenceModule: WorkerModule = {
           cachedRow = await env.DB.prepare(
             `SELECT * FROM doc_intel_extractions
              WHERE business_id = ?
+               AND branch_id = ?
                AND file_hash = ?
                AND document_type = ?
                AND vision_model = ?
@@ -641,7 +643,7 @@ export const documentIntelligenceModule: WorkerModule = {
              ORDER BY created_at DESC
              LIMIT 1`
           )
-            .bind(businessId, fileHash, documentType, visionModel)
+            .bind(businessId, branchId, fileHash, documentType, visionModel)
             .first<DocIntelExtractionDbRow>();
         }
 
@@ -1015,11 +1017,17 @@ export const documentIntelligenceModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const statusFilter = cleanText(url.searchParams.get('status'), 24);
       const docTypeFilter = cleanText(url.searchParams.get('document_type'), 32);
 
       const where: string[] = ['business_id = ?'];
       const binds: unknown[] = [businessId];
+      if (branchScope !== '__consolidated__') {
+        where.push('branch_id = ?');
+        binds.push(branchScope);
+      }
       if (statusFilter) {
         where.push('status = ?');
         binds.push(statusFilter.toUpperCase());
@@ -1080,6 +1088,7 @@ export const documentIntelligenceModule: WorkerModule = {
       if (!row) {
         throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
       }
+      requirePermission(ctx, 'reports.view', row.branch_id);
 
       const storage = new WorkerStorageService(env);
       const imgUrl = await resolveExtractionImageUrl(
@@ -1105,7 +1114,7 @@ export const documentIntelligenceModule: WorkerModule = {
       const extractionId = String(params.id || '').trim();
 
       const row = await env.DB.prepare(
-        'SELECT document_id, mime_type FROM doc_intel_extractions WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT document_id, mime_type, branch_id FROM doc_intel_extractions WHERE business_id = ? AND id = ? LIMIT 1'
       )
         .bind(businessId, extractionId)
         .first<{ document_id: string; mime_type: string }>();
@@ -1113,6 +1122,7 @@ export const documentIntelligenceModule: WorkerModule = {
       if (!row) {
         throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
       }
+      requirePermission(ctx, 'reports.view', row.branch_id);
 
       const storage = new WorkerStorageService(env);
       const fetched = await storage.get({ businessId, documentId: row.document_id });
