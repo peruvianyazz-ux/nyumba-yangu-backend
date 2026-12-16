@@ -1335,7 +1335,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                               <BadgeCheck className="w-3 h-3 text-emerald-400 shrink-0" />
                             )}
                             {isAnnouncements && (
-                              <span className="px-1.5 py-0.2 rounded bg-cyan-400/20 text-cyan-200 text-[9px] font-bold">
+                              <span className="px-1.5 py-0.2 rounded bg-white/10 text-slate-200 text-[9px] font-bold">
                                 ADMIN
                               </span>
                             )}
@@ -1529,7 +1529,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           }}
                           className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-sky-500/20 border border-white/20 text-slate-200 flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-white/10 border border-white/20 text-slate-200 flex items-center justify-center shrink-0">
                             <ImageIcon className="w-4 h-4" />
                           </span>
                           <div>
