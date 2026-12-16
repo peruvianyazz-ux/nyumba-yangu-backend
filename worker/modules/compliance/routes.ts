@@ -1263,6 +1263,7 @@ export const complianceModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'PACK_NOT_FOUND', 'Compliance pack not found.');
       }
+      requirePermission(ctx, 'reports.view', existing.branch_id);
 
       if (!canRoleEditPack(capabilities, existing.pack_code)) {
         throw new GuardError(
@@ -1462,6 +1463,7 @@ export const complianceModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item not found.');
       }
+      requirePermission(ctx, 'reports.view', existing.branch_id);
 
       if (!canRoleEditPack(capabilities, existing.pack_code)) {
         throw new GuardError(
@@ -1563,6 +1565,7 @@ export const complianceModule: WorkerModule = {
         .bind(businessId, packId)
         .first<CompliancePackRecord>();
       if (!pack) throw new GuardError(404, 'PACK_NOT_FOUND', 'Compliance pack not found.');
+      requirePermission(ctx, 'reports.view', pack.branch_id);
 
       if (!canRoleEditPack(capabilities, pack.pack_code)) {
         throw new GuardError(
@@ -1585,6 +1588,18 @@ export const complianceModule: WorkerModule = {
       const expiryDate = assertIsoDateOrNull(body.expiry_date, 'expiry_date');
       const checklistItemId = cleanText(body.checklist_item_id, 96);
       const notes = cleanText(body.notes, 300);
+      if (checklistItemId) {
+        const checklistItem = await env.DB.prepare(
+          `SELECT id FROM compliance_checklist_items
+           WHERE business_id = ? AND branch_id = ? AND pack_id = ? AND id = ?
+           LIMIT 1`
+        )
+          .bind(businessId, pack.branch_id, pack.id, checklistItemId)
+          .first<{ id: string }>();
+        if (!checklistItem) {
+          throw new GuardError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item does not belong to this compliance pack and branch.');
+        }
+      }
 
       let bytes: Uint8Array;
       let mimeType = cleanText(body.mime_type, 80) || 'application/octet-stream';
@@ -1744,6 +1759,7 @@ export const complianceModule: WorkerModule = {
       if (!row) {
         throw new GuardError(404, 'EVIDENCE_NOT_FOUND', 'Compliance evidence document not found.');
       }
+      requirePermission(ctx, 'reports.view', row.branch_id);
 
       const storage = new WorkerStorageService(env);
       const signed = await storage.createSignedUrl({
