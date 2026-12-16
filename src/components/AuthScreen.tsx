@@ -85,14 +85,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onOpenMall,
 }) => {
   const isBusiness = portal === 'vendor';
-  const accentBg = isBusiness ? 'bg-[#2EAB48] hover:bg-[#248F3B]' : 'bg-[#1F5FCF] hover:bg-[#194EB0]';
-  const accentText = isBusiness ? 'text-lime-300' : 'text-sky-300';
+  const accentBg = isBusiness ? 'bg-[#2EAB48] hover:bg-[#248F3B]' : 'bg-[#536779] hover:bg-[#45596B]';
+  const accentText = isBusiness ? 'text-lime-300' : 'text-slate-200';
   const accentRing = isBusiness
     ? 'focus:border-lime-300/70 focus:ring-lime-300/30'
-    : 'focus:border-sky-300/80 focus:ring-sky-300/35';
+    : 'focus:border-slate-300/80 focus:ring-slate-300/30';
   const accentCheckbox = isBusiness
     ? 'text-emerald-500 focus:ring-lime-300'
-    : 'text-blue-600 focus:ring-sky-300';
+    : 'text-slate-600 focus:ring-slate-400';
 
   const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');

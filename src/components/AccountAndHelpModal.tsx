@@ -549,7 +549,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 setTab('account');
               }}
               className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
-                tab === 'account' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
+                tab === 'account' ? 'bg-[#536779] text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <User className="w-3.5 h-3.5 shrink-0" />
@@ -577,7 +577,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 setTab('help');
               }}
               className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
-                tab === 'help' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
+                tab === 'help' ? 'bg-[#536779] text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -591,7 +591,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   setTab('admin');
                 }}
                 className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
-                  tab === 'admin' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
+                  tab === 'admin' ? 'bg-[#536779] text-white' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 <Shield className="w-3.5 h-3.5 shrink-0" />
@@ -682,7 +682,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   <p className="text-sm font-bold text-slate-900">
                     {session.username}{' '}
                     {session.admin && (
-                      <span className="ml-1 text-xs font-semibold text-[#1F5FCF]">(Admin)</span>
+                      <span className="ml-1 text-xs font-semibold text-[#536779]">(Admin)</span>
                     )}
                     {session.role === 'vendor' && (
                       <span className="ml-1 text-xs font-semibold text-[#15803D]">(Vendor)</span>
@@ -704,7 +704,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     type="button"
                     disabled={syncing}
                     onClick={onSyncNow}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60 min-h-[40px]"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] disabled:opacity-60 min-h-[40px]"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                     {syncing ? 'Syncing...' : 'Sync Now'}
@@ -751,7 +751,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           <button
                             type="button"
                             onClick={() => onResolveConflict(c, 'mine')}
-                            className="px-3 py-1.5 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
+                            className="px-3 py-1.5 rounded-xl bg-[#536779] text-white text-xs font-semibold"
                           >
                             Keep Mine
                           </button>
@@ -773,7 +773,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
               <div className="p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <Eye className="w-4 h-4 text-[#1F5FCF]" />
+                    <Eye className="w-4 h-4 text-[#536779]" />
                     Visible in Message Search
                   </h4>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -829,7 +829,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
               <div className="p-4 rounded-xl border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <Laptop className="w-4 h-4 text-[#1F5FCF]" />
+                    <Laptop className="w-4 h-4 text-[#536779]" />
                     Where You&apos;re Signed In ({activeSessions.length})
                   </h4>
                   {loadingSessions && <span className="text-xs text-slate-400">Checking...</span>}
@@ -847,7 +847,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           <p className="font-semibold text-slate-900">
                             {s.device_label}{' '}
                             {s.current && (
-                              <span className="ml-1 px-1.5 py-0.5 rounded-md bg-blue-100 text-[#1F5FCF] text-[10px]">
+                              <span className="ml-1 px-1.5 py-0.5 rounded-md bg-blue-100 text-[#536779] text-[10px]">
                                 This device
                               </span>
                             )}
@@ -878,7 +878,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Lock className="w-4 h-4 text-[#1F5FCF]" />
+                      <Lock className="w-4 h-4 text-[#536779]" />
                       Encryption &amp; Sync Mode ({hasVault ? 'Zero-Knowledge E2EE' : 'Standard Cloud Sync'})
                     </h4>
                     <p className="text-xs text-slate-600 mt-0.5">
@@ -897,7 +897,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           setFeedback(null);
                           setShowEnableE2eeForm(true);
                         }}
-                        className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
+                        className="px-3.5 py-2 rounded-xl bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] min-h-[38px]"
                       >
                         Enable End-to-End Encryption
                       </button>
@@ -906,7 +906,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       <button
                         type="button"
                         onClick={onRequestUnlockVault}
-                        className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
+                        className="px-3.5 py-2 rounded-xl bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] min-h-[38px]"
                       >
                         Unlock Vault
                       </button>
@@ -959,7 +959,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       <button
                         type="submit"
                         disabled={busy || e2eePassphrase.length < 8}
-                        className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50 min-h-[40px]"
+                        className="px-4 py-2 rounded-xl bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] disabled:opacity-50 min-h-[40px]"
                       >
                         {busy ? 'Encrypting...' : 'Activate Encrypted Vault'}
                       </button>
@@ -1024,7 +1024,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       fileBusy || !vaultDek ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
                     }`}
                   >
-                    <Upload className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                    <Upload className="w-3.5 h-3.5 text-[#536779]" />
                     <span>{fileBusy ? 'Encrypting...' : 'Encrypt & Upload File'}</span>
                     <input
                       type="file"
@@ -1085,7 +1085,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         <a
                           href={previewAttachment.url}
                           download={`maze-file-${previewAttachment.fileId.slice(0, 8)}`}
-                          className="text-[#1F5FCF] font-semibold hover:underline"
+                          className="text-[#536779] font-semibold hover:underline"
                         >
                           Save
                         </a>
@@ -1119,7 +1119,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-[#1F5FCF]" />
+                    <KeyRound className="w-4 h-4 text-[#536779]" />
                     {hasLocalPassword ? 'Change Password' : 'Set Local Password (Optional)'}
                   </h4>
                   {!hasLocalPassword && (
@@ -1253,7 +1253,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         'Maze_Complete_User_Handbook.pdf'
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-300 bg-white text-[#1F5FCF] text-xs font-semibold hover:bg-blue-50 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-300 bg-white text-[#536779] text-xs font-semibold hover:bg-blue-50 whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     Full Handbook PDF
@@ -1265,7 +1265,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         onClose();
                         onOpenDownloads();
                       }}
-                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
+                      className="px-3.5 py-2 rounded-xl bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] whitespace-nowrap shrink-0"
                     >
                       Open Release Portal
                     </button>
@@ -1274,7 +1274,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       href={resolveLiveDownloadUrl(policies.android_download_url)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
+                      className="px-3.5 py-2 rounded-xl bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] whitespace-nowrap shrink-0"
                     >
                       Open Release Portal
                     </a>
@@ -1292,7 +1292,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     onChange={(e) => setHelpQuery(e.target.value)}
                     placeholder="Search setup, GPS permissions, eTIMS, POS, or any business type..."
                     aria-label="Search User Documentation"
-                    className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white pl-9 pr-14 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1F5FCF]"
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white pl-9 pr-14 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#536779]"
                   />
                   {helpQuery && (
                     <button
@@ -1349,7 +1349,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           <h4 className="text-sm font-bold text-slate-900">{sec.title}</h4>
                           <p className="text-xs text-slate-600 mt-0.5">{sec.summary}</p>
                         </div>
-                        <BookOpen className="w-4 h-4 text-[#1F5FCF] shrink-0 mt-0.5" />
+                        <BookOpen className="w-4 h-4 text-[#536779] shrink-0 mt-0.5" />
                       </div>
                       <ul className="space-y-1.5 text-xs text-slate-700 list-disc pl-5 leading-relaxed">
                         {sec.steps.map((step, i) => (
@@ -1520,7 +1520,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                             'Maze_User_and_Setup_Guide.pdf'
                           )
                         }
-                        className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                        className="text-xs font-semibold text-[#536779] hover:underline"
                       >
                         Download PDF
                       </button>
@@ -1553,7 +1553,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                                 'Maze_Privacy_Policy.pdf'
                               )
                             }
-                            className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                            className="text-xs font-semibold text-[#536779] hover:underline"
                           >
                             Download PDF
                           </button>
@@ -1578,7 +1578,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                                 'Maze_Terms_of_Service.pdf'
                               )
                             }
-                            className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                            className="text-xs font-semibold text-[#536779] hover:underline"
                           >
                             Download PDF
                           </button>

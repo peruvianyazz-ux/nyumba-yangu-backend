@@ -1187,6 +1187,20 @@ export default function App() {
     [cache.local.shopping_items]
   );
 
+  const commandActions = [
+                { label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
+                { label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
+                { label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
+                { label: 'Personal finance', detail: 'Review household income and expenses', run: () => selectMainTab('finance') },
+                { label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
+                { label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
+                { label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
+                { label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
+                { label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
+                { label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
+                { label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
+              ];
+
   if (showDownloads) {
     return (
       <DownloadsView
@@ -2349,19 +2363,7 @@ export default function App() {
               <kbd className="rounded-md border border-slate-200 bg-white/80 px-1.5 py-1 text-[10px] text-slate-500">ESC</kbd>
             </div>
             <div className="max-h-[min(56vh,460px)] overflow-y-auto p-2">
-              {[
-                { label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
-                { label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
-                { label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
-                { label: 'Personal finance', detail: 'Review household income and expenses', run: () => selectMainTab('finance') },
-                { label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
-                { label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
-                { label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
-                { label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
-                { label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
-                { label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
-                { label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
-              ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).map((item) => (
+              {commandActions.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).map((item) => (
                 <button
                   key={item.label}
                   type="button"
