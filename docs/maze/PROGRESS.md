@@ -134,8 +134,16 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Files changed for these batches: `worker/modules/fixedAssets/routes.ts`, `worker/modules/reporting/routes.ts`, `worker/modules/_shared/routePolicies.ts`, `tests/task-04b-13-fixed-assets.test.ts`, `tests/task-04b-14-reporting.test.ts`, `docs/maze/authz-routes.md`, `docs/maze/PROGRESS.md`.
 - No migrations or schema changes. PR #21 remains draft and unmerged; no production deployment.
 
-## NEXT TASK 04B-15 — Procurement resource authorization
-- Next scope: 22 resource-level routes in `worker/modules/procurement/routes.ts` (rules, requisitions, purchase orders, GRNs, three-way matching, supplier scores, supplier prices and reorder drafts).
-- Initial review identified follow-up areas to verify with tests: branch permission context on rules/reorder-draft reads; pre-handler branch scope for resource-ID actions; branch isolation of idempotency replay; and branch ownership of supplier price/reorder results.
-- Keep this as a narrow in-place authorization task. Preserve existing procurement workflows, approval gates, accounting postings, inventory receipts and reorder draft behavior. No migrations/schema changes without explicit approval.
-- Validation has not started for 04B-15. Do not count these 22 routes as verified until positive/negative regression tests and full CI pass.
+## TASK 04B-15 — Procurement resource authorization (implementation in progress; not yet validated)
+- Scope: 22 resource-level routes in `worker/modules/procurement/routes.ts`.
+- Existing coverage retained: branch-filtered rules, price history and reorder plans; supplier/SKU/warehouse ownership checks; branch-qualified resource-ID checks; cross-branch reorder/price idempotency tests; foreign-tenant SKU conversion rejection; three-way match PO branch and AP bill tenant/branch/entity checks.
+- Additional hardening implemented in commit `75ee9840a8226df830086a2e65c990895683640a`:
+  - Idempotency replay now checks the expected operation/table and the stored row's tenant/branch for requisitions, purchase orders, GRNs, three-way matches, supplier prices and rules; consolidated supplier-score replay validates the business-level row key.
+  - Wildcard/global procurement rule writes explicitly require consolidated scope.
+  - Branch-level three-way matches no longer recompute business-wide supplier scores; both blocked and posted match paths only refresh consolidated supplier scores for consolidated actors.
+  - Three-way-match updates to GRN lines, PO lines, purchase orders and GRNs now include parent/branch predicates.
+- Additional regression coverage committed in `4d89efb21932b56c7f60bd1050da448467a7608b`: cross-branch direct-ID denial for requisition/PO/GRN/three-way actions; denial of global rule writes by branch staff; cross-operation and cross-branch idempotency replay rejection; consolidated-only supplier-score recomputation and branch-qualified three-way updates.
+- Previous CI runs #385 and #386 failed on a static source-guard assertion that expected the wrong helper name for requisition-to-PO supplier validation. The current test checks the actual `resolveSupplierInfo(..., branchId)` ownership guard; a fresh full CI run on the latest head is pending.
+- Resource-level coverage remains **480/891 verified; 411 TODO remain** until all 22 procurement routes pass targeted regression tests and full CI.
+- No migrations/schema changes, production data changes, merge or deployment.
+
