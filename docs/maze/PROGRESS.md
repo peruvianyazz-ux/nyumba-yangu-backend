@@ -106,3 +106,13 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Regression tests: `tests/task-04b-12-fleet.test.ts` and `tests/task-04b-12-item-model.test.ts`.
 - CI run #218 (`49887866396`) passed all checks on head `84a156a0c3db8572951df1bf18607f789275d395`: environment isolation, secret scan, dependency audit, migration check, Firestore rules lint, TypeScript typecheck, JavaScript/TypeScript tests, Python analytics tests, production frontend build, Cloudflare Worker dry run. No deployment.
 - Combined resource-level coverage: **460/891 verified; 431 TODO remain**. No schema/migration changes.
+
+## TASK 04B-14 — reporting policies, statements and drilldown (validation pending)
+- Scope: all six resource-level TODO routes in `worker/modules/reporting/routes.ts`.
+- Consolidated reporting policy/rule/note configuration is now restricted to consolidated actors; branch-only staff cannot read or mutate business-wide configuration. Reporting configuration policies in `worker/modules/_shared/routePolicies.ts` now declare consolidated scope.
+- Policy, rule and note writes validate legal-entity ownership. Client-selected policy/rule/note IDs are checked against existing tenant ownership before upsert/insert, preventing a foreign tenant's global primary key from being overwritten. Notes now reject a legal entity belonging to another business.
+- Statements and drilldown resolve the requested branch against the authenticated actor's branch scope; omitted branch defaults to the actor's assigned branch, while consolidated actors retain consolidated reporting. A branch cannot be combined with a legal entity belonging to another branch.
+- Statements now constrain policy/rule disclosure data to the selected legal entity and filter entity/branch metadata for branch- and entity-scoped actors. Drilldown constrains journal lines by branch and legal entity and retains tenant-qualified journal/COA joins. Cash-flow counterpart aggregation retains branch filters on both cash and counterpart journal lines.
+- Added `tests/task-04b-14-reporting.test.ts`: branch-only configuration denial/no-write checks, foreign policy/rule ID collision preservation, same-tenant positive writes, foreign legal-entity note denial, branch/entity statement and drilldown access checks, and source-level predicate guards.
+- Updated `docs/maze/authz-routes.md` with reporting handler scope and test references. Coverage totals remain **460/891 verified; 431 TODO** until this batch passes full CI.
+- Validation: pending GitHub Actions on the current PR head. No migrations, schema changes, production data changes, merge or deployment.
