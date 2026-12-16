@@ -96,19 +96,19 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
   {
     id: 'icon:fashion-hanger',
     label: 'Clothes & Boutique',
-    gradient: 'from-fuchsia-500 to-purple-700',
+    gradient: 'from-rose-500 to-red-700',
     renderIcon: (cls) => <Shirt className={cls} />,
   },
   {
     id: 'icon:sneaker',
     label: 'Shoes & Footwear',
-    gradient: 'from-sky-500 to-indigo-700',
+    gradient: 'from-sky-500 to-blue-700',
     renderIcon: (cls) => <Footprints className={cls} />,
   },
   {
     id: 'icon:tailor-scissors',
     label: 'Tailor & Textiles',
-    gradient: 'from-violet-500 to-purple-700',
+    gradient: 'from-amber-500 to-orange-700',
     renderIcon: (cls) => <Scissors className={cls} />,
   },
   {
@@ -162,13 +162,13 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
   {
     id: 'icon:electronics',
     label: 'Electronics',
-    gradient: 'from-blue-600 to-indigo-800',
+    gradient: 'from-blue-600 to-slate-800',
     renderIcon: (cls) => <Laptop className={cls} />,
   },
   {
     id: 'icon:phone-tech',
     label: 'Phones & Accessories',
-    gradient: 'from-indigo-500 to-blue-700',
+    gradient: 'from-blue-600 to-cyan-700',
     renderIcon: (cls) => <Smartphone className={cls} />,
   },
   {
@@ -240,13 +240,13 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
   {
     id: 'icon:audio-tech',
     label: 'Sound & Gadgets',
-    gradient: 'from-purple-600 to-indigo-900',
+    gradient: 'from-rose-600 to-orange-800',
     renderIcon: (cls) => <Headphones className={cls} />,
   },
   {
     id: 'icon:real-estate',
     label: 'Real Estate & Homes',
-    gradient: 'from-indigo-600 to-violet-800',
+    gradient: 'from-teal-600 to-emerald-800',
     renderIcon: (cls) => <Building2 className={cls} />,
   },
 ];
@@ -378,13 +378,13 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
     </div>
   ) : isAnnouncements ? (
     <div
-      className={`${dims.box} bg-gradient-to-br from-cyan-400 via-blue-600 to-violet-600 text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
+      className={`${dims.box} bg-gradient-to-br from-cyan-400 via-blue-500 to-slate-700 text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
     >
       <Megaphone className={dims.icon} />
     </div>
   ) : isSupport ? (
     <div
-      className={`${dims.box} bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shadow-sm border border-white/25`}
+      className={`${dims.box} bg-gradient-to-br from-blue-500 to-slate-700 text-white flex items-center justify-center shadow-sm border border-white/25`}
     >
       <Sparkles className={dims.icon} />
     </div>
