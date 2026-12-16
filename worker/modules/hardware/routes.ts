@@ -48,6 +48,7 @@ import {
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
   buildIdempotencyStatement,
+  checkIdempotencyReplay,
   buildJournalStatementsForBusiness,
   cleanText,
   effectiveActorUid,
