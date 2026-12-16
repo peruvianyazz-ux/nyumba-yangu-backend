@@ -319,11 +319,15 @@ test('Hardware idempotency is branch-scoped and global policy writes require con
     assert.equal(branchReplay.status, 200);
     assert.notEqual(mainCreate.data.id, branchCreate.data.id);
 
-    const wrongOperation = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/stock-pieces', {
+    const stockBody = {
       branch_id: 'main', sku_id: 'SKU-SHARED', item_name: 'Shared SKU', length_mm: 1000,
       qty: 1, idempotency_key: 'shared-hardware-key',
-    });
-    assert.equal(wrongOperation.status, 409);
+    };
+    const differentOperation = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/stock-pieces', stockBody);
+    assert.equal(differentOperation.status, 201);
+    assert.notEqual(differentOperation.data.id, mainCreate.data.id);
+    const stockReplay = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/stock-pieces', stockBody);
+    assert.equal(stockReplay.status, 200);
 
     const deniedGlobal = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/rules', {
       branch_id: '*', rule_key: 'KERF_WIDTH_MM', value_int: 4, idempotency_key: 'global-rule-denied',
