@@ -81,6 +81,10 @@ function requireConsolidatedScope(ctx: BusinessContext): void {
   }
 }
 
+function branchScopedIdempotencyKey(branchId: string, key: string): string {
+  return `${branchId}:${key.slice(0, 79)}`.slice(0, 128);
+}
+
 function requireIdempotencyKey(
   request: Request,
   body: Record<string, unknown>
@@ -385,6 +389,7 @@ export async function runFixedAssetMonthlyDepreciation(
   }
 
   const runBranchId = opts.branchId || 'main';
+  const runIdempotencyKey = branchScopedIdempotencyKey(runBranchId, opts.idempotencyKey);
   const dup = await db
     .prepare(
       `SELECT id, asset_count, total_depreciation_minor
@@ -392,7 +397,7 @@ export async function runFixedAssetMonthlyDepreciation(
        WHERE business_id = ? AND branch_id = ? AND idempotency_key = ?
        LIMIT 1`
     )
-    .bind(opts.businessId, runBranchId, opts.idempotencyKey)
+    .bind(opts.businessId, runBranchId, runIdempotencyKey)
     .first<{ id: string; asset_count: number; total_depreciation_minor: number }>()
     .catch(() => null);
 
@@ -641,7 +646,7 @@ export async function runFixedAssetMonthlyDepreciation(
         postedLines.length,
         totalDepMinor,
         opts.triggeredBy || 'manual',
-        opts.idempotencyKey,
+        runIdempotencyKey,
         opts.actorUid || 'system:dep',
         nowIso
       )
@@ -885,7 +890,7 @@ export const fixedAssetsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = branchScopedIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_locations', idempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
@@ -1096,7 +1101,7 @@ export const fixedAssetsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = branchScopedIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_assets', idempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
@@ -1637,7 +1642,7 @@ export const fixedAssetsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = branchScopedIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const periodYm =
         typeof body.period_ym === 'string' && /^\d{4}-\d{2}$/.test(body.period_ym.trim())
@@ -1684,7 +1689,7 @@ export const fixedAssetsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = branchScopedIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_leases', idempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
