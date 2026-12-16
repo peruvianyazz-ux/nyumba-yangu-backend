@@ -135,7 +135,7 @@ export const vaultContractsModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
@@ -296,9 +296,6 @@ export const vaultContractsModule: WorkerModule = {
       if (!docId) throw new GuardError(400, 'MISSING_DOCUMENT_ID', 'Document id is required.');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
       const existing = await env.DB.prepare(
         `SELECT * FROM documents WHERE business_id = ? AND id = ? LIMIT 1`
       )
@@ -306,6 +303,9 @@ export const vaultContractsModule: WorkerModule = {
         .first<VaultDocumentRecord>();
       if (!existing) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Vault document not found.');
       requirePermission(ctx, 'purchases.create', existing.branch_id);
+      const scopedIdempotencyKey = `${existing.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const expiryDate =
         body.expiry_date !== undefined ? cleanText(body.expiry_date, 10) : existing.expiry_date;
@@ -360,7 +360,7 @@ export const vaultContractsModule: WorkerModule = {
         business_id: businessId,
         document: updated ? mapVaultDocument(updated, nowIso.slice(0, 10)) : null,
       };
-      await buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'documents', docId, responsePayload, nowIso).run();
+      await buildIdempotencyStatement(env.DB, businessId, scopedIdempotencyKey, 'documents', docId, responsePayload, nowIso).run();
       return jsonResponse(responsePayload);
     });
 
@@ -374,8 +374,9 @@ export const vaultContractsModule: WorkerModule = {
       const branchClause = branchScope === '__consolidated__' ? '' : ' AND branch_id = ?';
       const branchBinds = branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope];
       const idempotencyKey = extractIdempotencyKey(request, body);
-      if (idempotencyKey) {
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdempotencyKey = idempotencyKey ? `${branchScope}:${idempotencyKey}` : '';
+      if (scopedIdempotencyKey) {
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
       }
 
@@ -491,7 +492,7 @@ export const vaultContractsModule: WorkerModule = {
         await buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'document_expiry_reminders',
           `sweep_${asOfDate}`,
           responsePayload,
