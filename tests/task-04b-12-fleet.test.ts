@@ -237,4 +237,46 @@ test('04B-12 fleet handlers contain explicit branch-qualified reads and writes f
     'requirePermission(ctx, \'sales.create\', branchId)',
   ];
   for (const fragment of expected) assert.ok(source.includes(fragment), `missing fleet authorization guard: ${fragment}`);
+
+  const routePolicies = readFileSync(
+    new URL('../worker/modules/_shared/routePolicies.ts', import.meta.url),
+    'utf8'
+  );
+  const fleetRoutes = [
+    ['GET', '/api/v2/fleet/bootstrap'],
+    ['POST', '/api/v2/fleet/policies'],
+    ['POST', '/api/v2/fleet/tax-rules'],
+    ['POST', '/api/v2/fleet/vehicles'],
+    ['POST', '/api/v2/fleet/drivers'],
+    ['POST', '/api/v2/fleet/maintenance-schedules'],
+    ['POST', '/api/v2/fleet/service-logs'],
+    ['POST', '/api/v2/fleet/tyres'],
+    ['POST', '/api/v2/fleet/fuel-logs'],
+    ['POST', '/api/v2/fleet/routes'],
+    ['POST', '/api/v2/fleet/routes/import-corridors'],
+    ['POST', '/api/v2/fleet/fare-tables'],
+    ['POST', '/api/v2/fleet/trips'],
+    ['POST', '/api/v2/fleet/trips/status'],
+    ['POST', '/api/v2/fleet/tickets'],
+    ['POST', '/api/v2/fleet/tickets/sync-batch'],
+    ['POST', '/api/v2/fleet/tickets/boarding'],
+    ['POST', '/api/v2/fleet/tickets/void'],
+    ['POST', '/api/v2/fleet/commission-rules'],
+    ['POST', '/api/v2/fleet/commissions/payout'],
+  ];
+  for (const [method, path] of fleetRoutes) {
+    const marker = `router.${method.toLowerCase()}('${path}'`;
+    const start = source.indexOf(marker);
+    assert.notEqual(start, -1, `missing fleet handler: ${method} ${path}`);
+    const next = source.indexOf('router.', start + marker.length);
+    const handler = source.slice(start, next === -1 ? source.length : next);
+    assert.ok(handler.includes('branchId'), `missing resolved branch context: ${path}`);
+    assert.ok(routePolicies.includes(`"${method} ${path}"`), `missing route policy: ${path}`);
+    if (method === 'POST') {
+      assert.ok(
+        handler.includes('${branchId}:') || handler.includes('resolveBranchId(ctx, ticket.branch_id)'),
+        `mutation lacks branch-scoped idempotency or stored-resource branch resolution: ${path}`
+      );
+    }
+  }
 });
