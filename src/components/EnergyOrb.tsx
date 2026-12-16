@@ -26,7 +26,7 @@ interface LatticePoint {
 }
 
 /**
- * Live dotted 3D wave energy orb inspired by a luminous cyan-to-violet
+ * Live dotted 3D particle orb with a graphite-to-ivory consumer palette and restrained business green
  * particle sphere morphing continuously over a deep obsidian backdrop.
  */
 export const EnergyOrb: React.FC<EnergyOrbProps> = ({
