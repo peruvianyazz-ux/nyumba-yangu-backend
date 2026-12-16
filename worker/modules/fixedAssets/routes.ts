@@ -662,7 +662,6 @@ export const fixedAssetsModule: WorkerModule = {
     // 1. Overview (assets, categories, locations, leases, runs, events, settings, rules, deferred tax snapshots)
     router.get('/api/v2/fixed-assets/overview', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
       const branchId = branchScope === '__consolidated__' ? null : branchScope;
@@ -795,9 +794,10 @@ export const fixedAssetsModule: WorkerModule = {
     // 2. Categories upsert
     router.post('/api/v2/fixed-assets/categories', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireConsolidatedScope(ctx);
+      requirePermission(ctx, 'ledger.post');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_categories', idempotencyKey);
@@ -928,9 +928,10 @@ export const fixedAssetsModule: WorkerModule = {
     // 4. Settings & Effective-dated Rules
     router.post('/api/v2/fixed-assets/settings', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireConsolidatedScope(ctx);
+      requirePermission(ctx, 'ledger.post');
       const idempotencyKey = requireIdempotencyKey(request, body);
       const nowIso = new Date().toISOString();
 
@@ -998,9 +999,10 @@ export const fixedAssetsModule: WorkerModule = {
 
     router.post('/api/v2/fixed-assets/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireConsolidatedScope(ctx);
+      requirePermission(ctx, 'ledger.post');
       const idempotencyKey = requireIdempotencyKey(request, body);
       const nowIso = new Date().toISOString();
 
@@ -1941,6 +1943,7 @@ export const fixedAssetsModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireConsolidatedScope(ctx);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -2090,6 +2093,9 @@ export const fixedAssetsModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
       const periodYm =
         (url.searchParams.get('period_ym') || '').trim().slice(0, 7) ||
         new Date().toISOString().slice(0, 7);
@@ -2097,12 +2103,12 @@ export const fixedAssetsModule: WorkerModule = {
 
       const [assetRes, locRes, catRes, histRes, leaseRes] = await Promise.all([
         env.DB.prepare(
-          `SELECT * FROM fixed_assets WHERE business_id = ? ORDER BY asset_category ASC, name ASC LIMIT 200`
+          `SELECT * FROM fixed_assets WHERE business_id = ? AND (? IS NULL OR branch_id = ?) ORDER BY asset_category ASC, name ASC LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>(),
-        env.DB.prepare(`SELECT id, code, name, branch_id FROM fixed_asset_locations WHERE business_id = ? LIMIT 100`)
-          .bind(businessId)
+        env.DB.prepare(`SELECT id, code, name, branch_id FROM fixed_asset_locations WHERE business_id = ? AND (? IS NULL OR branch_id = ?) LIMIT 100`)
+          .bind(businessId, branchId, branchId)
           .all<{ id: string; code: string; name: string; branch_id: string }>()
           .catch(() => ({ results: [] as { id: string; code: string; name: string; branch_id: string }[] })),
         env.DB.prepare(`SELECT id, code, name FROM fixed_asset_categories WHERE business_id = ? LIMIT 100`)
@@ -2113,15 +2119,16 @@ export const fixedAssetsModule: WorkerModule = {
           `SELECT l.asset_id, l.period_ym, l.method, l.units_used, l.opening_nbv_minor,
                   l.depreciation_minor, l.closing_nbv_minor, l.journal_id
            FROM fixed_asset_depreciation_lines l
-           WHERE l.business_id = ?
+           INNER JOIN fixed_assets a ON a.id = l.asset_id AND a.business_id = l.business_id
+           WHERE l.business_id = ? AND (? IS NULL OR a.branch_id = ?)
            ORDER BY l.period_ym DESC, l.asset_id ASC
            LIMIT 300`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
-        env.DB.prepare(`SELECT * FROM fixed_asset_leases WHERE business_id = ? LIMIT 100`)
-          .bind(businessId)
+        env.DB.prepare(`SELECT * FROM fixed_asset_leases WHERE business_id = ? AND (? IS NULL OR branch_id = ?) LIMIT 100`)
+          .bind(businessId, branchId, branchId)
           .all<LeaseEntityRow>()
           .catch(() => ({ results: [] as LeaseEntityRow[] })),
       ]);
