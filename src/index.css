@@ -428,3 +428,11 @@ button .whitespace-nowrap,
 [role="button"] .whitespace-nowrap {
   white-space: normal !important;
 }
+
+button .truncate,
+[role="button"] .truncate {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+}
