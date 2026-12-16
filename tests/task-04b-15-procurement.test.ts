@@ -452,7 +452,7 @@ test('procurement route policies and handlers retain resource branch checks', ()
     ["router.post('/api/v2/procurement/rules'", "router.get('/api/v2/procurement/requisitions'", ["requirePermission(", "allRules.filter", "checkBranchScopedProcurementReplay"]],
     ["router.post('/api/v2/procurement/requisitions'", "router.post('/api/v2/procurement/requisitions/:id/decide'", ["requirePermission(ctx, 'purchases.create', branchId)", "assertProcurementSupplierBranch"]],
     ["router.post('/api/v2/procurement/requisitions/:id/decide'", "router.post('/api/v2/procurement/requisitions/:id/convert-to-po'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
-    ["router.post('/api/v2/procurement/requisitions/:id/convert-to-po'", "router.get('/api/v2/procurement/purchase-orders'", ["assertProcurementSupplierBranch", "assertProcurementWarehouseBranch"]],
+    ["router.post('/api/v2/procurement/requisitions/:id/convert-to-po'", "router.get('/api/v2/procurement/purchase-orders'", ["resolveSupplierInfo", "assertProcurementWarehouseBranch", "assertProcurementSkuTenant"]],
     ["router.post('/api/v2/procurement/purchase-orders'", "router.post('/api/v2/procurement/purchase-orders/:id/submit'", ["assertProcurementSupplierBranch", "assertProcurementWarehouseBranch", "assertProcurementSkuTenant"]],
     ["router.post('/api/v2/procurement/purchase-orders/:id/submit'", "router.post('/api/v2/procurement/purchase-orders/:id/approve'", ["requirePermission(ctx, 'purchases.create', branchId)"]],
     ["router.post('/api/v2/procurement/purchase-orders/:id/approve'", "router.post('/api/v2/procurement/purchase-orders/:id/issue'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
