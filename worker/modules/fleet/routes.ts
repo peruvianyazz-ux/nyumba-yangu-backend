@@ -170,6 +170,62 @@ function genFleetNo(prefix: string): string {
   return `${prefix}-${stamp}-${rand}`;
 }
 
+
+type FleetBranchOwnedTable =
+  | 'fleet_policy_rules'
+  | 'fleet_tax_rules'
+  | 'fleet_vehicles'
+  | 'fleet_drivers'
+  | 'fleet_tyres'
+  | 'fleet_routes'
+  | 'fleet_fare_tables'
+  | 'fleet_commission_rules';
+
+async function assertFleetUpsertBranch(
+  db: Env['DB'],
+  ctx: Parameters<typeof resolveBranchId>[0],
+  businessId: string,
+  table: FleetBranchOwnedTable,
+  id: string,
+  targetBranchId: string
+): Promise<void> {
+  const existing = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<{ branch_id: string }>();
+  if (!existing) return;
+
+  const storedBranchId = String(existing.branch_id || '');
+  if (storedBranchId === '*') {
+    if (targetBranchId !== '*') {
+      throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', 'Fleet resource not found.');
+    }
+    return;
+  }
+  const authorizedBranchId = resolveBranchId(ctx, storedBranchId);
+  if (targetBranchId !== '*' && authorizedBranchId !== targetBranchId) {
+    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', 'Fleet resource not found.');
+  }
+}
+
+function assertFleetParentBranch(
+  ctx: Parameters<typeof resolveBranchId>[0],
+  expectedBranchId: string,
+  storedBranchId: unknown,
+  resource: string,
+  allowGlobal = false
+): void {
+  const cleanBranchId = cleanText(storedBranchId, 48);
+  if (cleanBranchId === '*' && allowGlobal) return;
+  if (!cleanBranchId || cleanBranchId === '*') {
+    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', `${resource} not found.`);
+  }
+  const authorizedBranchId = resolveBranchId(ctx, cleanBranchId);
+  if (authorizedBranchId !== expectedBranchId) {
+    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', `${resource} not found.`);
+  }
+}
+
 async function ensureFleetCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
   const coa = await ensureBusinessCoa(db, businessId);
   const existing = new Set(coa.map((c) => c.account_code));
@@ -268,7 +324,7 @@ async function ensureFleetDefaultsSeeded(
   await runBatches(db, stmts);
 }
 
-async function loadFleetWorkspaceData(db: Env['DB'], businessId: string) {
+async function loadFleetWorkspaceData(db: Env['DB'], businessId: string, branchId: string) {
   const [
     policiesRes,
     taxRes,
@@ -288,85 +344,85 @@ async function loadFleetWorkspaceData(db: Env['DB'], businessId: string) {
   ] = await Promise.all([
     db
       .prepare(
-        'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 100'
+        "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetPolicyRuleRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 100'
+        "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetTaxRuleRecord>(),
     db
-      .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? ORDER BY reg_plate ASC LIMIT 100')
-      .bind(businessId)
+      .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND branch_id = ? ORDER BY reg_plate ASC LIMIT 100')
+      .bind(businessId, branchId)
       .all<FleetVehicleRecord>(),
     db
-      .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? ORDER BY full_name ASC LIMIT 100')
-      .bind(businessId)
+      .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND branch_id = ? ORDER BY full_name ASC LIMIT 100')
+      .bind(businessId, branchId)
       .all<FleetDriverRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_maintenance_schedules WHERE business_id = ? AND active = 1 ORDER BY next_due_km ASC LIMIT 150'
+        'SELECT * FROM fleet_maintenance_schedules WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY next_due_km ASC LIMIT 150'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetMaintenanceScheduleRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_service_logs WHERE business_id = ? ORDER BY service_date DESC, created_at DESC LIMIT 150'
+        'SELECT * FROM fleet_service_logs WHERE business_id = ? AND branch_id = ? ORDER BY service_date DESC, created_at DESC LIMIT 150'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetServiceLogRecord>(),
     db
-      .prepare('SELECT * FROM fleet_tyres WHERE business_id = ? ORDER BY created_at DESC LIMIT 150')
-      .bind(businessId)
+      .prepare('SELECT * FROM fleet_tyres WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 150')
+      .bind(businessId, branchId)
       .all<FleetTyreRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_fuel_logs WHERE business_id = ? ORDER BY fill_date DESC, odometer_km DESC LIMIT 200'
+        'SELECT * FROM fleet_fuel_logs WHERE business_id = ? AND branch_id = ? ORDER BY fill_date DESC, odometer_km DESC LIMIT 200'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetFuelLogRecord>(),
     db
-      .prepare('SELECT * FROM fleet_routes WHERE business_id = ? ORDER BY name ASC LIMIT 100')
-      .bind(businessId)
+      .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND branch_id = ? ORDER BY name ASC LIMIT 100')
+      .bind(businessId, branchId)
       .all<FleetRouteRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_route_stops WHERE business_id = ? ORDER BY route_id ASC, stop_order ASC LIMIT 400'
+        'SELECT * FROM fleet_route_stops WHERE business_id = ? AND route_id IN (SELECT id FROM fleet_routes WHERE business_id = ? AND branch_id = ?) ORDER BY route_id ASC, stop_order ASC LIMIT 400'
       )
-      .bind(businessId)
+      .bind(businessId, businessId, branchId)
       .all<FleetRouteStopRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 250'
+        'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 250'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetFareTableRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_trips WHERE business_id = ? ORDER BY trip_date DESC, departure_time DESC LIMIT 100'
+        'SELECT * FROM fleet_trips WHERE business_id = ? AND branch_id = ? ORDER BY trip_date DESC, departure_time DESC LIMIT 100'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetTripRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_tickets WHERE business_id = ? ORDER BY issued_at DESC, created_at DESC LIMIT 400'
+        'SELECT * FROM fleet_tickets WHERE business_id = ? AND branch_id = ? ORDER BY issued_at DESC, created_at DESC LIMIT 400'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetTicketRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 100'
+        "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetCommissionRuleRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_commission_entries WHERE business_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 250'
+        'SELECT * FROM fleet_commission_entries WHERE business_id = ? AND branch_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 250'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetCommissionEntryRecord>(),
   ]);
 
@@ -404,7 +460,7 @@ export const fleetModule: WorkerModule = {
       await ensureFleetCoaAccounts(env.DB, businessId);
       await ensureFleetDefaultsSeeded(env.DB, businessId, actorUid);
 
-      const data = await loadFleetWorkspaceData(env.DB, businessId);
+      const data = await loadFleetWorkspaceData(env.DB, businessId, branchId);
       const alerts = computeComplianceAlerts({
         business_id: businessId,
         branch_id: branchId,
@@ -446,7 +502,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -464,6 +520,7 @@ export const fleetModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const notes = cleanText(body.notes, 240);
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_policy_rules', id, branchId);
       const id = cleanText(body.id, 64) || nextId('fpr');
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
@@ -544,7 +601,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -563,6 +620,7 @@ export const fleetModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const notes = cleanText(body.notes, 240);
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_tax_rules', id, branchId);
       const id = cleanText(body.id, 64) || nextId('ftr');
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
@@ -645,7 +703,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -672,6 +730,7 @@ export const fleetModule: WorkerModule = {
       const status = VALID_VEHICLE_STATUSES.has(statusRaw) ? statusRaw : 'ACTIVE';
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_vehicles', id, branchId);
       const id = cleanText(body.id, 64) || nextId('fveh');
       const nowIso = new Date().toISOString();
 
@@ -787,7 +846,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -806,6 +865,7 @@ export const fleetModule: WorkerModule = {
       );
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_drivers', id, branchId);
       const id = cleanText(body.id, 64) || nextId('fdrv');
       const nowIso = new Date().toISOString();
 
@@ -902,7 +962,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1013,7 +1073,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1212,7 +1272,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1242,6 +1302,7 @@ export const fleetModule: WorkerModule = {
             .bind(businessId, existingId)
             .first<FleetTyreRecord>()
         : null;
+      if (existing) assertFleetParentBranch(ctx, branchId, existing.branch_id, 'Tyre');
 
       const installDate = cleanIsoDate(body.install_date, todayIsoDate());
       const installOdo = Math.max(0, cleanInt(body.install_odometer_km, veh.current_odometer_km));
@@ -1380,7 +1441,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1594,7 +1655,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1613,6 +1674,7 @@ export const fleetModule: WorkerModule = {
         );
       }
 
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_routes', id, branchId);
       const id = cleanText(body.id, 64) || nextId('frt');
       const nowIso = new Date().toISOString();
       const route: FleetRouteRecord = {
@@ -1796,7 +1858,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1972,7 +2034,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1990,6 +2052,7 @@ export const fleetModule: WorkerModule = {
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_fare_tables', id, branchId);
       const id = cleanText(body.id, 64) || nextId('ffr');
       const nowIso = new Date().toISOString();
 
@@ -2080,7 +2143,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2208,7 +2271,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2776,7 +2839,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2899,7 +2962,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -3176,7 +3239,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -3273,7 +3336,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -3287,6 +3350,7 @@ export const fleetModule: WorkerModule = {
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_commission_rules', id, branchId);
       const id = cleanText(body.id, 64) || nextId('fcr');
       const nowIso = new Date().toISOString();
 
@@ -3369,7 +3433,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
