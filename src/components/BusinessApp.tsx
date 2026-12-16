@@ -392,6 +392,7 @@ interface BusinessAppProps {
   mediaStorageMode?: MediaStorageMode;
   onSwitchToHousehold?: () => void;
   onOpenCommandPalette?: () => void;
+  onVisibleBusinessTabsChange?: (tabs: BizTab[]) => void;
   navigationRequest?: { tab: BizTab; requestId: number } | null;
   onUpdateSessionProfile: (next: Partial<SessionInfo>) => void;
   onRefreshVendorMarket: () => Promise<void>;
@@ -593,6 +594,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   mediaStorageMode = 'd1_inline_webp',
   onSwitchToHousehold,
   onOpenCommandPalette,
+  onVisibleBusinessTabsChange,
   navigationRequest,
   onUpdateSessionProfile,
   onRefreshVendorMarket,
@@ -7529,6 +7531,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     Number(tenderedCash) >= saleDraftTotal
       ? Number(tenderedCash) - saleDraftTotal
       : 0;
+
+  useEffect(() => {
+    onVisibleBusinessTabsChange?.(isCashierLocked ? [] : DESKTOP_NAV_ITEMS.map((item) => item.id));
+  }, [isCashierLocked, isReadOnlyFinanceRole, isWholesalerOrSupplier, incomingB2bOrders.length, vertical.id, onVisibleBusinessTabsChange]);
+
 
   return (
     <div className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
