@@ -1681,11 +1681,11 @@ export const hardwareModule: WorkerModule = {
       await ensureHardwareDefaultsSeeded(opts.db, opts.businessId, opts.actor);
       const [taxRulesRes, policyRulesRes] = await Promise.all([
         opts.db
-          .prepare('SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 30')
+          .prepare("SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 30")
           .bind(opts.businessId, opts.branchId)
           .all<HardwareTaxRuleRecord>(),
         opts.db
-          .prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50')
+          .prepare("SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50")
           .bind(opts.businessId, opts.branchId)
           .all<HardwarePolicyRuleRecord>(),
       ]);
