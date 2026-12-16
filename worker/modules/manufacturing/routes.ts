@@ -689,7 +689,6 @@ export const manufacturingModule: WorkerModule = {
     // Issue raw materials from inventory to WIP (Dr 1345 / Cr 1300)
     router.post('/api/v2/manufacturing/production-orders/:id/issue-materials', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
