@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -567,9 +568,9 @@ export const procurementModule: WorkerModule = {
     // 1. Rules & Policy Bundle
     router.get('/api/v2/procurement/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate =
         cleanText(url.searchParams.get('as_of_date'), 10) ||
         new Date().toISOString().slice(0, 10);
@@ -580,7 +581,8 @@ export const procurementModule: WorkerModule = {
           businessId,
           effectiveActorUid(ctx)
         );
-        const policy = resolveProcurementPolicyBundle(rules, {
+        const scopedRules = rules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
+        const policy = resolveProcurementPolicyBundle(scopedRules, {
           business_id: businessId,
           branch_id: branchId,
           as_of_date: asOfDate,
@@ -590,7 +592,7 @@ export const procurementModule: WorkerModule = {
           business_id: businessId,
           branch_id: branchId,
           as_of_date: asOfDate,
-          rules,
+          rules: scopedRules,
           policy,
         });
       } catch (err) {
@@ -722,7 +724,8 @@ export const procurementModule: WorkerModule = {
     // 2. Purchase Requisitions
     router.get('/api/v2/procurement/requisitions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const status = cleanText(url.searchParams.get('status'), 32);
 
@@ -731,30 +734,35 @@ export const procurementModule: WorkerModule = {
             .prepare(
               `SELECT * FROM purchase_requisitions
                WHERE business_id = ? AND status = ?
+                 AND (? = '__consolidated__' OR branch_id = ?)
                ORDER BY req_date DESC, created_at DESC
                LIMIT 100`
             )
-            .bind(businessId, status)
+            .bind(businessId, status, branchScope, branchScope)
             .all<PurchaseRequisitionRecord>()
         : await env.DB
             .prepare(
               `SELECT * FROM purchase_requisitions
                WHERE business_id = ?
+                 AND (? = '__consolidated__' OR branch_id = ?)
                ORDER BY req_date DESC, created_at DESC
                LIMIT 100`
             )
-            .bind(businessId)
+            .bind(businessId, branchScope, branchScope)
             .all<PurchaseRequisitionRecord>();
 
-      const lineRes = await env.DB
-        .prepare(
-          `SELECT * FROM purchase_requisition_lines
-           WHERE business_id = ?
-           ORDER BY line_no ASC
-           LIMIT 500`
-        )
-        .bind(businessId)
-        .all<PurchaseRequisitionLineRecord>();
+      const requisitionIds = (reqRes.results || []).map((row) => row.id);
+      const lineRes = requisitionIds.length > 0
+        ? await env.DB
+            .prepare(
+              `SELECT * FROM purchase_requisition_lines
+               WHERE business_id = ? AND requisition_id IN (${requisitionIds.map(() => '?').join(',')})
+               ORDER BY line_no ASC
+               LIMIT 500`
+            )
+            .bind(businessId, ...requisitionIds)
+            .all<PurchaseRequisitionLineRecord>()
+        : { results: [] as PurchaseRequisitionLineRecord[] };
 
       const linesByReq = new Map<string, PurchaseRequisitionLineRecord[]>();
       for (const ln of lineRes.results || []) {
@@ -1256,7 +1264,8 @@ export const procurementModule: WorkerModule = {
     // 3. Purchase Orders & Approval Limits
     router.get('/api/v2/procurement/purchase-orders', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const status = cleanText(url.searchParams.get('status'), 32);
 
@@ -1265,30 +1274,35 @@ export const procurementModule: WorkerModule = {
             .prepare(
               `SELECT * FROM purchase_orders
                WHERE business_id = ? AND status = ?
+                 AND (? = '__consolidated__' OR branch_id = ?)
                ORDER BY po_date DESC, created_at DESC
                LIMIT 100`
             )
-            .bind(businessId, status)
+            .bind(businessId, status, branchScope, branchScope)
             .all<PurchaseOrderRecord>()
         : await env.DB
             .prepare(
               `SELECT * FROM purchase_orders
                WHERE business_id = ?
+                 AND (? = '__consolidated__' OR branch_id = ?)
                ORDER BY po_date DESC, created_at DESC
                LIMIT 100`
             )
-            .bind(businessId)
+            .bind(businessId, branchScope, branchScope)
             .all<PurchaseOrderRecord>();
 
-      const lineRes = await env.DB
-        .prepare(
-          `SELECT * FROM purchase_order_lines
-           WHERE business_id = ?
-           ORDER BY line_no ASC
-           LIMIT 500`
-        )
-        .bind(businessId)
-        .all<PurchaseOrderLineRecord>();
+      const purchaseOrderIds = (poRes.results || []).map((row) => row.id);
+      const lineRes = purchaseOrderIds.length > 0
+        ? await env.DB
+            .prepare(
+              `SELECT * FROM purchase_order_lines
+               WHERE business_id = ? AND po_id IN (${purchaseOrderIds.map(() => '?').join(',')})
+               ORDER BY line_no ASC
+               LIMIT 500`
+            )
+            .bind(businessId, ...purchaseOrderIds)
+            .all<PurchaseOrderLineRecord>()
+        : { results: [] as PurchaseOrderLineRecord[] };
 
       const linesByPo = new Map<string, PurchaseOrderLineRecord[]>();
       for (const ln of lineRes.results || []) {
