@@ -384,14 +384,15 @@ export async function runFixedAssetMonthlyDepreciation(
     throw new GuardError(400, 'INVALID_PERIOD', 'period_ym must be YYYY-MM.');
   }
 
+  const runBranchId = opts.branchId || 'main';
   const dup = await db
     .prepare(
       `SELECT id, asset_count, total_depreciation_minor
        FROM fixed_asset_depreciation_runs
-       WHERE business_id = ? AND idempotency_key = ?
+       WHERE business_id = ? AND branch_id = ? AND idempotency_key = ?
        LIMIT 1`
     )
-    .bind(opts.businessId, opts.idempotencyKey)
+    .bind(opts.businessId, runBranchId, opts.idempotencyKey)
     .first<{ id: string; asset_count: number; total_depreciation_minor: number }>()
     .catch(() => null);
 
@@ -411,19 +412,20 @@ export async function runFixedAssetMonthlyDepreciation(
     db
       .prepare(
         `SELECT * FROM fixed_assets
-         WHERE business_id = ? AND status IN ('ACTIVE', 'IMPAIRED')
+         WHERE business_id = ? AND branch_id = ? AND status IN ('ACTIVE', 'IMPAIRED')
          ORDER BY purchase_date ASC
          LIMIT 50`
       )
-      .bind(opts.businessId)
+      .bind(opts.businessId, runBranchId)
       .all<Record<string, unknown>>(),
     db
       .prepare(
-        `SELECT asset_id FROM fixed_asset_depreciation_lines
-         WHERE business_id = ? AND period_ym = ?
+        `SELECT l.asset_id FROM fixed_asset_depreciation_lines l
+         INNER JOIN fixed_assets a ON a.id = l.asset_id AND a.business_id = l.business_id
+         WHERE l.business_id = ? AND l.period_ym = ? AND a.branch_id = ?
          LIMIT 200`
       )
-      .bind(opts.businessId, periodYm)
+      .bind(opts.businessId, periodYm, runBranchId)
       .all<{ asset_id: string }>()
       .catch(() => ({ results: [] as { asset_id: string }[] })),
     ensureSettingsAndRules(db, opts.businessId, nowIso),
@@ -541,7 +543,7 @@ export async function runFixedAssetMonthlyDepreciation(
                last_depreciated_ym = ?,
                status = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         )
         .bind(
           newAccumMinor,
@@ -553,7 +555,8 @@ export async function runFixedAssetMonthlyDepreciation(
           newStatus,
           nowIso,
           asset.id,
-          opts.businessId
+          opts.businessId,
+          runBranchId
         )
     );
 
@@ -632,7 +635,7 @@ export async function runFixedAssetMonthlyDepreciation(
       .bind(
         runId,
         opts.businessId,
-        opts.branchId || 'main',
+        runBranchId,
         periodYm,
         entryDate,
         postedLines.length,
