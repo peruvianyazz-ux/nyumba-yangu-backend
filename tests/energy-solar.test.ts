@@ -603,6 +603,79 @@ test('E2E Energy & Solar ERP: quotes BOM, projects, warranty, O&M, PAYG arrears/
 });
 
 
+
+test('Energy Solar route handlers retain branch predicates, parent checks, and scoped replay guards', () => {
+  const source = readFileSync('worker/modules/energySolar/routes.ts', 'utf8');
+  const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
+  const routeBlock = (start: string, end: string) => {
+    const startAt = source.indexOf(start);
+    const endAt = source.indexOf(end, startAt + start.length);
+    assert.ok(startAt >= 0 && endAt > startAt, `missing Energy Solar handler ${start}`);
+    return source.slice(startAt, endAt);
+  };
+
+  const bootstrap = routeBlock(
+    "router.get('/api/v2/energy-solar/bootstrap'",
+    "router.post('/api/v2/energy-solar/quotes'"
+  );
+  assert.ok(bootstrap.includes("requirePermission(auth, 'reports.view', branchId)"));
+  assert.ok((bootstrap.match(/branch_id = \?/g) || []).length >= 18);
+  assert.ok(bootstrap.includes("rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*'"));
+
+  const branchWrites: Array<[string, string, string]> = [
+    ["router.post('/api/v2/energy-solar/quotes'", "router.post('/api/v2/energy-solar/quotes/:id/convert-to-project'", "inventory.adjust"],
+    ["router.post('/api/v2/energy-solar/quotes/:id/convert-to-project'", "router.post('/api/v2/energy-solar/projects'", "inventory.adjust"],
+    ["router.post('/api/v2/energy-solar/projects'", "router.post('/api/v2/energy-solar/projects/:id/milestones'", "inventory.adjust"],
+    ["router.post('/api/v2/energy-solar/projects/:id/milestones'", "router.post('/api/v2/energy-solar/projects/:id/labour'", "inventory.adjust"],
+    ["router.post('/api/v2/energy-solar/projects/:id/labour'", "router.post('/api/v2/energy-solar/projects/:id/milestones/:milestoneId/bill'", "ledger.post"],
+    ["router.post('/api/v2/energy-solar/projects/:id/milestones/:milestoneId/bill'", "router.post('/api/v2/energy-solar/equipment'", "ledger.post"],
+    ["router.post('/api/v2/energy-solar/equipment'", "router.post('/api/v2/energy-solar/equipment/:id/claims'", "inventory.adjust"],
+    ["router.post('/api/v2/energy-solar/equipment/:id/claims'", "router.post('/api/v2/energy-solar/maintenance'", "ledger.post"],
+    ["router.post('/api/v2/energy-solar/maintenance'", "router.post('/api/v2/energy-solar/maintenance/:id/visits'", "inventory.adjust"],
+    ["router.post('/api/v2/energy-solar/maintenance/:id/visits'", "router.post('/api/v2/energy-solar/payg/plans'", "ledger.post"],
+    ["router.post('/api/v2/energy-solar/payg/plans'", "router.post('/api/v2/energy-solar/payg/payments'", "ledger.post"],
+    ["router.post('/api/v2/energy-solar/payg/payments'", "router.post('/api/v2/energy-solar/payg/evaluate-arrears'", "ledger.post"],
+    ["router.post('/api/v2/energy-solar/lpg/cylinders'", "router.post('/api/v2/energy-solar/lpg/transactions'", "inventory.adjust"],
+    ["router.post('/api/v2/energy-solar/lpg/transactions'", "router.post('/api/v2/energy-solar/fuel/pumps'", "ledger.post"],
+    ["router.post('/api/v2/energy-solar/fuel/pumps'", "router.post('/api/v2/energy-solar/fuel/reconcile'", "inventory.adjust"],
+    ["router.post('/api/v2/energy-solar/fuel/reconcile'", "router.post('/api/v2/energy-solar/lcoe-scenarios'", "ledger.post"],
+    ["router.post('/api/v2/energy-solar/lcoe-scenarios'", "router.post('/api/v2/energy-solar/licences'", "reports.view"],
+    ["router.post('/api/v2/energy-solar/licences'", "router.post('/api/v2/energy-solar/policies'", "branches.manage"],
+    ["router.post('/api/v2/energy-solar/policies'", "\\n    });\\n  },\\n};", "branches.manage"],
+  ];
+  for (const [start, end, permission] of branchWrites) {
+    const block = routeBlock(start, end);
+    assert.ok(block.includes(`requirePermission(auth, '${permission}', branchId)`), `missing branch permission in ${start}`);
+    assert.ok(block.includes('checkEnergySolarBranchReplay'), `missing branch-scoped replay in ${start}`);
+    assert.ok(block.includes('${branchId}:${requestIdempotencyKey}'), `missing branch idempotency key in ${start}`);
+  }
+
+  const parentChecks: Array<[string, string, string[]]> = [
+    ["router.post('/api/v2/energy-solar/quotes/:id/convert-to-project'", "router.post('/api/v2/energy-solar/projects'", ["resolveBranchId(auth, quote.branch_id)", "AND branch_id = ?"]],
+    ["router.post('/api/v2/energy-solar/projects/:id/milestones'", "router.post('/api/v2/energy-solar/projects/:id/labour'", ["resolveBranchId(auth, project.branch_id)", "AND branch_id = ?"]],
+    ["router.post('/api/v2/energy-solar/projects/:id/labour'", "router.post('/api/v2/energy-solar/projects/:id/milestones/:milestoneId/bill'", ["resolveBranchId(auth, project.branch_id)", "AND branch_id = ?"]],
+    ["router.post('/api/v2/energy-solar/projects/:id/milestones/:milestoneId/bill'", "router.post('/api/v2/energy-solar/equipment'", ["resolveBranchId(auth, project.branch_id)", "AND branch_id = ?"]],
+    ["router.post('/api/v2/energy-solar/equipment/:id/claims'", "router.post('/api/v2/energy-solar/maintenance'", ["resolveBranchId(auth, equip.branch_id)", "AND branch_id = ?"]],
+    ["router.post('/api/v2/energy-solar/maintenance/:id/visits'", "router.post('/api/v2/energy-solar/payg/plans'", ["resolveBranchId(auth, contract.branch_id)", "AND branch_id = ?"]],
+    ["router.post('/api/v2/energy-solar/payg/payments'", "router.post('/api/v2/energy-solar/payg/evaluate-arrears'", ["resolveBranchId(auth, plan.branch_id)", "AND branch_id = ?"]],
+    ["router.post('/api/v2/energy-solar/lpg/transactions'", "router.post('/api/v2/energy-solar/fuel/pumps'", ["resolveBranchId(auth, cyl.branch_id)", "AND branch_id = ?"]],
+    ["router.post('/api/v2/energy-solar/fuel/reconcile'", "router.post('/api/v2/energy-solar/lcoe-scenarios'", ["resolveBranchId(auth, pump.branch_id)", "AND branch_id = ?"]],
+  ];
+  for (const [start, end, needles] of parentChecks) {
+    const block = routeBlock(start, end);
+    for (const needle of needles) assert.ok(block.includes(needle), `missing parent branch guard "${needle}" in ${start}`);
+  }
+
+  assert.ok(source.includes("project.branch_id !== branchId"), 'project links must remain in the requested branch');
+  assert.ok(source.includes("equipment.branch_id !== branchId"), 'PAYG equipment serial links must remain in the requested branch');
+  assert.ok(source.includes("existingSerial.branch_id !== branchId"), 'equipment serials cannot move between branches');
+  assert.ok(source.includes("rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*'"));
+  const arrearsPolicy = policies.split('\\n').find((line) => line.includes('"POST /api/v2/energy-solar/payg/evaluate-arrears"'));
+  assert.ok(arrearsPolicy?.includes('"branchScope":"consolidated"'), 'arrears evaluation must be consolidated-only');
+  assert.ok(source.includes('checkEnergySolarConsolidatedReplay'));
+});
+
+
 test('Energy & Solar branch isolation protects bootstrap, parent resources, and idempotency replays', async () => {
   const { sqlite, env } = createMigratedTestEnv();
   const token = 'tok_energy_branches';
