@@ -15,6 +15,7 @@ import {
   requireBusiness,
   requirePermission,
   requireSessionIdentity,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -202,6 +203,14 @@ export const storageModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_FILE_ID', 'Invalid encrypted file ID');
       }
       const user = await requireAnySession(request, env);
+      const existingFile = await env.DB.prepare(
+        'SELECT user_id, r2_key FROM encrypted_files WHERE file_id = ? LIMIT 1'
+      )
+        .bind(fileId)
+        .first<{ user_id: string; r2_key: string }>();
+      if (existingFile && existingFile.user_id !== user.uid) {
+        throw new GuardError(404, 'FILE_NOT_FOUND', 'Encrypted attachment not found');
+      }
       const contentLenHdr = request.headers.get('content-length');
       const contentLen = contentLenHdr ? Number.parseInt(contentLenHdr, 10) : null;
       if (
@@ -235,6 +244,7 @@ export const storageModule: WorkerModule = {
 
       let backend: 'r2' | 'inline_d1' = 'inline_d1';
       let inlineFallback: string | null = null;
+      let linkedDocumentId: string | null = null;
 
       if (user.role === 'vendor' || user.admin) {
         const stored = await storage.put({
@@ -249,6 +259,7 @@ export const storageModule: WorkerModule = {
           r2KeyOverride: r2Key,
         });
         backend = stored.storage_backend;
+        linkedDocumentId = stored.document.id;
         if (backend === 'inline_d1') {
           inlineFallback = bytesToBase64(rawBuf);
         }
@@ -269,13 +280,32 @@ export const storageModule: WorkerModule = {
         inlineFallback = bytesToBase64(rawBuf);
       }
 
-      await env.DB.prepare(
-        `INSERT OR REPLACE INTO encrypted_files (
+      const upsert = await env.DB.prepare(
+        `INSERT INTO encrypted_files (
           file_id, user_id, r2_key, size_bytes, mime_type, created_at, inline_fallback, storage_backend
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(file_id) DO UPDATE SET
+          r2_key = excluded.r2_key,
+          size_bytes = excluded.size_bytes,
+          mime_type = excluded.mime_type,
+          created_at = excluded.created_at,
+          inline_fallback = excluded.inline_fallback,
+          storage_backend = excluded.storage_backend
+        WHERE encrypted_files.user_id = excluded.user_id`
       )
         .bind(fileId, user.uid, r2Key, rawBuf.byteLength, mimeType, createdAtSec, inlineFallback, backend)
         .run();
+      if (Number(upsert.meta?.changes || 0) === 0) {
+        if (linkedDocumentId) {
+          await storage.delete({ businessId: user.uid, documentId: linkedDocumentId }).catch(() => undefined);
+        } else if (backend === 'r2' && hasR2Binding(env)) {
+          await env.VAULT_R2!.delete(r2Key).catch(() => undefined);
+        }
+        throw new GuardError(404, 'FILE_NOT_FOUND', 'Encrypted attachment not found');
+      }
+      if (existingFile && existingFile.r2_key !== r2Key && hasR2Binding(env)) {
+        await env.VAULT_R2!.delete(existingFile.r2_key).catch(() => undefined);
+      }
 
       return jsonResponse({
         ok: true,
@@ -417,6 +447,14 @@ export const storageModule: WorkerModule = {
       }
 
       const businessScope = user.role === 'vendor' || user.admin ? user.uid : 'platform';
+      const existingByCanonical = await env.DB.prepare(
+        'SELECT uploaded_by, business_id, content_hash FROM canonical_media WHERE canonical_id = ? LIMIT 1'
+      )
+        .bind(canonicalId)
+        .first<{ uploaded_by: string; business_id: string | null; content_hash: string }>();
+      if (existingByCanonical && existingByCanonical.uploaded_by !== user.uid) {
+        throw new GuardError(409, 'MEDIA_ID_CONFLICT', 'This canonical media ID is already owned by another account.');
+      }
       const r2Key = buildContentHashR2Key({
         businessId: businessScope,
         kind: 'canonical_media',
@@ -454,11 +492,25 @@ export const storageModule: WorkerModule = {
 
       const mediaId = `med_${contentHash.slice(0, 12)}`;
       const nowIso = new Date().toISOString();
-      await env.DB.prepare(
-        `INSERT OR REPLACE INTO canonical_media (
+      const mediaWrite = await env.DB.prepare(
+        `INSERT INTO canonical_media (
           media_id, canonical_id, content_hash, r2_key, mime_type, width, height,
           size_bytes, inline_fallback, uploaded_by, created_at, business_id, storage_backend
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(canonical_id) DO UPDATE SET
+          media_id = excluded.media_id,
+          content_hash = excluded.content_hash,
+          r2_key = excluded.r2_key,
+          mime_type = excluded.mime_type,
+          width = excluded.width,
+          height = excluded.height,
+          size_bytes = excluded.size_bytes,
+          inline_fallback = excluded.inline_fallback,
+          created_at = excluded.created_at,
+          business_id = excluded.business_id,
+          storage_backend = excluded.storage_backend
+        WHERE canonical_media.uploaded_by = excluded.uploaded_by
+          AND COALESCE(canonical_media.business_id, '') = COALESCE(excluded.business_id, '')`
       )
         .bind(
           mediaId,
@@ -476,6 +528,14 @@ export const storageModule: WorkerModule = {
           usedAdapter === 'cloudflare_r2' ? 'r2' : 'inline_d1'
         )
         .run();
+      if (Number(mediaWrite.meta?.changes || 0) === 0) {
+        if (docId) {
+          await new WorkerStorageService(env).delete({ businessId: user.uid, documentId: docId }).catch(() => undefined);
+        } else if (usedAdapter === 'cloudflare_r2' && r2Active) {
+          await env.VAULT_R2!.delete(r2Key).catch(() => undefined);
+        }
+        throw new GuardError(409, 'MEDIA_ID_CONFLICT', 'This canonical media ID is already owned by another account.');
+      }
 
       return jsonResponse({
         ok: true,
@@ -537,12 +597,13 @@ export const storageModule: WorkerModule = {
 
     router.get('/api/v2/storage/documents', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sync.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sync.read', branchScope === '__consolidated__' ? undefined : branchScope);
       const rawKind = url.searchParams.get('kind');
       const kind: DocumentKind | undefined = isValidDocumentKind(rawKind) ? rawKind : undefined;
       const linkedEntity = url.searchParams.get('linked_entity')?.trim() || undefined;
-      const branchId = url.searchParams.get('branch_id')?.trim() || undefined;
+      const branchId = branchScope === '__consolidated__' ? undefined : branchScope;
       const limit = Number(url.searchParams.get('limit') || 50);
 
       const storage = new WorkerStorageService(env);
@@ -565,7 +626,8 @@ export const storageModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
 
-      const idempotencyKey = extractIdempotencyKey(request, body);
+      const rawIdempotencyKey = extractIdempotencyKey(request, body);
+      const idempotencyKey = rawIdempotencyKey ? `${branchId}:${rawIdempotencyKey}` : '';
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) {
         return jsonResponse({ ...replay, idempotent_replay: true });
@@ -625,10 +687,22 @@ export const storageModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_SALE_ID', 'sale_id is required to archive a receipt.');
       }
 
-      const idempotencyKey = extractIdempotencyKey(request, body);
+      const rawIdempotencyKey = extractIdempotencyKey(request, body);
+      const idempotencyKey = rawIdempotencyKey ? `${branchId}:${rawIdempotencyKey}` : '';
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) {
         return jsonResponse({ ...replay, idempotent_replay: true });
+      }
+
+      const sale = await env.DB.prepare(
+        `SELECT id FROM vendor_sales
+         WHERE business_id = ? AND branch_id = ? AND id = ? AND deleted_at IS NULL
+         LIMIT 1`
+      )
+        .bind(businessId, branchId, saleId)
+        .first<{ id: string }>();
+      if (!sale) {
+        throw new GuardError(404, 'SALE_NOT_FOUND', 'Receipt sale does not belong to this business and branch.');
       }
 
       const { bytes, mimeType } = decodeDocumentPayload(body);
@@ -684,7 +758,8 @@ export const storageModule: WorkerModule = {
           ? body.period_ym.trim().slice(0, 16)
           : new Date().toISOString().slice(0, 7);
 
-      const idempotencyKey = extractIdempotencyKey(request, body);
+      const rawIdempotencyKey = extractIdempotencyKey(request, body);
+      const idempotencyKey = rawIdempotencyKey ? `${branchId}:${rawIdempotencyKey}` : '';
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) {
         return jsonResponse({ ...replay, idempotent_replay: true });
@@ -739,6 +814,13 @@ export const storageModule: WorkerModule = {
       if (!documentId) {
         throw new GuardError(400, 'MISSING_DOCUMENT_ID', 'Document id is required.');
       }
+      const documentScope = await env.DB.prepare(
+        'SELECT branch_id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, documentId)
+        .first<{ branch_id: string }>();
+      if (!documentScope) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Document not found for this business.');
+      requirePermission(ctx, 'sync.read', documentScope.branch_id);
       const storage = new WorkerStorageService(env);
       const fetched = await storage.get({ businessId, documentId });
       return makeBinaryResponse(fetched.stream, fetched.bytes, fetched.document.mime_type, {
@@ -757,6 +839,13 @@ export const storageModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_DOCUMENT_ID', 'Document id is required.');
       }
 
+      const documentScope = await env.DB.prepare(
+        'SELECT branch_id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, documentId)
+        .first<{ branch_id: string }>();
+      if (!documentScope) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Document not found for this business.');
+      requirePermission(ctx, 'sync.read', documentScope.branch_id);
       const storage = new WorkerStorageService(env);
       const signed = await storage.createSignedUrl({
         baseUrl: url.origin,
@@ -786,6 +875,13 @@ export const storageModule: WorkerModule = {
         return jsonResponse({ ...replay, idempotent_replay: true });
       }
 
+      const documentScope = await env.DB.prepare(
+        'SELECT branch_id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, documentId)
+        .first<{ branch_id: string }>();
+      if (!documentScope) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Document not found for this business.');
+      requirePermission(ctx, 'sync.write', documentScope.branch_id);
       const storage = new WorkerStorageService(env);
       const result = await storage.delete({ businessId, documentId });
       await recordIdempotencyReplay(env.DB, businessId, idempotencyKey, documentId, result);

@@ -1099,7 +1099,8 @@ export const complianceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'reports.view', branchId);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1205,7 +1206,8 @@ export const complianceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'reports.view', branchId);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1249,8 +1251,6 @@ export const complianceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const packId = cleanText(params.id, 96);
       if (!packId) throw new GuardError(400, 'MISSING_PACK_ID', 'Compliance pack ID is required.');
@@ -1263,6 +1263,10 @@ export const complianceModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'PACK_NOT_FOUND', 'Compliance pack not found.');
       }
+      requirePermission(ctx, 'reports.view', existing.branch_id);
+      const scopedIdempotencyKey = `${existing.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       if (!canRoleEditPack(capabilities, existing.pack_code)) {
         throw new GuardError(
@@ -1423,7 +1427,7 @@ export const complianceModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'compliance_packs',
           existing.id,
           responsePayload,
@@ -1448,8 +1452,6 @@ export const complianceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const itemId = cleanText(params.id, 96);
       if (!itemId) throw new GuardError(400, 'MISSING_ITEM_ID', 'Checklist item ID is required.');
@@ -1462,6 +1464,18 @@ export const complianceModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item not found.');
       }
+      requirePermission(ctx, 'reports.view', existing.branch_id);
+      const parentPack = await env.DB.prepare(
+        'SELECT id FROM compliance_packs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, existing.branch_id, existing.pack_id)
+        .first<{ id: string }>();
+      if (!parentPack) {
+        throw new GuardError(404, 'COMPLIANCE_PACK_NOT_FOUND', 'Checklist parent pack does not belong to this business and branch.');
+      }
+      const scopedIdempotencyKey = `${existing.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       if (!canRoleEditPack(capabilities, existing.pack_code)) {
         throw new GuardError(
@@ -1487,6 +1501,16 @@ export const complianceModule: WorkerModule = {
         body.evidence_document_id !== undefined
           ? cleanText(body.evidence_document_id, 96)
           : existing.evidence_document_id;
+      if (evidenceDocId) {
+        const evidenceDocument = await env.DB.prepare(
+          'SELECT id FROM documents WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, existing.branch_id, evidenceDocId)
+          .first<{ id: string }>();
+        if (!evidenceDocument) {
+          throw new GuardError(404, 'EVIDENCE_DOCUMENT_NOT_FOUND', 'Evidence document does not belong to this business and branch.');
+        }
+      }
 
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
@@ -1523,7 +1547,7 @@ export const complianceModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'compliance_checklist_items',
           existing.id,
           responsePayload,
@@ -1551,8 +1575,6 @@ export const complianceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const packId = cleanText(body.pack_id, 96);
       if (!packId) throw new GuardError(400, 'MISSING_PACK_ID', 'pack_id is required.');
@@ -1563,6 +1585,10 @@ export const complianceModule: WorkerModule = {
         .bind(businessId, packId)
         .first<CompliancePackRecord>();
       if (!pack) throw new GuardError(404, 'PACK_NOT_FOUND', 'Compliance pack not found.');
+      requirePermission(ctx, 'reports.view', pack.branch_id);
+      const scopedIdempotencyKey = `${pack.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       if (!canRoleEditPack(capabilities, pack.pack_code)) {
         throw new GuardError(
@@ -1585,6 +1611,18 @@ export const complianceModule: WorkerModule = {
       const expiryDate = assertIsoDateOrNull(body.expiry_date, 'expiry_date');
       const checklistItemId = cleanText(body.checklist_item_id, 96);
       const notes = cleanText(body.notes, 300);
+      if (checklistItemId) {
+        const checklistItem = await env.DB.prepare(
+          `SELECT id FROM compliance_checklist_items
+           WHERE business_id = ? AND branch_id = ? AND pack_id = ? AND id = ?
+           LIMIT 1`
+        )
+          .bind(businessId, pack.branch_id, pack.id, checklistItemId)
+          .first<{ id: string }>();
+        if (!checklistItem) {
+          throw new GuardError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item does not belong to this compliance pack and branch.');
+        }
+      }
 
       let bytes: Uint8Array;
       let mimeType = cleanText(body.mime_type, 80) || 'application/octet-stream';
@@ -1699,7 +1737,7 @@ export const complianceModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'compliance_evidence_documents',
           evidenceId,
           responsePayload,
@@ -1743,6 +1781,23 @@ export const complianceModule: WorkerModule = {
         .first<ComplianceEvidenceDocument>();
       if (!row) {
         throw new GuardError(404, 'EVIDENCE_NOT_FOUND', 'Compliance evidence document not found.');
+      }
+      requirePermission(ctx, 'reports.view', row.branch_id);
+      const parentPack = await env.DB.prepare(
+        'SELECT id FROM compliance_packs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, row.branch_id, row.pack_id)
+        .first<{ id: string }>();
+      if (!parentPack) {
+        throw new GuardError(404, 'COMPLIANCE_PACK_NOT_FOUND', 'Evidence parent pack does not belong to this business and branch.');
+      }
+      const evidenceDocument = await env.DB.prepare(
+        'SELECT id FROM documents WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, row.branch_id, row.document_id)
+        .first<{ id: string }>();
+      if (!evidenceDocument) {
+        throw new GuardError(404, 'EVIDENCE_DOCUMENT_NOT_FOUND', 'Evidence document does not belong to this business and branch.');
       }
 
       const storage = new WorkerStorageService(env);

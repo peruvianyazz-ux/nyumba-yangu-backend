@@ -79,6 +79,25 @@ const VALID_DETECTORS = new Set<FraudDetectorKey>([
   'SUDDEN_SKU_MARGIN_DROP',
 ]);
 
+function requireFraudAlertBranchAccess(
+  ctx: BusinessContext,
+  branchId: string | null | undefined,
+  requestedBranchId?: string | null
+): string | null {
+  const normalizedBranchId =
+    branchId && branchId !== '*' && branchId !== '__consolidated__' ? branchId : null;
+  if (normalizedBranchId) {
+    requirePermission(ctx, 'reports.view', normalizedBranchId);
+    return normalizedBranchId;
+  }
+  const branchScope = resolveScopeBranch(ctx, requestedBranchId);
+  if (branchScope !== '__consolidated__') {
+    throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found for this business and branch.');
+  }
+  requirePermission(ctx, 'reports.view');
+  return null;
+}
+
 async function ensureFraudSchema(
   db: Env['DB'],
   env?: RuntimeEnvironmentInput
@@ -325,13 +344,12 @@ export const fraudDetectionModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? (resolveScopeBranch(ctx, rawBranch), '*')
-          : resolveBranchId(ctx, rawBranch);
+      const resolvedBranchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchId = resolvedBranchScope === '__consolidated__' ? '*' : resolvedBranchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as FraudRuleKey;
@@ -405,7 +423,7 @@ export const fraudDetectionModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fraud_detector_rules',
           `${branchId}:${ruleKey}:${effectiveFrom}`,
           responsePayload,
@@ -504,18 +522,33 @@ export const fraudDetectionModule: WorkerModule = {
           .all<FraudSaleInput>()
           .catch(() => ({ results: [] as FraudSaleInput[] })),
 
-        // Note: existing pos_audit_events uses tenant_id & REAL KES columns without branch_id.
-        env.DB.prepare(
-          `SELECT id, 'main' AS branch_id, shift_id, event_type, sku_id, sku_name, qty,
-                  CAST(ROUND(COALESCE(original_amount, 0) * 100) AS INTEGER) AS original_amount_minor,
-                  CAST(ROUND(COALESCE(adjusted_amount, 0) * 100) AS INTEGER) AS adjusted_amount_minor,
-                  CAST(ROUND(COALESCE(delta_amount, 0) * 100) AS INTEGER) AS delta_amount_minor,
-                  receipt_no, reason, staff_id, staff_name, created_at
-           FROM pos_audit_events
-           WHERE tenant_id = ? AND created_at >= ?
-           ORDER BY created_at DESC LIMIT 250`
+        // pos_audit_events has tenant_id but no branch_id. Attribute events through
+        // their owning register shift; branch-scoped staff must not receive unattributed
+        // events or events from another branch.
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT pae.id, rs.branch_id, pae.shift_id, pae.event_type, pae.sku_id, pae.sku_name, pae.qty,
+                      CAST(ROUND(COALESCE(pae.original_amount, 0) * 100) AS INTEGER) AS original_amount_minor,
+                      CAST(ROUND(COALESCE(pae.adjusted_amount, 0) * 100) AS INTEGER) AS adjusted_amount_minor,
+                      CAST(ROUND(COALESCE(pae.delta_amount, 0) * 100) AS INTEGER) AS delta_amount_minor,
+                      pae.receipt_no, pae.reason, pae.staff_id, pae.staff_name, pae.created_at
+               FROM pos_audit_events pae
+               JOIN register_shifts rs ON rs.tenant_id = pae.tenant_id AND rs.id = pae.shift_id
+               WHERE pae.tenant_id = ? AND rs.branch_id = ? AND pae.created_at >= ?
+               ORDER BY pae.created_at DESC LIMIT 250`
+            ).bind(businessId, singleBranch, `${historyFrom}T00:00:00`)
+          : env.DB.prepare(
+              `SELECT pae.id, COALESCE(rs.branch_id, 'main') AS branch_id, pae.shift_id, pae.event_type, pae.sku_id, pae.sku_name, pae.qty,
+                      CAST(ROUND(COALESCE(pae.original_amount, 0) * 100) AS INTEGER) AS original_amount_minor,
+                      CAST(ROUND(COALESCE(pae.adjusted_amount, 0) * 100) AS INTEGER) AS adjusted_amount_minor,
+                      CAST(ROUND(COALESCE(pae.delta_amount, 0) * 100) AS INTEGER) AS delta_amount_minor,
+                      pae.receipt_no, pae.reason, pae.staff_id, pae.staff_name, pae.created_at
+               FROM pos_audit_events pae
+               LEFT JOIN register_shifts rs ON rs.tenant_id = pae.tenant_id AND rs.id = pae.shift_id
+               WHERE pae.tenant_id = ? AND pae.created_at >= ?
+               ORDER BY pae.created_at DESC LIMIT 250`
+            ).bind(businessId, `${historyFrom}T00:00:00`)
         )
-          .bind(businessId, `${historyFrom}T00:00:00`)
           .all<FraudPosAuditInput>()
           .catch(() => ({ results: [] as FraudPosAuditInput[] })),
 
@@ -794,8 +827,9 @@ export const fraudDetectionModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchScope = resolveScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      const scopedIdempotencyKey = `${branchScope}:${idempotencyKey}`;
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay, 200);
       const asOfDate = cleanText(body.as_of_date, 10) || todayIsoDate();
       const lookbackDays = Math.max(
@@ -828,10 +862,34 @@ export const fraudDetectionModule: WorkerModule = {
         }
         const fingerprint = String(a.fingerprint).slice(0, 180);
         const alertId = await deterministicAlertId(businessId, fingerprint);
-        const alertBranch =
-          !a.branch_id || a.branch_id === '__consolidated__' || a.branch_id === '*'
-            ? 'main'
-            : resolveBranchId(ctx, a.branch_id);
+        let alertBranch: string;
+        if (branchScope === '__consolidated__') {
+          alertBranch =
+            !a.branch_id || a.branch_id === '__consolidated__' || a.branch_id === '*'
+              ? 'main'
+              : resolveBranchId(ctx, a.branch_id);
+        } else {
+          if (a.branch_id === '__consolidated__' || a.branch_id === '*') {
+            throw new GuardError(403, 'FORBIDDEN', 'Branch-scoped fraud runs cannot write consolidated alerts.');
+          }
+          alertBranch = a.branch_id ? resolveBranchId(ctx, a.branch_id) : branchScope;
+          if (alertBranch !== branchScope) {
+            throw new GuardError(403, 'FORBIDDEN', 'Fraud alert branch is outside the requested branch scope.');
+          }
+        }
+        const existingAlert = await env.DB.prepare(
+          'SELECT branch_id FROM fraud_alerts WHERE business_id = ? AND fingerprint = ? LIMIT 1'
+        )
+          .bind(businessId, fingerprint)
+          .first<{ branch_id: string }>();
+        if (
+          existingAlert &&
+          branchScope !== '__consolidated__' &&
+          existingAlert.branch_id !== alertBranch
+        ) {
+          throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found for this business and branch.');
+        }
+
         const riskScore = Math.max(0, Math.min(100, Math.round(Number(a.risk_score || 0))));
         const exposureMinor = Math.max(0, Math.round(Number(a.exposure_minor || 0)));
         const evidenceList = Array.isArray(a.evidence) ? a.evidence.slice(0, 30) : [];
@@ -858,7 +916,8 @@ export const fraudDetectionModule: WorkerModule = {
               window_end = excluded.window_end,
               evidence_count = excluded.evidence_count,
               idempotency_key = excluded.idempotency_key,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE ? = '__consolidated__' OR fraud_alerts.branch_id = excluded.branch_id`
           ).bind(
             alertId,
             businessId,
@@ -881,21 +940,27 @@ export const fraudDetectionModule: WorkerModule = {
             evidenceList.length,
             idempotencyKey,
             nowIso,
-            nowIso
+            nowIso,
+            branchScope
           )
         );
 
         stmts.push(
           env.DB.prepare(
-            `DELETE FROM fraud_alert_evidence WHERE business_id = ? AND alert_id = ?`
-          ).bind(businessId, alertId)
+            `DELETE FROM fraud_alert_evidence
+             WHERE business_id = ? AND alert_id = ?
+               AND (? = '__consolidated__' OR branch_id = ?)`
+          ).bind(businessId, alertId, branchScope, alertBranch)
         );
 
         evidenceList.forEach((ev, idx) => {
           const evBranch =
             !ev.branch_id || ev.branch_id === '__consolidated__'
               ? alertBranch
-              : String(ev.branch_id).slice(0, 48);
+              : resolveBranchId(ctx, ev.branch_id);
+          if (branchScope !== '__consolidated__' && evBranch !== alertBranch) {
+            throw new GuardError(403, 'FORBIDDEN', 'Fraud evidence branch does not match its alert branch.');
+          }
           stmts.push(
             env.DB.prepare(
               `INSERT INTO fraud_alert_evidence (
@@ -960,22 +1025,31 @@ export const fraudDetectionModule: WorkerModule = {
 
       await runBatches(env.DB, stmts);
 
-      const alertsRes = await env.DB.prepare(
-        `SELECT id, business_id, branch_id, detector_key, fingerprint, severity, risk_score,
-                title, summary, subject_type, subject_id, subject_label, exposure_minor,
-                metric_value, threshold_value, status, detected_at, window_start, window_end,
-                reviewed_by, reviewed_at, resolution_note, evidence_count, created_at, updated_at
-         FROM fraud_alerts
-         WHERE business_id = ?
-         ORDER BY
-           CASE status WHEN 'open' THEN 0 WHEN 'reviewed' THEN 1 WHEN 'confirmed' THEN 2 ELSE 3 END ASC,
-           risk_score DESC,
-           exposure_minor DESC,
-           updated_at DESC
-         LIMIT 100`
-      )
-        .bind(businessId)
-        .all<FraudAlertRecord>();
+      const alertsRes = branchScope === '__consolidated__'
+        ? await env.DB.prepare(
+            `SELECT id, business_id, branch_id, detector_key, fingerprint, severity, risk_score,
+                    title, summary, subject_type, subject_id, subject_label, exposure_minor,
+                    metric_value, threshold_value, status, detected_at, window_start, window_end,
+                    reviewed_by, reviewed_at, resolution_note, evidence_count, created_at, updated_at
+             FROM fraud_alerts
+             WHERE business_id = ?
+             ORDER BY
+               CASE status WHEN 'open' THEN 0 WHEN 'reviewed' THEN 1 WHEN 'confirmed' THEN 2 ELSE 3 END ASC,
+               risk_score DESC, exposure_minor DESC, updated_at DESC
+             LIMIT 100`
+          ).bind(businessId).all<FraudAlertRecord>()
+        : await env.DB.prepare(
+            `SELECT id, business_id, branch_id, detector_key, fingerprint, severity, risk_score,
+                    title, summary, subject_type, subject_id, subject_label, exposure_minor,
+                    metric_value, threshold_value, status, detected_at, window_start, window_end,
+                    reviewed_by, reviewed_at, resolution_note, evidence_count, created_at, updated_at
+             FROM fraud_alerts
+             WHERE business_id = ? AND branch_id = ?
+             ORDER BY
+               CASE status WHEN 'open' THEN 0 WHEN 'reviewed' THEN 1 WHEN 'confirmed' THEN 2 ELSE 3 END ASC,
+               risk_score DESC, exposure_minor DESC, updated_at DESC
+             LIMIT 100`
+          ).bind(businessId, branchScope).all<FraudAlertRecord>();
 
       const responsePayload = {
         run: runRecord,
@@ -987,7 +1061,7 @@ export const fraudDetectionModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fraud_scan_runs',
           runId,
           responsePayload,
@@ -1149,13 +1223,7 @@ export const fraudDetectionModule: WorkerModule = {
       if (!alert) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
-      requirePermission(
-        ctx,
-        'reports.view',
-        alert.branch_id && alert.branch_id !== '*' && alert.branch_id !== '__consolidated__'
-          ? alert.branch_id
-          : undefined
-      );
+      requireFraudAlertBranchAccess(ctx, alert.branch_id, url.searchParams.get('branch_id'));
 
       const evRes = await env.DB.prepare(
         `SELECT id, alert_id, business_id, branch_id, evidence_type, record_id, record_ref,
@@ -1207,13 +1275,7 @@ export const fraudDetectionModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
-      requirePermission(
-        ctx,
-        'reports.view',
-        existing.branch_id && existing.branch_id !== '*' && existing.branch_id !== '__consolidated__'
-          ? existing.branch_id
-          : undefined
-      );
+      requireFraudAlertBranchAccess(ctx, existing.branch_id, cleanText(body.branch_id, 48));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
@@ -1339,21 +1401,28 @@ export const fraudDetectionModule: WorkerModule = {
       if (alertIdFilter && alerts.length === 0) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
+      if (singleBranch && alerts.some((alert) => alert.branch_id !== singleBranch)) {
+        throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found for this business and branch.');
+      }
 
       const alertIds = alerts.map((a) => a.id);
       const evidenceByAlert = new Map<string, FraudEvidenceRecord[]>();
 
       if (alertIds.length > 0) {
         const placeholders = alertIds.map(() => '?').join(', ');
+        const evidenceBranchClause = singleBranch ? 'AND branch_id = ?' : '';
+        const evidenceBinds = singleBranch
+          ? [businessId, ...alertIds, singleBranch]
+          : [businessId, ...alertIds];
         const evRes = await env.DB.prepare(
           `SELECT id, alert_id, business_id, branch_id, evidence_type, record_id, record_ref,
                   occurred_at, actor_id, actor_name, amount_minor, detail_json, created_at
            FROM fraud_alert_evidence
-           WHERE business_id = ? AND alert_id IN (${placeholders})
+           WHERE business_id = ? AND alert_id IN (${placeholders}) ${evidenceBranchClause}
            ORDER BY occurred_at DESC, amount_minor DESC
            LIMIT 400`
         )
-          .bind(businessId, ...alertIds)
+          .bind(...evidenceBinds)
           .all<FraudEvidenceRecord>();
 
         for (const ev of evRes.results || []) {
@@ -1402,12 +1471,10 @@ export const fraudDetectionModule: WorkerModule = {
       if (!alert) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
-      requirePermission(
+      const alertBranchScope = requireFraudAlertBranchAccess(
         ctx,
-        'reports.view',
-        alert.branch_id && alert.branch_id !== '*' && alert.branch_id !== '__consolidated__'
-          ? alert.branch_id
-          : undefined
+        alert.branch_id,
+        url.searchParams.get('branch_id')
       );
       const rules = await ensureDefaultFraudRulesSeeded(env.DB, businessId, actor);
 
@@ -1415,11 +1482,11 @@ export const fraudDetectionModule: WorkerModule = {
         `SELECT id, alert_id, business_id, branch_id, evidence_type, record_id, record_ref,
                 occurred_at, actor_id, actor_name, amount_minor, detail_json, created_at
          FROM fraud_alert_evidence
-         WHERE business_id = ? AND alert_id = ?
+         WHERE business_id = ? AND alert_id = ? ${alertBranchScope ? 'AND branch_id = ?' : ''}
          ORDER BY occurred_at DESC, amount_minor DESC
          LIMIT 100`
       )
-        .bind(businessId, alertId)
+        .bind(...(alertBranchScope ? [businessId, alertId, alertBranchScope] : [businessId, alertId]))
         .all<FraudEvidenceRecord>();
 
       const policy = resolveFraudThresholdPolicy(rules, {

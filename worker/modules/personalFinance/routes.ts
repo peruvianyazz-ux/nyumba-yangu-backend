@@ -1181,6 +1181,14 @@ export const personalFinanceModule: WorkerModule = {
         if (!pattern || !category) {
           throw new GuardError(400, 'INVALID_RULE', 'pattern and category are required.');
         }
+        const existingRule = await env.DB.prepare(
+          'SELECT household_id FROM pf_category_rules WHERE id = ? LIMIT 1'
+        )
+          .bind(id)
+          .first<{ household_id: string }>();
+        if (existingRule && existingRule.household_id !== ctx.household.id) {
+          throw new GuardError(404, 'RULE_NOT_FOUND', 'Categorization rule not found for this household.');
+        }
 
         const nowIso = new Date().toISOString();
         const rule: CategoryRule = {
@@ -1215,7 +1223,8 @@ export const personalFinanceModule: WorkerModule = {
               category = excluded.category,
               priority = excluded.priority,
               active = excluded.active,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE pf_category_rules.household_id = excluded.household_id`
           ).bind(
             rule.id,
             rule.household_id,
@@ -1276,6 +1285,22 @@ export const personalFinanceModule: WorkerModule = {
 
         const nowIso = new Date().toISOString();
         const billId = cleanText(body.id, 64) || nextId('pfbill');
+        if (walletId) {
+          const wallet = await env.DB.prepare(
+            'SELECT id FROM pf_wallets WHERE household_id = ? AND id = ? LIMIT 1'
+          )
+            .bind(ctx.household.id, walletId)
+            .first<{ id: string }>();
+          if (!wallet) throw new GuardError(404, 'WALLET_NOT_FOUND', 'Bill wallet does not belong to this household.');
+        }
+        const existingBill = await env.DB.prepare(
+          'SELECT household_id FROM pf_recurring_bills WHERE id = ? LIMIT 1'
+        )
+          .bind(billId)
+          .first<{ household_id: string }>();
+        if (existingBill && existingBill.household_id !== ctx.household.id) {
+          throw new GuardError(404, 'BILL_NOT_FOUND', 'Recurring bill not found for this household.');
+        }
         const bill: RecurringBill = {
           id: billId,
           household_id: ctx.household.id,
@@ -1313,7 +1338,8 @@ export const personalFinanceModule: WorkerModule = {
               reminder_days_before = excluded.reminder_days_before,
               wallet_id = excluded.wallet_id,
               status = excluded.status,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE pf_recurring_bills.household_id = excluded.household_id`
           ).bind(
             bill.id,
             bill.household_id,
@@ -1516,6 +1542,22 @@ export const personalFinanceModule: WorkerModule = {
         const targetDate = cleanText(body.target_date, 10);
         const linkedWalletId = cleanText(body.linked_wallet_id, 64);
         const goalId = cleanText(body.id, 64) || nextId('pfgoal');
+        if (linkedWalletId) {
+          const wallet = await env.DB.prepare(
+            'SELECT id FROM pf_wallets WHERE household_id = ? AND id = ? LIMIT 1'
+          )
+            .bind(ctx.household.id, linkedWalletId)
+            .first<{ id: string }>();
+          if (!wallet) throw new GuardError(404, 'WALLET_NOT_FOUND', 'Goal wallet does not belong to this household.');
+        }
+        const existingGoal = await env.DB.prepare(
+          'SELECT household_id FROM pf_savings_goals WHERE id = ? LIMIT 1'
+        )
+          .bind(goalId)
+          .first<{ household_id: string }>();
+        if (existingGoal && existingGoal.household_id !== ctx.household.id) {
+          throw new GuardError(404, 'GOAL_NOT_FOUND', 'Savings goal not found for this household.');
+        }
         const nowIso = new Date().toISOString();
 
         const goal: SavingsGoal = {
@@ -1545,7 +1587,8 @@ export const personalFinanceModule: WorkerModule = {
               target_date = excluded.target_date,
               monthly_target_minor = excluded.monthly_target_minor,
               linked_wallet_id = excluded.linked_wallet_id,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE pf_savings_goals.household_id = excluded.household_id`
           ).bind(
             goal.id,
             goal.household_id,
@@ -1735,6 +1778,22 @@ export const personalFinanceModule: WorkerModule = {
         const dueDay = Math.max(1, Math.min(31, Math.trunc(Number(body.due_day_of_month || 5))));
         const linkedWalletId = cleanText(body.linked_wallet_id, 64);
         const debtId = cleanText(body.id, 64) || nextId('pfdebt');
+        if (linkedWalletId) {
+          const wallet = await env.DB.prepare(
+            'SELECT id FROM pf_wallets WHERE household_id = ? AND id = ? LIMIT 1'
+          )
+            .bind(ctx.household.id, linkedWalletId)
+            .first<{ id: string }>();
+          if (!wallet) throw new GuardError(404, 'WALLET_NOT_FOUND', 'Debt wallet does not belong to this household.');
+        }
+        const existingDebt = await env.DB.prepare(
+          'SELECT household_id FROM pf_debts WHERE id = ? LIMIT 1'
+        )
+          .bind(debtId)
+          .first<{ household_id: string }>();
+        if (existingDebt && existingDebt.household_id !== ctx.household.id) {
+          throw new GuardError(404, 'DEBT_NOT_FOUND', 'Debt not found for this household.');
+        }
         const nowIso = new Date().toISOString();
 
         const debt: DebtAccount = {
@@ -1770,7 +1829,8 @@ export const personalFinanceModule: WorkerModule = {
               min_payment_minor = excluded.min_payment_minor,
               due_day_of_month = excluded.due_day_of_month,
               linked_wallet_id = excluded.linked_wallet_id,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE pf_debts.household_id = excluded.household_id`
           ).bind(
             debt.id,
             debt.household_id,

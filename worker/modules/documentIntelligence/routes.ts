@@ -37,6 +37,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -434,6 +435,10 @@ export const documentIntelligenceModule: WorkerModule = {
     // 1. Config, model catalog, daily quota status, and confidence stats
     router.get('/api/v2/document-intelligence/config', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (branchScope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Document intelligence configuration is business-wide and requires consolidated access.');
+      }
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const usageDate = new Date().toISOString().slice(0, 10);
@@ -470,15 +475,23 @@ export const documentIntelligenceModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const branchId = resolveBranchId(ctx, body.branch_id);
-        requirePermission(ctx, 'purchases.approve', branchId);
+        const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+        if (branchScope !== '__consolidated__') {
+          throw new GuardError(403, 'FORBIDDEN', 'Document intelligence quota rules are business-wide and require consolidated access.');
+        }
+        requirePermission(ctx, 'purchases.approve');
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const nowIso = new Date().toISOString();
         const ruleId = cleanText(body.id, 64) || `di_quota_biz_${businessId}`;
+        const existingRule = await env.DB.prepare(
+          'SELECT business_id FROM doc_intel_quota_rules WHERE id = ? LIMIT 1'
+        )
+          .bind(ruleId)
+          .first<{ business_id: string }>();
+        if (existingRule && existingRule.business_id !== businessId) {
+          throw new GuardError(404, 'QUOTA_RULE_NOT_FOUND', 'Quota rule not found for this business.');
+        }
         const dailyScanLimit = Math.max(0, Math.min(10_000, Math.trunc(Number(body.daily_scan_limit ?? 25))));
         const dailyCacheHitLimit = Math.max(
           1,
@@ -534,7 +547,8 @@ export const documentIntelligenceModule: WorkerModule = {
               active = excluded.active,
               note = excluded.note,
               updated_by = excluded.updated_by,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE doc_intel_quota_rules.business_id = excluded.business_id`
           ).bind(
             rule.id,
             rule.business_id,
@@ -578,10 +592,7 @@ export const documentIntelligenceModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'purchases.create', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
         if (!isDocIntelDocumentType(body.document_type)) {
           throw new GuardError(
@@ -634,6 +645,7 @@ export const documentIntelligenceModule: WorkerModule = {
           cachedRow = await env.DB.prepare(
             `SELECT * FROM doc_intel_extractions
              WHERE business_id = ?
+               AND branch_id = ?
                AND file_hash = ?
                AND document_type = ?
                AND vision_model = ?
@@ -641,7 +653,7 @@ export const documentIntelligenceModule: WorkerModule = {
              ORDER BY created_at DESC
              LIMIT 1`
           )
-            .bind(businessId, fileHash, documentType, visionModel)
+            .bind(businessId, branchId, fileHash, documentType, visionModel)
             .first<DocIntelExtractionDbRow>();
         }
 
@@ -1015,11 +1027,17 @@ export const documentIntelligenceModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const statusFilter = cleanText(url.searchParams.get('status'), 24);
       const docTypeFilter = cleanText(url.searchParams.get('document_type'), 32);
 
       const where: string[] = ['business_id = ?'];
       const binds: unknown[] = [businessId];
+      if (branchScope !== '__consolidated__') {
+        where.push('branch_id = ?');
+        binds.push(branchScope);
+      }
       if (statusFilter) {
         where.push('status = ?');
         binds.push(statusFilter.toUpperCase());
@@ -1080,6 +1098,7 @@ export const documentIntelligenceModule: WorkerModule = {
       if (!row) {
         throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
       }
+      requirePermission(ctx, 'reports.view', row.branch_id);
 
       const storage = new WorkerStorageService(env);
       const imgUrl = await resolveExtractionImageUrl(
@@ -1105,14 +1124,15 @@ export const documentIntelligenceModule: WorkerModule = {
       const extractionId = String(params.id || '').trim();
 
       const row = await env.DB.prepare(
-        'SELECT document_id, mime_type FROM doc_intel_extractions WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT document_id, mime_type, branch_id FROM doc_intel_extractions WHERE business_id = ? AND id = ? LIMIT 1'
       )
         .bind(businessId, extractionId)
-        .first<{ document_id: string; mime_type: string }>();
+        .first<{ document_id: string; mime_type: string; branch_id: string }>();
 
       if (!row) {
         throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
       }
+      requirePermission(ctx, 'reports.view', row.branch_id);
 
       const storage = new WorkerStorageService(env);
       const fetched = await storage.get({ businessId, documentId: row.document_id });
@@ -1220,9 +1240,6 @@ export const documentIntelligenceModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
         const extractionId = String(params.id || '').trim();
         const row = await env.DB.prepare(
           'SELECT * FROM doc_intel_extractions WHERE business_id = ? AND id = ? LIMIT 1'
@@ -1234,6 +1251,9 @@ export const documentIntelligenceModule: WorkerModule = {
           throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
         }
         requirePermission(ctx, 'purchases.approve', row.branch_id);
+        const scopedIdempotencyKey = `${row.branch_id}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         if (row.status === 'REJECTED') {
           throw new GuardError(409, 'ALREADY_REJECTED', 'Rejected documents cannot be approved.');
@@ -1515,7 +1535,7 @@ export const documentIntelligenceModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'doc_intel_extractions',
             row.id,
             payload,
@@ -1556,9 +1576,6 @@ export const documentIntelligenceModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
         const extractionId = String(params.id || '').trim();
         const row = await env.DB.prepare(
           'SELECT * FROM doc_intel_extractions WHERE business_id = ? AND id = ? LIMIT 1'
@@ -1570,6 +1587,9 @@ export const documentIntelligenceModule: WorkerModule = {
           throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
         }
         requirePermission(ctx, 'ledger.post', row.branch_id);
+        const scopedIdempotencyKey = `${row.branch_id}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         if (row.status !== 'APPROVED') {
           throw new GuardError(
@@ -1624,7 +1644,7 @@ export const documentIntelligenceModule: WorkerModule = {
           );
         }
 
-        const posted = await postJournal(env.DB, proposed.posting_input, `${idempotencyKey}:docint`, {
+        const posted = await postJournal(env.DB, proposed.posting_input, `${scopedIdempotencyKey}:docint`, {
           coa,
           extraStatements: extraStmts,
         });
@@ -1655,7 +1675,7 @@ export const documentIntelligenceModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'doc_intel_extractions',
             row.id,
             payload,
@@ -1735,6 +1755,10 @@ export const documentIntelligenceModule: WorkerModule = {
     // 11. Per-field accuracy & confidence calibration report (bounded queries)
     router.get('/api/v2/document-intelligence/accuracy', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (branchScope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Document intelligence accuracy data is business-wide and requires consolidated access.');
+      }
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const docType = cleanText(url.searchParams.get('document_type'), 32);

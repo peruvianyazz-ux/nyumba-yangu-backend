@@ -594,21 +594,43 @@ export const etimsComplianceModule: WorkerModule = {
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
-      const replay = await checkIdempotency(env.DB, businessId, 'etims_submissions', idempotencyKey);
+      const replay = await checkIdempotency(env.DB, businessId, 'etims_submissions', scopedIdempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const nowIso = new Date().toISOString();
-      const rules = await ensureEtimsRegulatoryRulesSeed(env.DB, businessId, nowIso);
       const receiptId = cleanText(body.receipt_id, 96);
       if (!receiptId) {
         throw new GuardError(400, 'MISSING_RECEIPT_ID', 'receipt_id is required.');
       }
-      const salesDate = (cleanText(body.sales_date, 10) || nowIso.slice(0, 10)).slice(0, 10);
+      const sale = await env.DB.prepare(
+        `SELECT id, receipt_no, sale_date, rcpt_ty_cd FROM vendor_sales
+         WHERE business_id = ? AND branch_id = ? AND id = ? AND deleted_at IS NULL
+         LIMIT 1`
+      )
+        .bind(businessId, branchId, receiptId)
+        .first<{ id: string; receipt_no: string | null; sale_date: string; rcpt_ty_cd: string }>();
+      if (!sale) {
+        throw new GuardError(404, 'SALE_NOT_FOUND', 'Receipt does not belong to this business and branch.');
+      }
+      const journalId = cleanText(body.journal_id, 64);
+      if (journalId) {
+        const journal = await env.DB.prepare(
+          'SELECT id FROM journal_entries WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, branchId, journalId)
+          .first<{ id: string }>();
+        if (!journal) {
+          throw new GuardError(404, 'JOURNAL_NOT_FOUND', 'Journal entry does not belong to this business and branch.');
+        }
+      }
+      const salesDate = (cleanText(sale.sale_date, 10) || nowIso.slice(0, 10)).slice(0, 10);
+      const rules = await ensureEtimsRegulatoryRulesSeed(env.DB, businessId, nowIso);
       const maxAttempts = getEffectiveRuleInt(rules, 'MAX_RETRY_ATTEMPTS', salesDate, 5);
       const mode =
         body.mode === 'vscu' || body.mode === 'manual_offline' ? body.mode : 'oscu';
-      const rcptTyCd = body.rcpt_ty_cd === 'R' ? 'R' : body.rcpt_ty_cd === 'P' ? 'P' : 'S';
+      const rcptTyCd = sale.rcpt_ty_cd === 'R' ? 'R' : sale.rcpt_ty_cd === 'P' ? 'P' : 'S';
       const docKind: EtimsSubmissionDocKind =
         body.doc_kind === 'CREDIT_NOTE' ||
         body.doc_kind === 'BUYER_INITIATED' ||
@@ -656,7 +678,7 @@ export const etimsComplianceModule: WorkerModule = {
             businessId,
             branchId,
             receiptId,
-            cleanText(body.receipt_no, 80) || receiptId,
+            cleanText(sale.receipt_no, 80) || receiptId,
             parseIntSafe(body.invc_no, 0),
             body.org_invc_no ? parseIntSafe(body.org_invc_no, 0) : null,
             docKind,
@@ -683,9 +705,9 @@ export const etimsComplianceModule: WorkerModule = {
             cleanText(body.counterparty_name, 120),
             cleanText(body.counterparty_pin, 20),
             cleanText(body.counterparty_id_no, 30),
-            cleanText(body.journal_id, 64),
+            journalId,
             JSON.stringify(body.payload && typeof body.payload === 'object' ? body.payload : {}),
-            idempotencyKey,
+            scopedIdempotencyKey,
             ctx.staff_id || ctx.uid,
             nowIso,
             nowIso
@@ -707,7 +729,7 @@ export const etimsComplianceModule: WorkerModule = {
             ctx.staff_id || ctx.uid,
             nowIso
           ),
-        buildIdempotencyStmt(env.DB, businessId, idempotencyKey, 'etims_submissions', subId, resultPayload, nowIso),
+        buildIdempotencyStmt(env.DB, businessId, scopedIdempotencyKey, 'etims_submissions', subId, resultPayload, nowIso),
       ]);
 
       return jsonResponse({ ok: true, ...resultPayload }, 201);
@@ -721,9 +743,6 @@ export const etimsComplianceModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const subId = cleanText(params.id, 96);
       if (!subId) throw new GuardError(400, 'MISSING_ID', 'Submission ID required.');
-
-      const replay = await checkIdempotency(env.DB, businessId, 'etims_submission_events', idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const row = await env.DB
         .prepare(
@@ -739,6 +758,9 @@ export const etimsComplianceModule: WorkerModule = {
         throw new GuardError(404, 'NOT_FOUND', 'Submission record not found.');
       }
       requirePermission(ctx, 'ledger.post', row.branch_id);
+      const scopedIdempotencyKey = `${row.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotency(env.DB, businessId, 'etims_submission_events', scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const nowIso = new Date().toISOString();
       const rules = await ensureEtimsRegulatoryRulesSeed(env.DB, businessId, nowIso);
@@ -896,7 +918,7 @@ export const etimsComplianceModule: WorkerModule = {
             ctx.staff_id || ctx.uid,
             nowIso
           ),
-        buildIdempotencyStmt(env.DB, businessId, idempotencyKey, 'etims_submission_events', evId, resultPayload, nowIso),
+        buildIdempotencyStmt(env.DB, businessId, scopedIdempotencyKey, 'etims_submission_events', evId, resultPayload, nowIso),
       ]);
 
       return jsonResponse({ ok: true, ...resultPayload });
@@ -995,7 +1017,7 @@ export const etimsComplianceModule: WorkerModule = {
           .prepare(
             `SELECT r.*, s.status AS submission_status, s.cu_invc_no, s.is_compliant_tax_invoice, s.compliance_label
              FROM etims_reverse_invoices r
-             LEFT JOIN etims_submissions s ON s.id = r.submission_id AND s.business_id = r.business_id
+             LEFT JOIN etims_submissions s ON s.id = r.submission_id AND s.business_id = r.business_id AND s.branch_id = r.branch_id
              WHERE r.business_id = ? ${periodYm ? 'AND r.period_ym = ?' : ''}
              ORDER BY r.tx_date DESC, r.created_at DESC LIMIT 150`
           )
@@ -1039,7 +1061,7 @@ export const etimsComplianceModule: WorkerModule = {
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotency(env.DB, businessId, 'etims_reverse_invoices', idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
@@ -1097,6 +1119,22 @@ export const etimsComplianceModule: WorkerModule = {
           item_cls_cd: cleanText(rec.item_cls_cd, 10) || undefined,
         };
       });
+
+      const requestedSkuIds = Array.from(new Set(lines.map((line) => line.sku_id).filter((id): id is string => Boolean(id))));
+      if (requestedSkuIds.length > 0) {
+        const placeholders = requestedSkuIds.map(() => '?').join(', ');
+        const skuRows = await env.DB.prepare(
+          `SELECT id FROM vendor_skus
+           WHERE business_id = ? AND branch_id = ? AND deleted_at IS NULL
+             AND id IN (${placeholders})`
+        )
+          .bind(businessId, branchId, ...requestedSkuIds)
+          .all<{ id: string }>();
+        const ownedSkuIds = new Set((skuRows.results || []).map((row) => row.id));
+        if (requestedSkuIds.some((id) => !ownedSkuIds.has(id))) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'One or more purchase line SKUs do not belong to this business and branch.');
+        }
+      }
 
       // Resolve effective-dated DB tax rate & optional WHT rate (never hardcoded)
       const taxCategoryId =
@@ -1393,9 +1431,9 @@ export const etimsComplianceModule: WorkerModule = {
     // 6. GET /api/v2/etims/stock-master & POST /api/v2/etims/stock-master/sync
     router.get('/api/v2/etims/stock-master', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = assertBranchBelongsToBusiness(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
 
       const [skusRes, masterRes] = await Promise.all([
         env.DB
@@ -1406,11 +1444,11 @@ export const etimsComplianceModule: WorkerModule = {
              FROM vendor_skus s
              LEFT JOIN vendor_stock_levels l
                ON l.business_id = s.business_id AND l.sku_id = s.id AND l.branch_id = ? AND l.warehouse_id = 'default'
-             WHERE s.business_id = ? AND s.deleted_at IS NULL
+             WHERE s.business_id = ? AND s.branch_id = ? AND s.deleted_at IS NULL
              ORDER BY s.name ASC
              LIMIT 200`
           )
-          .bind(branchId, businessId)
+          .bind(branchId, businessId, branchId)
           .all<{
             id: string;
             sku_code: string;
@@ -1451,7 +1489,7 @@ export const etimsComplianceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotency(env.DB, businessId, 'etims_stock_master', idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
@@ -1464,19 +1502,20 @@ export const etimsComplianceModule: WorkerModule = {
 
       const skusRes = await env.DB
         .prepare(
-          `SELECT s.id, s.sku_code, s.name, s.category, s.unit, s.sell_price_minor,
+          `SELECT s.id, s.branch_id, s.sku_code, s.name, s.category, s.unit, s.sell_price_minor,
                   s.tax_ty_cd, s.item_cls_cd, s.kra_item_cd, s.pkg_unit_cd, s.qty_unit_cd,
                   COALESCE(l.qty, 0) AS qty
            FROM vendor_skus s
            LEFT JOIN vendor_stock_levels l
              ON l.business_id = s.business_id AND l.sku_id = s.id AND l.branch_id = ? AND l.warehouse_id = 'default'
-           WHERE s.business_id = ? AND s.deleted_at IS NULL
+           WHERE s.business_id = ? AND s.branch_id = ? AND s.deleted_at IS NULL
            ORDER BY s.updated_at DESC
            LIMIT 100`
         )
-        .bind(branchId, businessId)
+        .bind(branchId, businessId, branchId)
         .all<{
           id: string;
+          branch_id: string;
           sku_code: string;
           name: string;
           category: string;
@@ -1491,6 +1530,11 @@ export const etimsComplianceModule: WorkerModule = {
         }>();
 
       const allSkus = skusRes.results || [];
+      const availableSkuIds = new Set(allSkus.map((sku) => sku.id));
+      const missingSkuId = skuIds.find((skuId) => !availableSkuIds.has(skuId));
+      if (missingSkuId) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'One or more selected SKUs do not belong to this business and branch.');
+      }
       const targetSkus =
         skuIds.length > 0 ? allSkus.filter((s) => skuIds.includes(s.id)) : allSkus.slice(0, 40);
 
@@ -1583,16 +1627,16 @@ export const etimsComplianceModule: WorkerModule = {
     // 7. GET /api/v2/etims/stock-movements & POST /api/v2/etims/stock-movements
     router.get('/api/v2/etims/stock-movements', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = assertBranchBelongsToBusiness(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const periodYm = cleanText(url.searchParams.get('period_ym'), 7);
 
       const movRes = await env.DB
         .prepare(
           `SELECT m.*, s.name AS sku_name, s.unit AS sku_unit
            FROM etims_stock_movements m
-           LEFT JOIN vendor_skus s ON s.business_id = m.business_id AND s.id = m.sku_id
+           LEFT JOIN vendor_skus s ON s.business_id = m.business_id AND s.id = m.sku_id AND s.branch_id = m.branch_id
            WHERE m.business_id = ? AND m.branch_id = ? ${periodYm ? 'AND m.period_ym = ?' : ''}
            ORDER BY m.created_at DESC
            LIMIT 200`
@@ -1614,7 +1658,7 @@ export const etimsComplianceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotency(env.DB, businessId, 'etims_stock_movements', idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
@@ -1641,7 +1685,7 @@ export const etimsComplianceModule: WorkerModule = {
       const [skuRow, maxSarRow, cfg] = await Promise.all([
         env.DB
           .prepare(
-            `SELECT id, sku_code, name, category, unit, cost_price_minor, sell_price_minor,
+            `SELECT id, branch_id, sku_code, name, category, unit, cost_price_minor, sell_price_minor,
                     tax_ty_cd, item_cls_cd, kra_item_cd, pkg_unit_cd, qty_unit_cd
              FROM vendor_skus
              WHERE business_id = ? AND id = ? AND deleted_at IS NULL
@@ -1650,6 +1694,7 @@ export const etimsComplianceModule: WorkerModule = {
           .bind(businessId, skuId)
           .first<{
             id: string;
+            branch_id: string;
             sku_code: string;
             name: string;
             category: string;
@@ -1671,6 +1716,10 @@ export const etimsComplianceModule: WorkerModule = {
       ]);
 
       if (!skuRow) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found for business.');
+      if (skuRow.branch_id !== branchId) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found for this business and branch.');
+      }
+      requirePermission(ctx, 'inventory.adjust', skuRow.branch_id);
 
       const unitCostMinor =
         body.unit_cost_minor !== undefined
