@@ -211,11 +211,11 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
 
   const dispatch = routeBlock(warehouse, "router.post('/api/v2/warehouse/transfers/:id/dispatch'", "router.post('/api/v2/warehouse/transfers/:id/receive'");
   assert.match(dispatch, /resolveBranchId\(ctx, order\.from_branch_id\)/);
-  assert.match(dispatch, /resolveBranchId\(ctx, order\.to_branch_id\)/);
+  assert.match(dispatch, /SELECT id FROM branches WHERE business_id = \? AND id = \? AND active = 1/);
 
   const receive = routeBlock(warehouse, "router.post('/api/v2/warehouse/transfers/:id/receive'", "router.get('/api/v2/warehouse/stocktakes'");
-  assert.match(receive, /resolveBranchId\(ctx, order\.from_branch_id\)/);
   assert.match(receive, /resolveBranchId\(ctx, order\.to_branch_id\)/);
+  assert.match(receive, /SELECT id FROM branches WHERE business_id = \? AND id = \? AND active = 1/);
 
   const stocktakesGet = routeBlock(warehouse, "router.get('/api/v2/warehouse/stocktakes'", "router.post('/api/v2/warehouse/stocktakes'");
   assert.match(stocktakesGet, /resolveConsolidatedOrBranchScope\(ctx/);
@@ -236,6 +236,15 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
   assert.match(approval, /aprRow\.entity_type !== 'stocktake_session'/);
   assert.match(approval, /aprRow\.entity_id !== session\.id/);
   assert.match(approval, /aprRow\.branch_id !== sessionBranchId/);
+});
+
+test('warehouse list route policies allow consolidated handling only through the scope resolver', () => {
+  for (const route of ['stock', 'reorder-rules', 'transfers', 'stocktakes']) {
+    assert.match(
+      routePolicies,
+      new RegExp(`"GET /api/v2/warehouse/${route}": \\{[^\\n]*"branchScope":"consolidated"`)
+    );
+  }
 });
 
 test('branch-restricted staff cannot list other branches through warehouse list endpoints', async () => {
