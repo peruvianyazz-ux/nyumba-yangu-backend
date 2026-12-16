@@ -241,7 +241,7 @@ export const BUSINESS_VERTICAL_GUIDES: Record<BusinessVerticalId, BusinessVertic
   },
   Groceries: {
     id: 'Groceries',
-    title: 'Fresh Groceries, Mama Mboga, Eggs & Cereals',
+    title: 'Fresh Groceries, Produce Vendors, Eggs & Cereals',
     idealFor: 'fresh-produce market stalls, green grocers, dairy/egg depots, cereal shops, and butcheries.',
     inventorySetup: [
       'Add produce by Crate / Batch Code and Produce / Cereal Name.',

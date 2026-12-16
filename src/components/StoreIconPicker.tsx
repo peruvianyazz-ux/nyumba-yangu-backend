@@ -71,7 +71,7 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
   },
   {
     id: 'icon:fruit-stand',
-    label: 'Mama Mboga',
+    label: 'Fresh Produce Vendor',
     surfaceClass: 'bg-green-600',
     renderIcon: (cls) => <Apple className={cls} />,
   },

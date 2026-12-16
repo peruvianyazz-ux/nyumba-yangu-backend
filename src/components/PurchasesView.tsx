@@ -992,7 +992,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     type="text"
                     value={modal.store}
                     onChange={(e) => setModal((s) => ({ ...s, store: e.target.value }))}
-                    placeholder="e.g. Naivas, Quickmart, Mama Mboga"
+                    placeholder="e.g. Naivas, Quickmart, Local Produce Vendor"
                     className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
