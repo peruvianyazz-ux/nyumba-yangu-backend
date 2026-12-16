@@ -1275,7 +1275,7 @@ export const fraudDetectionModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
-      requireFraudAlertBranchAccess(ctx, existing.branch_id, body.branch_id);
+      requireFraudAlertBranchAccess(ctx, existing.branch_id, cleanText(body.branch_id, 48));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
