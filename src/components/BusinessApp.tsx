@@ -643,11 +643,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
 
   const lastNavigationRequestRef = useRef(0);
-  useEffect(() => {
-    if (!navigationRequest || navigationRequest.requestId === lastNavigationRequestRef.current) return;
-    lastNavigationRequestRef.current = navigationRequest.requestId;
-    selectTab(navigationRequest.tab);
-  }, [navigationRequest, selectTab]);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -7531,6 +7526,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     Number(tenderedCash) >= saleDraftTotal
       ? Number(tenderedCash) - saleDraftTotal
       : 0;
+  useEffect(() => {
+    if (!navigationRequest || navigationRequest.requestId === lastNavigationRequestRef.current || isCashierLocked) return;
+    const allowedTabs = DESKTOP_NAV_ITEMS.map((item) => item.id);
+    const targetTab = allowedTabs.includes(navigationRequest.tab) ? navigationRequest.tab : allowedTabs[0];
+    if (!targetTab) return;
+    lastNavigationRequestRef.current = navigationRequest.requestId;
+    selectTab(targetTab);
+  }, [navigationRequest, selectTab, isCashierLocked, isReadOnlyFinanceRole, isWholesalerOrSupplier, incomingB2bOrders.length, vertical.id]);
+
 
   useEffect(() => {
     onVisibleBusinessTabsChange?.(isCashierLocked ? [] : DESKTOP_NAV_ITEMS.map((item) => item.id));
