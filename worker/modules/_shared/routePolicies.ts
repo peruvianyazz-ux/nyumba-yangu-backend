@@ -826,7 +826,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/document-intelligence/extractions/:id/approve": {"kind":"business","permission":"purchases.approve","branchScope":"none"},
   "POST /api/v2/document-intelligence/extractions/:id/post-journal": {"kind":"business","permission":"ledger.post","branchScope":"none"},
   "POST /api/v2/document-intelligence/extractions/:id/reject": {"kind":"business","permission":"purchases.create","branchScope":"none"},
-  "GET /api/v2/document-intelligence/accuracy": {"kind":"business","permission":"reports.view","branchScope":"none"},
+  "GET /api/v2/document-intelligence/accuracy": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "GET /api/v2/canonical-catalog/resolve": {"kind":"public"},
   "GET /api/v2/canonical-catalog/offers": {"kind":"public"},
   "GET /api/v2/canonical-catalog/regulatory-classes": {"kind":"public"},
