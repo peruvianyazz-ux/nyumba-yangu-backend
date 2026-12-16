@@ -194,6 +194,8 @@ test('procurement branch rules, price comparisons and reorder drafts stay within
 
     insertReorderInputs(sqlite, 'biz_proc_scope', 'branch_a', 'sku_a', 'supplier_a', 100, now);
     insertReorderInputs(sqlite, 'biz_proc_scope', 'branch_b', 'sku_b', 'supplier_b', 10, now);
+    // A branch-A reorder rule must not retain a supplier that belongs to branch B.
+    sqlite.prepare("UPDATE warehouse_reorder_rules SET preferred_supplier = 'supplier_b' WHERE id = 'wrr_branch_a_sku_a'").run();
     // A cheaper price in branch B must not influence branch A's recommendation for its own SKU.
     sqlite.prepare(`INSERT INTO supplier_price_history (
       id, business_id, branch_id, supplier_id, supplier_name, sku_id, item_name, unit_cost_minor,
