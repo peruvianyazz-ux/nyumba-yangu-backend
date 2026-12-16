@@ -2035,10 +2035,7 @@ export const procurementModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const poId = cleanText(body.po_id, 64);
@@ -2046,23 +2043,25 @@ export const procurementModule: WorkerModule = {
           throw new GuardError(400, 'MISSING_PO_ID', 'po_id is required to record a GRN.');
         }
 
-        const [poRow, poLinesRes] = await Promise.all([
-          env.DB
-            .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, poId)
-            .first<PurchaseOrderRecord>(),
-          env.DB
-            .prepare(
-              'SELECT * FROM purchase_order_lines WHERE business_id = ? AND po_id = ? ORDER BY line_no ASC LIMIT 200'
-            )
-            .bind(businessId, poId)
-            .all<PurchaseOrderLineRecord>(),
-        ]);
+        const poRow = await env.DB
+          .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, poId)
+          .first<PurchaseOrderRecord>();
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.create', poRow.branch_id);
+        const branchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.create', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, poRow.warehouse_id);
+        await assertProcurementSupplierBranch(env.DB, businessId, branchId, poRow.supplier_id);
 
+        const poLinesRes = await env.DB
+          .prepare('SELECT * FROM purchase_order_lines WHERE business_id = ? AND po_id = ? ORDER BY line_no ASC LIMIT 200')
+          .bind(businessId, poId)
+          .all<PurchaseOrderLineRecord>();
         const poLines = poLinesRes.results || [];
         const grnInputs = (Array.isArray(body.lines) ? body.lines : []) as GrnLineInput[];
         const validated = validateGrnReceiptLines({
@@ -2148,16 +2147,19 @@ export const procurementModule: WorkerModule = {
                SET status = ?,
                    received_value_minor = received_value_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               validated.next_po_status,
               validated.accepted_value_minor,
               nowIso,
               businessId,
-              poRow.id
+              poRow.id,
+              branchId
             ),
         ];
+
+        for (const line of validated.lines) await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
 
         const grnLineRecords: GrnLineRecord[] = [];
         for (const ln of validated.lines) {
@@ -2215,14 +2217,15 @@ export const procurementModule: WorkerModule = {
               .prepare(
                 `UPDATE purchase_order_lines
                  SET qty_received = ?, qty_rejected = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND po_id = ?`
               )
               .bind(
                 ln.next_po_qty_received,
                 ln.next_po_qty_rejected,
                 nowIso,
                 businessId,
-                ln.po_line_id
+                ln.po_line_id,
+                poId
               )
           );
 
@@ -2328,17 +2331,19 @@ export const procurementModule: WorkerModule = {
           extraStatements,
         });
 
-        await computeAndPersistSupplierScore(env.DB, {
-          businessId,
-          supplierId: poRow.supplier_id,
-          supplierName: poRow.supplier_name,
-          asOfDate: receivedDate,
-          policy,
-        });
+        if (resolveConsolidatedOrBranchScope(ctx, null) === '__consolidated__') {
+          await computeAndPersistSupplierScore(env.DB, {
+            businessId,
+            supplierId: poRow.supplier_id,
+            supplierName: poRow.supplier_name,
+            asOfDate: receivedDate,
+            policy,
+          });
+        }
 
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId,
           actorUid,
           actorRole: ctx.role,
           eventType: 'procurement.grn.post',
