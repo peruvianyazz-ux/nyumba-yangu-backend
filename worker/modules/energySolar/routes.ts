@@ -1368,30 +1368,37 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/projects/:id/milestones/:milestoneId/bill', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
-        const [project, milestone] = await Promise.all([
-          ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_projects WHERE id = ? AND business_id = ? LIMIT 1`
-          )
-            .bind(ctx.params.id, businessId)
-            .first<EnergyInstallProjectRecord>(),
-          ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_milestones WHERE id = ? AND project_id = ? AND business_id = ? LIMIT 1`
-          )
-            .bind(ctx.params.milestoneId, ctx.params.id, businessId)
-            .first<EnergyInstallMilestoneRecord>(),
-        ]);
-        if (!project || !milestone) {
-          throw new GuardError(404, 'MILESTONE_NOT_FOUND', 'Project milestone not found.');
+        const project = await ctx.env.DB.prepare(
+          `SELECT * FROM energy_install_projects WHERE id = ? AND business_id = ? LIMIT 1`
+        )
+          .bind(ctx.params.id, businessId)
+          .first<EnergyInstallProjectRecord>();
+        if (!project) {
+          throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, project.branch_id);
+        if (requestedBranchId && requestedBranchId !== project.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Project belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const milestone = await ctx.env.DB.prepare(
+          `SELECT * FROM energy_install_milestones WHERE id = ? AND project_id = ? AND business_id = ? AND branch_id = ? LIMIT 1`
+        )
+          .bind(ctx.params.milestoneId, project.id, businessId, branchId)
+          .first<EnergyInstallMilestoneRecord>();
+        if (!milestone) {
+          throw new GuardError(404, 'MILESTONE_NOT_FOUND', 'Project milestone not found in this branch.');
+        }
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_install_milestones'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
         if (milestone.status === 'BILLED') {
           throw new GuardError(409, 'ALREADY_BILLED', 'This milestone has already been billed.');
         }
@@ -1450,22 +1457,23 @@ export const energySolarModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE energy_install_milestones
              SET status = 'BILLED', completed_date = ?, journal_id = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(billDate, journalId, nowIso, milestone.id, businessId),
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(billDate, journalId, nowIso, milestone.id, businessId, branchId),
           ctx.env.DB.prepare(
             `UPDATE energy_install_projects
              SET billed_minor = billed_minor + ?,
                  status = ?,
                  commissioned_date = COALESCE(?, commissioned_date),
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             milestone.total_minor,
             nextStatus,
             markCommissioned ? billDate : null,
             nowIso,
             project.id,
-            businessId
+            businessId,
+            branchId
           ),
           buildIdempotencyStatement(
             ctx.env.DB,
