@@ -1753,13 +1753,25 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/maintenance', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const projectId = cleanText(body.project_id, 60);
+        if (projectId) {
+          const project = await ctx.env.DB.prepare(
+            'SELECT branch_id FROM energy_install_projects WHERE business_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, projectId).first<{ branch_id: string }>();
+          if (!project || project.branch_id !== branchId) {
+            throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found in this branch.');
+          }
+        }
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_maintenance_contracts'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const siteName = cleanText(body.site_name, 140);
@@ -1789,7 +1801,7 @@ export const energySolarModule: WorkerModule = {
           site_name: siteName,
           customer_name: customerName,
           customer_phone: cleanText(body.customer_phone, 40),
-          project_id: cleanText(body.project_id, 60),
+          project_id: projectId,
           frequency,
           fee_minor: feeMinor,
           tax_minor: taxMinor,
