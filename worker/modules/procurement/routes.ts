@@ -844,7 +844,7 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
@@ -861,6 +861,13 @@ export const procurementModule: WorkerModule = {
         const status = body.submit_immediately === true ? 'SUBMITTED' : 'DRAFT';
         const actorUid = effectiveActorUid(ctx);
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
+        const preferredSupplierId = cleanText(body.preferred_supplier_id, 64);
+        await assertProcurementSupplierBranch(env.DB, businessId, branchId, preferredSupplierId);
+        for (const line of validated.lines) {
+          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+          await assertProcurementSupplierBranch(env.DB, businessId, branchId, line.preferred_supplier_id);
+        }
 
         const stmts: D1Statement[] = [
           env.DB
@@ -880,7 +887,7 @@ export const procurementModule: WorkerModule = {
               reqDate,
               cleanText(body.needed_by_date, 10),
               cleanText(body.department, 64),
-              cleanText(body.preferred_supplier_id, 64),
+              preferredSupplierId,
               status,
               validated.estimated_total_minor,
               actorUid,
@@ -942,7 +949,7 @@ export const procurementModule: WorkerModule = {
           req_date: reqDate,
           needed_by_date: cleanText(body.needed_by_date, 10),
           department: cleanText(body.department, 64),
-          preferred_supplier_id: cleanText(body.preferred_supplier_id, 64),
+          preferred_supplier_id: preferredSupplierId,
           status,
           currency: 'KES',
           estimated_total_minor: validated.estimated_total_minor,
@@ -1367,7 +1374,7 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
@@ -1381,12 +1388,14 @@ export const procurementModule: WorkerModule = {
           env.DB,
           businessId,
           supplierId,
-          cleanText(body.supplier_name, 120)
+          cleanText(body.supplier_name, 120),
+          branchId
         );
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.po_date, 10) || nowIso.slice(0, 10);
         const actorUid = effectiveActorUid(ctx);
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
 
         const [rules, taxRules] = await Promise.all([
           ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid),
@@ -1404,6 +1413,10 @@ export const procurementModule: WorkerModule = {
           poDate,
           taxRules,
         });
+
+        for (const line of poCalc.lines) {
+          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+        }
 
         const approvalReq = evaluatePoApprovalRequirement({
           po_total_minor: poCalc.total_minor,
