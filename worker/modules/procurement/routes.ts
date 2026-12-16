@@ -398,6 +398,27 @@ async function assertActiveProcurementWarehouse(
   }
 }
 
+async function assertBusinessProcurementSuppliers(
+  db: Env['DB'],
+  businessId: string,
+  supplierIds: Array<string | null | undefined>
+): Promise<void> {
+  const ids = [...new Set(supplierIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))];
+  if (ids.length === 0) return;
+  const rows = await db
+    .prepare(
+      `SELECT id FROM ap_suppliers
+       WHERE business_id = ? AND id IN (${ids.map(() => '?').join(',')})`
+    )
+    .bind(businessId, ...ids)
+    .all<{ id: string }>();
+  const found = new Set((rows.results || []).map((row) => row.id));
+  const missing = ids.filter((id) => !found.has(id));
+  if (missing.length > 0) {
+    throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'One or more purchasing lines reference a supplier outside this business.');
+  }
+}
+
 async function assertBusinessProcurementSkus(
   db: Env['DB'],
   businessId: string,
@@ -836,11 +857,21 @@ export const procurementModule: WorkerModule = {
         const validated = validateRequisitionLines(lineInputs);
         const nowIso = new Date().toISOString();
         const reqDate = cleanText(body.req_date, 10) || nowIso.slice(0, 10);
+        const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+        const preferredSupplierId = cleanText(body.preferred_supplier_id, 64);
+        await Promise.all([
+          assertActiveProcurementWarehouse(env.DB, businessId, branchId, warehouseId),
+          assertBusinessProcurementSkus(env.DB, businessId, validated.lines.map((line) => line.sku_id)),
+          assertBusinessProcurementSuppliers(
+            env.DB,
+            businessId,
+            [preferredSupplierId, ...validated.lines.map((line) => line.preferred_supplier_id)]
+          ),
+        ]);
         const reqId = nextId('prq');
         const reqNo = cleanText(body.req_no, 48) || makeDocNo('PR', reqDate);
         const status = body.submit_immediately === true ? 'SUBMITTED' : 'DRAFT';
         const actorUid = effectiveActorUid(ctx);
-        const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
 
         const stmts: D1Statement[] = [
           env.DB
@@ -860,7 +891,7 @@ export const procurementModule: WorkerModule = {
               reqDate,
               cleanText(body.needed_by_date, 10),
               cleanText(body.department, 64),
-              cleanText(body.preferred_supplier_id, 64),
+              preferredSupplierId,
               status,
               validated.estimated_total_minor,
               actorUid,
@@ -922,7 +953,7 @@ export const procurementModule: WorkerModule = {
           req_date: reqDate,
           needed_by_date: cleanText(body.needed_by_date, 10),
           department: cleanText(body.department, 64),
-          preferred_supplier_id: cleanText(body.preferred_supplier_id, 64),
+          preferred_supplier_id: preferredSupplierId,
           status,
           currency: 'KES',
           estimated_total_minor: validated.estimated_total_minor,
