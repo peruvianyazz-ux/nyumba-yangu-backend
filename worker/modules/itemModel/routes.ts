@@ -415,6 +415,10 @@ export const itemModelModule: WorkerModule = {
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        ).bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
 
         const stockDimension = VALID_DIMENSIONS.has(body.stock_dimension as StockDimension)
           ? (body.stock_dimension as StockDimension)
@@ -610,6 +614,10 @@ export const itemModelModule: WorkerModule = {
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        ).bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
 
         const baseUnit = cleanText(body.base_unit, 32) || 'piece';
         const rawConversions = Array.isArray(body.conversions)
@@ -1103,6 +1111,10 @@ export const itemModelModule: WorkerModule = {
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        ).bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
 
         const warehouseId = cleanText(body.warehouse_id, 48) || 'main';
         if (warehouseId !== 'main' && warehouseId !== 'default') {
