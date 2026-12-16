@@ -137,7 +137,7 @@ async function checkIdempotencyReplay(
   db: Env['DB'],
   businessId: string,
   idempotencyKey: string,
-  expected?: { tableName?: string; rowKey?: string }
+  expected?: { tableName?: string; rowKey?: string; branchId?: string }
 ): Promise<Record<string, unknown> | null> {
   if (!idempotencyKey) return null;
   const nowSec = Math.floor(Date.now() / 1000);
@@ -157,8 +157,19 @@ async function checkIdempotencyReplay(
     throw new GuardError(409, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key has already been used for a different resource.');
   }
   try {
-    return JSON.parse(row.result_json) as Record<string, unknown>;
-  } catch {
+    const result = JSON.parse(row.result_json) as Record<string, unknown>;
+    if (expected?.branchId) {
+      const resource = Object.values(result).find(
+        (value): value is Record<string, unknown> =>
+          value !== null && typeof value === 'object' && 'branch_id' in value
+      );
+      if (!resource || resource.branch_id !== expected.branchId) {
+        throw new GuardError(409, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key has already been used for a different branch resource.');
+      }
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof GuardError) throw error;
     return null;
   }
 }
@@ -834,7 +845,7 @@ export const procurementModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'purchase_requisitions', branchId });
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -1391,7 +1402,7 @@ export const procurementModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'purchase_orders', branchId });
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -2107,7 +2118,7 @@ export const procurementModule: WorkerModule = {
         }
         const poBranchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.create', poBranchId);
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'goods_received_notes', branchId: poBranchId });
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const poLines = poLinesRes.results || [];
@@ -2501,7 +2512,7 @@ export const procurementModule: WorkerModule = {
         }
         const poBranchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.approve', poBranchId);
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'procurement_three_way_matches', branchId: poBranchId });
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const poLines = poLinesRes.results || [];
@@ -3115,7 +3126,7 @@ export const procurementModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, { tableName: 'supplier_price_history', branchId });
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
