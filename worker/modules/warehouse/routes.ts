@@ -932,9 +932,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const action = String(body.action || 'RESERVE').trim().toUpperCase();
         const nowIso = new Date().toISOString();
 
@@ -953,6 +950,8 @@ export const warehouseModule: WorkerModule = {
           }
           const reservationBranchId = resolveBranchId(ctx, existing.branch_id);
           requirePermission(ctx, 'inventory.adjust', reservationBranchId);
+          const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+          if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
           const transition = applyReservationTransition(existing, {
             action: action === 'RELEASE' ? 'RELEASE' : 'FULFILL',
@@ -1003,6 +1002,8 @@ export const warehouseModule: WorkerModule = {
         // Create new RESERVE
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
         const skuId = cleanText(body.sku_id, 64);
         const refId = cleanText(body.reference_id, 64);
@@ -1420,9 +1421,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const transferId = params.id;
         const [order, linesRes, coa] = await Promise.all([
           env.DB.prepare(
@@ -1454,6 +1452,8 @@ export const warehouseModule: WorkerModule = {
           throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The destination branch is not part of this business.');
         }
         requirePermission(ctx, 'inventory.adjust', fromBranchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const nowIso = new Date().toISOString();
         const dispatchDate = cleanText(body.dispatch_date, 10) || nowIso.slice(0, 10);
@@ -1647,9 +1647,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const transferId = params.id;
         const [order, linesRes, coa] = await Promise.all([
           env.DB.prepare(
@@ -1681,6 +1678,8 @@ export const warehouseModule: WorkerModule = {
           throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The source branch is not part of this business.');
         }
         requirePermission(ctx, 'inventory.adjust', toBranchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const allLines = linesRes.results || [];
         const lineById = new Map(allLines.map((l) => [l.id, l]));
@@ -2146,9 +2145,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const sessionId = params.id;
         const [session, linesRes] = await Promise.all([
           env.DB.prepare('SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2163,6 +2159,8 @@ export const warehouseModule: WorkerModule = {
         }
         const sessionBranchId = resolveBranchId(ctx, session.branch_id);
         requirePermission(ctx, 'inventory.adjust', sessionBranchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'DRAFT' && session.status !== 'COUNTING') {
           throw new GuardError(
             409,
@@ -2316,9 +2314,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const sessionId = params.id;
         const [session, linesRes] = await Promise.all([
           env.DB.prepare('SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2333,6 +2328,8 @@ export const warehouseModule: WorkerModule = {
         }
         const sessionBranchId = resolveBranchId(ctx, session.branch_id);
         requirePermission(ctx, 'inventory.adjust', sessionBranchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'COUNTING' && session.status !== 'VARIANCE_REVIEW') {
           throw new GuardError(
             409,
@@ -2445,9 +2442,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const sessionId = params.id;
         const session = await env.DB.prepare(
           'SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1'
@@ -2459,6 +2453,8 @@ export const warehouseModule: WorkerModule = {
         }
         const sessionBranchId = resolveBranchId(ctx, session.branch_id);
         requirePermission(ctx, 'purchases.approve', sessionBranchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'PENDING_APPROVAL') {
           throw new GuardError(
             409,
@@ -2481,6 +2477,9 @@ export const warehouseModule: WorkerModule = {
           );
         }
 
+        if (!session.approval_id) {
+          throw new GuardError(409, 'APPROVAL_NOT_FOUND', 'This stocktake has no linked approval record.');
+        }
         const stmts: D1Statement[] = [];
         if (session.approval_id) {
           const aprRow = await env.DB.prepare(
@@ -2595,9 +2594,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const sessionId = params.id;
         const [session, linesRes, coa] = await Promise.all([
           env.DB.prepare('SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2613,6 +2609,8 @@ export const warehouseModule: WorkerModule = {
         }
         const sessionBranchId = resolveBranchId(ctx, session.branch_id);
         requirePermission(ctx, 'inventory.adjust', sessionBranchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const lines = linesRes.results || [];
         const loadedPairs = await Promise.all(
