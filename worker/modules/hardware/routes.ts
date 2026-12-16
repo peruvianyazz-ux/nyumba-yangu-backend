@@ -2864,7 +2864,13 @@ export const hardwareModule: WorkerModule = {
         if (!boqId) boqId = line.boq_id;
       }
       const deliveryId = cleanText(body.delivery_id, 64);
-      if (deliveryId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_deliveries', deliveryId, branchId);
+      if (deliveryId) {
+        const delivery = await env.DB.prepare('SELECT project_id FROM hw_deliveries WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, deliveryId).first<{ project_id: string | null }>();
+        if (!delivery || (delivery.project_id && delivery.project_id !== projectId)) {
+          throw new GuardError(404, 'DELIVERY_NOT_FOUND', 'Delivery not found for this project and branch.');
+        }
+      }
       const skuId = cleanText(body.sku_id, 64);
       if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
       const requestKey = requireIdempotencyKey(request, body);
