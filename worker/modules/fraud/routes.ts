@@ -858,6 +858,19 @@ export const fraudDetectionModule: WorkerModule = {
             throw new GuardError(403, 'FORBIDDEN', 'Fraud alert branch is outside the requested branch scope.');
           }
         }
+        const existingAlert = await env.DB.prepare(
+          'SELECT branch_id FROM fraud_alerts WHERE business_id = ? AND fingerprint = ? LIMIT 1'
+        )
+          .bind(businessId, fingerprint)
+          .first<{ branch_id: string }>();
+        if (
+          existingAlert &&
+          branchScope !== '__consolidated__' &&
+          existingAlert.branch_id !== alertBranch
+        ) {
+          throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found for this business and branch.');
+        }
+
         const riskScore = Math.max(0, Math.min(100, Math.round(Number(a.risk_score || 0))));
         const exposureMinor = Math.max(0, Math.round(Number(a.exposure_minor || 0)));
         const evidenceList = Array.isArray(a.evidence) ? a.evidence.slice(0, 30) : [];
@@ -884,7 +897,8 @@ export const fraudDetectionModule: WorkerModule = {
               window_end = excluded.window_end,
               evidence_count = excluded.evidence_count,
               idempotency_key = excluded.idempotency_key,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE ? = '__consolidated__' OR fraud_alerts.branch_id = excluded.branch_id`
           ).bind(
             alertId,
             businessId,
@@ -907,14 +921,17 @@ export const fraudDetectionModule: WorkerModule = {
             evidenceList.length,
             idempotencyKey,
             nowIso,
-            nowIso
+            nowIso,
+            branchScope
           )
         );
 
         stmts.push(
           env.DB.prepare(
-            `DELETE FROM fraud_alert_evidence WHERE business_id = ? AND alert_id = ?`
-          ).bind(businessId, alertId)
+            `DELETE FROM fraud_alert_evidence
+             WHERE business_id = ? AND alert_id = ?
+               AND (? = '__consolidated__' OR branch_id = ?)`
+          ).bind(businessId, alertId, branchScope, alertBranch)
         );
 
         evidenceList.forEach((ev, idx) => {
