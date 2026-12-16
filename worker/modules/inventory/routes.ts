@@ -1944,13 +1944,6 @@ export const inventoryValuationModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(
-        env.DB,
-        businessId,
-        idempotencyKey
-      );
-      if (replay) return jsonResponse(replay);
-
       const gitId = cleanText(body.git_id, 64);
       if (!gitId) {
         throw new GuardError(400, 'MISSING_GIT_ID', 'git_id is required.');
@@ -1967,6 +1960,8 @@ export const inventoryValuationModule: WorkerModule = {
 
       const branchId = resolveBranchId(ctx, gitRow.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (gitRow.status === 'RECEIVED') {
         throw new GuardError(409, 'ALREADY_RECEIVED', `GIT shipment ${gitId} is already received.`);
       }
@@ -2126,14 +2121,26 @@ export const inventoryValuationModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(
-        env.DB,
-        businessId,
-        idempotencyKey
-      );
-      if (replay) return jsonResponse(replay);
-
       const action = String(body.action || '').trim().toUpperCase();
+      if (['OUT_SALE', 'OUT_RETURN', 'IN_SALE', 'IN_RETURN'].includes(action)) {
+        const consignmentId = cleanText(body.consignment_id, 64);
+        if (!consignmentId) {
+          throw new GuardError(400, 'MISSING_CONSIGNMENT_ID', 'consignment_id is required.');
+        }
+        const direction = action.startsWith('OUT_') ? 'CONSIGNMENT_OUT' : 'CONSIGNMENT_IN';
+        const storedLot = await env.DB.prepare(
+          'SELECT branch_id FROM inventory_consignment_lots WHERE business_id = ? AND id = ? AND direction = ? LIMIT 1'
+        )
+          .bind(businessId, consignmentId, direction)
+          .first<{ branch_id: string }>();
+        if (!storedLot) {
+          throw new GuardError(404, 'CONSIGNMENT_NOT_FOUND', 'Consignment lot not found.');
+        }
+        branchId = resolveBranchId(ctx, storedLot.branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
       const entryDate =
         cleanText(body.entry_date, 10) ||
