@@ -556,9 +556,6 @@ export const reportingModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = extractIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
       const legalEntityId = cleanText(body.legal_entity_id, 64);
       if (!legalEntityId) {
         throw new GuardError(400, 'INVALID_ENTITY', 'legal_entity_id is required.');
@@ -573,6 +570,8 @@ export const reportingModule: WorkerModule = {
         throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
       }
       assertReportingEntityAccess(ctx, legalEntityId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const fwRaw = String(body.reporting_framework || 'IFRS_SME').toUpperCase();
       if (fwRaw !== 'IFRS_SME' && fwRaw !== 'FULL_IFRS' && fwRaw !== 'MANAGEMENT') {
@@ -690,9 +689,6 @@ export const reportingModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = extractIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
       const ruleCode = cleanText(body.rule_code, 64);
       if (!ruleCode) {
         throw new GuardError(400, 'INVALID_RULE_CODE', 'rule_code is required.');
@@ -709,6 +705,8 @@ export const reportingModule: WorkerModule = {
         }
       }
       assertReportingEntityAccess(ctx, legalEntityId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const effectiveFrom = isIsoDate(body.effective_from)
         ? body.effective_from.trim()
@@ -795,9 +793,6 @@ export const reportingModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = extractIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
       const legalEntityId = cleanText(body.legal_entity_id, 64);
       const periodYm = normalizePeriodYm(
         typeof body.period_ym === 'string' ? body.period_ym : '',
@@ -823,6 +818,8 @@ export const reportingModule: WorkerModule = {
         throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
       }
       assertReportingEntityAccess(ctx, legalEntityId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
       const fwRaw = String(body.framework || 'IFRS_SME').toUpperCase();
       const framework: ReportingFramework =
         fwRaw === 'FULL_IFRS' || fwRaw === 'MANAGEMENT' ? fwRaw : 'IFRS_SME';
