@@ -187,6 +187,11 @@ test('04B-8 consumer, planner, storage, document intelligence and vault routes r
   assert.equal(count(storage, '/api/media/upload'), 1);
 
   assert.match(personal, /WHERE household_id = \? AND member_uid = \? AND active = 1/);
+  assert.match(personal, /WHERE pf_category_rules\.household_id = excluded\.household_id/);
+  assert.match(personal, /WHERE pf_recurring_bills\.household_id = excluded\.household_id/);
+  assert.match(personal, /WHERE pf_savings_goals\.household_id = excluded\.household_id/);
+  assert.match(personal, /WHERE pf_debts\.household_id = excluded\.household_id/);
+  assert.match(personal, /SELECT id FROM pf_wallets WHERE household_id = \? AND id = \? LIMIT 1/);
   assert.match(planner, /WHERE household_id = \? AND member_uid = \? AND active = 1/);
   assert.match(storageService, /WHERE id = \? AND business_id = \?/);
   assert.match(storage, /ON CONFLICT\(file_id\) DO UPDATE[\s\S]*WHERE encrypted_files\.user_id = excluded\.user_id/);
@@ -195,7 +200,12 @@ test('04B-8 consumer, planner, storage, document intelligence and vault routes r
   assert.match(documentIntel, /AND branch_id = \?[\s\S]*AND file_hash = \?/);
   assert.match(documentIntel, /requirePermission\(ctx, 'reports\.view', row\.branch_id\)/);
   assert.match(documentIntel, /WHERE doc_intel_quota_rules\.business_id = excluded\.business_id/);
+  assert.match(documentIntel, /SELECT business_id FROM doc_intel_quota_rules WHERE id = \? LIMIT 1/);
   assert.match(policies, /POST \/api\/v2\/document-intelligence\/quota-rules[^\n]*branchScope":"consolidated"/);
+  assert.match(policies, /GET \/api\/v2\/storage\/documents[^\n]*branchScope":"consolidated"/);
+  assert.match(policies, /GET \/api\/v2\/document-intelligence\/extractions[^\n]*branchScope":"consolidated"/);
+  assert.match(policies, /GET \/api\/v2\/vault-contracts[^\n]*branchScope":"consolidated"/);
+  assert.match(policies, /POST \/api\/v2\/vault-contracts\/check-expiry[^\n]*branchScope":"consolidated"/);
   assert.match(vault, /requirePermission\(ctx, 'purchases\.create', existing\.branch_id\)/);
   assert.match(vault, /requirePermission\(ctx, 'purchases\.create', reminder\.branch_id\)/);
 });
