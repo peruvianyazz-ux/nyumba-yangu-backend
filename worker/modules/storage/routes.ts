@@ -626,7 +626,8 @@ export const storageModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
 
-      const idempotencyKey = extractIdempotencyKey(request, body);
+      const rawIdempotencyKey = extractIdempotencyKey(request, body);
+      const idempotencyKey = rawIdempotencyKey ? `${branchId}:${rawIdempotencyKey}` : '';
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) {
         return jsonResponse({ ...replay, idempotent_replay: true });
@@ -686,7 +687,8 @@ export const storageModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_SALE_ID', 'sale_id is required to archive a receipt.');
       }
 
-      const idempotencyKey = extractIdempotencyKey(request, body);
+      const rawIdempotencyKey = extractIdempotencyKey(request, body);
+      const idempotencyKey = rawIdempotencyKey ? `${branchId}:${rawIdempotencyKey}` : '';
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) {
         return jsonResponse({ ...replay, idempotent_replay: true });
@@ -756,7 +758,8 @@ export const storageModule: WorkerModule = {
           ? body.period_ym.trim().slice(0, 16)
           : new Date().toISOString().slice(0, 7);
 
-      const idempotencyKey = extractIdempotencyKey(request, body);
+      const rawIdempotencyKey = extractIdempotencyKey(request, body);
+      const idempotencyKey = rawIdempotencyKey ? `${branchId}:${rawIdempotencyKey}` : '';
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) {
         return jsonResponse({ ...replay, idempotent_replay: true });
