@@ -179,6 +179,10 @@ export default function App() {
   const [calendarResetSeq, setCalendarResetSeq] = useState(0);
   const [commandOpen, setCommandOpen] = useState(false);
   const [businessNavRequest, setBusinessNavRequest] = useState<{ tab: 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'; requestId: number } | null>(null);
+  const [businessVisibleTabs, setBusinessVisibleTabs] = useState<Array<'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'>>([]);
+  const handleBusinessVisibleTabsChange = useCallback((tabs: Array<'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'>) => {
+    setBusinessVisibleTabs((current) => current.join('|') === tabs.join('|') ? current : tabs);
+  }, []);
   const [commandQuery, setCommandQuery] = useState('');
   const commandInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1193,7 +1197,7 @@ export default function App() {
     if (portal !== 'vendor') navigatePortal('vendor');
   };
 
-  const commandActions: Array<{ scope: 'consumer' | 'business' | 'all'; label: string; detail: string; run: () => void }> = [
+  const commandActions: Array<{ scope: 'consumer' | 'business' | 'all'; tab?: 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'; label: string; detail: string; run: () => void }> = [
     { scope: 'consumer', label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
     { scope: 'consumer', label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
     { scope: 'consumer', label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
@@ -1201,22 +1205,22 @@ export default function App() {
     { scope: 'consumer', label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
     { scope: 'consumer', label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
     { scope: 'consumer', label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
-    { scope: 'business', label: 'Quick POS', detail: 'Open the sales counter and checkout', run: () => navigateBusinessTab('sales') },
-    { scope: 'business', label: 'Inventory & stock', detail: 'Manage products, quantities and stock movements', run: () => navigateBusinessTab('inventory') },
-    { scope: 'business', label: 'Purchases & suppliers', detail: 'Receive stock and manage supplier purchases', run: () => navigateBusinessTab('purchases') },
-    { scope: 'business', label: 'Vendor market', detail: 'Manage published listings and market activity', run: () => navigateBusinessTab('market') },
-    { scope: 'business', label: 'Incoming B2B orders', detail: 'Review wholesale and business orders', run: () => navigateBusinessTab('b2b_inbox') },
-    { scope: 'business', label: 'Business reports', detail: 'View sales and operating summaries', run: () => navigateBusinessTab('summary') },
-    { scope: 'business', label: 'Accounting & ERP', detail: 'Open grouped accounting, tax and operations tools', run: () => navigateBusinessTab('erp') },
-    { scope: 'business', label: 'More business tools', detail: 'Open the complete tools and settings area', run: () => navigateBusinessTab('more') },
+    { scope: 'business', tab: 'sales', label: 'Quick POS', detail: 'Open the sales counter and checkout', run: () => navigateBusinessTab('sales') },
+    { scope: 'business', tab: 'inventory', label: 'Inventory & stock', detail: 'Manage products, quantities and stock movements', run: () => navigateBusinessTab('inventory') },
+    { scope: 'business', tab: 'purchases', label: 'Purchases & suppliers', detail: 'Receive stock and manage supplier purchases', run: () => navigateBusinessTab('purchases') },
+    { scope: 'business', tab: 'market', label: 'Vendor market', detail: 'Manage published listings and market activity', run: () => navigateBusinessTab('market') },
+    { scope: 'business', tab: 'b2b_inbox', label: 'Incoming B2B orders', detail: 'Review wholesale and business orders', run: () => navigateBusinessTab('b2b_inbox') },
+    { scope: 'business', tab: 'summary', label: 'Business reports', detail: 'View sales and operating summaries', run: () => navigateBusinessTab('summary') },
+    { scope: 'business', tab: 'erp', label: 'Accounting & ERP', detail: 'Open grouped accounting, tax and operations tools', run: () => navigateBusinessTab('erp') },
+    { scope: 'business', tab: 'more', label: 'More business tools', detail: 'Open the complete tools and settings area', run: () => navigateBusinessTab('more') },
     { scope: 'all', label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
     { scope: 'all', label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
     { scope: 'all', label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
     { scope: 'all', label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
-    ...(IS_UNIFIED_FLAVOR && portal !== 'vendor' ? [{ scope: 'all' as const, label: 'Switch to Business', detail: 'Open the business workspace', run: () => navigateBusinessTab('inventory') }] : []),
+    ...(IS_UNIFIED_FLAVOR && portal !== 'vendor' ? [{ scope: 'all' as const, label: 'Switch to Business', detail: 'Open the business workspace', run: () => navigateBusinessTab(businessVisibleTabs.includes('inventory') ? 'inventory' : 'erp') }] : []),
     ...(IS_UNIFIED_FLAVOR && portal === 'vendor' ? [{ scope: 'all' as const, label: 'Switch to Household', detail: 'Return to the household app', run: () => navigatePortal('consumer') }] : []),
   ];
-  const visibleCommandActions = commandActions.filter((item) => item.scope === 'all' || item.scope === (portal === 'vendor' ? 'business' : 'consumer'));
+  const visibleCommandActions = commandActions.filter((item) => item.scope === 'all' || (item.scope === (portal === 'vendor' ? 'business' : 'consumer') && (item.scope !== 'business' || (item.tab !== undefined && businessVisibleTabs.includes(item.tab)))));
 
   if (showDownloads) {
     return (
@@ -1374,6 +1378,7 @@ export default function App() {
               onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
               navigationRequest={businessNavRequest}
               onOpenCommandPalette={() => setCommandOpen(true)}
+              onVisibleBusinessTabsChange={handleBusinessVisibleTabsChange}
               onUpdateSessionProfile={(next) =>
                 setSession((cur) => (cur ? { ...cur, ...next } : cur))
               }
