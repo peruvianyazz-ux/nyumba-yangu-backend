@@ -2141,7 +2141,6 @@ export const fixedAssetsModule: WorkerModule = {
     // 13. Asset Register Report & Depreciation Schedule Export Data
     router.get('/api/v2/fixed-assets/reports/register', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
       const branchId = branchScope === '__consolidated__' ? null : branchScope;
