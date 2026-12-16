@@ -196,7 +196,7 @@ test('business-wide supplier score reads and recompute require consolidated scop
     'POST /api/v2/procurement/suppliers/scores/recompute',
     'GET /api/v2/procurement/prices',
   ]) {
-    const policy = routePolicies.split('\n').find((line) => line.includes(`"${route}"));
+    const policy = routePolicies.split('\n').find((line) => line.includes('"' + route + '"'));
     assert.ok(policy?.includes('"branchScope":"consolidated"'), `Expected consolidated policy for ${route}`);
   }
 });
