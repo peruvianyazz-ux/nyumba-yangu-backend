@@ -534,7 +534,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     customFields: [
       { key: 'farm_origin', label: 'Farm Origin', type: 'select', options: ['Kiambu', 'Nyandarua', 'Murang’a', 'Loitokitok', 'Mwea', 'Naivasha', 'Kitale / Eldoret', 'Meru / Ukambani'] },
       { key: 'grade_freshness', label: 'Grade / Harvest', type: 'select', options: ['Harvested Today', 'Grade 1 Farm Fresh', 'Kienyeji / Organic', 'Sun-Dried Clean Cereal'] },
-      { key: 'pack_format', label: 'Tray / Bag Pack', type: 'text', placeholder: 'e.g. 30-Egg Tray, 2kg Gorogoro, 1kg Net' },
+      { key: 'pack_format', label: 'Tray / Bag Pack', type: 'text', placeholder: 'e.g. 30-Egg Tray, 2kg Tin, 1kg Net' },
     ],
     quickActions: [
       { id: 'gro_add', label: 'Publish Fresh Produce', subtitle: 'Eggs, greens, fruits & cereals', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Groceries', unit: 'kg' } },

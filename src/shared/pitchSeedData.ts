@@ -274,7 +274,7 @@ export const MULTI_VERTICAL_SEED_ITEMS: VerticalSeedCatalogItem[] = [
 
 export const VENDOR_CATALOG_ITEMS: VerticalSeedCatalogItem[] = [
   ...MULTI_VERTICAL_SEED_ITEMS,
-  { sku_code: 'MZ-UNGA-2K', barcode: '616110001001', name: 'White Maize Flour (Unga) 2kg', brand: 'Jogoo', category: 'Pantry & Kitchen', unit: 'unit(s)', cost_price: 138, sell_price: 165, units_remaining: 42, reorder_level: 15, supplier: 'Unga Group Distributors' },
+  { sku_code: 'MZ-UNGA-2K', barcode: '616110001001', name: 'White Maize Flour 2kg', brand: 'Jogoo', category: 'Pantry & Kitchen', unit: 'unit(s)', cost_price: 138, sell_price: 165, units_remaining: 42, reorder_level: 15, supplier: 'Unga Group Distributors' },
   { sku_code: 'MZ-RICE-2K', barcode: '616110001002', name: 'Pishori Rice (Mwea) 2kg', brand: 'Mwea Gold', category: 'Pantry & Kitchen', unit: 'kg', cost_price: 340, sell_price: 420, units_remaining: 11, reorder_level: 15, supplier: 'Mwea Millers Ltd' },
   { sku_code: 'MZ-OIL-2L', barcode: '616110001003', name: 'Sunflower Cooking Oil 2L', brand: 'Elianto', category: 'Pantry & Kitchen', unit: 'L', cost_price: 540, sell_price: 650, units_remaining: 28, reorder_level: 10, supplier: 'Bidco Africa Wholesale' },
   { sku_code: 'MZ-SUGAR-2K', barcode: '616110001004', name: 'Brown Cane Sugar 2kg', brand: 'Kabras', category: 'Pantry & Kitchen', unit: 'kg', cost_price: 265, sell_price: 325, units_remaining: 8, reorder_level: 12, supplier: 'West Kenya Sugar Depot' },
