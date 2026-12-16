@@ -8,7 +8,7 @@ touches the caller's tenant (and branch where the route declares branch scope). 
 checks permission and tenant for all 908 protected routes (`tests/wp04b-route-matrix.test.ts`). What is left is the
 **handler level**: rows marked `TODO` in `docs/maze/authz-routes.md`.
 
-## Current batch: 04B-3 — receivables, payables, bank reconciliation, treasury/FX (47 routes)
+## Current batch: 04B-3 (all four groups DONE; next: follow-up scan below, then 04B-4) — receivables, payables, bank reconciliation, treasury/FX (47 routes)
 Branch: `claude/04b3-ar-ap-bank` (based on `main`). Files: `worker/modules/customerLedger/routes.ts` (ar),
 `supplierLedger/routes.ts` (ap), `bankReconciliation/routes.ts`, `treasuryFx/routes.ts`.
 
@@ -18,7 +18,7 @@ Branch: `claude/04b3-ar-ap-bank` (based on `main`). Files: `worker/modules/custo
 | G1 ar | 17 | tests/task-04b-ar.test.ts | DONE (15 tested, 2 static review: dunning rules) |
 | G2 ap | 12 | tests/task-04b-ap.test.ts | DONE (12 tested) |
 | G3 bank-reconciliation | 9 | tests/task-04b-bank.test.ts | DONE (9 tested; 1 real bug fixed: rules upsert) |
-| G4 treasury-fx | 9 | tests/task-04b-treasury.test.ts | NOT STARTED |
+| G4 treasury-fx | 9 | tests/task-04b-treasury.test.ts | DONE (9 tested; 6 handler gaps fixed: foreign legal_entity_id / parent_entity_id / treasury_account_id links, reused primary-key ids -> 409, unchecked intercompany branches) |
 
 States: NOT STARTED, IN PROGRESS (say what is left), DONE (tests pass, mutation proof recorded, docs rows updated).
 
@@ -62,6 +62,9 @@ G3 found `POST /api/v2/bank-reconciliation/rules` accepting a client `id` with `
 - G2 ap: removing the tenant predicate from supplier-by-id (4 places), the B2C supplier lookup, the payment bills IN-list and the B2C payment lookup each fails tests/task-04b-ap.test.ts. Removing it from the credit-note bill lookup alone does NOT fail (equivalent mutant: the bill must also match the supplier).
 - G2 note: payments on the caller's own bill are parked by the rules engine (409 APPROVAL_REQUIRED); the test treats that as 'reached own bill' and requires that another tenant's bill never creates an approval.
 - G1 note: the 404 message echoes the ID the caller sent; that is not a leak. Assert on B's data (`SECRET-B...`) not on the ID.
+
+- G4 treasury: removing the tenant predicate from the overview treasury-accounts query, from the entity-in-business check, or from the treasury-account link check each fails tests/task-04b-treasury.test.ts; removing the intercompany source/target branch resolvers fails it. Removing the `resolveTenantBranchId` call on body `branch_id` alone does NOT fail it: the gateway already rejects a foreign `branch_id` in the body, so the handler check is a second layer.
+- G4 notes: (1) every treasury table has `id TEXT PRIMARY KEY` alone, so a client `id` that exists in another business used to fail the INSERT with a database error; handlers now return 409 `ID_CONFLICT` before writing and before posting any journal. (2) Treasury handlers call `requirePermission` without a branch, so staff whose role is limited to one branch are refused on every branch (403), including their own; this is safe but stricter than the declared scope `none` (owner decision if branch staff should use treasury). (3) Functional gap, NOT fixed (not an isolation issue): migration 0039 seeds the FX accounts 1195, 2195, 3050, 3060, 4105, 5285 only for businesses that existed when it ran; a business created later gets `JournalPostingError: Unknown chart of accounts code` (HTTP 500) on `/revalue` and `/intercompany` and the realised-FX settlement. The test seeds them with `seedFxAccounts`. Owner decision: seed them in `ensureBusinessCoa` or via a new migration (do not add a migration without asking).
 
 ## Resume prompt (paste to any Claude agent)
 "Read docs/maze/HANDOFF.md on branch claude/04b3-ar-ap-bank of peruvianyazz-ux/nyumba-yangu-backend, continue from the STATUS table, finish the next group, update the file, commit and push to that branch. Do not push to main."
