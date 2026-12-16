@@ -1981,7 +1981,7 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
 
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
         await assertWarehouseBranch(env.DB, businessId, branchId, warehouseId);
