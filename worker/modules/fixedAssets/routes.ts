@@ -1293,12 +1293,6 @@ export const fixedAssetsModule: WorkerModule = {
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
       const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_disposal', scopedIdempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_impair', scopedIdempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_reval', scopedIdempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
@@ -1414,6 +1408,8 @@ export const fixedAssetsModule: WorkerModule = {
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
       const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_impair', scopedIdempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
       const testDate = String(body.test_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const fvlcdMinor = parseMinor(body.fair_value_less_costs_minor, body.fair_value_less_costs_kes);
@@ -1545,6 +1541,8 @@ export const fixedAssetsModule: WorkerModule = {
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
       const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_disposal', scopedIdempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
       const disposalDate = String(body.disposal_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const proceedsMinor = Math.max(0, parseMinor(body.proceeds_minor, body.proceeds_kes));
