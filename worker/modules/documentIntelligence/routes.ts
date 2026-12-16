@@ -435,6 +435,10 @@ export const documentIntelligenceModule: WorkerModule = {
     // 1. Config, model catalog, daily quota status, and confidence stats
     router.get('/api/v2/document-intelligence/config', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (branchScope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Document intelligence configuration is business-wide and requires consolidated access.');
+      }
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const usageDate = new Date().toISOString().slice(0, 10);
