@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Camera,
+  ChevronDown,
   Wallet,
   Package,
   ShieldCheck,
@@ -971,6 +972,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   const [activeCategory, setActiveCategory] = useState<ErpCategoryId>(
     () => activeModuleMeta.category
   );
+  const [collapsedCategories, setCollapsedCategories] = useState<Partial<Record<ErpCategoryId, boolean>>>({});
 
   useEffect(() => {
     setActiveCategory(activeModuleMeta.category);
@@ -978,11 +980,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
   const selectWorkspaceModule = useCallback(
     (nextTab: ErpWorkspaceTab, categoryOverride?: ErpCategoryId) => {
-      if (categoryOverride) {
-        setActiveCategory(categoryOverride);
-      } else {
-        const mod = WORKSPACE_TABS.find((t) => t.id === nextTab);
-        if (mod) setActiveCategory(mod.category);
+      const mod = WORKSPACE_TABS.find((t) => t.id === nextTab);
+      const targetCategory = categoryOverride || mod?.category;
+      if (targetCategory) {
+        setActiveCategory(targetCategory);
+        setCollapsedCategories((current) => ({ ...current, [targetCategory]: false }));
       }
       setWorkspaceTab(nextTab);
       scrollToTarget('erp-workspace-stage');
@@ -1786,12 +1788,21 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             const mods = WORKSPACE_TABS.filter((t) => t.category === cat.id);
             return (
               <div key={cat.id} className="space-y-1">
-                <div className="flex items-center gap-2 px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                <button
+                  type="button"
+                  onClick={() => setCollapsedCategories((current) => ({ ...current, [cat.id]: !current[cat.id] }))}
+                  aria-expanded={!collapsedCategories[cat.id]}
+                  aria-controls={`erp-category-${cat.id}`}
+                  title={collapsedCategories[cat.id] ? `Expand ${cat.label}` : `Collapse ${cat.label}`}
+                  className="group flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[10px] font-bold uppercase tracking-wider text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#334155]"
+                >
                   <span className="text-[#64748B]">{cat.icon}</span>
                   <span>{cat.label}</span>
                   <span className="ml-auto font-mono tabular-nums text-[9px] text-[#94A3B8]">{mods.length}</span>
-                </div>
-                <div className="space-y-0.5">
+                  <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${collapsedCategories[cat.id] ? '-rotate-90' : ''}`} />
+                </button>
+                {!collapsedCategories[cat.id] && (
+                <div id={`erp-category-${cat.id}`} className="space-y-0.5">
                   {mods.map((mod) => {
                     const active = workspaceTab === mod.id;
                     return (
@@ -1813,6 +1824,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     );
                   })}
                 </div>
+                )}
               </div>
             );
           })}
