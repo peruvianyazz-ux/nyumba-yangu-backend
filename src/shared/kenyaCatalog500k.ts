@@ -1025,7 +1025,7 @@ const BLUEPRINTS: readonly CatalogBlueprint[] = [
       { label: '90kg Farm Bag', unit: '90kg', mult: 76 },
     ],
     basePrice: 140,
-    storeHint: 'Wakulima / Marikiti / Kongowea / Kibuye / Mama Mboga',
+    storeHint: 'Wholesale Produce Markets / Farm Suppliers',
     countySpecific: true,
   },
 
