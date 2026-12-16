@@ -503,6 +503,69 @@ export async function applyOnboardingCoaTemplate(
   };
 }
 
+const INTERCOMPANY_ACCOUNT_CODES = ['1195', '2195'] as const;
+
+async function topUpIntercompanyAccounts(
+  db: Env['DB'],
+  businessId: string,
+  codes: readonly string[],
+  businessType?: string | null
+): Promise<RawCoaRow[]> {
+  const { coa: tplAccounts } = buildCoaFromTemplate(businessId, businessType);
+  const specs = tplAccounts.filter((a) => codes.includes(a.account_code));
+  const nowIso = new Date().toISOString();
+  const added: RawCoaRow[] = [];
+  const stmts: D1Statement[] = [];
+  for (const acct of specs) {
+    const tagsJson = JSON.stringify(acct.tags || []);
+    stmts.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO coa_accounts (
+            business_id, account_code, name, account_type, normal_side, normal_balance,
+            parent_code, level, subtype, vertical_tag, tags, system_role,
+            is_system, active, is_postable, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 1, 1, ?, ?)`
+        )
+        .bind(
+          businessId,
+          acct.account_code,
+          acct.name,
+          acct.account_type,
+          acct.normal_side,
+          acct.normal_balance || acct.normal_side,
+          acct.parent_code ?? null,
+          acct.level ?? 3,
+          acct.subtype || null,
+          acct.vertical_tag || 'core',
+          tagsJson,
+          nowIso,
+          nowIso
+        )
+    );
+    added.push({
+      business_id: businessId,
+      account_code: acct.account_code,
+      name: acct.name,
+      account_type: acct.account_type,
+      normal_side: acct.normal_side,
+      normal_balance: acct.normal_balance || acct.normal_side,
+      parent_code: acct.parent_code ?? null,
+      level: acct.level ?? 3,
+      subtype: acct.subtype || null,
+      vertical_tag: acct.vertical_tag || 'core',
+      tags: tagsJson,
+      system_role: null,
+      is_system: 1,
+      active: 1,
+      is_postable: 1,
+      updated_at: nowIso,
+    } as unknown as RawCoaRow);
+  }
+  if (stmts.length > 0) await executeD1Batches(db, stmts);
+  return added;
+}
+
 export async function loadBusinessCoaWithRoles(
   db: Env['DB'],
   businessId: string,
@@ -551,6 +614,15 @@ export async function loadBusinessCoaWithRoles(
       coa: applied.coa as CoaAccountPostable[],
       system_roles: applied.system_roles,
     };
+  }
+
+  // Charts created before the intercompany accounts joined the template lack 1195/2195, which the
+  // treasury intercompany route posts to. Add just those two (idempotent) instead of re-applying
+  // the whole template to a chart the owner may have customised.
+  const missingIntercompany = INTERCOMPANY_ACCOUNT_CODES.filter((code) => !existingCodes.has(code));
+  if (missingIntercompany.length > 0) {
+    const topped = await topUpIntercompanyAccounts(db, businessId, missingIntercompany, businessType);
+    rawRows.push(...topped);
   }
 
   const normalized = computeCoaHierarchyDepthOrder(rawRows.map(normalizeCoaRow));
