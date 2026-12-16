@@ -395,6 +395,10 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (portal !== 'vendor') setBusinessVisibleTabs([]);
+  }, [portal]);
+
   const openDownloads = useCallback(() => {
     setShowDownloads(true);
     setMallRoute({ open: false, storeSlug: null });
