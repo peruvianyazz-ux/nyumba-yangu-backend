@@ -79,6 +79,25 @@ const VALID_DETECTORS = new Set<FraudDetectorKey>([
   'SUDDEN_SKU_MARGIN_DROP',
 ]);
 
+function requireFraudAlertBranchAccess(
+  ctx: BusinessContext,
+  branchId: string | null | undefined,
+  requestedBranchId?: string | null
+): string | null {
+  const normalizedBranchId =
+    branchId && branchId !== '*' && branchId !== '__consolidated__' ? branchId : null;
+  if (normalizedBranchId) {
+    requirePermission(ctx, 'reports.view', normalizedBranchId);
+    return normalizedBranchId;
+  }
+  const branchScope = resolveScopeBranch(ctx, requestedBranchId);
+  if (branchScope !== '__consolidated__') {
+    throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found for this business and branch.');
+  }
+  requirePermission(ctx, 'reports.view');
+  return null;
+}
+
 async function ensureFraudSchema(
   db: Env['DB'],
   env?: RuntimeEnvironmentInput
@@ -1204,12 +1223,10 @@ export const fraudDetectionModule: WorkerModule = {
       if (!alert) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
-      requirePermission(
+      const alertBranchScope = requireFraudAlertBranchAccess(
         ctx,
-        'reports.view',
-        alert.branch_id && alert.branch_id !== '*' && alert.branch_id !== '__consolidated__'
-          ? alert.branch_id
-          : undefined
+        alert.branch_id,
+        url.searchParams.get('branch_id')
       );
 
       const evRes = await env.DB.prepare(
@@ -1262,13 +1279,7 @@ export const fraudDetectionModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
-      requirePermission(
-        ctx,
-        'reports.view',
-        existing.branch_id && existing.branch_id !== '*' && existing.branch_id !== '__consolidated__'
-          ? existing.branch_id
-          : undefined
-      );
+      requireFraudAlertBranchAccess(ctx, existing.branch_id, body.branch_id);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
