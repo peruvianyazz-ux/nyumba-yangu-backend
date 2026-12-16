@@ -994,7 +994,7 @@ export const warehouseModule: WorkerModule = {
         // Create new RESERVE
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
-        const scopedIdempotencyKey = `${branchId}:${scopedIdempotencyKey}`;
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
         const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
@@ -1369,7 +1369,7 @@ export const warehouseModule: WorkerModule = {
           reservation_ids_json: reservationIds.length > 0 ? JSON.stringify(reservationIds) : null,
           notes: cleanText(body.notes, 240),
           created_by: effectiveActorUid(ctx),
-          idempotency_key: idempotencyKey,
+          idempotency_key: scopedIdempotencyKey,
           created_at: nowIso,
           updated_at: nowIso,
         };
