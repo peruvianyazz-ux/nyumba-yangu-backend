@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Receipt,
   RefreshCw,
+  Search,
   Shield,
   ShoppingBag,
   ShoppingCart,
@@ -181,6 +182,26 @@ export default function App() {
     applyUiThemePreference(getUiThemePreference());
   }, []);
 
+  useEffect(() => {
+    const handleGlobalShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setCommandOpen(true);
+      }
+      if (event.key === 'Escape') setCommandOpen(false);
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, []);
+
+  useEffect(() => {
+    if (commandOpen) {
+      window.requestAnimationFrame(() => commandInputRef.current?.focus());
+    } else {
+      setCommandQuery('');
+    }
+  }, [commandOpen]);
+
   const scrollViewportToTop = useCallback((smooth = false) => {
     if (typeof window === 'undefined') return;
     const behavior: ScrollBehavior = smooth ? 'smooth' : 'auto';
@@ -226,6 +247,9 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState('');
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
   const [activeThreadId, setActiveThreadId] = useState('');
   const [chatInitialTopic, setChatInitialTopic] = useState('');
   const [pendingPeerThreads, setPendingPeerThreads] = useState<Record<string, ChatThreadSummary>>({});
@@ -1338,7 +1362,7 @@ export default function App() {
       ) : (
         <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-8">
           {/* Adaptive Top Bar (<768px compact bar + drawer; >=768px desktop primary nav + More dropdown) */}
-          <header className="sticky top-0 z-30 safe-top bg-white border-b border-gray-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/75 backdrop-blur-xl border-b border-gray-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.035)]">
             <div className="maze-container px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
               {/* Brand Left */}
               <div className="flex items-center gap-2 shrink-0">
@@ -1363,6 +1387,18 @@ export default function App() {
                   </div>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                aria-label="Search actions"
+                title="Search actions (Ctrl+F)"
+                className="group inline-flex items-center gap-2 rounded-xl border border-slate-300/80 bg-white/65 px-2.5 py-2 text-slate-600 shadow-sm backdrop-blur-md transition-all hover:border-slate-400 hover:bg-white hover:text-slate-900 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
+              >
+                <Search className="h-4 w-4 shrink-0" />
+                <span className="hidden xl:inline text-xs font-semibold">Search</span>
+                <kbd className="hidden xl:inline rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">Ctrl F</kbd>
+              </button>
 
               {/* Desktop Primary Nav (>= 768px) */}
               <nav
@@ -2284,6 +2320,85 @@ export default function App() {
               </div>
             )}
           </main>
+        </div>
+      )}
+
+      {commandOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-start justify-center bg-slate-950/35 px-3 pt-[12vh] backdrop-blur-sm sm:pt-[16vh]"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCommandOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search actions"
+            className="maze-glass-panel w-full max-w-xl overflow-hidden rounded-2xl border border-white/50 shadow-2xl"
+          >
+            <div className="flex items-center gap-3 border-b border-slate-200/70 px-4 py-3">
+              <Search className="h-5 w-5 shrink-0 text-slate-500" />
+              <input
+                ref={commandInputRef}
+                value={commandQuery}
+                onChange={(event) => setCommandQuery(event.target.value)}
+                placeholder="Find a page or action..."
+                aria-label="Find a page or action"
+                className="min-w-0 flex-1 bg-transparent py-1 text-sm text-slate-900 outline-none placeholder:text-slate-400"
+              />
+              <kbd className="rounded-md border border-slate-200 bg-white/80 px-1.5 py-1 text-[10px] text-slate-500">ESC</kbd>
+            </div>
+            <div className="max-h-[min(56vh,460px)] overflow-y-auto p-2">
+              {[
+                { label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
+                { label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
+                { label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
+                { label: 'Personal finance', detail: 'Review household income and expenses', run: () => selectMainTab('finance') },
+                { label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
+                { label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
+                { label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
+                { label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
+                { label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
+                { label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
+                { label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
+              ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => {
+                    item.run();
+                    setCommandOpen(false);
+                  }}
+                  className="group flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-slate-900/[0.055] focus-visible:bg-slate-900/[0.055] focus-visible:outline-none"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-slate-800">{item.label}</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">{item.detail}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5" />
+                </button>
+              ))}
+              {[
+                { label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
+                { label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
+                { label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
+                { label: 'Personal finance', detail: 'Review household income and expenses', run: () => selectMainTab('finance') },
+                { label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
+                { label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
+                { label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
+                { label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
+                { label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
+                { label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
+                { label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
+              ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).length === 0 && (
+                <p className="px-3 py-8 text-center text-xs text-slate-500">No matching actions. Try another search.</p>
+              )}
+            </div>
+            <div className="flex items-center justify-between border-t border-slate-200/70 px-4 py-2.5 text-[10px] text-slate-500">
+              <span>Navigate directly to a feature</span>
+              <span>Enter to select · Esc to close</span>
+            </div>
+          </section>
         </div>
       )}
 
