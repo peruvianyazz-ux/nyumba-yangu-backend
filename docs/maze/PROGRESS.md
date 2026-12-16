@@ -81,5 +81,11 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Job listing supports branch filters in D1JobBus; enqueue and retry permissions are evaluated against the branch; retries load and authorize the stored job branch and use tenant/branch-qualified updates. Idempotency keys are branch-scoped for enqueue/retry and device registration.
 - Added `tests/task-04b-9-migration-device-jobs.test.ts` for tenant-target rejection, branch-isolated device listing/registration/heartbeat, branch-isolated job listing/enqueue/retry, and migration scope source guards.
 - Updated route policies for consolidated migration status/state-mode and devices/jobs lists, and branch-scoped device heartbeat and job retry.
-- Resource-level tracker now records 385/891 previously verified, these nine routes pending CI, and 497 additional TODO routes outside this first phase. No schema or migration changes.
+- Resource-level tracker now records 385/891 previously verified, these nine routes completed and CI-verified, and 497 additional TODO routes outside this first phase. No schema or migration changes.
 - Validation status: pending CI on the branch head; do not merge until the workflow completes and the owner reviews the PR.
+
+
+### 04B-9 phase 1 validation completed
+- PR #18 workflow run `49876063148` completed successfully on head `797b05d9c8622e0e3633d84adfe64f17d39f1f7c`.
+- Passed: repository environment isolation, secret scan, dependency audit, migration check, Firestore rules lint, TypeScript typecheck, JavaScript/TypeScript tests, Python analytics tests, production frontend build, and Cloudflare Worker dry run (no deployment).
+- The nine migration/device/job route rows are now counted as verified. Route-level coverage is 394/891, with 497 TODO rows remaining.
