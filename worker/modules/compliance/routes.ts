@@ -1249,8 +1249,6 @@ export const complianceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const packId = cleanText(params.id, 96);
       if (!packId) throw new GuardError(400, 'MISSING_PACK_ID', 'Compliance pack ID is required.');
@@ -1264,6 +1262,9 @@ export const complianceModule: WorkerModule = {
         throw new GuardError(404, 'PACK_NOT_FOUND', 'Compliance pack not found.');
       }
       requirePermission(ctx, 'reports.view', existing.branch_id);
+      const scopedIdempotencyKey = `${existing.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       if (!canRoleEditPack(capabilities, existing.pack_code)) {
         throw new GuardError(
@@ -1424,7 +1425,7 @@ export const complianceModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'compliance_packs',
           existing.id,
           responsePayload,
@@ -1449,8 +1450,6 @@ export const complianceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const itemId = cleanText(params.id, 96);
       if (!itemId) throw new GuardError(400, 'MISSING_ITEM_ID', 'Checklist item ID is required.');
@@ -1464,6 +1463,9 @@ export const complianceModule: WorkerModule = {
         throw new GuardError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item not found.');
       }
       requirePermission(ctx, 'reports.view', existing.branch_id);
+      const scopedIdempotencyKey = `${existing.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       if (!canRoleEditPack(capabilities, existing.pack_code)) {
         throw new GuardError(
@@ -1525,7 +1527,7 @@ export const complianceModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'compliance_checklist_items',
           existing.id,
           responsePayload,
@@ -1553,8 +1555,6 @@ export const complianceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const packId = cleanText(body.pack_id, 96);
       if (!packId) throw new GuardError(400, 'MISSING_PACK_ID', 'pack_id is required.');
@@ -1566,6 +1566,9 @@ export const complianceModule: WorkerModule = {
         .first<CompliancePackRecord>();
       if (!pack) throw new GuardError(404, 'PACK_NOT_FOUND', 'Compliance pack not found.');
       requirePermission(ctx, 'reports.view', pack.branch_id);
+      const scopedIdempotencyKey = `${pack.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       if (!canRoleEditPack(capabilities, pack.pack_code)) {
         throw new GuardError(
@@ -1714,7 +1717,7 @@ export const complianceModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'compliance_evidence_documents',
           evidenceId,
           responsePayload,
