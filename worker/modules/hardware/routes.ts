@@ -1974,14 +1974,26 @@ export const hardwareModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const projectId = cleanText(body.project_id, 64) || nextId('hwprj');
-      if (cleanText(body.project_id, 64)) {
+      const boqId = cleanText(body.boq_id, 64);
+      const boqRecord = boqId
+        ? await env.DB.prepare('SELECT * FROM hw_boqs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, boqId).first<HardwareBoqRecord>()
+        : null;
+      if (boqId && !boqRecord) throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ not found in this branch.');
+      const suppliedProjectId = cleanText(body.project_id, 64);
+      const projectId = suppliedProjectId || boqRecord?.project_id || nextId('hwprj');
+      if (suppliedProjectId) {
         await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, false);
       }
-      const boqId = cleanText(body.boq_id, 64);
-      if (boqId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
-      const contractorId = cleanText(body.contractor_id, 64);
+      if (boqRecord && boqRecord.project_id !== projectId) {
+        throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ does not belong to this project.');
+      }
+      const suppliedContractorId = cleanText(body.contractor_id, 64);
+      const contractorId = suppliedContractorId || boqRecord?.contractor_id || null;
       if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
+      if (boqRecord?.contractor_id && contractorId !== boqRecord.contractor_id) {
+        throw new GuardError(404, 'CONTRACTOR_NOT_FOUND', 'Contractor does not match the selected BOQ.');
+      }
       const rawLines = Array.isArray(body.lines) ? body.lines : [];
       for (const raw of rawLines.slice(0, 80)) {
         const skuId = cleanText((raw as Record<string, unknown>).sku_id, 64);
