@@ -35,6 +35,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -72,6 +73,12 @@ function assertBranchBelongsToBusiness(
   branchId: unknown
 ): string {
   return resolveTenantBranchId(ctx, branchId);
+}
+
+function requireConsolidatedScope(ctx: BusinessContext): void {
+  if (resolveConsolidatedOrBranchScope(ctx, undefined) !== '__consolidated__') {
+    throw new GuardError(403, 'FORBIDDEN', 'This fixed-asset operation requires consolidated business access.');
+  }
 }
 
 function requireIdempotencyKey(
@@ -657,6 +664,9 @@ export const fixedAssetsModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
       const periodYm =
         (url.searchParams.get('period_ym') || '').trim().slice(0, 7) ||
         new Date().toISOString().slice(0, 7);
@@ -685,64 +695,65 @@ export const fixedAssetsModule: WorkerModule = {
           .catch(() => ({ results: [] as FixedAssetCategoryRow[] })),
         env.DB.prepare(
           `SELECT * FROM fixed_asset_locations
-           WHERE business_id = ? AND active = 1
+           WHERE business_id = ? AND active = 1 AND (? IS NULL OR branch_id = ?)
            ORDER BY branch_id ASC, name ASC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<FixedAssetLocationRow>()
           .catch(() => ({ results: [] as FixedAssetLocationRow[] })),
         env.DB.prepare(
           `SELECT * FROM fixed_assets
-           WHERE business_id = ?
+           WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
            ORDER BY purchase_date DESC, created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>(),
         env.DB.prepare(
           `SELECT * FROM fixed_asset_leases
-           WHERE business_id = ?
+           WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
            ORDER BY start_date DESC, created_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<LeaseEntityRow>()
           .catch(() => ({ results: [] as LeaseEntityRow[] })),
         env.DB.prepare(
-          `SELECT * FROM fixed_asset_lease_schedule_lines
-           WHERE business_id = ?
-           ORDER BY lease_id ASC, seq ASC
+          `SELECT lsl.* FROM fixed_asset_lease_schedule_lines lsl
+           INNER JOIN fixed_asset_leases l ON l.id = lsl.lease_id AND l.business_id = lsl.business_id
+           WHERE lsl.business_id = ? AND (? IS NULL OR l.branch_id = ?)
+           ORDER BY lsl.lease_id ASC, lsl.seq ASC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
         env.DB.prepare(
           `SELECT * FROM fixed_asset_depreciation_runs
-           WHERE business_id = ?
+           WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
            ORDER BY period_ym DESC, created_at DESC
            LIMIT 24`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
         env.DB.prepare(
           `SELECT * FROM fixed_asset_events
-           WHERE business_id = ?
+           WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
            ORDER BY event_date DESC, created_at DESC
            LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
         env.DB.prepare(
           `SELECT * FROM deferred_tax_snapshots
-           WHERE business_id = ?
+           WHERE business_id = ? AND ? IS NULL
            ORDER BY period_ym DESC, created_at DESC
            LIMIT 12`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
       ]);
