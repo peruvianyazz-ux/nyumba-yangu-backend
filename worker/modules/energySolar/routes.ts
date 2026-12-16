@@ -2012,13 +2012,25 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/payg/plans', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const equipmentSerial = cleanText(body.equipment_serial, 80);
+        if (equipmentSerial) {
+          const equipment = await ctx.env.DB.prepare(
+            'SELECT branch_id FROM energy_equipment_register WHERE business_id = ? AND serial_no = ? LIMIT 1'
+          ).bind(businessId, equipmentSerial.toUpperCase()).first<{ branch_id: string }>();
+          if (equipment && equipment.branch_id !== branchId) {
+            throw new GuardError(403, 'FORBIDDEN', 'PAYG equipment belongs to a different branch.');
+          }
+        }
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_payg_plans'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const customerName = cleanText(body.customer_name, 140);
@@ -2106,7 +2118,7 @@ export const energySolarModule: WorkerModule = {
           account_no: accountNo,
           customer_name: customerName,
           customer_phone: cleanText(body.customer_phone, 40),
-          equipment_serial: cleanText(body.equipment_serial, 80),
+          equipment_serial: equipmentSerial,
           device_lock_id: cleanText(body.device_lock_id, 80),
           principal_minor: principalMinor,
           deposit_minor: depositMinor,
