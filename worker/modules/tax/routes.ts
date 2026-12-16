@@ -911,7 +911,7 @@ export const taxModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const dup = await checkSyncIdempotency(env.DB, businessId, 'product_tax_classification', idemKey);
       if (dup) return jsonResponse({ ok: true, business_id: businessId, deduplicated: true, ...dup });
@@ -1034,7 +1034,7 @@ export const taxModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const dup = await checkSyncIdempotency(env.DB, businessId, 'exemptions', idemKey);
       if (dup) return jsonResponse({ ok: true, business_id: businessId, deduplicated: true, ...dup });
@@ -1207,7 +1207,7 @@ export const taxModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_LINES', 'Provide between 1 and 100 line items.');
       }
 
-      const idemKey = commit || postLedger ? requireIdempotencyKey(request, body) : '';
+      const idemKey = commit || postLedger ? `${branchId}:${requireIdempotencyKey(request, body)}` : '';
       if (commit && idemKey) {
         const dup = await checkSyncIdempotency(env.DB, businessId, 'transaction_tax_records', idemKey);
         if (dup) return jsonResponse({ ok: true, business_id: businessId, deduplicated: true, ...dup });
