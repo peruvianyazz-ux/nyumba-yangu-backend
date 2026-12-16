@@ -1094,8 +1094,9 @@ export const itemModelModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse(replay);
 
         const skuId = cleanText(body.sku_id, 80);
@@ -1104,6 +1105,12 @@ export const itemModelModule: WorkerModule = {
         }
 
         const warehouseId = cleanText(body.warehouse_id, 48) || 'main';
+        if (warehouseId !== 'main' && warehouseId !== 'default') {
+          const warehouse = await env.DB.prepare(
+            'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+          ).bind(businessId, warehouseId, branchId).first<{ id: string }>();
+          if (!warehouse) throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+        }
         const rawList = Array.isArray(body.serials)
           ? (body.serials as Array<Record<string, unknown>>).slice(0, 100)
           : [body];
@@ -1136,6 +1143,33 @@ export const itemModelModule: WorkerModule = {
           }
 
           const id = cleanText(item.id, 80) || nextId('ser');
+          const variantId = cleanText(item.variant_id, 80);
+          const batchId = cleanText(item.batch_id, 80);
+          if (variantId) {
+            const variant = await env.DB.prepare(
+              'SELECT id FROM item_variants WHERE business_id = ? AND id = ? AND branch_id = ? AND sku_id = ? LIMIT 1'
+            ).bind(businessId, variantId, branchId, skuId).first<{ id: string }>();
+            if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Variant was not found in this branch and SKU.');
+          }
+          if (batchId) {
+            const batch = await env.DB.prepare(
+              'SELECT id FROM item_batches WHERE business_id = ? AND id = ? AND branch_id = ? AND sku_id = ? LIMIT 1'
+            ).bind(businessId, batchId, branchId, skuId).first<{ id: string }>();
+            if (!batch) throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch was not found in this branch and SKU.');
+          }
+          const existingBySerial = await env.DB.prepare(
+            'SELECT branch_id, sku_id FROM item_serial_units WHERE business_id = ? AND serial_no = ? LIMIT 1'
+          ).bind(businessId, serialNo).first<{ branch_id: string; sku_id: string }>();
+          if (existingBySerial && (existingBySerial.branch_id !== branchId || existingBySerial.sku_id !== skuId)) {
+            throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial was not found in this branch and SKU.');
+          }
+          const existingById = await env.DB.prepare(
+            'SELECT business_id, branch_id, sku_id FROM item_serial_units WHERE id = ? LIMIT 1'
+          ).bind(id).first<{ business_id: string; branch_id: string; sku_id: string }>();
+          if (existingById && (existingById.business_id !== businessId ||
+            existingById.branch_id !== branchId || existingById.sku_id !== skuId)) {
+            throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial was not found in this business, branch and SKU.');
+          }
           const status = (cleanText(item.status, 24) || 'IN_STOCK') as ItemSerialUnitRecord['status'];
           const rec: ItemSerialUnitRecord = {
             id,
@@ -1143,8 +1177,8 @@ export const itemModelModule: WorkerModule = {
             branch_id: branchId,
             warehouse_id: warehouseId,
             sku_id: skuId,
-            variant_id: cleanText(item.variant_id, 80),
-            batch_id: cleanText(item.batch_id, 80),
+            variant_id: variantId,
+            batch_id: batchId,
             serial_no: serialNo,
             imei_1: imei1,
             imei_2: imei2,
@@ -1177,7 +1211,9 @@ export const itemModelModule: WorkerModule = {
                 warranty_months = excluded.warranty_months,
                 status = excluded.status,
                 notes = excluded.notes,
-                updated_at = excluded.updated_at`
+                updated_at = excluded.updated_at
+              WHERE item_serial_units.branch_id = excluded.branch_id
+                AND item_serial_units.sku_id = excluded.sku_id`
             ).bind(
               rec.id,
               businessId,
@@ -1211,7 +1247,7 @@ export const itemModelModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'item_serial_units',
             skuId,
             responseBody,
