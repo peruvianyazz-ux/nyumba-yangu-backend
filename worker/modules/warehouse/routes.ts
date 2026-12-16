@@ -1981,12 +1981,13 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
 
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
+        await assertWarehouseBranch(env.DB, businessId, branchId, warehouseId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         const sessionType: StocktakeSessionType =
           String(body.session_type || 'CYCLE_COUNT').toUpperCase() === 'FULL'
             ? 'FULL'
@@ -2042,7 +2043,7 @@ export const warehouseModule: WorkerModule = {
           total_loss_minor: 0,
           net_variance_minor: 0,
           notes: cleanText(body.notes, 240),
-          idempotency_key: idempotencyKey,
+          idempotency_key: scopedIdempotencyKey,
           created_by: effectiveActorUid(ctx),
           created_at: nowIso,
           updated_at: nowIso,
@@ -2129,7 +2130,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_sessions',
             session.id,
             payload,
