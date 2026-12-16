@@ -1114,9 +1114,6 @@ export const procurementModule: WorkerModule = {
       const reqId = String(params.id || '').trim();
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
-
       try {
         const reqRow = await env.DB
           .prepare('SELECT * FROM purchase_requisitions WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1125,7 +1122,10 @@ export const procurementModule: WorkerModule = {
         if (!reqRow) {
           throw new GuardError(404, 'REQUISITION_NOT_FOUND', `Requisition '${reqId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.create', reqRow.branch_id);
+        const reqBranchId = resolveBranchId(ctx, reqRow.branch_id);
+        requirePermission(ctx, 'purchases.create', reqBranchId);
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         if (reqRow.status !== 'APPROVED') {
           throw new GuardError(
             409,
@@ -1143,6 +1143,10 @@ export const procurementModule: WorkerModule = {
           .bind(businessId, reqId)
           .all<PurchaseRequisitionLineRecord>();
         const reqLines = lineRes.results || [];
+        await Promise.all([
+          assertActiveProcurementWarehouse(env.DB, businessId, reqBranchId, reqRow.warehouse_id),
+          assertBusinessProcurementSkus(env.DB, businessId, reqLines.map((line) => line.sku_id)),
+        ]);
         if (reqLines.length === 0) {
           throw new GuardError(400, 'EMPTY_REQUISITION_LINES', 'Requisition has no lines to convert.');
         }
@@ -1152,6 +1156,7 @@ export const procurementModule: WorkerModule = {
         if (!supplierId) {
           throw new GuardError(400, 'MISSING_SUPPLIER_ID', 'supplier_id is required to convert PR to PO.');
         }
+        await assertBusinessProcurementSuppliers(env.DB, businessId, [supplierId]);
         const supplier = await resolveSupplierInfo(env.DB, businessId, supplierId);
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.po_date, 10) || nowIso.slice(0, 10);
@@ -1162,7 +1167,7 @@ export const procurementModule: WorkerModule = {
         ]);
         const policy = resolveProcurementPolicyBundle(rules, {
           business_id: businessId,
-          branch_id: reqRow.branch_id,
+          branch_id: reqBranchId,
           as_of_date: poDate,
         });
 
@@ -1193,7 +1198,7 @@ export const procurementModule: WorkerModule = {
         const poObj: PurchaseOrderRecord = {
           id: poId,
           business_id: businessId,
-          legal_entity_id: resolveLegalEntityId(ctx, reqRow.branch_id),
+          legal_entity_id: resolveLegalEntityId(ctx, reqBranchId),
           branch_id: reqRow.branch_id,
           warehouse_id: reqRow.warehouse_id,
           po_no: poNo,
@@ -1260,9 +1265,9 @@ export const procurementModule: WorkerModule = {
             .prepare(
               `UPDATE purchase_requisitions
                SET status = 'CONVERTED', converted_po_id = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
-            .bind(poId, nowIso, businessId, reqId),
+            .bind(poId, nowIso, businessId, reqId, reqBranchId),
         ];
 
         const poLines: PurchaseOrderLineRecord[] = poCalc.lines.map((ln) => {
@@ -1440,6 +1445,11 @@ export const procurementModule: WorkerModule = {
           poDate,
           taxRules,
         });
+        await Promise.all([
+          assertActiveProcurementWarehouse(env.DB, businessId, branchId, warehouseId),
+          assertBusinessProcurementSkus(env.DB, businessId, poCalc.lines.map((line) => line.sku_id)),
+          assertBusinessProcurementSuppliers(env.DB, businessId, [supplierId]),
+        ]);
 
         const approvalReq = evaluatePoApprovalRequirement({
           po_total_minor: poCalc.total_minor,
@@ -3106,6 +3116,10 @@ export const procurementModule: WorkerModule = {
           );
         }
 
+        await Promise.all([
+          assertBusinessProcurementSkus(env.DB, businessId, [skuId]),
+          assertBusinessProcurementSuppliers(env.DB, businessId, [supplierId]),
+        ]);
         const supplier = await resolveSupplierInfo(
           env.DB,
           businessId,
