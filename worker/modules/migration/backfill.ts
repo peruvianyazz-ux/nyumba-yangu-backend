@@ -18,6 +18,9 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
+  resolveTenantBranchId,
+  resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -115,20 +118,10 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown>> 
 function resolveTargetBusinessId(
   ctx: BusinessContext,
   requestedId: unknown
-): string | null {
-  const cleanRequested =
-    typeof requestedId === 'string' ? requestedId.trim() : '';
-  if (ctx.role !== 'admin') {
-    if (cleanRequested && cleanRequested !== ctx.business_id) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Tenancy violation: cannot access another business.'
-      );
-    }
-    return ctx.business_id;
-  }
-  return cleanRequested || null;
+): string {
+  // Migration endpoints are tenant routes, not platform-wide batch controls.
+  // Cross-tenant targets require a separately declared platform-admin workflow.
+  return resolveTenantBusinessId(ctx, requestedId);
 }
 
 function extractIdempotencyKey(
@@ -1097,12 +1090,13 @@ export const migrationBackfillModule: WorkerModule = {
   register(router) {
     router.post('/api/v2/migration/backfill', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'owner:migration:write');
       const body = await readJsonBody(request);
       const targetBiz = resolveTargetBusinessId(ctx, body.business_id);
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'owner:migration:write', branchId);
       const idemKey = extractIdempotencyKey(request, body);
       const idemScope = idemKey
-        ? `idem:mig:${targetBiz || ctx.business_id}:backfill:${idemKey}`
+        ? `idem:mig:${targetBiz}:${branchId}:backfill:${idemKey}`
         : null;
 
       if (idemScope) {
@@ -1110,15 +1104,6 @@ export const migrationBackfillModule: WorkerModule = {
         if (cached) {
           return jsonResponse({ ...cached, idempotent_replay: true });
         }
-      }
-
-      const branchId =
-        typeof body.branch_id === 'string' && body.branch_id.trim()
-          ? body.branch_id.trim().slice(0, 48)
-          : ctx.branch_ids[0] || 'main';
-
-      if (ctx.role !== 'admin' && !ctx.branch_ids.includes(branchId) && branchId !== 'main') {
-        throw new GuardError(403, 'FORBIDDEN', 'Branch does not belong to this business.');
       }
 
       const maxBatches =
@@ -1140,9 +1125,11 @@ export const migrationBackfillModule: WorkerModule = {
     router.get('/api/v2/migration/status', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'migration:read');
-      const targetBiz =
-        resolveTargetBusinessId(ctx, url.searchParams.get('business_id')) ||
-        ctx.business_id;
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (scope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Migration progress is available only in consolidated business scope.');
+      }
+      const targetBiz = resolveTargetBusinessId(ctx, url.searchParams.get('business_id'));
 
       const [progress, vs] = await Promise.all([
         env.DB.prepare('SELECT * FROM migration_progress WHERE business_id = ?')
@@ -1166,8 +1153,11 @@ export const migrationBackfillModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'owner:migration:write');
       const body = await readJsonBody(request);
-      const targetBiz =
-        resolveTargetBusinessId(ctx, body.business_id) || ctx.business_id;
+      const targetBiz = resolveTargetBusinessId(ctx, body.business_id);
+      const scope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      if (scope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'State mode is a business-wide setting and requires consolidated access.');
+      }
       const mode = String(body.state_mode || '').trim();
       if (mode !== 'json' && mode !== 'dual' && mode !== 'tables') {
         throw new GuardError(
