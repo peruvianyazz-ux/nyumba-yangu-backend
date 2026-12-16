@@ -288,7 +288,7 @@ const WORKSPACE_TABS: ReadonlyArray<{
     label: 'Customer Ledger (AR)',
     shortLabel: 'Receivables',
     category: 'ledgers',
-    description: 'Customer invoices, credit balances & Deni collections',
+    description: 'Customer invoices, credit balances & collections',
   },
   {
     id: 'crm_sales',
@@ -619,7 +619,7 @@ const ERP_WIDGET_CATALOG: ReadonlyArray<{
   { id: 'statements', label: 'Financial Statements', description: 'P&L, Balance Sheet, Cash Flow & Trial Balance', tier: 'growth' },
   { id: 'mpesa_recon', label: 'M-Pesa CSV Reconciler', description: 'Compare Till/Paybill CSV against POS sales', tier: 'growth' },
   { id: 'cash_runway', label: '90-Day Cash Runway', description: 'Cash forecast, sensitivity slider & loan dossier', tier: 'enterprise' },
-  { id: 'ecl_aging', label: 'Deni ECL Aging', description: 'Customer credit loss buckets & net receivables', tier: 'enterprise' },
+  { id: 'ecl_aging', label: 'Credit Loss Aging', description: 'Customer credit loss buckets & net receivables', tier: 'enterprise' },
   { id: 'fixed_assets', label: 'Fixed Asset Register', description: 'Equipment cost, depreciation & book value', tier: 'enterprise' },
   { id: 'coa', label: 'Chart of Accounts', description: 'Ledger accounts, hierarchy & system roles', tier: 'starter' },
   { id: 'storefront_roi', label: 'Mall Storefront & Affiliate ROI', description: 'Store link, local delivery & promo attribution', tier: 'starter' },
@@ -1451,7 +1451,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
       },
       {
         figure_key: `erp_ecl_aging_net_${periodYm}`,
-        figure_label: 'Deni Net Realizable Receivables (ECL Aging)',
+        figure_label: 'Net Realizable Receivables (ECL Aging)',
         domain: 'risk',
         branch_id: '__consolidated__',
         point_value_text: fmtMoneyCur(erp.ecl_aging.total_net_kes, currency),
@@ -1465,7 +1465,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         training_window_start: winStart,
         training_window_end: calcDate,
         validation_metrics: { bucket_count: erp.ecl_aging.buckets.length },
-        known_limitations: ['Provision matrix uses ageing bucket rates applied to open Deni invoices.'],
+        known_limitations: ['Provision matrix uses ageing bucket rates applied to open credit invoices.'],
         inputs: erp.ecl_aging.buckets.map((b) => ({
           name: `${b.bucket}d (${b.ecl_rate_pct}%)`,
           value_text: `Gross ${fmtMoneyCur(b.gross_receivable_kes, currency)} · ECL ${fmtMoneyCur(b.ecl_allowance_kes, currency)}`,
@@ -2460,7 +2460,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     Unlock Live IFRS Double-Entry Accounting &amp; Cash Flow
                   </h3>
                   <p className="text-sm text-slate-600 max-w-2xl">
-                    Every POS sale, restock, Deni repayment, and KRA eTIMS credit note is already
+                    Every POS sale, restock, credit repayment, and KRA eTIMS credit note is already
                     posting automatically to your ledger. Upgrade to Starter for 7-day rolling P&amp;L
                     and break-even tracking, or Growth/Business for full statutory statements, M-Pesa
                     CSV auto-reconciliation, and Bank Loan Dossiers.
@@ -3247,7 +3247,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                 </section>
                 )}
 
-                {/* Deni ECL Aging Table */}
+                {/* Credit Loss Aging Table */}
                 {isWidgetVisible('ecl_aging') && (
                 <section
                   className={`${
@@ -3257,7 +3257,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-bold text-slate-900">
-                        Deni Expected Credit Loss (ECL Aging)
+                        Customer Credit Expected Credit Loss (ECL Aging)
                       </h3>
                       <AboutNumberTrigger
                         compact
