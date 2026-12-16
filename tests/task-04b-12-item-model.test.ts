@@ -401,11 +401,11 @@ test('04B-12 rental issue and return enforce the stored serial and contract bran
         .get('rental_b') as { status: string; branch_id: string }).status,
       'ACTIVE'
     );
-    assert.deepEqual(
-      sqlite.prepare('SELECT status, rental_contract_id FROM item_serial_units WHERE id = ?')
-        .get('serial_b'),
-      { status: 'RENTED_OUT', rental_contract_id: 'rental_b' }
-    );
+    const unchangedSerial = sqlite.prepare(
+      'SELECT status, rental_contract_id FROM item_serial_units WHERE id = ?'
+    ).get('serial_b') as { status: string; rental_contract_id: string | null };
+    assert.equal(unchangedSerial.status, 'RENTED_OUT');
+    assert.equal(unchangedSerial.rental_contract_id, 'rental_b');
     assert.equal(
       Number((sqlite.prepare('SELECT COUNT(*) AS count FROM item_rental_contracts WHERE business_id = ?')
         .get(businessId) as { count: number }).count),
