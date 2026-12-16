@@ -38,6 +38,7 @@ import {
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
 import {
+  assertEventNotForeign,
   buildInsertCampaignStmt,
   confirmAdWalletTopupTx,
   confirmPaidEventPromoStk,
@@ -526,6 +527,8 @@ export const adMarketplaceModule: WorkerModule = {
         body.promo_price_minor !== undefined && body.promo_price_minor !== null
           ? Math.max(0, Math.round(Number(body.promo_price_minor)))
           : null;
+
+      await assertEventNotForeign(env.DB, businessId, cleanText(body.target_event_id, 64));
 
       const campaign: AdCampaignRecord = {
         id: nextId('adcmp'),

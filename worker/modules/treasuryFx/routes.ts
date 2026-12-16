@@ -29,6 +29,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
@@ -67,6 +68,51 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown>> 
 
 function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
   return resolveTenantBusinessId(ctx, requested);
+}
+
+/** A legal entity referenced by a request must belong to the caller's business. */
+async function assertEntityInBusiness(db: Env['DB'], businessId: string, entityId: string | null | undefined): Promise<void> {
+  if (!entityId) return;
+  const row = await db
+    .prepare('SELECT id FROM legal_entities WHERE id = ? AND business_id = ? LIMIT 1')
+    .bind(entityId, businessId)
+    .first<{ id: string }>();
+  if (!row) {
+    throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
+  }
+}
+
+/**
+ * Client-chosen ids are primary keys on their own (not scoped by business). An id that already exists,
+ * in any business, must never reach the INSERT: reject it without saying whose it is.
+ */
+async function assertRecordIdFree(
+  db: Env['DB'],
+  table: 'legal_entities' | 'fx_rates' | 'fx_transactions' | 'fx_revaluations' | 'intercompany_transactions' | 'treasury_accounts' | 'treasury_liquidity_items',
+  recordId: string,
+  /** For upserts only: an id that already belongs to this same business may be updated. */
+  allowOwnBusinessId?: string
+): Promise<void> {
+  const row = await db
+    .prepare(`SELECT business_id FROM ${table} WHERE id = ? LIMIT 1`)
+    .bind(recordId)
+    .first<{ business_id: string }>();
+  if (row && allowOwnBusinessId && row.business_id === allowOwnBusinessId) return;
+  if (row) {
+    throw new GuardError(409, 'ID_CONFLICT', 'A record with this id already exists.');
+  }
+}
+
+/** A treasury account referenced by a request must belong to the caller's business. */
+async function assertTreasuryAccountInBusiness(db: Env['DB'], businessId: string, accountId: string | null): Promise<void> {
+  if (!accountId) return;
+  const row = await db
+    .prepare('SELECT id FROM treasury_accounts WHERE id = ? AND business_id = ? LIMIT 1')
+    .bind(accountId, businessId)
+    .first<{ id: string }>();
+  if (!row) {
+    throw new GuardError(404, 'TREASURY_ACCOUNT_NOT_FOUND', 'Treasury account not found for this business.');
+  }
 }
 
 function extractIdempotencyKey(request: Request, body: Record<string, unknown>): string {
@@ -508,6 +554,12 @@ export const treasuryFxModule: WorkerModule = {
       const presCur = normalizeCurrencyCode(cleanText(body.presentation_currency, 6), 'KES');
       const ownershipBps = Math.max(0, Math.min(10_000, Math.trunc(Number(body.ownership_bps ?? 10_000))));
       const parentEntityId = cleanText(body.parent_entity_id, 64);
+      if (parentEntityId) {
+        if (entityId && parentEntityId === entityId) {
+          throw new GuardError(400, 'INVALID_PARENT_ENTITY', 'A legal entity cannot be its own parent.');
+        }
+        await assertEntityInBusiness(env.DB, businessId, parentEntityId);
+      }
       const isConsolidated = body.is_consolidated === false || body.is_consolidated === 0 ? 0 : 1;
       const nowIso = new Date().toISOString();
 
@@ -545,6 +597,7 @@ export const treasuryFxModule: WorkerModule = {
         .first<{ organisation_id: string }>();
 
       targetId = cleanId(body.id, 'ent');
+      await assertRecordIdFree(env.DB, 'legal_entities', targetId);
       const result = { entity_id: targetId, legal_name: legalName, functional_currency: funcCur, presentation_currency: presCur, ownership_bps: ownershipBps };
 
       await runBatch(env.DB, [
@@ -610,6 +663,7 @@ export const treasuryFxModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const sourceNote = cleanText(body.source_note, 200);
       const rateId = cleanId(body.id, 'fxr');
+      await assertRecordIdFree(env.DB, 'fx_rates', rateId);
       const nowIso = new Date().toISOString();
 
       const result = {
@@ -663,8 +717,9 @@ export const treasuryFxModule: WorkerModule = {
 
       const mode = cleanText(body.mode, 32) === 'FX_SETTLEMENT' ? 'FX_SETTLEMENT' : 'FX_JOURNAL';
       const entryDate = cleanText(body.entry_date, 16) || new Date().toISOString().slice(0, 10);
-      const branchId = cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main';
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
       const entityId = cleanText(body.legal_entity_id, 48) || ctx.legal_entity_id || undefined;
+      await assertEntityInBusiness(env.DB, businessId, entityId);
       const transCurrency = normalizeCurrencyCode(cleanText(body.trans_currency, 6), 'USD');
       const functionalCurrency = normalizeCurrencyCode(cleanText(body.functional_currency, 6), 'KES');
       const nowIso = new Date().toISOString();
@@ -708,6 +763,7 @@ export const treasuryFxModule: WorkerModule = {
           (direction === 'RECEIVABLE_COLLECTION' ? '1100' : '2010');
         const fxAccountCode = policy.realised_gain_loss_account_code || '4105';
         const txId = cleanId(body.id, 'fxs');
+        await assertRecordIdFree(env.DB, 'fx_transactions', txId);
         const sourceRef = cleanText(body.source_ref, 80) || txId;
 
         const settlement = buildRealisedFxSettlementJournalInput({
@@ -829,6 +885,7 @@ export const treasuryFxModule: WorkerModule = {
       }
 
       const txId = cleanId(body.id, 'fxj');
+      await assertRecordIdFree(env.DB, 'fx_transactions', txId);
       const sourceRef = cleanText(body.source_ref, 80) || txId;
       const built = buildFxTransactionJournalInput({
         business_id: businessId,
@@ -919,7 +976,8 @@ export const treasuryFxModule: WorkerModule = {
       const asOfDate = cleanText(body.as_of_date, 16) || new Date().toISOString().slice(0, 10);
       const periodYm = periodYmFromDate(cleanText(body.period_ym, 10) || asOfDate);
       const entityId = cleanText(body.legal_entity_id, 48) || ctx.legal_entity_id || undefined;
-      const branchId = cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main';
+      await assertEntityInBusiness(env.DB, businessId, entityId);
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
       const functionalCurrency = normalizeCurrencyCode(cleanText(body.functional_currency, 6), 'KES');
       const nowIso = new Date().toISOString();
 
@@ -977,6 +1035,7 @@ export const treasuryFxModule: WorkerModule = {
       }
 
       const revalId = cleanId(body.id, 'fxrv');
+      await assertRecordIdFree(env.DB, 'fx_revaluations', revalId);
       const reval = buildMonthEndRevaluationJournalInput({
         business_id: businessId,
         legal_entity_id: entityId,
@@ -1077,8 +1136,10 @@ export const treasuryFxModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_ENTITIES', 'source_entity_id and target_entity_id are required.');
       }
 
-      const sourceBranchId = cleanText(body.source_branch_id, 48) || 'main';
-      const targetBranchId = cleanText(body.target_branch_id, 48) || 'main';
+      await assertEntityInBusiness(env.DB, businessId, sourceEntityId);
+      await assertEntityInBusiness(env.DB, businessId, targetEntityId);
+      const sourceBranchId = resolveTenantBranchId(ctx, body.source_branch_id);
+      const targetBranchId = resolveTenantBranchId(ctx, body.target_branch_id);
       const txKind = (cleanText(body.tx_kind, 32)?.toUpperCase() as IntercompanyTxKind) || 'FUND_TRANSFER';
       const description = cleanText(body.description, 180) || 'Intercompany transaction';
       const transCurrency = normalizeCurrencyCode(cleanText(body.trans_currency, 6), 'KES');
@@ -1113,6 +1174,7 @@ export const treasuryFxModule: WorkerModule = {
       }
 
       const icId = cleanId(body.id, 'ic');
+      await assertRecordIdFree(env.DB, 'intercompany_transactions', icId);
       const built = buildIntercompanyJournals({
         business_id: businessId,
         source_entity_id: sourceEntityId,
@@ -1327,6 +1389,7 @@ export const treasuryFxModule: WorkerModule = {
       if (replay) return jsonResponse({ ok: true, idempotent_replay: true, ...replay });
 
       const acctId = cleanId(body.id, 'trac');
+      await assertRecordIdFree(env.DB, 'treasury_accounts', acctId, businessId);
       const accountName = cleanText(body.account_name, 120);
       if (!accountName) {
         throw new GuardError(400, 'MISSING_ACCOUNT_NAME', 'account_name is required.');
@@ -1335,8 +1398,9 @@ export const treasuryFxModule: WorkerModule = {
       const accountCode = cleanText(body.account_code, 16) || '1030';
       const accountKind = (cleanText(body.account_kind, 16)?.toUpperCase() as TreasuryAccountRecord['account_kind']) || 'BANK';
       const currency = normalizeCurrencyCode(cleanText(body.currency, 6), 'KES');
-      const branchId = cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main';
+      const branchId = resolveTenantBranchId(ctx, body.branch_id);
       const entityId = cleanText(body.legal_entity_id, 48) || ctx.legal_entity_id || null;
+      await assertEntityInBusiness(env.DB, businessId, entityId);
       const currentBalanceMinor = Math.trunc(Number(body.current_balance_minor || 0));
       const availableBalanceMinor =
         body.available_balance_minor !== undefined
@@ -1371,7 +1435,8 @@ export const treasuryFxModule: WorkerModule = {
               current_balance_minor = excluded.current_balance_minor,
               available_balance_minor = excluded.available_balance_minor,
               verification_status = excluded.verification_status,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE treasury_accounts.business_id = excluded.business_id`
           )
           .bind(
             acctId,
@@ -1409,6 +1474,12 @@ export const treasuryFxModule: WorkerModule = {
       if (replay) return jsonResponse({ ok: true, idempotent_replay: true, ...replay });
 
       const itemId = cleanId(body.id, 'trliq');
+      await assertRecordIdFree(env.DB, 'treasury_liquidity_items', itemId);
+      const liquidityEntityId = cleanText(body.legal_entity_id, 48) || ctx.legal_entity_id || null;
+      await assertEntityInBusiness(env.DB, businessId, liquidityEntityId);
+      const liquidityBranchId = resolveTenantBranchId(ctx, body.branch_id);
+      const liquidityAccountId = cleanText(body.treasury_account_id, 48);
+      await assertTreasuryAccountInBusiness(env.DB, businessId, liquidityAccountId);
       const direction = body.direction === 'OUTFLOW' ? 'OUTFLOW' : 'INFLOW';
       const category = cleanText(body.category, 32)?.toUpperCase() || 'OTHER';
       const counterpartyName = cleanText(body.counterparty_name, 120) || 'Scheduled Item';
@@ -1460,9 +1531,9 @@ export const treasuryFxModule: WorkerModule = {
           .bind(
             itemId,
             businessId,
-            cleanText(body.legal_entity_id, 48) || ctx.legal_entity_id || null,
-            cleanText(body.branch_id, 48) || ctx.branch_ids[0] || 'main',
-            cleanText(body.treasury_account_id, 48),
+            liquidityEntityId,
+            liquidityBranchId,
+            liquidityAccountId,
             direction,
             category,
             counterpartyName,

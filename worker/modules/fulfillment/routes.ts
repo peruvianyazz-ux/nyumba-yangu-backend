@@ -614,6 +614,10 @@ export const fulfillmentModule: WorkerModule = {
           if (!skuId || !Number.isFinite(packedQty) || packedQty <= 0) {
             throw new GuardError(400, 'INVALID_PACK_LINE', 'Each pack line needs sku_id and packed_qty > 0.');
           }
+          const pickLineId = cleanText(obj.pick_line_id, 64);
+          if (pickLineId && !pickLines.some((pl) => pl.id === pickLineId)) {
+            throw new GuardError(404, 'PICK_LINE_NOT_FOUND', 'Pick line does not belong to this pick list.');
+          }
           const pkgNo = Math.max(1, Math.trunc(Number(obj.package_no || 1)));
           if (pkgNo > maxPkg) maxPkg = pkgNo;
           const wt = Math.max(0, Math.trunc(Number(obj.weight_grams || 0)));
@@ -622,7 +626,7 @@ export const fulfillmentModule: WorkerModule = {
             id: nextId('pckl'),
             pack_list_id: packId,
             business_id: businessId,
-            pick_line_id: cleanText(obj.pick_line_id, 64),
+            pick_line_id: pickLineId,
             sku_id: skuId,
             sku_code: cleanText(obj.sku_code, 64) || skuId,
             sku_name: cleanText(obj.sku_name, 140) || skuId,
@@ -813,6 +817,21 @@ export const fulfillmentModule: WorkerModule = {
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
       const packListId = cleanText(body.pack_list_id, 64);
       const pickListId = cleanText(body.pick_list_id, 64);
+
+      // Linked pick/pack lists drive reservation release at dispatch: same business and branch only.
+      for (const [table, linkId, code] of [
+        ['pick_lists', pickListId, 'PICK_NOT_FOUND'],
+        ['pack_lists', packListId, 'PACK_NOT_FOUND'],
+      ] as const) {
+        if (!linkId) continue;
+        const linked = await env.DB
+          .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+          .bind(businessId, linkId)
+          .first<{ branch_id: string }>();
+        if (!linked || linked.branch_id !== branchId) {
+          throw new GuardError(404, code, 'Linked list not found in this branch.');
+        }
+      }
 
       let inputLines: Array<{
         sku_id: string;
