@@ -55,7 +55,7 @@ export const SYSTEM_ROLE_DEFINITIONS: readonly SystemRoleDefinition[] = [
   { key: 'mpesa', label: 'M-Pesa / Mobile Wallet', account_type: 'ASSET', default_code: '1020', description: 'M-Pesa Till, Paybill, and QR collections' },
   { key: 'bank', label: 'Bank & PDQ Settlement', account_type: 'ASSET', default_code: '1030', description: 'Bank accounts and card PDQ settlements' },
   { key: 'receivables', label: 'Accounts Receivable', account_type: 'ASSET', default_code: '1100', description: 'Standard customer credit invoices' },
-  { key: 'installment_receivables', label: 'Installment Receivables', account_type: 'ASSET', default_code: '1120', description: 'Hire-purchase / Lipa-Polepole receivables' },
+  { key: 'installment_receivables', label: 'Installment Receivables', account_type: 'ASSET', default_code: '1120', description: 'Hire-purchase and installment receivables' },
   { key: 'ecl_allowance', label: 'ECL Allowance (Contra-AR)', account_type: 'ASSET', default_code: '1150', description: 'Expected credit loss provision' },
   { key: 'inter_branch_due_from', label: 'Inter-Branch Due-From', account_type: 'ASSET', default_code: '1190', description: 'Inter-branch transfer receivable' },
   { key: 'inventory', label: 'Inventory Asset (WAC)', account_type: 'ASSET', default_code: '1300', description: 'Stock on hand valued at weighted average cost' },
@@ -269,7 +269,7 @@ const VERTICAL_ADDONS_AND_ROLES: Record<
     ],
   },
   Groceries: {
-    description: 'Fresh mama mboga, greengrocers, and perishable produce markets',
+    description: 'Fresh produce vendors, greengrocers, and perishable goods retailers',
     addons: [
       { account_code: '1210', name: 'Fresh Produce & Perishable Crate Stock', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1300', subtype: 'inventory', tags: ['vertical', 'groceries', 'produce'] },
       { account_code: '5015', name: 'Cold-Storage & Crate Packaging', account_type: 'EXPENSE', normal_side: 'DEBIT', parent_code: '5010', subtype: 'cogs', tags: ['vertical', 'groceries', 'packaging'] },
@@ -286,9 +286,9 @@ const VERTICAL_ADDONS_AND_ROLES: Record<
     roleOverrides: { security_deposits: '2310' },
   },
   Electronics: {
-    description: 'Phones, laptops, home appliances, and Lipa-Polepole dealers',
+    description: 'Phones, laptops, home appliances, and installment-payment retailers',
     addons: [
-      { account_code: '1120', name: 'Device Lipa-Polepole Installment Receivables', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1100', subtype: 'receivable', tags: ['vertical', 'electronics', 'installment'], system_role: 'installment_receivables' },
+      { account_code: '1120', name: 'Device Installment Receivables', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1100', subtype: 'receivable', tags: ['vertical', 'electronics', 'installment'], system_role: 'installment_receivables' },
       { account_code: '1210', name: 'Serialized Phones & Appliance Stock', account_type: 'ASSET', normal_side: 'DEBIT', parent_code: '1300', subtype: 'inventory', tags: ['vertical', 'electronics', 'serialized'] },
       { account_code: '5235', name: 'Repair Bench & Warranty Parts Cost', account_type: 'EXPENSE', normal_side: 'DEBIT', parent_code: '5230', subtype: 'operating_opex', tags: ['vertical', 'electronics', 'warranty'] },
     ],
