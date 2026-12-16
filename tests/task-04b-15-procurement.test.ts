@@ -436,6 +436,96 @@ test('three-way match authorizes the purchase-order branch before replay and rej
   }
 });
 
+test('branch-restricted procurement actors cannot create global rules, mutate foreign IDs, or replay foreign operations', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedBusiness(sqlite, 'biz_proc_boundary', 'token_proc_boundary');
+    seedBranchManager(sqlite, 'biz_proc_boundary', 'staff_proc_boundary', 'branch_a');
+    const now = new Date().toISOString();
+    insertPurchaseOrder(sqlite, {
+      id: 'po_branch_b', businessId: 'biz_proc_boundary', entityId: 'entity_biz_proc_boundary',
+      branchId: 'branch_b', supplierId: 'supplier_b', poNo: 'PO-B', now,
+    });
+    sqlite.prepare(`INSERT INTO purchase_requisitions (
+      id, business_id, branch_id, warehouse_id, req_no, req_date, status, requested_by,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('req_branch_b', 'biz_proc_boundary', 'branch_b', 'default', 'REQ-B',
+      '2026-12-17', 'DRAFT', 'requester', 'idem_req_branch_b', ?, ?)`).run(now, now);
+    const beforePo = sqlite.prepare('SELECT status, branch_id FROM purchase_orders WHERE id = ?').get('po_branch_b') as Record<string, unknown>;
+    const beforeReq = sqlite.prepare('SELECT status, branch_id FROM purchase_requisitions WHERE id = ?').get('req_branch_b') as Record<string, unknown>;
+
+    const foreignActions: Array<[string, Record<string, unknown>]> = [
+      ['/api/v2/procurement/requisitions/req_branch_b/decide', { decision: 'SUBMIT', idempotency_key: 'foreign-req-submit' }],
+      ['/api/v2/procurement/requisitions/req_branch_b/convert-to-po', { idempotency_key: 'foreign-req-convert' }],
+      ['/api/v2/procurement/purchase-orders/po_branch_b/submit', { idempotency_key: 'foreign-po-submit' }],
+      ['/api/v2/procurement/purchase-orders/po_branch_b/approve', { idempotency_key: 'foreign-po-approve' }],
+      ['/api/v2/procurement/purchase-orders/po_branch_b/issue', { idempotency_key: 'foreign-po-issue' }],
+      ['/api/v2/procurement/purchase-orders/po_branch_b/cancel', { idempotency_key: 'foreign-po-cancel' }],
+      ['/api/v2/procurement/grns', { po_id: 'po_branch_b', idempotency_key: 'foreign-grn' }],
+      ['/api/v2/procurement/three-way-match', { po_id: 'po_branch_b', bill_no: 'BILL-B', idempotency_key: 'foreign-match' }],
+    ];
+    for (const [path, body] of foreignActions) {
+      const response = await call(env, 'token_proc_boundary', 'POST', path, body, 'staff_proc_boundary');
+      assert.equal(response.status, 403, path);
+    }
+
+    const globalRule = await call(env, 'token_proc_boundary', 'POST', '/api/v2/procurement/rules', {
+      branch_id: '*', rule_key: 'REORDER_MAX_DRAFT_LINES', value_int: 88,
+      effective_from: '2026-12-17', idempotency_key: 'global-rule-attempt',
+    }, 'staff_proc_boundary');
+    assert.equal(globalRule.status, 403);
+    assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM procurement_rules WHERE business_id = ? AND branch_id = '*' AND value_int = 88").get('biz_proc_boundary') as {n:number}).n, 0);
+
+    assert.deepEqual({ ...(sqlite.prepare('SELECT status, branch_id FROM purchase_orders WHERE id = ?').get('po_branch_b') as Record<string, unknown>) }, { ...beforePo });
+    assert.deepEqual({ ...(sqlite.prepare('SELECT status, branch_id FROM purchase_requisitions WHERE id = ?').get('req_branch_b') as Record<string, unknown>) }, { ...beforeReq });
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM goods_received_notes WHERE business_id = ?').get('biz_proc_boundary') as {n:number}).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM procurement_three_way_matches WHERE business_id = ?').get('biz_proc_boundary') as {n:number}).n, 0);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('procurement idempotency replay validates operation and stored resource branch', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedBusiness(sqlite, 'biz_proc_replay_guard', 'token_proc_replay_guard');
+    seedBranchManager(sqlite, 'biz_proc_replay_guard', 'staff_proc_replay_guard', 'branch_a');
+    const now = new Date().toISOString();
+    const expiry = Math.floor(Date.now() / 1000) + 3600;
+    insertPurchaseOrder(sqlite, {
+      id: 'po_branch_a', businessId: 'biz_proc_replay_guard', entityId: 'entity_biz_proc_replay_guard',
+      branchId: 'branch_a', supplierId: 'supplier_a', poNo: 'PO-A', now,
+    });
+    sqlite.prepare(`INSERT INTO purchase_requisitions (
+      id, business_id, branch_id, warehouse_id, req_no, req_date, status, requested_by,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('req_branch_b', 'biz_proc_replay_guard', 'branch_b', 'default', 'REQ-B',
+      '2026-12-17', 'DRAFT', 'requester', 'idem_req_branch_b', ?, ?)`).run(now, now);
+    const insertReplay = sqlite.prepare(`INSERT INTO sync_idempotency (
+      business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, 'applied', ?, ?, ?)`);
+    insertReplay.run('biz_proc_replay_guard', 'branch_a:wrong-operation', 'purchase_orders', 'po_branch_a', JSON.stringify({ ok: true, secret: 'purchase-order-response' }), now, expiry);
+    insertReplay.run('biz_proc_replay_guard', 'branch_a:foreign-resource', 'purchase_requisitions', 'req_branch_b', JSON.stringify({ ok: true, secret: 'branch-b-requisition' }), now, expiry);
+
+    const wrongOperation = await call(env, 'token_proc_replay_guard', 'POST', '/api/v2/procurement/requisitions', {
+      branch_id: 'branch_a', idempotency_key: 'wrong-operation',
+      lines: [{ item_name: 'New item', qty_requested: 1, estimated_unit_cost_minor: 100 }],
+    }, 'staff_proc_replay_guard');
+    assert.equal(wrongOperation.status, 409);
+    assert.equal(wrongOperation.json.secret, undefined);
+
+    const foreignResource = await call(env, 'token_proc_replay_guard', 'POST', '/api/v2/procurement/requisitions', {
+      branch_id: 'branch_a', idempotency_key: 'foreign-resource',
+      lines: [{ item_name: 'New item', qty_requested: 1, estimated_unit_cost_minor: 100 }],
+    }, 'staff_proc_replay_guard');
+    assert.equal(foreignResource.status, 403);
+    assert.equal(foreignResource.json.secret, undefined);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM purchase_requisitions WHERE business_id = ?').get('biz_proc_replay_guard') as {n:number}).n, 1);
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('procurement route policies and handlers retain resource branch checks', () => {
   const source = readFileSync('worker/modules/procurement/routes.ts', 'utf8');
   const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
@@ -518,4 +608,16 @@ test('procurement route policies and handlers retain resource branch checks', ()
   assert.ok(source.includes('const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;'));
   assert.ok(source.includes("WHERE business_id = ? AND id = ? LIMIT 1"));
   assert.ok(source.includes('resolveBranchId(ctx, poRow.branch_id)'));
+  assert.ok(source.includes("resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true })"));
+  assert.ok(source.includes("'purchase_requisitions' | 'purchase_orders' | 'goods_received_notes'"));
+  assert.equal((source.match(/checkIdempotencyReplay\(env\.DB/g) || []).length, 0);
+  const threeWayStart = source.indexOf("router.post('/api/v2/procurement/three-way-match'");
+  const scoresStart = source.indexOf("router.get('/api/v2/procurement/suppliers/scores'");
+  const threeWayHandler = source.slice(threeWayStart, scoresStart);
+  assert.equal((threeWayHandler.match(/computeAndPersistSupplierScore\(/g) || []).length, 2);
+  assert.equal((threeWayHandler.match(/if \(resolveConsolidatedOrBranchScope\(ctx, null\) === '__consolidated__'\)/g) || []).length, 2);
+  assert.match(threeWayHandler, /UPDATE goods_received_note_lines[\s\S]*?AND po_id = \?[\s\S]*?branch_id = \?/);
+  assert.match(threeWayHandler, /UPDATE purchase_order_lines[\s\S]*?AND po_id = \?/);
+  assert.match(threeWayHandler, /UPDATE purchase_orders[\s\S]*?AND branch_id = \?/);
+  assert.match(threeWayHandler, /UPDATE goods_received_notes[\s\S]*?AND branch_id = \?/);
 });
