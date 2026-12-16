@@ -715,7 +715,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     ? isAdmin
       ? 'Broadcast important updates to everyone on Maze'
       : 'Official platform notices · Admin posts only'
-    : isPeerThread && activeThreadSummary?.role === 'vendor'
+    : isPeerThread && (activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor')
       ? activeThreadSummary.subtitle || 'Ask about products, availability, prices or services.'
       : isPeerThread
         ? 'A place to catch up, share ideas and stay connected.'
@@ -1202,15 +1202,19 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     ? isAdmin
                       ? 'Broadcast updates, promos, or system alerts below. Every consumer and business user on Maze receives them here.'
                       : 'Important updates, maintenance alerts, and official news from Maze Admin will appear right here.'
-                    : isPeerThread && !activeThreadSummary
-                      ? 'Send your message below to start the direct chat with this vendor or member.'
+                    : isPeerThread
+                      ? activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor'
+                        ? `Ask ${headerTitle} about products, availability, prices or services.`
+                        : `A good conversation starts with a simple hello. Share a question, recommendation or useful tip with ${headerTitle}.`
                       : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting with multiple stores & members.`}
                 </p>
 
                 {!isAnnouncements && (
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-md">
                     {(isPeerThread
-                      ? ['Is this item in stock today?', 'What is delivery fee & ETA?', 'Share wholesale price']
+                      ? activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor'
+                        ? ['Is this item in stock today?', 'What is the delivery fee and ETA?', 'Share your current prices']
+                        : ['What have you been up to?', 'Share a recommendation', 'Let’s plan something together']
                       : ['Check order or payment status', 'How do I verify my storefront?', 'Report a pricing issue']
                     ).map((prompt) => (
                       <button
