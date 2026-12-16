@@ -1296,7 +1296,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                       </div>
                     )}
                     <div
-                      className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
+                      className={`maze-chat-result-enter flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
                     >
                       {!mine && (
                         <StoreAvatar
