@@ -316,10 +316,17 @@ test('three-way match authorizes the purchase-order branch before replay and rej
       id: 'bill_foreign_tenant', businessId: 'biz_proc_foreign', entityId: 'entity_biz_proc_foreign',
       branchId: 'branch_a', supplierId: 'supplier_foreign', billNo: 'FOREIGN-BILL', now,
     });
+    sqlite.prepare(`INSERT INTO procurement_three_way_matches (
+      id, business_id, legal_entity_id, branch_id, match_no, po_id, supplier_id, bill_id, bill_no,
+      match_date, grn_ids_json, match_status, qty_variance, price_variance_minor, tax_variance_minor,
+      grni_cleared_minor, input_vat_minor, ppv_minor, bill_total_minor, created_by, idempotency_key, created_at
+    ) VALUES ('match_secret', 'biz_proc_match', 'entity_biz_proc_match', 'branch_a', 'MATCH-A',
+      'po_match_a', 'supplier_match_a', NULL, 'BILL-A', '2026-12-17', '[]', 'MATCHED',
+      0, 0, 0, 0, 0, 0, 1000, 'test', 'legacy-match-secret', ?)`).run(now);
     sqlite.prepare(`INSERT INTO sync_idempotency (
       business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at
     ) VALUES (?, ?, 'procurement_three_way_matches', ?, 'applied', ?, ?, ?)`)
-      .run('biz_proc_match', 'branch_a:foreign-po-replay', 'match_secret', JSON.stringify({ ok: true, secret: 'branch_b_match' }), now, Math.floor(Date.now() / 1000) + 3600);
+      .run('biz_proc_match', 'branch_a:foreign-po-replay', 'match_secret', JSON.stringify({ ok: true, secret: 'branch_a_match' }), now, Math.floor(Date.now() / 1000) + 3600);
 
     const foreignPo = await call(env, 'token_proc_match', 'POST', '/api/v2/procurement/three-way-match', {
       branch_id: 'branch_a', po_id: 'po_match_b', bill_no: 'BILL-B', idempotency_key: 'foreign-po-replay',
@@ -338,7 +345,7 @@ test('three-way match authorizes the purchase-order branch before replay and rej
       bill_no: 'FOREIGN-BILL', idempotency_key: 'foreign-tenant-bill',
     }, 'staff_match_a');
     assert.equal(foreignTenantBill.status, 404);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM procurement_three_way_matches WHERE business_id = ?').get('biz_proc_match') as {n:number}).n, 0);
+    assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM procurement_three_way_matches WHERE business_id = ? AND id != 'match_secret'").get('biz_proc_match') as {n:number}).n, 0);
   } finally {
     sqlite.close();
   }
