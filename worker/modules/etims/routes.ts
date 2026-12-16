@@ -594,8 +594,9 @@ export const etimsComplianceModule: WorkerModule = {
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
-      const replay = await checkIdempotency(env.DB, businessId, 'etims_submissions', idempotencyKey);
+      const replay = await checkIdempotency(env.DB, businessId, 'etims_submissions', scopedIdempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const nowIso = new Date().toISOString();
@@ -603,6 +604,27 @@ export const etimsComplianceModule: WorkerModule = {
       const receiptId = cleanText(body.receipt_id, 96);
       if (!receiptId) {
         throw new GuardError(400, 'MISSING_RECEIPT_ID', 'receipt_id is required.');
+      }
+      const sale = await env.DB.prepare(
+        `SELECT id FROM vendor_sales
+         WHERE business_id = ? AND branch_id = ? AND id = ? AND deleted_at IS NULL
+         LIMIT 1`
+      )
+        .bind(businessId, branchId, receiptId)
+        .first<{ id: string }>();
+      if (!sale) {
+        throw new GuardError(404, 'SALE_NOT_FOUND', 'Receipt does not belong to this business and branch.');
+      }
+      const journalId = cleanText(body.journal_id, 64);
+      if (journalId) {
+        const journal = await env.DB.prepare(
+          'SELECT id FROM journal_entries WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, branchId, journalId)
+          .first<{ id: string }>();
+        if (!journal) {
+          throw new GuardError(404, 'JOURNAL_NOT_FOUND', 'Journal entry does not belong to this business and branch.');
+        }
       }
       const salesDate = (cleanText(body.sales_date, 10) || nowIso.slice(0, 10)).slice(0, 10);
       const maxAttempts = getEffectiveRuleInt(rules, 'MAX_RETRY_ATTEMPTS', salesDate, 5);
@@ -683,9 +705,9 @@ export const etimsComplianceModule: WorkerModule = {
             cleanText(body.counterparty_name, 120),
             cleanText(body.counterparty_pin, 20),
             cleanText(body.counterparty_id_no, 30),
-            cleanText(body.journal_id, 64),
+            journalId,
             JSON.stringify(body.payload && typeof body.payload === 'object' ? body.payload : {}),
-            idempotencyKey,
+            scopedIdempotencyKey,
             ctx.staff_id || ctx.uid,
             nowIso,
             nowIso
@@ -707,7 +729,7 @@ export const etimsComplianceModule: WorkerModule = {
             ctx.staff_id || ctx.uid,
             nowIso
           ),
-        buildIdempotencyStmt(env.DB, businessId, idempotencyKey, 'etims_submissions', subId, resultPayload, nowIso),
+        buildIdempotencyStmt(env.DB, businessId, scopedIdempotencyKey, 'etims_submissions', subId, resultPayload, nowIso),
       ]);
 
       return jsonResponse({ ok: true, ...resultPayload }, 201);
