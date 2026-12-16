@@ -214,6 +214,15 @@
   transition: background 180ms ease, box-shadow 180ms ease;
 }
 
+.maze-header-floating {
+  top: 6px;
+  width: calc(100% - 24px);
+  margin-inline: 12px;
+  border: 1px solid rgba(35, 48, 62, 0.10);
+  border-radius: 16px;
+  box-shadow: 0 8px 26px rgba(23, 32, 43, 0.055);
+}
+
 :root[data-maze-theme="dark"] {
   color-scheme: dark;
   --maze-canvas: #11151A;
@@ -245,9 +254,9 @@
   box-shadow: 0 10px 30px rgba(0,0,0,0.22), inset 0 1px 0 rgba(255,255,255,0.035);
 }
 
-:root[data-maze-theme="dark"] .maze-header-shell {
+ :root[data-maze-theme="dark"] .maze-header-shell {
   background: rgba(17, 21, 26, 0.72);
-  border-bottom-color: rgba(224, 231, 236, 0.08);
+  border-color: rgba(224, 231, 236, 0.10);
 }
 
 /* Shared surfaces across the existing consumer and business workspaces. */

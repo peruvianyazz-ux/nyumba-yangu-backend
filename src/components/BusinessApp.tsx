@@ -7533,7 +7533,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   return (
     <div className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
       {/* Top Bar: Crisp 3-Zone Navigation */}
-      <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
+      <header className="sticky top-1.5 z-30 safe-top maze-header-shell maze-header-floating bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
         <div className="maze-header-inner">
           {/* Zone 1: Brand Left */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">

@@ -1395,7 +1395,7 @@ export default function App() {
       ) : (
         <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-8">
           {/* Adaptive Top Bar (<768px compact bar + drawer; >=768px desktop primary nav + More dropdown) */}
-          <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/75 backdrop-blur-xl border-b border-gray-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.035)]">
+          <header className="sticky top-1.5 z-30 safe-top maze-header-shell maze-header-floating bg-white/75 backdrop-blur-xl border-b border-gray-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.035)]">
             <div className="maze-container px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
               {/* Brand Left */}
               <div className="flex items-center gap-2 shrink-0">
