@@ -325,6 +325,38 @@ test('supplier price quotes validate supplier branch and SKU tenant ownership an
   }
 });
 
+test('requisition conversion rejects a SKU from another tenant without creating a purchase order', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedBusiness(sqlite, 'biz_proc_convert', 'token_proc_convert');
+    seedBusiness(sqlite, 'biz_proc_convert_foreign', 'token_proc_convert_foreign');
+    seedBranchManager(sqlite, 'biz_proc_convert', 'staff_convert_a', 'branch_a');
+    const now = new Date().toISOString();
+    insertSupplier(sqlite, 'biz_proc_convert', 'supplier_convert_a', 'branch_a', now);
+    insertSku(sqlite, 'biz_proc_convert_foreign', 'sku_convert_foreign', 'branch_a', now);
+    sqlite.prepare(`INSERT INTO purchase_requisitions (
+      id, business_id, branch_id, warehouse_id, req_no, req_date, preferred_supplier_id,
+      status, requested_by, idempotency_key, created_at, updated_at
+    ) VALUES ('req_foreign_sku', 'biz_proc_convert', 'branch_a', 'default', 'PR-CONVERT-A',
+      '2026-12-17', 'supplier_convert_a', 'APPROVED', 'staff_convert_a', 'idem_req_foreign_sku', ?, ?)`)
+      .run(now, now);
+    sqlite.prepare(`INSERT INTO purchase_requisition_lines (
+      id, requisition_id, business_id, line_no, sku_id, item_name, qty_requested,
+      estimated_unit_cost_minor, estimated_total_minor, created_at
+    ) VALUES ('req_line_foreign_sku', 'req_foreign_sku', 'biz_proc_convert', 1,
+      'sku_convert_foreign', 'Foreign tenant SKU', 1, 100, 100, ?)`).run(now);
+
+    const converted = await call(env, 'token_proc_convert', 'POST', '/api/v2/procurement/requisitions/req_foreign_sku/convert-to-po', {
+      branch_id: 'branch_a', supplier_id: 'supplier_convert_a', idempotency_key: 'convert-foreign-sku',
+    }, 'staff_convert_a');
+    assert.equal(converted.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM purchase_orders WHERE business_id = ?').get('biz_proc_convert') as {n:number}).n, 0);
+    assert.equal((sqlite.prepare('SELECT status FROM purchase_requisitions WHERE business_id = ? AND id = ?').get('biz_proc_convert', 'req_foreign_sku') as {status:string}).status, 'APPROVED');
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('three-way match authorizes the purchase-order branch before replay and rejects foreign AP bills', async () => {
   const { sqlite, env } = setup();
   try {
