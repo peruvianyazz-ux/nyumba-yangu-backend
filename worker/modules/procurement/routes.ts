@@ -1218,6 +1218,9 @@ export const procurementModule: WorkerModule = {
         if (reqLines.length === 0) {
           throw new GuardError(400, 'EMPTY_REQUISITION_LINES', 'Requisition has no lines to convert.');
         }
+        for (const line of reqLines) {
+          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+        }
 
         const supplierId =
           cleanText(body.supplier_id, 64) || reqRow.preferred_supplier_id || '';
