@@ -411,3 +411,20 @@
     overflow-wrap: anywhere;
   }
 }
+
+
+/* Buttons reflow their labels naturally at every viewport size. */
+button,
+[role="button"] {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+button.whitespace-nowrap,
+[role="button"].whitespace-nowrap,
+button .whitespace-nowrap,
+[role="button"] .whitespace-nowrap {
+  white-space: normal !important;
+}
