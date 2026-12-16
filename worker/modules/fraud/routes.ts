@@ -1394,21 +1394,28 @@ export const fraudDetectionModule: WorkerModule = {
       if (alertIdFilter && alerts.length === 0) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
+      if (singleBranch && alerts.some((alert) => alert.branch_id !== singleBranch)) {
+        throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found for this business and branch.');
+      }
 
       const alertIds = alerts.map((a) => a.id);
       const evidenceByAlert = new Map<string, FraudEvidenceRecord[]>();
 
       if (alertIds.length > 0) {
         const placeholders = alertIds.map(() => '?').join(', ');
+        const evidenceBranchClause = singleBranch ? 'AND branch_id = ?' : '';
+        const evidenceBinds = singleBranch
+          ? [businessId, ...alertIds, singleBranch]
+          : [businessId, ...alertIds];
         const evRes = await env.DB.prepare(
           `SELECT id, alert_id, business_id, branch_id, evidence_type, record_id, record_ref,
                   occurred_at, actor_id, actor_name, amount_minor, detail_json, created_at
            FROM fraud_alert_evidence
-           WHERE business_id = ? AND alert_id IN (${placeholders})
+           WHERE business_id = ? AND alert_id IN (${placeholders}) ${evidenceBranchClause}
            ORDER BY occurred_at DESC, amount_minor DESC
            LIMIT 400`
         )
-          .bind(businessId, ...alertIds)
+          .bind(...evidenceBinds)
           .all<FraudEvidenceRecord>();
 
         for (const ev of evRes.results || []) {
