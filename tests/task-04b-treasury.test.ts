@@ -437,6 +437,15 @@ test('04B-3 treasury: treasury accounts and liquidity items cannot link to anoth
     id: 'trac_a_1', account_name: 'A Bank', account_code: '1030', currency: 'KES', current_balance_minor: 5000,
   });
   assert.equal(okAcct.status, 201, JSON.stringify(okAcct.data));
+  // own account id is an upsert: A may update its own account
+  const reSave = await post(env, 'tok_a', '/api/v2/treasury-fx/treasury/accounts', {
+    id: 'trac_a_1', account_name: 'A Bank renamed', account_code: '1030', currency: 'KES', current_balance_minor: 7000,
+  });
+  assert.equal(reSave.status, 201, JSON.stringify(reSave.data));
+  assert.equal(
+    (sqlite.prepare("SELECT account_name AS n FROM treasury_accounts WHERE id = 'trac_a_1'").get() as { n: string }).n,
+    'A Bank renamed'
+  );
   const okItem = await post(env, 'tok_a', '/api/v2/treasury-fx/treasury/liquidity-items', {
     id: 'trliq_a_1', treasury_account_id: 'trac_a_1', direction: 'INFLOW', amount_minor: 1000, due_date: '2026-03-01', currency: 'KES',
   });
@@ -473,7 +482,7 @@ test('04B-3 treasury: treasury accounts and liquidity items cannot link to anoth
   const overview = await apiJson(env, 'tok_a', '/api/v2/treasury-fx/overview');
   assert.equal(overview.status, 200);
   assert.ok(!JSON.stringify(overview.data).includes('SECRET-B'));
-  assert.ok(JSON.stringify(overview.data).includes('A Bank'));
+  assert.ok(JSON.stringify(overview.data).includes('A Bank renamed'));
 });
 
 test('04B-3 treasury: signed staff work at business scope, but branch-restricted staff are denied on every branch', async () => {

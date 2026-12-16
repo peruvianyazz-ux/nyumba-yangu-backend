@@ -56,6 +56,46 @@ Node 24.24.0, Bun 1.4.5: `bun install --frozen-lockfile`; `npm run lint`; the gr
 G3 found `POST /api/v2/bank-reconciliation/rules` accepting a client `id` with `ON CONFLICT(id) DO UPDATE` and no business guard, so tenant A could overwrite tenant B's row. Fixed in G3 (pre-check returns 404 for another tenant's id, plus `WHERE <table>.business_id = excluded.business_id` on the upsert).
 `grep -rn "ON CONFLICT(id) DO UPDATE" worker/modules/*/routes.ts` finds about 55 more. For each: is `id` taken from the request body, and is the table's primary key `id` alone? If both, apply the same two-part fix and add a collision test (B creates id X, A posts id X with other values, B's row unchanged). Do this scan in the batch that owns each module and record it in the table below.
 
+## Follow-up queue: client-supplied ids upserted by primary key alone (scan 2026-12-16, after G4)
+Scan: `INSERT ... ON CONFLICT(id) DO UPDATE` on a table whose primary key is `id` alone, update branch has no `business_id` guard, id appears to come from the request. 49 upserts in total; 42 lack the guard; 8 of those use a server-generated id (not exploitable) and treasury_accounts is fixed in G4, leaving the 33 below (static triage: confirm the id really is client-supplied before changing anything; `supplierLedger/routes.ts:440` was read in G2 and needs a re-check for this specific pattern).
+Recipe (as G3 bank rules and G4 treasury accounts): (1) before the upsert, `SELECT <owner column> FROM <table> WHERE id = ?`; if the row exists for another owner return 404/409 without echoing data; (2) add `WHERE <table>.<owner column> = excluded.<owner column>` to the DO UPDATE; (3) collision test: B creates a row with a known value, A posts B's id, assert 404/409 and B's row byte-identical; plus an own-id re-save control that still updates. Do not assume the owner column: `pf_*` tables use the owner column shown below, not business_id.
+
+| File:line | Table | Owner column(s) in migrations | State |
+|---|---|---|---|
+| reporting/routes.ts:581 | entity_accounting_policies | business_id | TODO |
+| reporting/routes.ts:686 | reporting_policy_rules | business_id | TODO |
+| schoolBookshop/routes.ts:498 | bookshop_policy_rules | business_id | TODO |
+| schoolBookshop/routes.ts:981 | bookshop_course_catalogues | business_id | TODO |
+| schoolBookshop/routes.ts:1166 | bookshop_stationery_items | business_id | TODO |
+| eventsErp/routes.ts:1362 | event_ticket_categories | business_id | TODO |
+| eventsErp/routes.ts:2238 | event_guests | business_id | TODO |
+| apparelFashion/routes.ts:820 | fashion_markdown_schedules | business_id | TODO |
+| apparelFashion/routes.ts:1249 | fashion_item_valuations | business_id | TODO |
+| apparelFashion/routes.ts:2347 | fashion_policy_rules | business_id | TODO |
+| tax/routes.ts:1076 | exemptions | business_id | TODO |
+| crmSales/routes.ts:4537 | support_sla_policies | business_id | TODO |
+| fixedAssets/routes.ts:1015 | fixed_asset_rules | business_id | TODO |
+| accounting/posting.ts:1989 | recurring_journal_templates | business_id | TODO |
+| cashFlow/routes.ts:1359 | cash_flow_commitments | business_id | TODO |
+| realEstate/routes.ts:684 | re_landlords | business_id | TODO |
+| realEstate/routes.ts:806 | re_properties | business_id | TODO |
+| realEstate/routes.ts:968 | re_units | business_id | TODO |
+| realEstate/routes.ts:1080 | re_tenants | business_id | TODO |
+| budgets/routes.ts:613 | budget_capital_rules | business_id | TODO |
+| pharmacy/routes.ts:736 | pharmacy_policy_rules | business_id | TODO |
+| pharmacy/routes.ts:1461 | pharmacy_patients | business_id | TODO |
+| pharmacy/routes.ts:1672 | pharmacy_licences | business_id | TODO |
+| personalFinance/routes.ts:1206 | pf_category_rules | household_id, owner_uid | TODO |
+| personalFinance/routes.ts:1301 | pf_recurring_bills | household_id, owner_uid | TODO |
+| personalFinance/routes.ts:1538 | pf_savings_goals | household_id, owner_uid | TODO |
+| personalFinance/routes.ts:1760 | pf_debts | household_id, owner_uid | TODO |
+| itemModel/routes.ts:990 | item_batches | business_id | TODO |
+| costAccounting/routes.ts:452 | cost_accounting_rules | business_id | TODO |
+| costAccounting/routes.ts:1904 | standard_cost_cards | business_id | TODO |
+| accountingClose/routes.ts:1960 | accounting_close_rules | business_id | TODO |
+| supplierLedger/routes.ts:440 | ap_suppliers | business_id | TODO |
+| documentIntelligence/routes.ts:521 | doc_intel_quota_rules | business_id | TODO |
+
 ## Mutation log
 - G3 bank: removing the tenant predicate from the three statement-line-by-id lookups (manual-match, unmatch, create-journal) and the journal-line lookup each fails tests/task-04b-bank.test.ts; removing the rules pre-check fails the rule-collision test (before the fix that test failed with 200). Equivalent (second layer): the rules upsert `WHERE business_id` guard alone, and the C2B select alone (the C2B UPDATE repeats the uid check).
 - G1 ar: removing the tenant predicate from the customer-by-id lookups (7 places), invoice-by-id lookups (4) and the dunning invoice query each makes tests/task-04b-ar.test.ts fail. Removing it from the receipt-allocation invoice query alone does NOT fail (equivalent mutant: the query is also bound to the caller's own customer_id).

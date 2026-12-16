@@ -89,12 +89,15 @@ async function assertEntityInBusiness(db: Env['DB'], businessId: string, entityI
 async function assertRecordIdFree(
   db: Env['DB'],
   table: 'legal_entities' | 'fx_rates' | 'fx_transactions' | 'fx_revaluations' | 'intercompany_transactions' | 'treasury_accounts' | 'treasury_liquidity_items',
-  recordId: string
+  recordId: string,
+  /** For upserts only: an id that already belongs to this same business may be updated. */
+  allowOwnBusinessId?: string
 ): Promise<void> {
   const row = await db
     .prepare(`SELECT business_id FROM ${table} WHERE id = ? LIMIT 1`)
     .bind(recordId)
     .first<{ business_id: string }>();
+  if (row && allowOwnBusinessId && row.business_id === allowOwnBusinessId) return;
   if (row) {
     throw new GuardError(409, 'ID_CONFLICT', 'A record with this id already exists.');
   }
@@ -1386,7 +1389,7 @@ export const treasuryFxModule: WorkerModule = {
       if (replay) return jsonResponse({ ok: true, idempotent_replay: true, ...replay });
 
       const acctId = cleanId(body.id, 'trac');
-      await assertRecordIdFree(env.DB, 'treasury_accounts', acctId);
+      await assertRecordIdFree(env.DB, 'treasury_accounts', acctId, businessId);
       const accountName = cleanText(body.account_name, 120);
       if (!accountName) {
         throw new GuardError(400, 'MISSING_ACCOUNT_NAME', 'account_name is required.');
@@ -1432,7 +1435,8 @@ export const treasuryFxModule: WorkerModule = {
               current_balance_minor = excluded.current_balance_minor,
               available_balance_minor = excluded.available_balance_minor,
               verification_status = excluded.verification_status,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE treasury_accounts.business_id = excluded.business_id`
           )
           .bind(
             acctId,
