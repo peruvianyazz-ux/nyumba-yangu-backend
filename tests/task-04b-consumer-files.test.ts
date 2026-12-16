@@ -208,4 +208,6 @@ test('04B-8 consumer, planner, storage, document intelligence and vault routes r
   assert.match(policies, /POST \/api\/v2\/vault-contracts\/check-expiry[^\n]*branchScope":"consolidated"/);
   assert.match(vault, /requirePermission\(ctx, 'purchases\.create', existing\.branch_id\)/);
   assert.match(vault, /requirePermission\(ctx, 'purchases\.create', reminder\.branch_id\)/);
+  assert.match(vault, /const ownerUid = actorUid/);
+  assert.match(vault, /linkedEntity: `vault:\$\{vaultCategory\.toLowerCase\(\)\}`/);
 });
