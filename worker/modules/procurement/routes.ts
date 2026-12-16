@@ -2464,7 +2464,9 @@ export const procurementModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.approve', branchId);
         const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior =
+          await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'procurement_three_way_matches', branchId) ??
+          await checkBranchScopedProcurementReplay(env.DB, businessId, requestIdempotencyKey, 'procurement_three_way_matches', branchId);
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         await assertProcurementWarehouseBranch(env.DB, businessId, branchId, poRow.warehouse_id);
@@ -3218,14 +3220,18 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
+      const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+      await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${warehouseId}:${requestIdempotencyKey}`;
+      const expectedReorderRowKey = `reorder_${branchId}_${warehouseId}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior =
+        await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId, expectedReorderRowKey) ??
+        await checkBranchScopedProcurementReplay(env.DB, businessId, requestIdempotencyKey, 'purchase_orders', branchId, expectedReorderRowKey);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
-        const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
-        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.as_of_date, 10) || nowIso.slice(0, 10);
         const actorUid = effectiveActorUid(ctx);
