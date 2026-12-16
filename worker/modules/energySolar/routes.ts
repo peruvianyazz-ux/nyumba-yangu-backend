@@ -354,14 +354,14 @@ export const energySolarModule: WorkerModule = {
     router.get('/api/v2/energy-solar/bootstrap', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const businessId = resolveBusinessId(auth, ctx.url.searchParams.get('business_id'));
         const branchId = resolveBranchId(auth, ctx.url.searchParams.get('branch_id'));
+        requirePermission(auth, 'reports.view', branchId);
 
         await ensureEnergyCoaAndPolicySeeds(ctx.env.DB, businessId);
 
         const [
-          policies,
+          allPolicies,
           licencesRes,
           quotesRes,
           bomRes,
@@ -383,97 +383,100 @@ export const energySolarModule: WorkerModule = {
         ] = await Promise.all([
           loadEnergyPolicyRules(ctx.env.DB, businessId),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_regulator_licences WHERE business_id = ? ORDER BY created_at DESC LIMIT 80`
+            `SELECT * FROM energy_regulator_licences WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 80`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyRegulatorLicenceRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_solar_quotes WHERE business_id = ? ORDER BY created_at DESC LIMIT 150`
+            `SELECT * FROM energy_solar_quotes WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<SolarQuoteRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_solar_quote_bom_lines WHERE business_id = ? ORDER BY line_seq ASC LIMIT 500`
+            `SELECT * FROM energy_solar_quote_bom_lines WHERE business_id = ? AND branch_id = ? ORDER BY line_seq ASC LIMIT 500`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<SolarQuoteBomLineRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_projects WHERE business_id = ? ORDER BY start_date DESC, created_at DESC LIMIT 150`
+            `SELECT * FROM energy_install_projects WHERE business_id = ? AND branch_id = ? ORDER BY start_date DESC, created_at DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyInstallProjectRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_milestones WHERE business_id = ? ORDER BY milestone_seq ASC LIMIT 400`
+            `SELECT * FROM energy_install_milestones WHERE business_id = ? AND branch_id = ? ORDER BY milestone_seq ASC LIMIT 400`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyInstallMilestoneRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_labour_logs WHERE business_id = ? ORDER BY work_date DESC LIMIT 250`
+            `SELECT * FROM energy_install_labour_logs WHERE business_id = ? AND branch_id = ? ORDER BY work_date DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyInstallLabourLogRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_equipment_register WHERE business_id = ? ORDER BY created_at DESC LIMIT 300`
+            `SELECT * FROM energy_equipment_register WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyEquipmentRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_warranty_claims WHERE business_id = ? ORDER BY claim_date DESC LIMIT 150`
+            `SELECT * FROM energy_warranty_claims WHERE business_id = ? AND branch_id = ? ORDER BY claim_date DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyWarrantyClaimRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_maintenance_contracts WHERE business_id = ? ORDER BY next_service_date ASC LIMIT 150`
+            `SELECT * FROM energy_maintenance_contracts WHERE business_id = ? AND branch_id = ? ORDER BY next_service_date ASC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyMaintenanceContractRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_maintenance_visits WHERE business_id = ? ORDER BY visit_date DESC LIMIT 250`
+            `SELECT * FROM energy_maintenance_visits WHERE business_id = ? AND branch_id = ? ORDER BY visit_date DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyMaintenanceVisitRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_plans WHERE business_id = ? ORDER BY created_at DESC LIMIT 200`
+            `SELECT * FROM energy_payg_plans WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 200`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyPaygPlanRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_installments WHERE business_id = ? ORDER BY installment_seq ASC LIMIT 600`
+            `SELECT * FROM energy_payg_installments WHERE business_id = ? AND branch_id = ? ORDER BY installment_seq ASC LIMIT 600`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyPaygInstallmentRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_payments WHERE business_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 250`
+            `SELECT * FROM energy_payg_payments WHERE business_id = ? AND branch_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyPaygPaymentRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_lpg_cylinders WHERE business_id = ? ORDER BY size_kg ASC, brand_name ASC LIMIT 100`
+            `SELECT * FROM energy_lpg_cylinders WHERE business_id = ? AND branch_id = ? ORDER BY size_kg ASC, brand_name ASC LIMIT 100`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyLpgCylinderRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_lpg_transactions WHERE business_id = ? ORDER BY created_at DESC LIMIT 250`
+            `SELECT * FROM energy_lpg_transactions WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyLpgTransactionRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_fuel_pumps WHERE business_id = ? ORDER BY pump_code ASC, nozzle_code ASC LIMIT 100`
+            `SELECT * FROM energy_fuel_pumps WHERE business_id = ? AND branch_id = ? ORDER BY pump_code ASC, nozzle_code ASC LIMIT 100`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyFuelPumpRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_fuel_shift_reconciliations WHERE business_id = ? ORDER BY shift_date DESC, created_at DESC LIMIT 250`
+            `SELECT * FROM energy_fuel_shift_reconciliations WHERE business_id = ? AND branch_id = ? ORDER BY shift_date DESC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyFuelShiftReconRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_lcoe_scenarios WHERE business_id = ? ORDER BY updated_at DESC LIMIT 50`
+            `SELECT * FROM energy_lcoe_scenarios WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 50`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyLcoeScenarioRecord>(),
         ]);
 
+        const policies = (allPolicies || []).filter(
+          (rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*'
+        );
         const resolvedPolicy = resolveEffectiveEnergyPolicy(policies, businessId, branchId);
         const quotes = quotesRes.results || [];
         const projects = projectsRes.results || [];
