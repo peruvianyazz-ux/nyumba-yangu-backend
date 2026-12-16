@@ -2899,7 +2899,12 @@ export const procurementModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      if (branchScope !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Supplier score recomputation is business-wide and requires consolidated purchasing access.');
+      }
+      const requestedBranch = body.branch_id === '__consolidated__' || body.branch_id === '*' ? undefined : body.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
       requirePermission(ctx, 'purchases.approve', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
