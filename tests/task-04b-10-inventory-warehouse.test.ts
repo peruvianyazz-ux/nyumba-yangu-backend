@@ -509,7 +509,7 @@ test('04B-10 inventory and warehouse route handlers keep tenant, branch and pare
     'resolveConsolidatedOrBranchScope', 'require consolidated access',
   ]);
   assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/reorder-rules', [
-    'resolveConsolidatedOrBranchScope', 'vendor_skus', 'warehouse_id = ? AND branch_id = ? AND active = 1',
+    'resolveConsolidatedOrBranchScope', 'vendor_skus', 'id = ? AND branch_id = ? AND active = 1',
   ]);
   assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/transfers', [
     'resolveBranchId(ctx, body.from_branch_id)', 'resolveBranchId(ctx, body.to_branch_id)',
