@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -97,7 +97,7 @@ async function requestJson(
     'Content-Type': 'application/json',
     'X-Requested-With': 'maze-web',
   };
-  if (opts.method === 'POST') headers['Idempotency-Key'] = opts.idemKey || `fleet-test-${crypto.randomUUID()}`;
+  if (opts.method === 'POST') headers['Idempotency-Key'] = opts.idemKey || `fleet-test-${randomUUID()}`;
   if (opts.staffId) {
     Object.assign(headers, await signStaffHeaders(env, { ...headers, 'x-staff-id': opts.staffId }));
   }
