@@ -744,9 +744,6 @@ export const etimsComplianceModule: WorkerModule = {
       const subId = cleanText(params.id, 96);
       if (!subId) throw new GuardError(400, 'MISSING_ID', 'Submission ID required.');
 
-      const replay = await checkIdempotency(env.DB, businessId, 'etims_submission_events', idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
-
       const row = await env.DB
         .prepare(
           `SELECT s.*, s.payload_json
@@ -761,6 +758,9 @@ export const etimsComplianceModule: WorkerModule = {
         throw new GuardError(404, 'NOT_FOUND', 'Submission record not found.');
       }
       requirePermission(ctx, 'ledger.post', row.branch_id);
+      const scopedIdempotencyKey = `${row.branch_id}:${idempotencyKey}`;
+      const replay = await checkIdempotency(env.DB, businessId, 'etims_submission_events', scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const nowIso = new Date().toISOString();
       const rules = await ensureEtimsRegulatoryRulesSeed(env.DB, businessId, nowIso);
@@ -918,7 +918,7 @@ export const etimsComplianceModule: WorkerModule = {
             ctx.staff_id || ctx.uid,
             nowIso
           ),
-        buildIdempotencyStmt(env.DB, businessId, idempotencyKey, 'etims_submission_events', evId, resultPayload, nowIso),
+        buildIdempotencyStmt(env.DB, businessId, scopedIdempotencyKey, 'etims_submission_events', evId, resultPayload, nowIso),
       ]);
 
       return jsonResponse({ ok: true, ...resultPayload });
