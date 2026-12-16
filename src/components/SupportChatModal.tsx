@@ -716,7 +716,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
       ? 'Broadcast important updates to everyone on Maze'
       : 'Official platform notices · Admin posts only'
     : isPeerThread && (activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor')
-      ? activeThreadSummary.subtitle || 'Ask about products, availability, prices or services.'
+      ? activeThreadSummary?.subtitle || 'Ask about products, availability, prices or services.'
       : isPeerThread
         ? 'A place to catch up, share ideas and stay connected.'
         : theme.badgeLabel;
