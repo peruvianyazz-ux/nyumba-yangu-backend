@@ -1393,7 +1393,7 @@ export default function App() {
           )}
         </React.Suspense>
       ) : (
-        <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-8">
+        <div className="warm-bento-canvas consumer-app-shell min-h-screen text-[#111827] flex flex-col pb-8">
           {/* Adaptive Top Bar (<768px compact bar + drawer; >=768px desktop primary nav + More dropdown) */}
           <header className="sticky top-1.5 z-30 safe-top maze-header-shell maze-header-floating bg-white/75 backdrop-blur-xl border-b border-gray-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.035)]">
             <div className="maze-container px-3 sm:px-6 h-14 flex items-center justify-between gap-2">

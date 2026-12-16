@@ -193,6 +193,27 @@
   color: var(--maze-ink);
 }
 
+/* Consumer actions use a quiet graphite accent; retail red remains a separate navigation cue. */
+.consumer-app-shell [class*="bg-[#1F5FCF]"] {
+  background-color: #536779 !important;
+  border-color: #536779 !important;
+}
+.consumer-app-shell [class*="hover:bg-[#194EB0]"]:hover {
+  background-color: #45596B !important;
+}
+.consumer-app-shell [class*="text-[#1F5FCF]"],
+.consumer-app-shell [class*="text-sky-300"] {
+  color: #536779 !important;
+}
+.consumer-app-shell [class*="border-[#1F5FCF]"],
+.consumer-app-shell [class*="focus:border-[#1F5FCF]"] {
+  border-color: #8795A2 !important;
+}
+.consumer-app-shell [class*="ring-[#1F5FCF]"],
+.consumer-app-shell [class*="focus:ring-[#1F5FCF]"] {
+  --tw-ring-color: rgba(83, 103, 121, 0.22) !important;
+}
+
 .bento-glass,
 .maze-glass-panel {
   background: var(--maze-surface);
