@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -291,9 +292,13 @@ async function loadSkuValuationState(
         .catch(() => ({ max_seq: 0 })),
     ]);
 
+  if (!skuRow) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+  }
+
   const category =
     cleanText(opts.categoryOverride, 64) ||
-    cleanText(skuRow?.category, 64) ||
+    cleanText(skuRow.category, 64) ||
     'General';
 
   const policyResolution = resolveEffectiveValuationPolicy(
@@ -610,6 +615,10 @@ export const inventoryValuationModule: WorkerModule = {
     // 1. List valuation policies + policy change audit records + standard costs
     router.get('/api/v2/inventory/policies', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (scope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Valuation policies are business-wide and require consolidated access.');
+      }
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(
         ctx,
@@ -674,8 +683,12 @@ export const inventoryValuationModule: WorkerModule = {
     // 2. Create/update effective-dated valuation policy (per business '*' or per category) + audit record
     router.post('/api/v2/inventory/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
+      const scope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      if (scope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Valuation policies are business-wide and require consolidated access.');
+      }
+      requirePermission(ctx, 'inventory.adjust');
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
@@ -814,8 +827,12 @@ export const inventoryValuationModule: WorkerModule = {
     // 3. Set effective-dated Standard Cost for a SKU
     router.post('/api/v2/inventory/standard-costs', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
+      const scope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      if (scope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Standard costs are business-wide and require consolidated access.');
+      }
+      requirePermission(ctx, 'inventory.adjust');
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
@@ -838,6 +855,14 @@ export const inventoryValuationModule: WorkerModule = {
           'INVALID_STANDARD_COST',
           'sku_id and non-negative integer standard_cost_minor are required.'
         );
+      }
+      const sku = await env.DB.prepare(
+        'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+      )
+        .bind(businessId, skuId)
+        .first<{ id: string }>();
+      if (!sku) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
       }
 
       const id = nextId('isc');
