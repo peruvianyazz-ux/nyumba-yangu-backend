@@ -22,6 +22,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
@@ -55,6 +56,25 @@ function isIsoDate(val: unknown): val is string {
 
 function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
   return resolveTenantBusinessId(ctx, requested);
+}
+
+function requireConsolidatedReportingAccess(ctx: BusinessContext): void {
+  resolveConsolidatedOrBranchScope(ctx, '__consolidated__');
+}
+
+async function assertReportingRecordIdBusiness(
+  db: Env['DB'],
+  table: 'entity_accounting_policies' | 'reporting_policy_rules' | 'entity_note_disclosures',
+  recordId: string,
+  businessId: string
+): Promise<void> {
+  const existing = await db
+    .prepare(`SELECT business_id FROM ${table} WHERE id = ? LIMIT 1`)
+    .bind(recordId)
+    .first<{ business_id: string }>();
+  if (existing && existing.business_id !== businessId) {
+    throw new GuardError(409, 'ID_CONFLICT', 'A record with this id already exists.');
+  }
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -465,6 +485,7 @@ export const reportingModule: WorkerModule = {
     router.get('/api/v2/reporting/policies', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
+      requireConsolidatedReportingAccess(ctx);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const [meta, policiesRes, rulesRes] = await Promise.all([
@@ -503,6 +524,7 @@ export const reportingModule: WorkerModule = {
     router.post('/api/v2/reporting/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'ledger.post');
+      requireConsolidatedReportingAccess(ctx);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = extractIdempotencyKey(request, body);
@@ -574,6 +596,7 @@ export const reportingModule: WorkerModule = {
         .catch(() => null);
 
       const targetId = existingSameEffective?.id || policyId;
+      await assertReportingRecordIdBusiness(env.DB, 'entity_accounting_policies', targetId, businessId);
       const payload = { ok: true, policy_id: targetId, legal_entity_id: legalEntityId };
 
       await runBatch(env.DB, [
@@ -634,6 +657,7 @@ export const reportingModule: WorkerModule = {
     router.post('/api/v2/reporting/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'ledger.post');
+      requireConsolidatedReportingAccess(ctx);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = extractIdempotencyKey(request, body);
@@ -678,6 +702,7 @@ export const reportingModule: WorkerModule = {
           : 'NEEDS_VERIFICATION';
 
       const ruleId = cleanId(body.id, 'rpr');
+      await assertReportingRecordIdBusiness(env.DB, 'reporting_policy_rules', ruleId, businessId);
       const nowIso = new Date().toISOString();
       const payload = { ok: true, rule_id: ruleId, rule_code: ruleCode };
 
@@ -736,6 +761,7 @@ export const reportingModule: WorkerModule = {
     router.post('/api/v2/reporting/notes', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'ledger.post');
+      requireConsolidatedReportingAccess(ctx);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = extractIdempotencyKey(request, body);
@@ -759,6 +785,14 @@ export const reportingModule: WorkerModule = {
         );
       }
 
+      const entityRow = await env.DB.prepare(
+        `SELECT id FROM legal_entities WHERE id = ? AND business_id = ? LIMIT 1`
+      )
+        .bind(legalEntityId, businessId)
+        .first<{ id: string }>();
+      if (!entityRow) {
+        throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
+      }
       const fwRaw = String(body.framework || 'IFRS_SME').toUpperCase();
       const framework: ReportingFramework =
         fwRaw === 'FULL_IFRS' || fwRaw === 'MANAGEMENT' ? fwRaw : 'IFRS_SME';
@@ -768,6 +802,7 @@ export const reportingModule: WorkerModule = {
           : 'NEEDS_VERIFICATION';
 
       const noteId = cleanId(body.id, 'note');
+      await assertReportingRecordIdBusiness(env.DB, 'entity_note_disclosures', noteId, businessId);
       const nowIso = new Date().toISOString();
       const payload = { ok: true, note_code: noteCode, period_ym: periodYm };
 
@@ -904,12 +939,10 @@ export const reportingModule: WorkerModule = {
         activeEntityName = String(meta.defaultEntity.legal_name || 'Primary Entity');
       }
 
-      const requestedBranchId = cleanText(url.searchParams.get('branch_id'), 64);
-      if (requestedBranchId) {
-        const br = meta.branches.find((b) => String(b.id) === requestedBranchId);
-        if (!br) {
-          throw new GuardError(404, 'BRANCH_NOT_FOUND', 'Branch not found for this business.');
-        }
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const requestedBranchId = branchScope === '__consolidated__' ? null : branchScope;
+      if (requestedBranchId && !meta.branches.some((b) => String(b.id) === requestedBranchId)) {
+        throw new GuardError(404, 'BRANCH_NOT_FOUND', 'Branch not found for this business.');
       }
 
       const entityCount = meta.entities.length;
@@ -988,6 +1021,13 @@ export const reportingModule: WorkerModule = {
           .catch(() => ({ results: [] as EntityNoteDisclosureRecord[] })),
       ]);
 
+      const entityPolicies = (policiesRes.results || []).filter(
+        (row) => String(row.legal_entity_id || '') === activeEntityId
+      );
+      const entityRules = (rulesRes.results || []).filter(
+        (row) => !row.legal_entity_id || String(row.legal_entity_id) === activeEntityId
+      );
+
       const report = buildReportingPackage({
         business_id: businessId,
         legal_entity_id: activeEntityId,
@@ -999,8 +1039,8 @@ export const reportingModule: WorkerModule = {
         compare_to_period_ym: compToYm,
         compare_mode: compareMode,
         coa: coa as unknown as Partial<CoaAccount>[],
-        policies: (policiesRes.results || []).map(mapPolicyRow),
-        rules: (rulesRes.results || []).map(mapRuleRow),
+        policies: entityPolicies.map(mapPolicyRow),
+        rules: entityRules.map(mapRuleRow),
         note_disclosures: notesRes.results || [],
         current_period_balances: currPeriodBal,
         comparative_period_balances: compPeriodBal,
@@ -1020,8 +1060,8 @@ export const reportingModule: WorkerModule = {
         max_range_months: MAX_REPORTING_RANGE_MONTHS,
         entities: meta.entities,
         branches: meta.branches,
-        policies: (policiesRes.results || []).map(mapPolicyRow),
-        rules: (rulesRes.results || []).map(mapRuleRow),
+        policies: entityPolicies.map(mapPolicyRow),
+        rules: entityRules.map(mapRuleRow),
         report,
       });
     });
@@ -1057,6 +1097,8 @@ export const reportingModule: WorkerModule = {
       const offset = Math.max(0, Math.trunc(Number(url.searchParams.get('offset') || 0)));
 
       const meta = await loadEntityBranchMetadata(env.DB, businessId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, requestedBranchId);
+      const scopedBranchId = branchScope === '__consolidated__' ? null : branchScope;
       const defaultEntityId = meta.defaultEntity ? String(meta.defaultEntity.id) : null;
 
       if (requestedEntityId) {
@@ -1065,11 +1107,8 @@ export const reportingModule: WorkerModule = {
           throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found.');
         }
       }
-      if (requestedBranchId) {
-        const br = meta.branches.find((b) => String(b.id) === requestedBranchId);
-        if (!br) {
-          throw new GuardError(404, 'BRANCH_NOT_FOUND', 'Branch not found.');
-        }
+      if (scopedBranchId && !meta.branches.some((b) => String(b.id) === scopedBranchId)) {
+        throw new GuardError(404, 'BRANCH_NOT_FOUND', 'Branch not found.');
       }
 
       const placeholders = codes.map(() => '?').join(', ');
@@ -1092,9 +1131,9 @@ export const reportingModule: WorkerModule = {
           binds.push(requestedEntityId);
         }
       }
-      if (requestedBranchId) {
+      if (scopedBranchId) {
         where.push('jl.branch_id = ?');
-        binds.push(requestedBranchId);
+        binds.push(scopedBranchId);
       }
 
       const rowsRes = await env.DB.prepare(
