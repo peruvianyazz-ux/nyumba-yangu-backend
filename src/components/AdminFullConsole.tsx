@@ -1224,7 +1224,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
               type="button"
               disabled={!deepSummary}
               onClick={handleExportPdf}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 ${isHeaderCompact ? 'hidden' : ''}`}
             >
               <Download className="w-3.5 h-3.5 text-[#1F5FCF]" />
               <span className="hidden sm:inline">Executive PDF</span>
