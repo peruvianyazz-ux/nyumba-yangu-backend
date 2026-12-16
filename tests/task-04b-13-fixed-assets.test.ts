@@ -262,6 +262,24 @@ test('fixed-asset views and actions respect assigned branch and branch-scoped re
     });
     assert.equal(denied.status, 403);
 
+    const impairmentDenied = await requestJson(env, {
+      token: 'token_scope',
+      staffId: 'staff_a',
+      method: 'POST',
+      path: '/api/v2/fixed-assets/assets/asset_b/impair',
+      body: { recoverable_amount_minor: 5000, idempotency_key: 'cross-branch-impair' },
+    });
+    assert.equal(impairmentDenied.status, 403);
+
+    const disposalDenied = await requestJson(env, {
+      token: 'token_scope',
+      staffId: 'staff_a',
+      method: 'POST',
+      path: '/api/v2/fixed-assets/assets/asset_b/dispose',
+      body: { disposal_date: '2026-12-16', proceeds_minor: 5000, idempotency_key: 'cross-branch-dispose' },
+    });
+    assert.equal(disposalDenied.status, 403);
+
     const protectedAsset = sqlite.prepare(
       'SELECT branch_id, carrying_amount_minor FROM fixed_assets WHERE business_id = ? AND id = ?'
     ).get('biz_scope', 'asset_b') as { branch_id: string; carrying_amount_minor: number };
@@ -278,14 +296,21 @@ test('fixed-asset global configuration routes require consolidated scope', async
     seedBusiness(sqlite, 'biz_config', 'token_config');
     seedBranchManager(sqlite, 'biz_config', 'staff_config', 'branch_a');
 
-    const response = await requestJson(env, {
-      token: 'token_config',
-      staffId: 'staff_config',
-      method: 'POST',
-      path: '/api/v2/fixed-assets/settings',
-      body: { deferred_tax_enabled: true, idempotency_key: 'branch-settings' },
-    });
-    assert.equal(response.status, 403);
+    const deniedRoutes: Array<{ path: string; body: Record<string, unknown> }> = [
+      { path: '/api/v2/fixed-assets/categories', body: { code: 'BRANCH-CAT', name: 'Branch Category', idempotency_key: 'branch-category' } },
+      { path: '/api/v2/fixed-assets/settings', body: { deferred_tax_enabled: true, idempotency_key: 'branch-settings' } },
+      { path: '/api/v2/fixed-assets/rules', body: { rule_code: 'BRANCH-RULE', idempotency_key: 'branch-rule' } },
+    ];
+    for (const route of deniedRoutes) {
+      const response = await requestJson(env, {
+        token: 'token_config',
+        staffId: 'staff_config',
+        method: 'POST',
+        path: route.path,
+        body: route.body,
+      });
+      assert.equal(response.status, 403, `expected consolidated-only denial for ${route.path}`);
+    }
   } finally {
     sqlite.close();
   }
@@ -296,6 +321,14 @@ test('fixed-asset branch-sensitive routes declare gateway scope', () => {
   assert.match(policies, /"GET \/api\/v2\/fixed-assets\/overview": \{"kind":"business","permission":"reports\.view","branchScope":"consolidated"\}/);
   assert.match(policies, /"POST \/api\/v2\/fixed-assets\/assets\/:id\/revalue": \{"kind":"business","permission":"ledger\.post","branchScope":"branch"\}/);
   assert.match(policies, /"POST \/api\/v2\/fixed-assets\/leases\/:id\/post-period": \{"kind":"business","permission":"ledger\.post","branchScope":"branch"\}/);
+  assert.match(policies, /"POST \/api\/v2\/fixed-assets\/categories": \{"kind":"business","permission":"ledger\.post","branchScope":"consolidated"\}/);
+  assert.match(policies, /"POST \/api\/v2\/fixed-assets\/depreciation\/run": \{"kind":"business","permission":"ledger\.post","branchScope":"branch"\}/);
+});
+
+test('fixed-asset depreciation selects, deduplicates and updates only the requested branch', () => {
+  const source = readFileSync('worker/modules/fixedAssets/routes.ts', 'utf8');
+  assert.match(source, /WHERE business_id = \\? AND branch_id = \\? AND status IN \\('ACTIVE', 'IMPAIRED'\\)/);
+  assert.match(source, /FROM fixed_asset_depreciation_lines l\\s+INNER JOIN fixed_assets a ON a\\.id = l\\.asset_id AND a\\.business_id = l\\.business_id\\s+WHERE l\\.business_id = \\? AND l\\.period_ym = \\? AND a\\.branch_id = \\?/);
 });
 
 
