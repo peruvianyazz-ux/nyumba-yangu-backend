@@ -1448,11 +1448,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
         const transferId = params.id;
         const [order, linesRes, coa] = await Promise.all([
           env.DB.prepare(
@@ -1470,7 +1466,12 @@ export const warehouseModule: WorkerModule = {
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', order.from_branch_id);
+        const branchId = resolveTenantBranchId(ctx, order.from_branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        await assertWarehouseBranch(env.DB, businessId, branchId, order.from_warehouse_id);
 
         const nowIso = new Date().toISOString();
         const dispatchDate = cleanText(body.dispatch_date, 10) || nowIso.slice(0, 10);
@@ -1506,7 +1507,7 @@ export const warehouseModule: WorkerModule = {
             env.DB,
             coa,
             plan.journal_input,
-            `${idempotencyKey}:j_disp`
+            `${scopedIdempotencyKey}:j_disp`
           ))
         );
 
@@ -1518,13 +1519,14 @@ export const warehouseModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE stock_transfer_lines
                SET qty_dispatched = ?, unit_cost_minor = ?, dispatched_value_minor = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND transfer_id = ? AND id = ?`
             ).bind(
               lr.qty_dispatched,
               lr.unit_cost_minor,
               lr.dispatched_value_minor,
               nowIso,
               businessId,
+              order.id,
               lr.line_id
             ),
             env.DB.prepare(
@@ -1547,7 +1549,7 @@ export const warehouseModule: WorkerModule = {
               lr.dispatched_value_minor,
               order.id,
               plan.journal_input.id!,
-              `${idempotencyKey}:mv:${lr.sku_id}`,
+              `${scopedIdempotencyKey}:mv:${lr.sku_id}`,
               effectiveActorUid(ctx),
               nowIso
             )
@@ -1557,23 +1559,25 @@ export const warehouseModule: WorkerModule = {
         // Release / fulfill active transfer reservations on source warehouse
         const activeResvs = await env.DB.prepare(
           `SELECT * FROM stock_reservations
-           WHERE business_id = ? AND reference_type = 'TRANSFER_ORDER' AND reference_id = ? AND status IN ('ACTIVE', 'PARTIAL')
+           WHERE business_id = ? AND branch_id = ? AND reference_type = 'TRANSFER_ORDER' AND reference_id = ? AND status IN ('ACTIVE', 'PARTIAL')
            LIMIT 100`
         )
-          .bind(businessId, order.id)
+          .bind(businessId, branchId, order.id)
           .all<StockReservationRecord>();
         for (const resv of activeResvs.results || []) {
           const tr = applyReservationTransition(resv, { action: 'FULFILL', now_iso: nowIso });
           stmts.push(
             env.DB.prepare(
               `UPDATE stock_reservations SET qty_fulfilled = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ? AND reference_type = 'TRANSFER_ORDER' AND reference_id = ?`
             ).bind(
               tr.next_reservation.qty_fulfilled,
               tr.next_reservation.status,
               nowIso,
               businessId,
-              resv.id
+              resv.id,
+              branchId,
+              order.id
             ),
             env.DB.prepare(
               `UPDATE vendor_stock_levels
@@ -1600,7 +1604,7 @@ export const warehouseModule: WorkerModule = {
                  total_cost_minor = ?,
                  dispatch_journal_id = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND from_branch_id = ?`
           ).bind(
             nowIso,
             effectiveActorUid(ctx),
@@ -1609,7 +1613,8 @@ export const warehouseModule: WorkerModule = {
             plan.journal_input.id!,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
         );
 
@@ -1625,7 +1630,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stock_transfer_orders',
             order.id,
             payload,
@@ -1662,11 +1667,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
         const transferId = params.id;
         const [order, linesRes, coa] = await Promise.all([
           env.DB.prepare(
@@ -1684,7 +1685,12 @@ export const warehouseModule: WorkerModule = {
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', order.to_branch_id);
+        const branchId = resolveTenantBranchId(ctx, order.to_branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        await assertWarehouseBranch(env.DB, businessId, branchId, order.to_warehouse_id);
 
         const allLines = linesRes.results || [];
         const lineById = new Map(allLines.map((l) => [l.id, l]));
@@ -1758,7 +1764,7 @@ export const warehouseModule: WorkerModule = {
               env.DB,
               coa,
               j.journal_input,
-              `${idempotencyKey}:j_rcv:${jIdx}`
+              `${scopedIdempotencyKey}:j_rcv:${jIdx}`
             ))
           );
         }
@@ -1779,7 +1785,7 @@ export const warehouseModule: WorkerModule = {
                    received_value_minor = received_value_minor + ?,
                    shortage_value_minor = shortage_value_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND transfer_id = ? AND id = ?`
             ).bind(
               lu.new_qty_received,
               lu.new_qty_short,
@@ -1787,6 +1793,7 @@ export const warehouseModule: WorkerModule = {
               lu.shortage_value_minor,
               nowIso,
               businessId,
+              order.id,
               lu.line_id
             ),
             env.DB.prepare(
@@ -1810,7 +1817,7 @@ export const warehouseModule: WorkerModule = {
               lu.shortage_value_minor,
               order.id,
               newJournalIds[newJournalIds.length - 1] || null,
-              `${idempotencyKey}:mv:${lu.sku_id}`,
+              `${scopedIdempotencyKey}:mv:${lu.sku_id}`,
               effectiveActorUid(ctx),
               nowIso
             )
@@ -1839,7 +1846,7 @@ export const warehouseModule: WorkerModule = {
                  shortage_loss_minor = shortage_loss_minor + ?,
                  receive_journal_ids_json = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND to_branch_id = ?`
           ).bind(
             plan.next_status,
             plan.next_status,
@@ -1852,7 +1859,8 @@ export const warehouseModule: WorkerModule = {
             JSON.stringify(mergedJournalIds),
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
         );
 
@@ -1868,7 +1876,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stock_transfer_orders',
             order.id,
             payload,
@@ -1897,7 +1905,7 @@ export const warehouseModule: WorkerModule = {
         if (plan.line_updates.length > 0) {
           await enqueueAnalyticsAggregateJob(env.DB, {
             event_type: 'INVENTORY_MOVEMENT_POSTED',
-            event_id: `trf_rcv_${order.id}_${idempotencyKey}`,
+            event_id: `trf_rcv_${order.id}_${scopedIdempotencyKey}`,
             business_id: businessId,
             branch_id: order.to_branch_id,
             business_date: receiveDate,
