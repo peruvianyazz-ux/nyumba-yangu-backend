@@ -601,3 +601,221 @@ test('E2E Energy & Solar ERP: quotes BOM, projects, warranty, O&M, PAYG arrears/
   );
   assert.equal(crossTenantConv.status, 404);
 });
+
+
+test('Energy & Solar branch isolation protects bootstrap, parent resources, and idempotency replays', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  const token = 'tok_energy_branches';
+  const businessId = 'biz_energy_branches';
+  try {
+    seedEnergyTenant(sqlite, { uid: businessId, username: 'branch_solar', token });
+    seedEnergyBranches(sqlite, businessId);
+
+    const quotePayload = (branch_id: string, customer_name: string) => ({
+      branch_id,
+      customer_name,
+      system_type: 'HYBRID',
+      bom_lines: [
+        { component_type: 'PANEL', item_name: 'Branch Solar Panel', qty: 1, unit_cost_minor: 1000, unit_price_minor: 2000 },
+      ],
+    });
+    const quoteA = await staffApiCall(env, token, 'staff_energy_a', 'POST', '/api/v2/energy-solar/quotes',
+      quotePayload('branch_a', 'Branch A Customer'), 'shared-energy-quote-key');
+    const quoteB = await staffApiCall(env, token, 'staff_energy_b', 'POST', '/api/v2/energy-solar/quotes',
+      quotePayload('branch_b', 'Branch B Customer'), 'shared-energy-quote-key');
+    assert.equal(quoteA.status, 201);
+    assert.equal(quoteB.status, 201);
+    const quoteAId = (quoteA.data.quote as { id: string }).id;
+    const quoteBId = (quoteB.data.quote as { id: string }).id;
+    assert.notEqual(quoteAId, quoteBId);
+
+    const replayA = await staffApiCall(env, token, 'staff_energy_a', 'POST', '/api/v2/energy-solar/quotes',
+      quotePayload('branch_a', 'Branch A Customer'), 'shared-energy-quote-key');
+    const replayB = await staffApiCall(env, token, 'staff_energy_b', 'POST', '/api/v2/energy-solar/quotes',
+      quotePayload('branch_b', 'Branch B Customer'), 'shared-energy-quote-key');
+    assert.equal(replayA.status, 200);
+    assert.equal(replayB.status, 200);
+    assert.equal((replayA.data.quote as { id: string }).id, quoteAId);
+    assert.equal((replayB.data.quote as { id: string }).id, quoteBId);
+
+    const nowIso = new Date().toISOString();
+    sqlite.prepare(`
+      INSERT INTO energy_policy_rules (
+        id, business_id, branch_id, rule_key, value_int, effective_from,
+        verification_status, active, created_at, updated_at
+      ) VALUES ('branch_b_energy_rule', ?, 'branch_b', 'ENERGY_SOLAR_VAT_RATE_BPS',
+        1600, '2026-01-01', 'VERIFIED', 1, ?, ?)
+    `).run(businessId, nowIso, nowIso);
+
+    const bootA = await staffApiCall(env, token, 'staff_energy_a', 'GET',
+      '/api/v2/energy-solar/bootstrap?branch_id=branch_a');
+    assert.equal(bootA.status, 200);
+    const bootQuotesA = bootA.data.quotes as Array<{ id: string; branch_id: string }>;
+    assert.ok(bootQuotesA.some((row) => row.id === quoteAId));
+    assert.ok(!bootQuotesA.some((row) => row.id === quoteBId));
+    const bootPoliciesA = bootA.data.policies as Array<{ id: string; branch_id: string }>;
+    assert.ok(!bootPoliciesA.some((row) => row.id === 'branch_b_energy_rule'));
+
+    const bootB = await staffApiCall(env, token, 'staff_energy_b', 'GET',
+      '/api/v2/energy-solar/bootstrap?branch_id=branch_b');
+    assert.equal(bootB.status, 200);
+    const bootPoliciesB = bootB.data.policies as Array<{ id: string; branch_id: string }>;
+    assert.ok(bootPoliciesB.some((row) => row.id === 'branch_b_energy_rule'));
+
+    const convB = await apiCall(env, token, 'POST', `/api/v2/energy-solar/quotes/${quoteBId}/convert-to-project`,
+      { branch_id: 'branch_b', lead_technician: 'Branch B Technician' }, 'convert-branch-b-quote');
+    assert.equal(convB.status, 201);
+    const projectBId = (convB.data.project as { id: string }).id;
+    const milestonesB = convB.data.milestones as Array<{ id: string }>;
+    assert.ok(milestonesB.length > 0);
+    const milestoneBId = milestonesB[0].id;
+
+    const crossQuoteConvert = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      `/api/v2/energy-solar/quotes/${quoteBId}/convert-to-project`,
+      { branch_id: 'branch_a', lead_technician: 'Unauthorized' }, 'cross-branch-quote-convert');
+    assert.equal(crossQuoteConvert.status, 403);
+
+    const crossMilestone = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      `/api/v2/energy-solar/projects/${projectBId}/milestones`,
+      { branch_id: 'branch_a', title: 'Unauthorized milestone', amount_minor: 1000 }, 'cross-branch-milestone');
+    assert.equal(crossMilestone.status, 403);
+
+    const crossLabour = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      `/api/v2/energy-solar/projects/${projectBId}/labour`,
+      { branch_id: 'branch_a', technician_name: 'Unauthorized', hours: 1, hourly_rate_minor: 100 }, 'cross-branch-labour');
+    assert.equal(crossLabour.status, 403);
+
+    const crossBill = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      `/api/v2/energy-solar/projects/${projectBId}/milestones/${milestoneBId}/bill`,
+      { branch_id: 'branch_a', wip_cost_release_minor: 100 }, 'cross-branch-milestone-bill');
+    assert.equal(crossBill.status, 403);
+
+    const crossProjectLink = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/projects',
+      { branch_id: 'branch_a', quote_id: quoteBId, project_name: 'Wrong Branch Project', customer_name: 'Customer' },
+      'cross-branch-project-quote');
+    assert.equal(crossProjectLink.status, 404);
+
+    const equipmentB = await apiCall(env, token, 'POST', '/api/v2/energy-solar/equipment', {
+      branch_id: 'branch_b',
+      serial_no: 'EQ-BRANCH-B-001',
+      equipment_type: 'INVERTER',
+      brand_model: 'Branch B Inverter',
+      project_id: projectBId,
+      warranty_months: 60,
+    }, 'equipment-branch-b');
+    assert.equal(equipmentB.status, 201);
+    const equipmentBId = (equipmentB.data.equipment as { id: string }).id;
+
+    const crossClaim = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      `/api/v2/energy-solar/equipment/${equipmentBId}/claims`,
+      { branch_id: 'branch_a', issue_summary: 'Unauthorized claim', resolution_type: 'REPAIR', claim_cost_minor: 1000 },
+      'cross-branch-claim');
+    assert.equal(crossClaim.status, 403);
+
+    const crossSerialMove = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/equipment',
+      { branch_id: 'branch_a', serial_no: 'EQ-BRANCH-B-001', equipment_type: 'INVERTER', brand_model: 'Move Attempt' },
+      'cross-branch-equipment-move');
+    assert.equal(crossSerialMove.status, 403);
+
+    const crossEquipmentProject = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/equipment',
+      { branch_id: 'branch_a', serial_no: 'EQ-A-UNLINKED-001', equipment_type: 'INVERTER', brand_model: 'Wrong Project', project_id: projectBId },
+      'cross-branch-equipment-project');
+    assert.equal(crossEquipmentProject.status, 404);
+
+    const maintenanceB = await apiCall(env, token, 'POST', '/api/v2/energy-solar/maintenance', {
+      branch_id: 'branch_b',
+      project_id: projectBId,
+      site_name: 'Branch B Site',
+      customer_name: 'Branch B Customer',
+      frequency: 'QUARTERLY',
+      fee_minor: 1000,
+    }, 'maintenance-branch-b');
+    assert.equal(maintenanceB.status, 201);
+    const contractBId = (maintenanceB.data.contract as { id: string }).id;
+
+    const crossVisit = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      `/api/v2/energy-solar/maintenance/${contractBId}/visits`,
+      { branch_id: 'branch_a', technician_name: 'Unauthorized', findings: 'Wrong branch', payment_method: 'cash', billed_minor: 1000 },
+      'cross-branch-maintenance-visit');
+    assert.equal(crossVisit.status, 403);
+
+    const crossMaintenanceProject = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/maintenance',
+      { branch_id: 'branch_a', project_id: projectBId, site_name: 'Wrong Branch', customer_name: 'Customer', frequency: 'QUARTERLY', fee_minor: 1000 },
+      'cross-branch-maintenance-project');
+    assert.equal(crossMaintenanceProject.status, 404);
+
+    const paygB = await apiCall(env, token, 'POST', '/api/v2/energy-solar/payg/plans', {
+      branch_id: 'branch_b',
+      customer_name: 'Branch B PAYG Customer',
+      equipment_serial: 'EQ-BRANCH-B-001',
+      principal_minor: 600000,
+      deposit_minor: 100000,
+      cost_minor: 500000,
+      installment_count: 2,
+      interval_days: 30,
+    }, 'payg-branch-b');
+    assert.equal(paygB.status, 201);
+    const paygBId = (paygB.data.plan as { id: string }).id;
+
+    const crossPaygPayment = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/payg/payments',
+      { branch_id: 'branch_a', plan_id: paygBId, amount_minor: 100000, payment_method: 'cash', payment_date: '2026-12-17' },
+      'cross-branch-payg-payment');
+    assert.equal(crossPaygPayment.status, 403);
+
+    const crossPaygEquipment = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/payg/plans',
+      { branch_id: 'branch_a', customer_name: 'Wrong Branch', equipment_serial: 'EQ-BRANCH-B-001', principal_minor: 600000, deposit_minor: 100000, cost_minor: 500000, installment_count: 2, interval_days: 30 },
+      'cross-branch-payg-equipment');
+    assert.equal(crossPaygEquipment.status, 403);
+
+    const cylinderB = await apiCall(env, token, 'POST', '/api/v2/energy-solar/lpg/cylinders', {
+      branch_id: 'branch_b',
+      brand_name: 'ProGas',
+      size_kg: 13,
+      full_qty: 5,
+      empty_qty: 0,
+      deposit_per_cylinder_minor: 350000,
+      refill_price_minor: 280000,
+      refill_cost_minor: 220000,
+    }, 'lpg-branch-b');
+    assert.equal(cylinderB.status, 201);
+    const cylinderBId = (cylinderB.data.cylinder as { id: string }).id;
+
+    const crossLpg = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/lpg/transactions',
+      { branch_id: 'branch_a', cylinder_id: cylinderBId, tx_type: 'ISSUE_DEPOSIT', qty: 1, include_gas: true, payment_method: 'cash' },
+      'cross-branch-lpg-transaction');
+    assert.equal(crossLpg.status, 403);
+
+    const pumpB = await apiCall(env, token, 'POST', '/api/v2/energy-solar/fuel/pumps', {
+      branch_id: 'branch_b',
+      pump_code: 'PB',
+      nozzle_code: 'NB',
+      fuel_grade: 'PMS',
+      current_meter_litres: 1000,
+      unit_price_minor: 18500,
+      cost_price_minor: 16000,
+    }, 'fuel-pump-branch-b');
+    assert.equal(pumpB.status, 201);
+    const pumpBId = (pumpB.data.pump as { id: string }).id;
+
+    const crossFuel = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/fuel/reconcile',
+      { branch_id: 'branch_a', pump_id: pumpBId, attendant_name: 'Unauthorized', opening_meter_litres: 1000, closing_meter_litres: 1010, test_return_litres: 0, cash_collected_minor: 185000, mpesa_collected_minor: 0, card_collected_minor: 0, credit_collected_minor: 0 },
+      'cross-branch-fuel-reconcile');
+    assert.equal(crossFuel.status, 403);
+
+    const arrearsDenied = await staffApiCall(env, token, 'staff_energy_a', 'POST',
+      '/api/v2/energy-solar/payg/evaluate-arrears',
+      { as_of_date: '2026-12-17' }, 'branch-payg-arrears-denied');
+    assert.equal(arrearsDenied.status, 403);
+  } finally {
+    sqlite.close();
+  }
+});
+
