@@ -330,8 +330,9 @@ export const fraudDetectionModule: WorkerModule = {
           ? (resolveScopeBranch(ctx, rawBranch), '*')
           : resolveBranchId(ctx, rawBranch);
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as FraudRuleKey;
@@ -405,7 +406,7 @@ export const fraudDetectionModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fraud_detector_rules',
           `${branchId}:${ruleKey}:${effectiveFrom}`,
           responsePayload,
@@ -809,8 +810,9 @@ export const fraudDetectionModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchScope = resolveScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      const scopedIdempotencyKey = `${branchScope}:${idempotencyKey}`;
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay, 200);
       const asOfDate = cleanText(body.as_of_date, 10) || todayIsoDate();
       const lookbackDays = Math.max(
@@ -1025,7 +1027,7 @@ export const fraudDetectionModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fraud_scan_runs',
           runId,
           responsePayload,
