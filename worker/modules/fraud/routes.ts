@@ -325,10 +325,8 @@ export const fraudDetectionModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? (resolveScopeBranch(ctx, rawBranch), '*')
-          : resolveBranchId(ctx, rawBranch);
+      const resolvedBranchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchId = resolvedBranchScope === '__consolidated__' ? '*' : resolvedBranchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
       const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
