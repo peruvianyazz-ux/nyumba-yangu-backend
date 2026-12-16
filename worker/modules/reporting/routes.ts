@@ -84,13 +84,22 @@ async function assertReportingRecordIdBusiness(
   db: Env['DB'],
   table: 'entity_accounting_policies' | 'reporting_policy_rules' | 'entity_note_disclosures',
   recordId: string,
-  businessId: string
+  businessId: string,
+  ctx: BusinessContext,
+  targetEntityId: string | null
 ): Promise<void> {
   const existing = await db
-    .prepare(`SELECT business_id FROM ${table} WHERE id = ? LIMIT 1`)
+    .prepare(`SELECT business_id, legal_entity_id FROM ${table} WHERE id = ? LIMIT 1`)
     .bind(recordId)
-    .first<{ business_id: string }>();
+    .first<{ business_id: string; legal_entity_id: string | null }>();
   if (existing && existing.business_id !== businessId) {
+    throw new GuardError(409, 'ID_CONFLICT', 'A record with this id already exists.');
+  }
+  const entityScope = reportingEntityScope(ctx);
+  if (
+    existing && entityScope.restricted &&
+    (!existing.legal_entity_id || existing.legal_entity_id !== targetEntityId || !entityScope.entityIds.includes(existing.legal_entity_id))
+  ) {
     throw new GuardError(409, 'ID_CONFLICT', 'A record with this id already exists.');
   }
 }
@@ -623,7 +632,7 @@ export const reportingModule: WorkerModule = {
         .catch(() => null);
 
       const targetId = existingSameEffective?.id || policyId;
-      await assertReportingRecordIdBusiness(env.DB, 'entity_accounting_policies', targetId, businessId);
+      await assertReportingRecordIdBusiness(env.DB, 'entity_accounting_policies', targetId, businessId, ctx, legalEntityId);
       const payload = { ok: true, policy_id: targetId, legal_entity_id: legalEntityId };
 
       await runBatch(env.DB, [
@@ -729,7 +738,7 @@ export const reportingModule: WorkerModule = {
           : 'NEEDS_VERIFICATION';
 
       const ruleId = cleanId(body.id, 'rpr');
-      await assertReportingRecordIdBusiness(env.DB, 'reporting_policy_rules', ruleId, businessId);
+      await assertReportingRecordIdBusiness(env.DB, 'reporting_policy_rules', ruleId, businessId, ctx, legalEntityId);
       const nowIso = new Date().toISOString();
       const payload = { ok: true, rule_id: ruleId, rule_code: ruleCode };
 
@@ -829,7 +838,7 @@ export const reportingModule: WorkerModule = {
           : 'NEEDS_VERIFICATION';
 
       const noteId = cleanId(body.id, 'note');
-      await assertReportingRecordIdBusiness(env.DB, 'entity_note_disclosures', noteId, businessId);
+      await assertReportingRecordIdBusiness(env.DB, 'entity_note_disclosures', noteId, businessId, ctx, legalEntityId);
       const nowIso = new Date().toISOString();
       const payload = { ok: true, note_code: noteCode, period_ym: periodYm };
 
