@@ -2,7 +2,7 @@ import type { Product } from './types.ts';
 
 export const DEFAULT_PRODUCTS: ReadonlyArray<readonly [string, string, string]> = [
   // Pantry & Kitchen — Grains & Flour (22)
-  ['White Maize Flour (Unga)', 'Pantry & Kitchen', 'Weekly'],
+  ['White Maize Flour', 'Pantry & Kitchen', 'Weekly'],
   ['Fortified Maize Flour', 'Pantry & Kitchen', 'Weekly'],
   ['Wimbi (Finger Millet) Flour', 'Pantry & Kitchen', 'Monthly'],
   ['Sorghum Flour', 'Pantry & Kitchen', 'Monthly'],
@@ -28,7 +28,7 @@ export const DEFAULT_PRODUCTS: ReadonlyArray<readonly [string, string, string]> 
   ['Yellow Beans (Mwitemania)', 'Pantry & Kitchen', 'Biweekly'],
   ['Red Kidney Beans (Nyayo)', 'Pantry & Kitchen', 'Biweekly'],
   ['Rosecoco Beans', 'Pantry & Kitchen', 'Biweekly'],
-  ['Green Grams (Ndengu)', 'Pantry & Kitchen', 'Biweekly'],
+  ['Green Grams', 'Pantry & Kitchen', 'Biweekly'],
   ['Black Beans (Njahi)', 'Pantry & Kitchen', 'Monthly'],
   ['Pigeon Peas (Mbaazi)', 'Pantry & Kitchen', 'Monthly'],
   ['Cowpeas (Kunde)', 'Pantry & Kitchen', 'Monthly'],
