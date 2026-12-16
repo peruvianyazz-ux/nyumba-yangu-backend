@@ -693,7 +693,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/energy-solar/maintenance/:id/visits": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/energy-solar/payg/plans": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/energy-solar/payg/payments": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
-  "POST /api/v2/energy-solar/payg/evaluate-arrears": {"kind":"business","permission":"inventory.adjust","branchScope":"none"},
+  "POST /api/v2/energy-solar/payg/evaluate-arrears": {"kind":"business","permission":"inventory.adjust","branchScope":"consolidated"},
   "POST /api/v2/energy-solar/lpg/cylinders": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/energy-solar/lpg/transactions": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/energy-solar/fuel/pumps": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
