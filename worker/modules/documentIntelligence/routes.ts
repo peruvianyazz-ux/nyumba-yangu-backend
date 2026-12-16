@@ -1755,6 +1755,10 @@ export const documentIntelligenceModule: WorkerModule = {
     // 11. Per-field accuracy & confidence calibration report (bounded queries)
     router.get('/api/v2/document-intelligence/accuracy', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (branchScope !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Document intelligence accuracy data is business-wide and requires consolidated access.');
+      }
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const docType = cleanText(url.searchParams.get('document_type'), 32);
