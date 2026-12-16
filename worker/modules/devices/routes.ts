@@ -21,6 +21,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -287,22 +288,27 @@ export const devicesSyncModule: WorkerModule = {
   register(router) {
     router.get('/api/v2/devices', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sync:read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'sync:read', branchId || undefined);
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
+      const bindings = branchId ? [businessId, branchId] : [businessId];
 
       const res = await env.DB.prepare(
         `SELECT business_id, device_id, branch_id, label, platform, last_seen, last_sync_at, created_at, updated_at
          FROM devices
-         WHERE business_id = ?
+         WHERE business_id = ?${branchClause}
          ORDER BY last_seen DESC
          LIMIT 50`
       )
-        .bind(businessId)
+        .bind(...bindings)
         .all<DeviceDbRow>();
 
       return jsonResponse({
         ok: true,
         business_id: businessId,
+        branch_id: branchId || '__consolidated__',
         devices: res.results || [],
       });
     });
@@ -315,11 +321,6 @@ export const devicesSyncModule: WorkerModule = {
       requirePermission(ctx, 'sync:write', branchId);
       const idempotencyKey = extractIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) {
-        return jsonResponse({ ...replay, idempotent_replay: true });
-      }
-
       const deviceId =
         typeof body.device_id === 'string' ? body.device_id.trim().slice(0, 96) : '';
       const label =
@@ -331,6 +332,22 @@ export const devicesSyncModule: WorkerModule = {
 
       if (!deviceId) {
         throw new GuardError(400, 'MISSING_DEVICE_ID', 'device_id is required.');
+      }
+
+      const existingDevice = await env.DB.prepare(
+        'SELECT branch_id FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
+      )
+        .bind(businessId, deviceId)
+        .first<{ branch_id: string }>();
+      if (existingDevice) {
+        const existingBranchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
+        requirePermission(ctx, 'sync:write', existingBranchId);
+      }
+
+      const scopedIdempotencyKey = idempotencyKey ? `${branchId}:${idempotencyKey}` : null;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) {
+        return jsonResponse({ ...replay, idempotent_replay: true });
       }
 
       const nowIso = new Date().toISOString();
@@ -373,7 +390,7 @@ export const devicesSyncModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey!,
             'devices',
             deviceId,
             responsePayload,
@@ -388,7 +405,6 @@ export const devicesSyncModule: WorkerModule = {
 
     router.post('/api/v2/devices/heartbeat', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sync:write');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const deviceId =
@@ -396,6 +412,17 @@ export const devicesSyncModule: WorkerModule = {
       if (!deviceId) {
         throw new GuardError(400, 'MISSING_DEVICE_ID', 'device_id is required.');
       }
+
+      const existingDevice = await env.DB.prepare(
+        'SELECT branch_id FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
+      )
+        .bind(businessId, deviceId)
+        .first<{ branch_id: string }>();
+      if (!existingDevice) {
+        throw new GuardError(404, 'DEVICE_NOT_FOUND', 'Device not found for this business.');
+      }
+      const branchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
+      requirePermission(ctx, 'sync:write', branchId);
 
       const nowIso = new Date().toISOString();
       const lastSyncAt =
@@ -408,9 +435,9 @@ export const devicesSyncModule: WorkerModule = {
          SET last_seen = ?,
              last_sync_at = COALESCE(?, last_sync_at),
              updated_at = ?
-         WHERE business_id = ? AND device_id = ?`
+         WHERE business_id = ? AND device_id = ? AND branch_id = ?`
       )
-        .bind(nowIso, lastSyncAt, nowIso, businessId, deviceId)
+        .bind(nowIso, lastSyncAt, nowIso, businessId, deviceId, branchId)
         .run();
 
       return jsonResponse({
