@@ -193,7 +193,7 @@ test('fixed-asset rule IDs cannot overwrite another business', async () => {
     ).get('shared_fixed_asset_rule') as {
       business_id: string; rule_code: string; rule_name: string; numeric_value: number;
     };
-    assert.deepEqual(protectedRow, {
+    assert.deepEqual({ ...protectedRow }, {
       business_id: 'biz_b',
       rule_code: 'TEST_RATE',
       rule_name: 'Business B protected rule',
@@ -333,7 +333,7 @@ test('fixed-asset location upserts cannot move a location across branches', asyn
     const row = sqlite.prepare(
       'SELECT branch_id, name FROM fixed_asset_locations WHERE business_id = ? AND code = ?'
     ).get('biz_location', 'HQ') as { branch_id: string; name: string };
-    assert.deepEqual(row, { branch_id: 'branch_a', name: 'Main Location' });
+    assert.deepEqual({ ...row }, { branch_id: 'branch_a', name: 'Main Location' });
   } finally {
     sqlite.close();
   }
@@ -411,7 +411,7 @@ test('lease schedule posting checks stored lease branch before replay or line ac
     const row = sqlite.prepare(
       'SELECT branch_id, status FROM fixed_asset_leases WHERE business_id = ? AND id = ?'
     ).get('biz_lease_scope', 'lease_branch_b') as { branch_id: string; status: string };
-    assert.deepEqual(row, { branch_id: 'branch_b', status: 'ACTIVE' });
+    assert.deepEqual({ ...row }, { branch_id: 'branch_b', status: 'ACTIVE' });
   } finally {
     sqlite.close();
   }
