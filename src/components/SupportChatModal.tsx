@@ -197,26 +197,26 @@ function renderStatusTicks(opts: {
 
 const CHAT_THEMES = {
   consumer: {
-    shellBg: '#090D16',
-    shadow: 'shadow-slate-950/75',
-    auraTop: 'radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(79,70,229,0.08) 55%, rgba(9,13,22,0) 75%)',
-    sidebarBg: '#0D1320',
-    headerBg: 'rgba(13, 19, 32, 0.92)',
-    activeRowBg: 'rgba(37, 99, 235, 0.18)',
-    activeRowBorder: 'rgba(56, 189, 248, 0.42)',
-    unreadPill: 'bg-[#38BDF8] text-slate-950',
-    unreadTime: 'text-[#38BDF8]',
-    accentText: 'text-sky-300',
+    shellBg: '#111418',
+    shadow: 'shadow-black/55',
+    auraTop: 'radial-gradient(circle, rgba(202,210,218,0.12) 0%, rgba(125,137,149,0.055) 55%, rgba(17,20,24,0) 78%)',
+    sidebarBg: '#171B20',
+    headerBg: 'rgba(23, 27, 32, 0.90)',
+    activeRowBg: 'rgba(210, 218, 225, 0.09)',
+    activeRowBorder: 'rgba(210, 218, 225, 0.18)',
+    unreadPill: 'bg-[#D9E0E6] text-[#20262C]',
+    unreadTime: 'text-[#D9E0E6]',
+    accentText: 'text-[#D9E0E6]',
     accentSub: 'text-slate-300/75',
-    myBubbleBg: 'linear-gradient(135deg, #2563EB 0%, #4F46E5 100%)',
-    myBubbleBorder: '1px solid rgba(129, 140, 248, 0.30)',
-    otherBubbleBg: '#162033',
-    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.09)',
-    composerBg: '#11192A',
-    composerBorder: '1px solid rgba(148, 163, 184, 0.22)',
-    sendBtnBg: 'linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%)',
-    plusFabBg: 'linear-gradient(135deg, #38BDF8 0%, #2563EB 100%)',
-    badgeLabel: 'Maze Direct & Stores',
+    myBubbleBg: '#24292F',
+    myBubbleBorder: '1px solid rgba(255, 255, 255, 0.08)',
+    otherBubbleBg: '#353C44',
+    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.10)',
+    composerBg: '#20252B',
+    composerBorder: '1px solid rgba(220, 228, 235, 0.14)',
+    sendBtnBg: '#D6DDE3',
+    plusFabBg: '#D6DDE3',
+    badgeLabel: 'Maze Messages',
   },
   business: {
     shellBg: '#0B141A',
@@ -715,16 +715,18 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     ? isAdmin
       ? 'Broadcast important updates to everyone on Maze'
       : 'Official platform notices · Admin posts only'
-    : isPeerThread && (activeThreadSummary?.shop_name || activeSearchPeer?.shop_name)
-      ? `@${activeThreadSummary?.username || activeSearchPeer?.username} · Verified Business Chat`
-      : theme.badgeLabel;
+    : isPeerThread && activeThreadSummary?.role === 'vendor'
+      ? activeThreadSummary.subtitle || 'Ask about products, availability, prices or services.'
+      : isPeerThread
+        ? 'A place to catch up, share ideas and stay connected.'
+        : theme.badgeLabel;
 
   const totalUnread = threads.reduce((acc, t) => acc + (t.unread || 0), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/72 backdrop-blur-md p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-stretch justify-stretch bg-slate-950/82 backdrop-blur-xl p-0">
       <div
-        className={`relative w-full max-w-4xl rounded-[26px] border border-white/15 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[330px_1fr] md:grid-rows-[minmax(0,1fr)] h-[90vh] max-h-[760px] overflow-hidden text-white`}
+        className={`relative w-full max-w-none rounded-none border-0 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] h-[100dvh] min-h-0 max-h-none overflow-hidden text-white`}
         style={{ background: theme.shellBg }}
         role="dialog"
         aria-modal="true"
@@ -956,7 +958,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               aria-label="Open Maze Support"
               className="pointer-events-auto p-0.5 rounded-full bg-black/80 border border-sky-400/35 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
             >
-              <EnergyOrb size="sm" active={sending || loading} />
+              <EnergyOrb size="sm" tone={appMode === "business" ? "business" : "neutral"} active={sending || loading} />
             </button>
             <button
               type="button"
@@ -1023,7 +1025,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               </button>
 
               {!isAnnouncements && !isPeerThread && !isAdmin ? (
-                <EnergyOrb size="sm" active={sending || loading || Boolean(draft.trim())} />
+                <EnergyOrb size="sm" tone={appMode === "business" ? "business" : "neutral"} active={sending || loading || Boolean(draft.trim())} />
               ) : (
                 <StoreAvatar
                   icon={
@@ -1182,6 +1184,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 ) : (
                   <EnergyOrb
                     size="lg"
+                    tone={appMode === 'business' ? 'business' : 'neutral'}
                     active={sending || loading || Boolean(draft.trim())}
                     className="mb-5"
                   />

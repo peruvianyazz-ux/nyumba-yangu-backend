@@ -4,6 +4,7 @@ interface EnergyOrbProps {
   size?: 'sm' | 'md' | 'lg';
   active?: boolean;
   className?: string;
+  tone?: 'neutral' | 'business';
 }
 
 const SIZE_CONFIG: Record<
@@ -32,6 +33,7 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
   size = 'lg',
   active = false,
   className = '',
+  tone = 'neutral',
 }) => {
   const cfg = SIZE_CONFIG[size];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -109,21 +111,24 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
         cy,
         px * 0.48
       );
-      coreGlow.addColorStop(0, 'rgba(56, 189, 248, 0.20)');
-      coreGlow.addColorStop(0.55, 'rgba(99, 102, 241, 0.12)');
-      coreGlow.addColorStop(0.85, 'rgba(168, 85, 247, 0.08)');
+      coreGlow.addColorStop(0, tone === 'business' ? 'rgba(110, 190, 145, 0.18)' : 'rgba(226, 232, 238, 0.18)');
+      coreGlow.addColorStop(0.55, tone === 'business' ? 'rgba(56, 132, 94, 0.10)' : 'rgba(148, 163, 174, 0.10)');
+      coreGlow.addColorStop(0.85, tone === 'business' ? 'rgba(24, 82, 58, 0.07)' : 'rgba(90, 101, 112, 0.07)');
       coreGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = coreGlow;
       ctx.beginPath();
       ctx.arc(cx, cy, px * 0.49, 0, Math.PI * 2);
       ctx.fill();
 
-      const rotY = t * 0.38;
-      const rotX = 0.35 + Math.sin(t * 0.27) * 0.18;
+      const rotY = t * (activeRef.current ? 0.92 : 0.34);
+      const rotX = 0.35 + Math.sin(t * (activeRef.current ? 0.72 : 0.27)) * (activeRef.current ? 0.34 : 0.18);
+      const rotZ = activeRef.current ? Math.sin(t * 0.58) * 0.24 : Math.sin(t * 0.18) * 0.06;
       const cosY = Math.cos(rotY);
       const sinY = Math.sin(rotY);
       const cosX = Math.cos(rotX);
       const sinX = Math.sin(rotX);
+      const cosZ = Math.cos(rotZ);
+      const sinZ = Math.sin(rotZ);
 
       const ampBoost = activeRef.current || hoverRef.current ? 1.28 : 1.0;
 
@@ -145,16 +150,18 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
         const z1 = x0 * sinY + z0 * cosY;
         const y2 = y0 * cosX - z1 * sinX;
         const z2 = y0 * sinX + z1 * cosX;
+        const x3 = x1 * cosZ - y2 * sinZ;
+        const y3 = x1 * sinZ + y2 * cosZ;
 
         const perspective = 1 / (1 - z2 / (px * 2.1));
-        const sx = cx + x1 * perspective;
-        const sy = cy + y2 * perspective;
+        const sx = cx + x3 * perspective;
+        const sy = cy + y3 * perspective;
 
         projected[i] = {
           sx,
           sy,
           z: z2 / baseR, // roughly -1.25 .. +1.25
-          yNorm: Math.max(0, Math.min(1, (y2 / (baseR * 1.25) + 1) * 0.5)), // 0 top .. 1 bottom
+          yNorm: Math.max(0, Math.min(1, (y3 / (baseR * 1.25) + 1) * 0.5)), // 0 top .. 1 bottom
           crest: Math.max(0, Math.min(1, (disp / 0.25 + 0.5))),
         };
       }
@@ -168,13 +175,13 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
         const alpha = 0.14 + depth * 0.84;
         const radius = (0.45 + depth * 0.85 + pt.crest * 0.18) * cfg.dotScale;
 
-        // Smooth electric cyan (top/crests) -> sky/cobalt -> lavender-violet (bottom/folds)
-        const violetMix = Math.max(0, Math.min(1, pt.yNorm * 0.92 + (1 - pt.crest) * 0.28 - 0.15));
-        const rCol = Math.round(56 + violetMix * (192 - 56) + pt.crest * (1 - violetMix) * 85);
-        const gCol = Math.round(210 - violetMix * (210 - 118) + pt.crest * 28);
-        const bCol = Math.round(252 - violetMix * 6);
+        // Graphite-to-ivory consumer palette; restrained forest-mint for business chat.
+        const shade = Math.max(0, Math.min(1, pt.yNorm * 0.72 + (1 - pt.crest) * 0.24));
+        const rCol = tone === 'business' ? Math.round(42 + shade * 142) : Math.round(82 + shade * 150);
+        const gCol = tone === 'business' ? Math.round(104 + shade * 126) : Math.round(91 + shade * 154);
+        const bCol = tone === 'business' ? Math.round(75 + shade * 112) : Math.round(102 + shade * 152);
 
-        ctx.fillStyle = `rgba(${Math.min(255, rCol)}, ${Math.min(255, gCol)}, ${Math.min(255, bCol)}, ${alpha.toFixed(3)})`;
+        ctx.fillStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${alpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(pt.sx, pt.sy, radius, 0, Math.PI * 2);
         ctx.fill();
@@ -215,17 +222,22 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       style={{
         boxShadow:
           size === 'sm'
-            ? '0 0 14px rgba(56, 189, 248, 0.36), inset 0 0 8px rgba(168, 85, 247, 0.24)'
-            : '0 0 36px rgba(56, 189, 248, 0.28), 0 12px 32px rgba(124, 58, 237, 0.26), inset 0 0 18px rgba(56, 189, 248, 0.14)',
-        border: '1px solid rgba(125, 211, 252, 0.26)',
+            ? tone === 'business'
+              ? '0 0 14px rgba(110, 190, 145, 0.22), inset 0 0 8px rgba(110, 190, 145, 0.12)'
+              : '0 0 14px rgba(210, 220, 228, 0.20), inset 0 0 8px rgba(148, 163, 174, 0.10)'
+            : tone === 'business'
+              ? '0 0 30px rgba(110, 190, 145, 0.20), inset 0 0 18px rgba(110, 190, 145, 0.10)'
+              : '0 0 30px rgba(210, 220, 228, 0.18), inset 0 0 18px rgba(148, 163, 174, 0.09)',
+        border: tone === 'business' ? '1px solid rgba(110, 190, 145, 0.24)' : '1px solid rgba(210, 220, 228, 0.22)',
       }}
     >
-      {/* Subtle outer cyan/violet atmospheric halo */}
+      {/* Soft monochrome or forest halo, matched to the active messenger surface. */}
       <div
-        className="maze-orb-pulse pointer-events-none absolute -inset-2.5 rounded-full blur-xl opacity-70"
+        className="maze-orb-pulse pointer-events-none absolute -inset-2.5 rounded-full blur-xl opacity-65"
         style={{
-          background:
-            'radial-gradient(circle, rgba(56,189,248,0.34) 0%, rgba(99,102,241,0.22) 52%, rgba(168,85,247,0.14) 76%, rgba(0,0,0,0) 100%)',
+          background: tone === 'business'
+            ? 'radial-gradient(circle, rgba(110,190,145,0.24) 0%, rgba(56,132,94,0.12) 55%, rgba(0,0,0,0) 100%)'
+            : 'radial-gradient(circle, rgba(210,220,228,0.22) 0%, rgba(110,123,136,0.12) 55%, rgba(0,0,0,0) 100%)',
         }}
       />
       <canvas
