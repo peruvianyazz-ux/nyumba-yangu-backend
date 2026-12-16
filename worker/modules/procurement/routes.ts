@@ -2425,13 +2425,13 @@ export const procurementModule: WorkerModule = {
             .prepare('SELECT id, legal_entity_id, branch_id, supplier_id, bill_no, total_minor, status FROM ap_bills WHERE business_id = ? AND id = ? LIMIT 1')
             .bind(businessId, linkedBillId)
             .first<{ id: string; legal_entity_id: string | null; branch_id: string; supplier_id: string; bill_no: string; total_minor: number; status: string }>();
-          const normalizedBillNo = billNo.trim().replace(/\\s+/g, ' ').toUpperCase();
+          const normalizedBillNo = billNo.trim().replace(/\s+/g, ' ').toUpperCase();
           if (
             !linkedBill ||
             linkedBill.branch_id !== branchId ||
             linkedBill.supplier_id !== poRow.supplier_id ||
             (linkedBill.legal_entity_id && poRow.legal_entity_id && linkedBill.legal_entity_id !== poRow.legal_entity_id) ||
-            linkedBill.bill_no.trim().replace(/\\s+/g, ' ').toUpperCase() !== normalizedBillNo ||
+            linkedBill.bill_no.trim().replace(/\s+/g, ' ').toUpperCase() !== normalizedBillNo ||
             !['OPEN', 'PARTIAL'].includes(linkedBill.status)
           ) {
             throw new GuardError(404, 'BILL_NOT_FOUND', 'Supplier bill not found for this purchase order.');
