@@ -174,6 +174,24 @@ test('procurement branch rules, price comparisons and reorder drafts stay within
     assert.ok(rowsB.some((row) => row.id === 'rule_branch_b'));
     assert.ok(!rowsB.some((row) => row.id === 'rule_branch_a'));
 
+    const ruleWriteA = await call(env, 'token_proc_scope', 'POST', '/api/v2/procurement/rules', {
+      branch_id: 'branch_a', rule_key: 'MATCH_QTY_TOLERANCE_BPS', value_int: 150,
+      effective_from: '2026-12-17', idempotency_key: 'same-rule-key',
+    }, 'staff_proc_a');
+    const ruleWriteB = await call(env, 'token_proc_scope', 'POST', '/api/v2/procurement/rules', {
+      branch_id: 'branch_b', rule_key: 'MATCH_QTY_TOLERANCE_BPS', value_int: 250,
+      effective_from: '2026-12-17', idempotency_key: 'same-rule-key',
+    }, 'staff_proc_b');
+    assert.equal(ruleWriteA.status, 200);
+    assert.equal(ruleWriteB.status, 200);
+    assert.equal(ruleWriteB.json.deduplicated, undefined);
+    const writtenRulesA = ruleWriteA.json.rules as Array<{ branch_id: string }>;
+    const writtenRulesB = ruleWriteB.json.rules as Array<{ branch_id: string }>;
+    assert.ok(writtenRulesA.some((rule) => rule.branch_id === 'branch_a'));
+    assert.ok(!writtenRulesA.some((rule) => rule.branch_id === 'branch_b'));
+    assert.ok(writtenRulesB.some((rule) => rule.branch_id === 'branch_b'));
+    assert.ok(!writtenRulesB.some((rule) => rule.branch_id === 'branch_a'));
+
     insertReorderInputs(sqlite, 'biz_proc_scope', 'branch_a', 'sku_a', 'supplier_a', 100, now);
     insertReorderInputs(sqlite, 'biz_proc_scope', 'branch_b', 'sku_b', 'supplier_b', 10, now);
     // A cheaper price in branch B must not influence branch A's recommendation for its own SKU.
