@@ -205,13 +205,27 @@
 
 .maze-header-shell {
   position: sticky;
-  top: 0;
+  top: 8px;
   z-index: 40;
+  width: calc(100% - 24px);
+  margin: 8px 12px 0;
+  overflow: clip;
+  border: 1px solid rgba(35, 48, 62, 0.09);
+  border-radius: 18px;
   background: rgba(248, 250, 251, 0.72);
-  border-bottom: 1px solid rgba(35, 48, 62, 0.08);
+  box-shadow: 0 8px 26px rgba(23, 32, 43, 0.075);
   backdrop-filter: blur(18px) saturate(1.18);
   -webkit-backdrop-filter: blur(18px) saturate(1.18);
-  transition: background 180ms ease, box-shadow 180ms ease;
+  transition: background 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+@media (max-width: 639px) {
+  .maze-header-shell {
+    top: 5px;
+    width: calc(100% - 16px);
+    margin: 6px 8px 0;
+    border-radius: 14px;
+  }
 }
 
 .maze-header-floating {

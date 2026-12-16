@@ -177,9 +177,9 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
 
         // Graphite-to-ivory consumer palette; restrained forest-mint for business chat.
         const shade = Math.max(0, Math.min(1, pt.yNorm * 0.72 + (1 - pt.crest) * 0.24));
-        const rCol = tone === 'business' ? Math.round(42 + shade * 142) : Math.round(82 + shade * 150);
-        const gCol = tone === 'business' ? Math.round(104 + shade * 126) : Math.round(91 + shade * 154);
-        const bCol = tone === 'business' ? Math.round(75 + shade * 112) : Math.round(102 + shade * 152);
+        const rCol = tone === 'business' ? Math.round(42 + shade * 142) : Math.round(88 + shade * 150);
+        const gCol = tone === 'business' ? Math.round(104 + shade * 126) : Math.round(91 + shade * 151);
+        const bCol = tone === 'business' ? Math.round(75 + shade * 112) : Math.round(94 + shade * 152);
 
         ctx.fillStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${alpha.toFixed(3)})`;
         ctx.beginPath();

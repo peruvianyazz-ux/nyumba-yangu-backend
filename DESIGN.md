@@ -8,20 +8,21 @@
 
 ## 1. Multi-Surface Architecture & Flavor System
 
-Maze builds from a single React 19 + Tailwind CSS v4 codebase driven by `VITE_APP_FLAVOR` (`unified` | `consumer` | `business`) and runtime portal state (`consumer` | `vendor`).
+Maze uses one React 19 + Tailwind CSS v4 application with `VITE_APP_FLAVOR` (`unified` | `consumer` | `business`) and runtime portal state (`consumer` | `vendor`). Shared typography, spacing, glass surfaces, accessibility and interaction rules should feel consistent; each business vertical retains its meaningful identity colour.
 
-| Surface / Route | App Branding | Visual Idiom | Primary Accent | Page Canvas |
-| :--- | :--- | :--- | :--- | :--- |
-| **Consumer Shell** (`Calendar`, `Purchases`, `Planner`, `Summary`, `Downloads`) | **Maze® — Nyumba Yangu** | **Editorial Photo Hero + Bento** | `#1F5FCF` (Consumer Blue) / `#E03A26` (Nav underline) | `#F4F5F7` (`.warm-bento-canvas`) |
-| **Maze® Mall** (`/marketplace`, `/store/:slug`, `Prices -> Vendors`) | **Maze® Mall** | **Supermarket Red Retail Grid** | `#E03A26` (Hover `#C8321F`) | `#F4F5F7` / `#F6F6F4` |
-| **Community Price Directory** (`Prices` non-vendor subtabs) | **Maze® Prices** | **Warm Parchment Directory** | `#0F5132` (Forest Green) | `#FAF8F4` (`border-[#E6DFD3]`) |
-| **Business Counter & Ledger** (`BusinessApp`, `ERP`, `Personal Finance`, `More`, `Admin`) | **Maze® Business** (or Vertical `appTitle`) | **Actuarial Flat Merchant** | `#0F5132` / `#2EAB48` / `vertical.theme.primaryHex` | `#F4F5F7` / `#F6F7F5` |
-| **Auth / Messenger / Orb** (`AuthScreen`, `SupportChatModal`, `EnergyOrb`) | Portal-adaptive | **Atmospheric Frosted / Obsidian Glass** | Emerald (`#25D366` / `#a3e635`) or Cobalt (`#2563EB` / `#38BDF8`) | Dark WebP overlay / `#090D16` / `#0B141A` |
+| Surface | Visual direction | Colour direction |
+| :--- | :--- | :--- |
+| **Consumer shell** | Warm, lively, photo-led layouts; compact editorial panels; no oversized promotional hero blocks | Soft ivory, graphite, slate and restrained blue; real product/lifestyle photography supplies colour |
+| **Maze Mall & price directory** | Clear retail/product browsing with useful filters and compact product cards | Existing retail and category accents remain purposeful; avoid decorative gradients and purple |
+| **Business counter & ERP** | Dense but calm merchant workspace; grouped tools, labelled categories and role-aware navigation | Existing vertical identity colours for primary actions and statuses; neutral shared surfaces |
+| **Messaging** | Full-viewport, two-pane conversation workspace with neutral charcoal consumer theme | Graphite and silver for consumer; restrained green for business; incoming bubbles lighter than outgoing |
+| **Authentication** | Deliberate desktop split layout; compact mobile form; frosted panels | Existing brand colours softened by neutral glass and high-contrast text |
 
-### Dynamic HTML Theme & Manifest Tokens (`index.html` & `src/App.tsx`)
-- `<body class="bg-[#F6F7F5] text-[#0F172A]">` (overridden by `.warm-bento-canvas` `#F4F5F7` inside primary shells).
-- `<meta name="theme-color">`: `#0F5132` default in HTML; dynamically updated at runtime to `#2EAB48` in `vendor` (Business) portal and `#1F5FCF` in `consumer` portal.
-- Manifests: `/manifest.json` (`unified`), `/manifest-consumer.json` (`consumer`), `/manifest-business.json` (`business`).
+### Runtime appearance
+- Light and Dark are persistent user preferences selected under Personalization.
+- Use shared CSS variables for canvas, surface, ink, muted text, border and accent. Components must remain readable in both modes; avoid hard-coded light-only text on dark surfaces.
+- Navigation stays visible while scrolling using a floating, translucent, blurred surface with a subtle edge and shadow.
+- Manifests remain `/manifest.json` (`unified`), `/manifest-consumer.json` (`consumer`), and `/manifest-business.json` (`business`). Preserve existing route and portal behaviour.
 
 ---
 
@@ -198,23 +199,19 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
 - **Purchases 5-Subtab Workflow:** Dedicated operational tabs covering Restock/Receiving, Supplier Ledger/Credit, Shifts & Z-Reports, Expenses/Supplies, and Vertical-specific Intake (e.g., Fleet Dispatch, Ingredients, Events Ops).
 
 ### D. Consumer Analytical Views (`CalendarView`, `PlannerView`, `PurchasesView`, `SummaryView`, `DownloadsView`, `PersonalFinanceConsole`)
-- **Editorial Photo Hero (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`):** `rounded-3xl bg-[#0F172A] overflow-hidden relative` with full-bleed photo and directional navy gradient overlay `from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45`, crisp white headline, `#1F5FCF` blue CTAs, and `.bento-glass` cards below.
+- **Consumer page introductions:** use compact, useful page headings and contextual controls. Use real product or lifestyle photos where they add information; do not add oversized hero banners, dark gradient overlays or decorative AI dashboard illustrations.
 - **`PersonalFinanceConsole.tsx`:** Clean clinical slate (`bg-white border border-slate-200 rounded-lg`), 5-column KPI strip, `#0F5132` Export Excel button, `#E03A26` Export PDF button, `tabular-nums` currency tables, and Monte Carlo budget overrun horizontal progress bars.
 
 ### E. Auth Screen (`AuthScreen.tsx`)
-- Full-bleed WebP scenic backdrop (`auth_bg_business.webp` for Vendor, `auth_bg_consumer.webp` for Consumer) overlaid with deep emerald (`#062114` / `#0d3622`) or midnight cobalt (`#08142b` / `#102a56`) radial + linear gradients.
-- Top-right `Household` / `Business` pill switcher (only shown in `unified` flavor).
-- Centered frosted glass container: `background: rgba(255, 255, 255, 0.14–0.15)`, `backdrop-filter: blur(18–22px) saturate(155–160%)`, `rounded-[24px]` (Business) or `rounded-[28px]` (Consumer), `1px solid rgba(255,255,255,0.28)`.
-- Primary submit buttons: Vibrant lime-emerald gradient (`#a3e635 → #10b981`) in Business mode or sky-cobalt gradient (`#3b8ec5 → #2563eb → #1d4ed8`) in Consumer mode, paired with high-contrast white Google Sign-In button (`bg-white text-slate-900`).
-- Legal / Setup modal: `bg-slate-900/50 backdrop-blur-sm` overlay with `rounded-3xl` card.
+- Desktop uses a deliberate two-column composition: a concise brand/context panel and a properly sized sign-in form; mobile retains a compact, touch-friendly single-column layout.
+- Keep the existing portal switcher and authentication methods. Use a frosted glass card, quiet neutral surfaces and the portal's existing restrained accent; preserve high contrast and clear form hierarchy.
+- Legal / Setup dialogs retain accessible focus, keyboard dismissal and the shared glass treatment.
 
 ### F. Dual-Mode Support Chat & EnergyOrb (`SupportChatModal.tsx`, `EnergyOrb.tsx`)
-- **Shell:** Obsidian dark modal (`rounded-[26px]`, `max-w-5xl`), dual-pane layout (Left thread list `w-full md:w-[320px]`, Right active thread) with `.maze-chat-doodle` faint tiled SVG wallpaper (`96x96`).
-- **Mode Themes (`appMode`):**
-  - `consumer` (Midnight Indigo): Surfaces `#090D16` / `#0D1320`, sent bubbles `linear-gradient(135deg, #2563EB, #4F46E5)`, accent `#38BDF8`.
-  - `business` (WhatsApp Obsidian Emerald): Surfaces `#0B141A` / `#111B21`, sent bubbles `#005C4B`, accents `#25D366` / `#00A884`.
-- **Chat Visuals:** `.maze-ig-ring` (`linear-gradient(135deg, #25D366 0%, #0EA5E9 52%, #8B5CF6 100%)`, `padding: 2px`) around active avatars; double checkmarks (`#38BDF8` sky-blue when read, muted slate when delivered, `text-amber-300` clock when offline-queued).
-- **Support Assistant Header (`EnergyOrb.tsx`):** Animated 3D radial/particle `<canvas>` orb (`sm` `44px`, `md` `80px`, `lg` `144px`) paired with `.maze-orb-pulse` / `.maze-orb-spin` / `.maze-orb-counter` / `.maze-orb-drift`.
+- **Shell:** Full-viewport conversation workspace on desktop and mobile, with a thread list and active conversation pane. Consumer surfaces use graphite/charcoal; sent bubbles are darker and received bubbles slightly lighter. Business messaging retains a restrained green accent.
+- **Conversation context:** Assistant conversations retain the orb and assistant greeting. Business chats describe the business and what a customer can ask about; consumer-to-consumer chats use a short, friendly connection prompt.
+- **Activity:** The orb uses a muted graphite/silver consumer palette and restrained green for business. While an assistant task is genuinely active, its particle field rotates on multiple axes. On completion, activity recedes and the result enters with a brief depth/opacity transition. Honour reduced-motion preferences.
+- **Message affordances:** Keep timestamps, delivery/read state, attachments, moderation notices and retry actions intact. Received and sent messages must remain distinguishable without relying on colour alone.
 
 ### G. `SyncBadge` 5 Semantic States (`SyncBadge.tsx`)
 Compact header pill (`rounded-[6px] border text-[11px] font-semibold min-h-[36px]`), icon-only/count on mobile (`sm:hidden`), full status label on `sm+`:
