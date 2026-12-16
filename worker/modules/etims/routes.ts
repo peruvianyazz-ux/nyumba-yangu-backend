@@ -1061,7 +1061,7 @@ export const etimsComplianceModule: WorkerModule = {
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotency(env.DB, businessId, 'etims_reverse_invoices', idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
@@ -1473,7 +1473,7 @@ export const etimsComplianceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotency(env.DB, businessId, 'etims_stock_master', idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
@@ -1642,7 +1642,7 @@ export const etimsComplianceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotency(env.DB, businessId, 'etims_stock_movements', idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
