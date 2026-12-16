@@ -520,8 +520,8 @@ export const fleetModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const notes = cleanText(body.notes, 240);
-      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_policy_rules', id, branchId);
       const id = cleanText(body.id, 64) || nextId('fpr');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_policy_rules', id, branchId);
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
 
@@ -620,8 +620,8 @@ export const fleetModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const notes = cleanText(body.notes, 240);
-      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_tax_rules', id, branchId);
       const id = cleanText(body.id, 64) || nextId('ftr');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_tax_rules', id, branchId);
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
 
@@ -730,8 +730,8 @@ export const fleetModule: WorkerModule = {
       const status = VALID_VEHICLE_STATUSES.has(statusRaw) ? statusRaw : 'ACTIVE';
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
-      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_vehicles', id, branchId);
       const id = cleanText(body.id, 64) || nextId('fveh');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_vehicles', id, branchId);
       const nowIso = new Date().toISOString();
 
       const vehicle: FleetVehicleRecord = {
@@ -865,8 +865,8 @@ export const fleetModule: WorkerModule = {
       );
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
-      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_drivers', id, branchId);
       const id = cleanText(body.id, 64) || nextId('fdrv');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_drivers', id, branchId);
       const nowIso = new Date().toISOString();
 
       const driver: FleetDriverRecord = {
@@ -1674,8 +1674,8 @@ export const fleetModule: WorkerModule = {
         );
       }
 
-      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_routes', id, branchId);
       const id = cleanText(body.id, 64) || nextId('frt');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_routes', id, branchId);
       const nowIso = new Date().toISOString();
       const route: FleetRouteRecord = {
         id,
@@ -2052,8 +2052,8 @@ export const fleetModule: WorkerModule = {
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
-      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_fare_tables', id, branchId);
       const id = cleanText(body.id, 64) || nextId('ffr');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_fare_tables', id, branchId);
       const nowIso = new Date().toISOString();
 
       const fareRule: FleetFareTableRecord = {
@@ -3350,8 +3350,8 @@ export const fleetModule: WorkerModule = {
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
-      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_commission_rules', id, branchId);
       const id = cleanText(body.id, 64) || nextId('fcr');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_commission_rules', id, branchId);
       const nowIso = new Date().toISOString();
 
       const rule: FleetCommissionRuleRecord = {
