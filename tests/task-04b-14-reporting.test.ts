@@ -148,10 +148,10 @@ test('entity-scoped reporting access cannot read or replay another entity', asyn
 test('reporting handlers retain tenant, entity and branch predicates', () => {
   const source = readFileSync('worker/modules/reporting/routes.ts', 'utf8');
   const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
-  assert.match(source, /function requireConsolidatedReportingAccess/);
-  assert.match(source, /SELECT id FROM legal_entities WHERE id = \\? AND business_id = \\? LIMIT 1/);
-  assert.match(source, /WHERE business_id = \\? AND legal_entity_id = \\? AND effective_from = \\?/);
-  assert.match(source, /jl\\.branch_id = \\?/);
-  assert.match(source, /resolveConsolidatedOrBranchScope\\(ctx, url\\.searchParams\\.get\\('branch_id'\\)\\)/);
-  assert.match(policies, /"GET \\/api\\/v2\\/reporting\\/policies": \\{"kind":"business","permission":"reports\\.view","branchScope":"consolidated"\\}/);
+  assert.ok(source.includes('function requireConsolidatedReportingAccess'));
+  assert.ok(source.includes('SELECT id FROM legal_entities WHERE id = ? AND business_id = ? LIMIT 1'));
+  assert.ok(source.includes('WHERE business_id = ? AND legal_entity_id = ? AND effective_from = ?'));
+  assert.ok(source.includes('jl.branch_id = ?'));
+  assert.ok(source.includes("resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'))"));
+  assert.ok(policies.includes('"GET /api/v2/reporting/policies": {"kind":"business","permission":"reports.view","branchScope":"consolidated"}'));
 });
