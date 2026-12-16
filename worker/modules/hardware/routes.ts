@@ -2073,26 +2073,26 @@ export const hardwareModule: WorkerModule = {
     // 12. Reserve Stock for Quoted Job
     router.post('/api/v2/hardware/quotations/:id/reserve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const quote = await env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareQuotationRecord>();
+      if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, quote.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId);
       if (replay) return jsonResponse(replay);
-
-      const [quote, linesRes, rulesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<HardwareQuotationRecord>(),
+      const [linesRes, rulesRes] = await Promise.all([
         env.DB.prepare('SELECT * FROM hw_quotation_lines WHERE business_id = ? AND quotation_id = ? LIMIT 100')
-          .bind(businessId, params.id)
+          .bind(businessId, quote.id)
           .all<HardwareQuotationLineRecord>(),
-        env.DB.prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50')
-          .bind(businessId)
+        env.DB.prepare("SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50")
+          .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
       ]);
-
-      if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found.');
       if (quote.status === 'CONVERTED' || quote.status === 'CANCELLED') {
         throw new GuardError(400, 'INVALID_QUOTE_STATUS', `Cannot reserve stock for ${quote.status} quotation.`);
       }
@@ -2169,8 +2169,8 @@ export const hardwareModule: WorkerModule = {
               nowIso
             ),
           env.DB
-            .prepare('UPDATE hw_quotation_lines SET reserved_qty_milli = ? WHERE business_id = ? AND id = ?')
-            .bind(l.qty_milli, businessId, l.id)
+            .prepare('UPDATE hw_quotation_lines SET reserved_qty_milli = ? WHERE business_id = ? AND quotation_id = ? AND id = ?')
+            .bind(l.qty_milli, businessId, quote.id, l.id)
         );
       }
 
@@ -2179,9 +2179,9 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_quotations
              SET stock_reserved = 1, reservation_expires_at = ?, status = 'RESERVED', updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(expiresAt, nowIso, businessId, quote.id)
+          .bind(expiresAt, nowIso, businessId, branchId, quote.id)
       );
 
       const result = {
