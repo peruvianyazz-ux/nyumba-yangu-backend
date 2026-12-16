@@ -11357,7 +11357,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold tabular-nums"
                                   />
                                 </div>
-                                <div className="col-span-2">
+                                <div className="col-span-full">
                                   <div className="flex items-center justify-between gap-2 mb-0.5">
                                     <label className="block text-[10px] font-semibold text-slate-500">
                                       KRA eTIMS Tax Band ({row.tax_override ? 'SKU Override' : 'Category Inherited'})
