@@ -689,10 +689,7 @@ export const warehouseModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'branches.manage', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+      const scopedIdempotencyKey = requireIdempotencyKey(request, body);
 
       const code = cleanText(body.code, 24)?.toUpperCase();
       const name = cleanText(body.name, 80);
@@ -700,6 +697,18 @@ export const warehouseModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_WAREHOUSE', 'Warehouse code and name are required.');
       }
       const warehouseId = cleanText(body.id, 64) || nextId('wh');
+      const existingWarehouse = await env.DB.prepare(
+        'SELECT branch_id FROM warehouses WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, warehouseId)
+        .first<{ branch_id: string }>();
+      if (existingWarehouse) {
+        const existingBranchId = resolveTenantBranchId(ctx, existingWarehouse.branch_id);
+        requirePermission(ctx, 'branches.manage', existingBranchId);
+      }
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
       const nowIso = new Date().toISOString();
 
       const payload = {
@@ -741,7 +750,7 @@ export const warehouseModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'warehouses',
           warehouseId,
           payload,
@@ -776,12 +785,14 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const branchId =
-          body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
+        const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
+        if (branchId === '*') {
+          resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
+        }
         requirePermission(ctx, 'inventory.adjust', branchId === '*' ? undefined : branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
@@ -790,6 +801,24 @@ export const warehouseModule: WorkerModule = {
           cleanText(body.effective_from, 10) || new Date().toISOString().slice(0, 10);
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
+        }
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        )
+          .bind(businessId, skuId)
+          .first<{ id: string }>();
+        if (!sku) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        }
+        if (warehouseId !== 'default' && branchId !== '*') {
+          const warehouse = await env.DB.prepare(
+            'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+          )
+            .bind(businessId, warehouseId, branchId)
+            .first<{ id: string }>();
+          if (!warehouse) {
+            throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+          }
         }
 
         const minQty = Math.max(0, Number(body.min_qty ?? 0));
@@ -871,7 +900,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'warehouse_reorder_rules',
             rule.id,
             payload,
