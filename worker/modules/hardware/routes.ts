@@ -2796,9 +2796,9 @@ export const hardwareModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const projectId = params.id;
       await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, true);
-      requirePermission(ctx, 'ledger.post', branchId);
       const boqId = cleanText(body.boq_id, 64);
       if (boqId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
       const boqLineId = cleanText(body.boq_line_id, 64);
@@ -2812,6 +2812,8 @@ export const hardwareModule: WorkerModule = {
       }
       const deliveryId = cleanText(body.delivery_id, 64);
       if (deliveryId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_deliveries', deliveryId, branchId);
+      const skuId = cleanText(body.sku_id, 64);
+      if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
       const requestKey = requireIdempotencyKey(request, body);
       const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
       const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_material_issues', branchId);
@@ -2822,8 +2824,6 @@ export const hardwareModule: WorkerModule = {
       const qtyMilli = Math.max(1, cleanInt(body.qty_milli ?? Number(body.qty || 1) * 1000, 1000));
       let unitCostMinor = Math.max(0, cleanInt(body.unit_cost_minor, 0));
       let totalCostMinor = Math.round((qtyMilli * unitCostMinor) / 1000);
-      const skuId = cleanText(body.sku_id, 64);
-      if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
       const warehouseId = cleanText(body.warehouse_id, 40) || 'main';
       const issueDate = cleanIsoDate(body.issue_date, todayIsoDate());
       const issueId = nextId('hwiss');
