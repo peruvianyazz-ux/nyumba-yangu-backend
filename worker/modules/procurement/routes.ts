@@ -3500,7 +3500,7 @@ async function computeReorderPlansForWarehouse(
     actorUid: string;
   }
 ) {
-  const [rules, reorderRes, stockRes, skusRes, openPoLinesRes, histRes, suppliersRes, scoreRes] =
+  const [rules, reorderRes, stockRes, skusRes, openPoLinesRes, histRes, suppliersRes] =
     await Promise.all([
       ensureDefaultProcurementRulesSeeded(db, opts.businessId, opts.actorUid),
       db
@@ -3560,19 +3560,16 @@ async function computeReorderPlansForWarehouse(
       db
         .prepare(
           `SELECT * FROM supplier_price_history
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY effective_date DESC, created_at DESC LIMIT 300`
         )
-        .bind(opts.businessId)
+        .bind(opts.businessId, opts.branchId)
         .all<SupplierPriceHistoryRecord>(),
       db
         .prepare('SELECT id, name FROM ap_suppliers WHERE business_id = ? LIMIT 100')
         .bind(opts.businessId)
         .all<{ id: string; name: string }>(),
-      db
-        .prepare('SELECT supplier_id, composite_score_bps FROM supplier_score_snapshots WHERE business_id = ? LIMIT 100')
-        .bind(opts.businessId)
-        .all<{ supplier_id: string; composite_score_bps: number }>(),
+
     ]);
 
   const policy = resolveProcurementPolicyBundle(rules, {
@@ -3640,7 +3637,8 @@ async function computeReorderPlansForWarehouse(
     });
   }
 
-  const scoreMap = new Map((scoreRes.results || []).map((s) => [s.supplier_id, s.composite_score_bps]));
+  // Supplier score snapshots are business-wide (no branch key); do not feed them into a branch-scoped reorder plan.
+  const scoreMap = new Map<string, number>();
   const comparisons = buildSupplierPriceComparison({
     history: histRes.results || [],
     scoresBySupplierId: scoreMap,
