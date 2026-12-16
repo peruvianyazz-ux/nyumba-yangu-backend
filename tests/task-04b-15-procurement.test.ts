@@ -429,6 +429,49 @@ test('procurement route policies and handlers retain resource branch checks', ()
     const line = policies.split('\n').find((entry) => entry.includes(`"${route}":`));
     assert.ok(line?.includes('"branchScope":"branch"'), `resource action must resolve branch before handler: ${route}`);
   }
+  const routeBlock = (start: string, end: string) => {
+    const startAt = source.indexOf(start);
+    const endAt = source.indexOf(end, startAt + start.length);
+    assert.ok(startAt >= 0 && endAt > startAt, `missing handler block ${start}`);
+    return source.slice(startAt, endAt);
+  };
+  const listRoutes = [
+    ["router.get('/api/v2/procurement/requisitions'", "router.post('/api/v2/procurement/requisitions'"],
+    ["router.get('/api/v2/procurement/purchase-orders'", "router.post('/api/v2/procurement/purchase-orders'"],
+    ["router.get('/api/v2/procurement/grns'", "router.post('/api/v2/procurement/grns'"],
+    ["router.get('/api/v2/procurement/three-way-match'", "router.post('/api/v2/procurement/three-way-match'"],
+    ["router.get('/api/v2/procurement/prices'", "router.post('/api/v2/procurement/prices'"],
+  ] as const;
+  for (const [start, end] of listRoutes) {
+    const block = routeBlock(start, end);
+    assert.ok(block.includes('resolveConsolidatedOrBranchScope'), `list must resolve consolidated/branch scope: ${start}`);
+    assert.ok(block.includes('branchFilter'), `list must apply branch filter: ${start}`);
+  }
+  const mutationGuards: Array<[string, string, string[]]> = [
+    ["router.get('/api/v2/procurement/rules'", "router.post('/api/v2/procurement/rules'", ["requirePermission(ctx, 'reports.view', branchId)"]],
+    ["router.post('/api/v2/procurement/rules'", "router.get('/api/v2/procurement/requisitions'", ["requirePermission(", "allRules.filter", "checkBranchScopedProcurementReplay"]],
+    ["router.post('/api/v2/procurement/requisitions'", "router.post('/api/v2/procurement/requisitions/:id/decide'", ["requirePermission(ctx, 'purchases.create', branchId)", "assertProcurementSupplierBranch"]],
+    ["router.post('/api/v2/procurement/requisitions/:id/decide'", "router.post('/api/v2/procurement/requisitions/:id/convert-to-po'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
+    ["router.post('/api/v2/procurement/requisitions/:id/convert-to-po'", "router.get('/api/v2/procurement/purchase-orders'", ["assertProcurementSupplierBranch", "assertProcurementWarehouseBranch"]],
+    ["router.post('/api/v2/procurement/purchase-orders'", "router.post('/api/v2/procurement/purchase-orders/:id/submit'", ["assertProcurementSupplierBranch", "assertProcurementWarehouseBranch", "assertProcurementSkuTenant"]],
+    ["router.post('/api/v2/procurement/purchase-orders/:id/submit'", "router.post('/api/v2/procurement/purchase-orders/:id/approve'", ["requirePermission(ctx, 'purchases.create', branchId)"]],
+    ["router.post('/api/v2/procurement/purchase-orders/:id/approve'", "router.post('/api/v2/procurement/purchase-orders/:id/issue'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
+    ["router.post('/api/v2/procurement/purchase-orders/:id/issue'", "router.post('/api/v2/procurement/purchase-orders/:id/cancel'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
+    ["router.post('/api/v2/procurement/purchase-orders/:id/cancel'", "router.get('/api/v2/procurement/grns'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
+    ["router.post('/api/v2/procurement/grns'", "router.get('/api/v2/procurement/three-way-match'", ["assertProcurementWarehouseBranch", "assertProcurementSupplierBranch"]],
+    ["router.post('/api/v2/procurement/three-way-match'", "router.get('/api/v2/procurement/suppliers/scores'", ["resolveBranchId(ctx, poRow.branch_id)", "checkBranchScopedProcurementReplay", "linkedBill.branch_id"]],
+    ["router.get('/api/v2/procurement/suppliers/scores'", "router.post('/api/v2/procurement/suppliers/scores/recompute'", ["scope !== '__consolidated__'"]],
+    ["router.post('/api/v2/procurement/suppliers/scores/recompute'", "router.get('/api/v2/procurement/prices'", ["scope !== '__consolidated__'"]],
+    ["router.post('/api/v2/procurement/prices'", "router.get('/api/v2/procurement/reorder-drafts'", ["resolveSupplierInfo", "assertProcurementSkuTenant", "checkBranchScopedProcurementReplay"]],
+    ["router.get('/api/v2/procurement/reorder-drafts'", "router.post('/api/v2/procurement/reorder-drafts'", ["requirePermission(ctx, 'reports.view', branchId)", "assertProcurementWarehouseBranch"]],
+    ["router.post('/api/v2/procurement/reorder-drafts'", "async function computeReorderPlansForWarehouse(", ["assertProcurementWarehouseBranch", "assertProcurementSupplierBranch", "assertProcurementSkuTenant", "checkBranchScopedProcurementReplay"]],
+  ];
+  for (const [start, end, needles] of mutationGuards) {
+    const block = routeBlock(start, end);
+    for (const needle of needles) {
+      assert.ok(block.includes(needle), `missing resource guard "${needle}" in ${start}`);
+    }
+  }
   const consolidatedRoutes = [
     'GET /api/v2/procurement/suppliers/scores',
     'POST /api/v2/procurement/suppliers/scores/recompute',
