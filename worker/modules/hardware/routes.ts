@@ -2808,16 +2808,22 @@ export const hardwareModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const projectId = params.id;
       await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, true);
-      const boqId = cleanText(body.boq_id, 64);
-      if (boqId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
+      let boqId = cleanText(body.boq_id, 64);
+      if (boqId) {
+        await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
+        const boq = await env.DB.prepare('SELECT project_id FROM hw_boqs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, boqId).first<{ project_id: string }>();
+        if (boq && boq.project_id !== projectId) throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ does not belong to this project.');
+      }
       const boqLineId = cleanText(body.boq_line_id, 64);
       if (boqLineId) {
         const line = await env.DB.prepare(
-          'SELECT l.boq_id, b.branch_id FROM hw_boq_lines l INNER JOIN hw_boqs b ON b.business_id = l.business_id AND b.id = l.boq_id WHERE l.business_id = ? AND l.id = ? LIMIT 1'
-        ).bind(businessId, boqLineId).first<{ boq_id: string; branch_id: string }>();
-        if (!line || line.branch_id !== branchId || (boqId && line.boq_id !== boqId)) {
-          throw new GuardError(404, 'BOQ_LINE_NOT_FOUND', 'BOQ line not found in this branch.');
+          'SELECT l.boq_id, b.branch_id, b.project_id FROM hw_boq_lines l INNER JOIN hw_boqs b ON b.business_id = l.business_id AND b.id = l.boq_id WHERE l.business_id = ? AND l.id = ? LIMIT 1'
+        ).bind(businessId, boqLineId).first<{ boq_id: string; branch_id: string; project_id: string }>();
+        if (!line || line.branch_id !== branchId || line.project_id !== projectId || (boqId && line.boq_id !== boqId)) {
+          throw new GuardError(404, 'BOQ_LINE_NOT_FOUND', 'BOQ line not found in this branch/project.');
         }
+        if (!boqId) boqId = line.boq_id;
       }
       const deliveryId = cleanText(body.delivery_id, 64);
       if (deliveryId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_deliveries', deliveryId, branchId);
