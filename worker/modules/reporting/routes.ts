@@ -877,7 +877,6 @@ export const reportingModule: WorkerModule = {
     // 5. GET /api/v2/reporting/statements
     router.get('/api/v2/reporting/statements', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const defaultYm = periodYmFromDate();
@@ -971,6 +970,7 @@ export const reportingModule: WorkerModule = {
 
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
       const requestedBranchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', requestedBranchId || undefined);
       if (requestedBranchId && !meta.branches.some((b) => String(b.id) === requestedBranchId)) {
         throw new GuardError(404, 'BRANCH_NOT_FOUND', 'Branch not found for this business.');
       }
@@ -1120,7 +1120,6 @@ export const reportingModule: WorkerModule = {
     // 6. GET /api/v2/reporting/drilldown
     router.get('/api/v2/reporting/drilldown', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const rawCodes = (url.searchParams.get('account_codes') || url.searchParams.get('account_code') || '').trim();
@@ -1150,6 +1149,7 @@ export const reportingModule: WorkerModule = {
       const meta = await loadEntityBranchMetadata(env.DB, businessId);
       const branchScope = resolveConsolidatedOrBranchScope(ctx, requestedBranchId);
       const scopedBranchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', scopedBranchId || undefined);
       const defaultEntityId = meta.defaultEntity ? String(meta.defaultEntity.id) : null;
 
       const entityScope = reportingEntityScope(ctx);
