@@ -2471,6 +2471,11 @@ export const procurementModule: WorkerModule = {
 
         await assertProcurementWarehouseBranch(env.DB, businessId, branchId, poRow.warehouse_id);
         await assertProcurementSupplierBranch(env.DB, businessId, branchId, poRow.supplier_id);
+        const branchEntity = await env.DB
+          .prepare('SELECT legal_entity_id FROM branches WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId)
+          .first<{ legal_entity_id: string | null }>();
+        const expectedLegalEntityId = poRow.legal_entity_id || branchEntity?.legal_entity_id || null;
 
         let linkedBillId = cleanText(body.bill_id, 64);
         if (linkedBillId) {
@@ -2483,7 +2488,7 @@ export const procurementModule: WorkerModule = {
             !linkedBill ||
             linkedBill.branch_id !== branchId ||
             linkedBill.supplier_id !== poRow.supplier_id ||
-            (linkedBill.legal_entity_id && poRow.legal_entity_id && linkedBill.legal_entity_id !== poRow.legal_entity_id) ||
+            (linkedBill.legal_entity_id && expectedLegalEntityId && linkedBill.legal_entity_id !== expectedLegalEntityId) ||
             linkedBill.bill_no.trim().replace(/\s+/g, ' ').toUpperCase() !== normalizedBillNo ||
             !['OPEN', 'PARTIAL'].includes(linkedBill.status)
           ) {
