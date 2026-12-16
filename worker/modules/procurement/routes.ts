@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -379,15 +380,84 @@ async function ensureProcurementCoa(
   return coa;
 }
 
+
+async function assertProcurementWarehouseBranch(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  warehouseId: string
+): Promise<void> {
+  const warehouse = await db
+    .prepare('SELECT branch_id, active FROM warehouses WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, warehouseId)
+    .first<{ branch_id: string; active: number }>();
+  // "default" is a long-standing legacy warehouse key in procurement callers/tests.
+  if (!warehouse && warehouseId === 'default') return;
+  if (!warehouse || Number(warehouse.active) !== 1) {
+    throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse not found.');
+  }
+  if (warehouse.branch_id !== branchId && warehouse.branch_id !== '*') {
+    throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse not found.');
+  }
+}
+
+async function assertProcurementSkuTenant(
+  db: Env['DB'],
+  businessId: string,
+  skuId: string | null | undefined
+): Promise<void> {
+  if (!skuId) return;
+  const sku = await db
+    .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+    .bind(businessId, skuId)
+    .first<{ id: string }>();
+  if (!sku) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found.');
+  }
+}
+
+async function assertProcurementSupplierBranch(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  supplierId: string | null | undefined
+): Promise<void> {
+  if (!supplierId) return;
+  const supplier = await db
+    .prepare('SELECT branch_id FROM ap_suppliers WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, supplierId)
+    .first<{ branch_id: string }>();
+  if (!supplier || (supplier.branch_id !== branchId && supplier.branch_id !== '*')) {
+    throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found.');
+  }
+}
+
+async function resolveProcurementParentBranch(
+  db: Env['DB'],
+  table: 'purchase_requisitions' | 'purchase_orders' | 'goods_received_notes',
+  businessId: string,
+  id: string
+): Promise<string> {
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<{ branch_id: string }>();
+  if (!row?.branch_id) {
+    throw new GuardError(404, 'PROCUREMENT_RESOURCE_NOT_FOUND', 'Procurement resource not found.');
+  }
+  return row.branch_id;
+}
+
 async function resolveSupplierInfo(
   db: Env['DB'],
   businessId: string,
   supplierId: string,
-  fallbackName?: string | null
+  fallbackName?: string | null,
+  branchId?: string
 ): Promise<{ id: string; name: string; payable_account_code: string; payment_terms_days: number }> {
   const sup = await db
     .prepare(
-      `SELECT id, name, payable_account_code, payment_terms_days, status
+      `SELECT id, name, payable_account_code, payment_terms_days, status, branch_id
        FROM ap_suppliers
        WHERE business_id = ? AND id = ?
        LIMIT 1`
@@ -399,8 +469,22 @@ async function resolveSupplierInfo(
       payable_account_code: string;
       payment_terms_days: number;
       status: string;
+      branch_id: string;
     }>()
     .catch(() => null);
+
+  if (sup && branchId && sup.branch_id !== branchId && sup.branch_id !== '*') {
+    throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found.');
+  }
+  if (!sup && fallbackName) {
+    const collision = await db
+      .prepare('SELECT business_id, branch_id FROM ap_suppliers WHERE id = ? LIMIT 1')
+      .bind(supplierId)
+      .first<{ business_id: string; branch_id: string }>();
+    if (collision) {
+      throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found.');
+    }
+  }
 
   if (sup) {
     if (sup.status === 'BLOCKED') {
