@@ -71,3 +71,15 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 
 - Follow-up validation fixes: document-intelligence image metadata now types and checks the stored branch; approval and journal-post idempotency replay happens only after the extraction's stored branch is authorized. Fraud alert status branch input is normalized before scope authorization.
 - CI follow-up: first PR validation run passed typecheck, secret scan, dependency audit and migration checks; 574/575 tests passed. The sole failure was an invalid test expectation that a 404 JSON error response has an empty body. Updated the encrypted-file isolation test to assert that the foreign response never equals the owner's stored bytes. The latest full CI run passed (575/575); 04B-7 and 04B-8 are validated on this branch.
+
+
+## TASK 04B-9 — remaining resource-level authorization (phase 1)
+- Working branch: `task-04b-9-resource-authorization`. Base: merged PR #17 commit `048b27d256bb774bc92b97dfbfd96a0e24b9fd74`. No merge or deployment.
+- Completed the first nine resource-level TODO routes across migration, device synchronization and jobs: migration backfill/status/state-mode; device list/register/heartbeat; job enqueue/list/retry.
+- Migration target business IDs now resolve strictly to the authenticated tenant; platform-admin requests cannot fall through to an all-business backfill. Backfill branches are resolved and authorized server-side. Business-wide progress and state-mode endpoints require consolidated access.
+- Device listing filters by the resolved branch; registration checks any existing device's stored branch before an upsert can move it; heartbeat loads and authorizes the stored branch and applies a branch-qualified update.
+- Job listing supports branch filters in D1JobBus; enqueue and retry permissions are evaluated against the branch; retries load and authorize the stored job branch and use tenant/branch-qualified updates. Idempotency keys are branch-scoped for enqueue/retry and device registration.
+- Added `tests/task-04b-9-migration-device-jobs.test.ts` for tenant-target rejection, branch-isolated device listing/registration/heartbeat, branch-isolated job listing/enqueue/retry, and migration scope source guards.
+- Updated route policies for consolidated migration status/state-mode and devices/jobs lists, and branch-scoped device heartbeat and job retry.
+- Resource-level tracker updated from 385/891 verified to 394/891; 497 TODO routes remain outside this first phase. No schema or migration changes.
+- Validation status: pending CI on the branch head; do not merge until the workflow completes and the owner reviews the PR.
