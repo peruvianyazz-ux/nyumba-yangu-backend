@@ -858,6 +858,21 @@ test('Energy & Solar branch isolation protects bootstrap, parent resources, and 
     }, 'lpg-branch-b');
     assert.equal(cylinderB.status, 201);
     const cylinderBId = (cylinderB.data.cylinder as { id: string }).id;
+    const cylinderA = await staffApiCall(env, token, 'staff_energy_a', 'POST', '/api/v2/energy-solar/lpg/cylinders', {
+      branch_id: 'branch_a',
+      brand_name: 'ProGas',
+      size_kg: 13,
+      full_qty: 2,
+      empty_qty: 0,
+      deposit_per_cylinder_minor: 350000,
+      refill_price_minor: 280000,
+      refill_cost_minor: 220000,
+    }, 'lpg-branch-a-same-cylinder-key');
+    assert.equal(cylinderA.status, 201);
+    const cylinderBranches = sqlite.prepare(
+      "SELECT branch_id FROM energy_lpg_cylinders WHERE business_id = ? AND brand_name = 'ProGas' ORDER BY branch_id"
+    ).all(businessId) as Array<{ branch_id: string }>;
+    assert.deepEqual(cylinderBranches.map((row) => row.branch_id), ['branch_a', 'branch_b']);
 
     const crossLpg = await staffApiCall(env, token, 'staff_energy_a', 'POST',
       '/api/v2/energy-solar/lpg/transactions',
@@ -876,6 +891,20 @@ test('Energy & Solar branch isolation protects bootstrap, parent resources, and 
     }, 'fuel-pump-branch-b');
     assert.equal(pumpB.status, 201);
     const pumpBId = (pumpB.data.pump as { id: string }).id;
+    const pumpA = await staffApiCall(env, token, 'staff_energy_a', 'POST', '/api/v2/energy-solar/fuel/pumps', {
+      branch_id: 'branch_a',
+      pump_code: 'PB',
+      nozzle_code: 'NB',
+      fuel_grade: 'PMS',
+      current_meter_litres: 500,
+      unit_price_minor: 18500,
+      cost_price_minor: 16000,
+    }, 'fuel-pump-branch-a-same-code');
+    assert.equal(pumpA.status, 201);
+    const pumpBranches = sqlite.prepare(
+      "SELECT branch_id FROM energy_fuel_pumps WHERE business_id = ? AND pump_code = 'PB' AND nozzle_code = 'NB' ORDER BY branch_id"
+    ).all(businessId) as Array<{ branch_id: string }>;
+    assert.deepEqual(pumpBranches.map((row) => row.branch_id), ['branch_a', 'branch_b']);
 
     const crossFuel = await staffApiCall(env, token, 'staff_energy_a', 'POST',
       '/api/v2/energy-solar/fuel/reconcile',
