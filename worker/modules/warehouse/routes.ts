@@ -2538,7 +2538,7 @@ export const warehouseModule: WorkerModule = {
                  approved_at = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_at END,
                  rejected_reason = CASE WHEN ? = 'REJECTED' THEN ? ELSE rejected_reason END,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             nextSessionStatus,
             nextSessionStatus,
