@@ -2594,9 +2594,32 @@ export const hardwareModule: WorkerModule = {
       const contractorId = cleanText(body.contractor_id, 64);
       if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
       const quotationId = cleanText(body.quotation_id, 64);
-      if (quotationId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_quotations', quotationId, branchId);
+      const quotation = quotationId
+        ? await env.DB.prepare('SELECT project_id, contractor_id FROM hw_quotations WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, quotationId).first<{ project_id: string; contractor_id: string | null }>()
+        : null;
+      if (quotationId && !quotation) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found in this branch.');
+      if (quotation && projectId && quotation.project_id && quotation.project_id !== projectId) {
+        throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation does not belong to this project.');
+      }
+      if (quotation && contractorId && quotation.contractor_id && quotation.contractor_id !== contractorId) {
+        throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation does not belong to this contractor.');
+      }
       const invoiceId = cleanText(body.invoice_id, 64);
-      if (invoiceId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_project_invoices', invoiceId, branchId);
+      const invoice = invoiceId
+        ? await env.DB.prepare('SELECT project_id, contractor_id FROM hw_project_invoices WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, invoiceId).first<{ project_id: string | null; contractor_id: string | null }>()
+        : null;
+      if (invoiceId && !invoice) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice not found in this branch.');
+      if (invoice && projectId && invoice.project_id && invoice.project_id !== projectId) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice does not belong to this project.');
+      }
+      if (invoice && contractorId && invoice.contractor_id && invoice.contractor_id !== contractorId) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice does not belong to this contractor.');
+      }
+      if (quotation && invoice && quotation.project_id && invoice.project_id && quotation.project_id !== invoice.project_id) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Quotation and invoice do not belong to the same project.');
+      }
       const requestKey = requireIdempotencyKey(request, body);
       const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
       const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId);
