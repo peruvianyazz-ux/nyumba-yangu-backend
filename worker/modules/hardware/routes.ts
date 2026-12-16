@@ -384,12 +384,12 @@ export const hardwareModule: WorkerModule = {
         matIssuesRes,
       ] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') ORDER BY rule_key ASC, effective_from DESC LIMIT 50'
+          `SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') ORDER BY rule_key ASC, effective_from DESC LIMIT 50`
         )
           .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') ORDER BY tax_code ASC, effective_from DESC LIMIT 30'
+          `SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') ORDER BY tax_code ASC, effective_from DESC LIMIT 30`
         )
           .bind(businessId, branchId)
           .all<HardwareTaxRuleRecord>(),
