@@ -1183,7 +1183,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     >
       {/* Top 3-Zone Executive Header */}
       <header className={`bg-white border-b border-slate-200 shrink-0 transition-[padding] duration-200 ${isHeaderCompact ? 'px-3 py-1.5' : 'px-3 sm:px-6 py-3'}`}>
-        <div className={`max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 ${isHeaderCompact ? 'hidden' : ''}`}>
+        <div className={`max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 ${isHeaderCompact ? 'gap-y-1' : ''}`}>
           {/* Left Zone */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -1192,9 +1192,9 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Back to App
+              {isHeaderCompact ? 'Back' : 'Back to App'}
             </button>
-            <div className="flex items-center gap-2 min-w-0">
+            <div className={`flex items-center gap-2 min-w-0 ${isHeaderCompact ? 'hidden' : ''}`}>
               <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
                 <Shield className="w-4 h-4" />
               </div>
@@ -1215,7 +1215,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
               type="button"
               disabled={!deepSummary}
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 ${isHeaderCompact ? 'hidden' : ''}`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
               <span className="hidden sm:inline">CSV</span>
@@ -1236,12 +1236,12 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingSummary ? 'animate-spin' : ''}`} />
-              Refresh
+              {!isHeaderCompact && 'Refresh'}
             </button>
             <button
               type="button"
               onClick={() => onSwitchTab('account')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 ${isHeaderCompact ? 'hidden' : ''}`}
             >
               <Settings className="w-3.5 h-3.5" />
               <span className="hidden md:inline">Account &amp; Help</span>
