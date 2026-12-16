@@ -159,7 +159,7 @@ async function checkBranchScopedProcurementReplay(
   db: Env['DB'],
   businessId: string,
   idempotencyKey: string,
-  expectedTable: 'procurement_rules' | 'supplier_price_history' | 'procurement_three_way_matches' | 'purchase_orders',
+  expectedTable: 'procurement_rules' | 'purchase_requisitions' | 'purchase_orders' | 'goods_received_notes' | 'procurement_three_way_matches' | 'supplier_price_history' | 'supplier_score_snapshots',
   branchId: string,
   expectedRowKey?: string
 ): Promise<Record<string, unknown> | null> {
@@ -176,9 +176,13 @@ async function checkBranchScopedProcurementReplay(
     throw new GuardError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key was already used for a different procurement operation.');
   }
 
-  if (expectedTable === 'purchase_orders') {
-    if (!expectedRowKey || row.row_key !== expectedRowKey) {
+  if (expectedTable === 'purchase_orders' && expectedRowKey) {
+    if (row.row_key !== expectedRowKey) {
       throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch or warehouse.');
+    }
+  } else if (expectedTable === 'supplier_score_snapshots') {
+    if (row.row_key !== businessId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different consolidated procurement operation.');
     }
   } else if (expectedTable === 'procurement_rules') {
     let resource = await db
@@ -757,6 +761,9 @@ export const procurementModule: WorkerModule = {
         typeof body.branch_id === 'string' && body.branch_id.trim() === '*'
           ? '*'
           : resolveBranchId(ctx, body.branch_id);
+      if (branchId === '*') {
+        resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
+      }
       requirePermission(
         ctx,
         'purchases.approve',
@@ -923,7 +930,7 @@ export const procurementModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_requisitions', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -1090,7 +1097,7 @@ export const procurementModule: WorkerModule = {
       if (decision === 'SUBMIT') {
         requirePermission(ctx, 'purchases.create', branchId);
         const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_requisitions', branchId);
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         if (reqRow.status !== 'DRAFT') {
           throw new GuardError(409, 'INVALID_PR_STATUS', 'Only DRAFT requisitions can be submitted.');
@@ -1112,7 +1119,7 @@ export const procurementModule: WorkerModule = {
 
       requirePermission(ctx, 'purchases.approve', branchId);
       const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_requisitions', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
       if (reqRow.status !== 'SUBMITTED' && reqRow.status !== 'DRAFT') {
         throw new GuardError(409, 'INVALID_PR_STATUS', `Requisition is ${reqRow.status} and cannot be decided.`);
@@ -1195,7 +1202,7 @@ export const procurementModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, reqRow.branch_id);
         requirePermission(ctx, 'purchases.create', branchId);
         const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         await assertProcurementWarehouseBranch(env.DB, businessId, branchId, reqRow.warehouse_id);
         if (reqRow.status !== 'APPROVED') {
@@ -1456,7 +1463,7 @@ export const procurementModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -1682,7 +1689,7 @@ export const procurementModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.create', branchId);
         const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const actorUid = effectiveActorUid(ctx);
@@ -1812,7 +1819,7 @@ export const procurementModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.approve', branchId);
         const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const actorUid = effectiveActorUid(ctx);
@@ -1936,7 +1943,7 @@ export const procurementModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.approve', branchId);
         const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         if (poRow.status !== 'APPROVED') {
@@ -2043,7 +2050,7 @@ export const procurementModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, poRow.branch_id);
       requirePermission(ctx, 'purchases.approve', branchId);
       const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       if (
@@ -2133,7 +2140,7 @@ export const procurementModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, poRow.branch_id);
         requirePermission(ctx, 'purchases.create', branchId);
         const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
-        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'goods_received_notes', branchId);
         if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         await assertProcurementWarehouseBranch(env.DB, businessId, branchId, poRow.warehouse_id);
         await assertProcurementSupplierBranch(env.DB, businessId, branchId, poRow.supplier_id);
@@ -2718,13 +2725,15 @@ export const procurementModule: WorkerModule = {
             )
           );
           await runBatches(env.DB, baseStatements);
-          await computeAndPersistSupplierScore(env.DB, {
-            businessId,
-            supplierId: poRow.supplier_id,
-            supplierName: poRow.supplier_name,
-            asOfDate: matchDate,
-            policy,
-          });
+          if (resolveConsolidatedOrBranchScope(ctx, null) === '__consolidated__') {
+            await computeAndPersistSupplierScore(env.DB, {
+              businessId,
+              supplierId: poRow.supplier_id,
+              supplierName: poRow.supplier_name,
+              asOfDate: matchDate,
+              policy,
+            });
+          }
           return jsonResponse(payload, 200);
         }
 
@@ -2810,9 +2819,11 @@ export const procurementModule: WorkerModule = {
                 .prepare(
                   `UPDATE goods_received_note_lines
                    SET qty_matched = MIN(qty_accepted, qty_matched + ?)
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND id = ? AND po_id = ? AND grn_id IN (
+                     SELECT id FROM goods_received_notes WHERE business_id = ? AND po_id = ? AND branch_id = ?
+                   )`
                 )
-                .bind(ln.bill_qty, businessId, ln.grn_line_id)
+                .bind(ln.bill_qty, businessId, ln.grn_line_id, poRow.id, businessId, poRow.id, branchId)
             );
           }
           baseStatements.push(
@@ -2820,9 +2831,9 @@ export const procurementModule: WorkerModule = {
               .prepare(
                 `UPDATE purchase_order_lines
                  SET qty_billed = qty_billed + ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND po_id = ?`
               )
-              .bind(ln.bill_qty, nowIso, businessId, ln.po_line_id)
+              .bind(ln.bill_qty, nowIso, businessId, ln.po_line_id, poRow.id)
           );
           if (ln.sku_id) {
             baseStatements.push(
@@ -2866,22 +2877,23 @@ export const procurementModule: WorkerModule = {
                SET billed_value_minor = billed_value_minor + ?,
                    status = CASE WHEN ? = 1 THEN 'CLOSED' ELSE status END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               evalResult.bill_total_minor,
               allPoLinesBilled ? 1 : 0,
               nowIso,
               businessId,
-              poRow.id
+              poRow.id,
+              branchId
             ),
           env.DB
             .prepare(
               `UPDATE goods_received_notes
                SET status = 'MATCHED'
-               WHERE business_id = ? AND po_id = ? AND status = 'POSTED'`
+               WHERE business_id = ? AND po_id = ? AND branch_id = ? AND status = 'POSTED'`
             )
-            .bind(businessId, poRow.id)
+            .bind(businessId, poRow.id, branchId)
         );
 
         baseStatements.unshift(
@@ -2978,13 +2990,15 @@ export const procurementModule: WorkerModule = {
           extraStatements: baseStatements,
         });
 
-        await computeAndPersistSupplierScore(env.DB, {
-          businessId,
-          supplierId: poRow.supplier_id,
-          supplierName: poRow.supplier_name,
-          asOfDate: matchDate,
-          policy,
-        });
+        if (resolveConsolidatedOrBranchScope(ctx, null) === '__consolidated__') {
+          await computeAndPersistSupplierScore(env.DB, {
+            businessId,
+            supplierId: poRow.supplier_id,
+            supplierName: poRow.supplier_name,
+            asOfDate: matchDate,
+            policy,
+          });
+        }
 
         await appendAuditEventD1(env.DB, {
           businessId,
@@ -3033,7 +3047,7 @@ export const procurementModule: WorkerModule = {
       const branchId = '__consolidated__';
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'supplier_score_snapshots', '__consolidated__');
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
