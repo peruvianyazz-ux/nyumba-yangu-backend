@@ -71,3 +71,9 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 
 - Follow-up validation fixes: document-intelligence image metadata now types and checks the stored branch; approval and journal-post idempotency replay happens only after the extraction's stored branch is authorized. Fraud alert status branch input is normalized before scope authorization.
 - CI follow-up: first PR validation run passed typecheck, secret scan, dependency audit and migration checks; 574/575 tests passed. The sole failure was an invalid test expectation that a 404 JSON error response has an empty body. Updated the encrypted-file isolation test to assert that the foreign response never equals the owner's stored bytes. The latest full CI run passed (575/575); 04B-7 and 04B-8 are validated on this branch.
+
+## UI-REDESIGN (in progress; isolated branch)
+- Branch: `feature/maze-unified-ui-redesign`, based on `main` at `048b27d256bb774bc92b97dfbfd96a0e24b9fd74`.
+- Implemented so far: frosted surface/theme tokens; persistent Light/Dark preference control; full-screen neutral consumer messaging; adaptive orb palette and multi-axis active motion; message arrival transition; compact Ctrl+F action palette; desktop sign-in split layout; ERP category icons/counts; floating business mobile dock; clearer English labels for selected credit and produce-market terminology.
+- Scope: frontend/UI and sample/help copy only. No Worker, Express, API, database, migration, production configuration or `main` changes.
+- Validation: not yet run. GitHub Actions has not produced a run for this branch; full typecheck, tests, desktop/mobile visual review and dark-theme contrast verification remain required before a PR can be considered merge-ready.

@@ -258,3 +258,19 @@ When a SKU lacks a custom photo or external URL, `ProductStudioImage` renders a 
 4. **Zero-Telemetry Cleanliness:** Do **not** inject fake live-status dots, AI sparkle icons (`Sparkles` / `Flame`) in section headings, verbose marketing eyebrow pills above merchant tables, or debug/latency counters in user-facing screens.
 5. **Copy Discipline:** Keep Kenyan retail copy direct and functional (`"Bulk SKU & Margin Editor"`, `"Quick POS"`, `"Message"`, `"Categories"`, `"Featured Offers"`).
 6. **POS Privacy Rule:** Customer-facing or cashier Quick-Tap POS tiles must never display wholesale `cost_price` or internal supplier margins.
+
+## 10. Owner-Approved Unified UI Refresh (December 2026)
+
+This section supersedes conflicting older visual prescriptions above for the surfaces being redesigned. Preserve domain behaviour, permissions, workflows, and existing user-facing capabilities.
+
+- **Consumer visual language:** warm neutrals, graphite, soft ivory and restrained slate-blue accents. Avoid saturated blue surfaces, purple, decorative gradients, oversized hero banners and generic AI-generated dashboard decoration. Let real product and lifestyle photography provide colour.
+- **Business visual language:** retain each business vertical's established identity colour for status and primary actions, while sharing the same spacing, typography, frosted surfaces and navigation behaviour.
+- **Messaging:** full-viewport conversation experience on desktop and mobile; neutral charcoal consumer surfaces; sent bubbles darker than received bubbles; received bubbles slightly lighter; no blue-purple consumer orb. Business orb may use restrained green. Non-assistant business conversations describe the business and the reason to message; consumer-to-consumer conversations use a warm, concise connection description.
+- **Assistant activity:** active orb particles may rotate around multiple axes while work is genuinely in progress. On completion, activity should recede smoothly and the actual response should enter with a restrained depth/opacity transition. Do not imply an AI task is running when only a normal conversation fetch is occurring.
+- **Layering:** apply translucent frosted surfaces selectively to panels, cards, dialogs and navigation. Preserve legibility and contrast; use reduced-transparency fallbacks and reduced-motion support.
+- **Navigation:** floating/translucent navigation with readable blur treatment; group functions by operational relationship and label every group. Keep every existing feature reachable for authorized roles. Actions that open a workflow should move focus/scroll to its working area.
+- **Search:** provide a compact search/action trigger and a keyboard-accessible action palette on Ctrl+F (Cmd+F on macOS). Search results must open the real destination, not a placeholder.
+- **Personalization:** offer persistent Light and Dark choices. Shared components must consume theme tokens; do not ship a dark toggle that only changes the page background while leaving primary panels unreadable.
+- **Desktop authentication:** use a deliberate desktop composition with a clear brand/context panel and a properly sized sign-in form; keep the mobile composition compact and touch-friendly.
+- **Copy:** use plain English by default. Use Swahili terms only when the interface language is explicitly Swahili. Keep internal identifiers, database values, accounting codes and API contracts stable; this copy rule applies to user-visible labels, descriptions, help text, sample storefront data and exports.
+- **Imagery:** prefer real product/business photos and colourful pictorial thumbnails. Avoid diagrams masquerading as product photography. Reuse existing suitable image assets before creating replacements.
