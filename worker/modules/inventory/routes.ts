@@ -1958,15 +1958,7 @@ export const inventoryValuationModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(
-        env.DB,
-        businessId,
-        idempotencyKey
-      );
-      if (replay) return jsonResponse(replay);
-
+      const scopedIdempotencyKey = requireIdempotencyKey(request, body);
       const gitId = cleanText(body.git_id, 64);
       if (!gitId) {
         throw new GuardError(400, 'MISSING_GIT_ID', 'git_id is required.');
@@ -1981,8 +1973,11 @@ export const inventoryValuationModule: WorkerModule = {
         throw new GuardError(404, 'GIT_NOT_FOUND', `GIT shipment ${gitId} not found.`);
       }
 
-      const branchId = String(gitRow.branch_id || 'main');
+      const branchId = resolveTenantBranchId(ctx, gitRow.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (gitRow.status === 'RECEIVED') {
         throw new GuardError(409, 'ALREADY_RECEIVED', `GIT shipment ${gitId} is already received.`);
       }
@@ -2073,7 +2068,7 @@ export const inventoryValuationModule: WorkerModule = {
             `UPDATE inventory_goods_in_transit
              SET qty_received = ?, qty_short = ?, status = ?,
                  receive_journal_id = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             nextQtyRec,
             nextQtyShort,
@@ -2081,7 +2076,8 @@ export const inventoryValuationModule: WorkerModule = {
             res.journal_input.id,
             nowIso,
             businessId,
-            gitId
+            gitId,
+            branchId
           ),
           ...buildLayerSyncStatements(
             env.DB,
@@ -2107,14 +2103,14 @@ export const inventoryValuationModule: WorkerModule = {
             lotOrSerial: cleanText(body.lot_or_serial, 80),
             referenceId: gitId,
             journalId: res.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             createdBy: actorUid,
             createdAt: nowIso,
           }),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'inventory_goods_in_transit',
             gitId,
             resultPayload,
@@ -2122,7 +2118,7 @@ export const inventoryValuationModule: WorkerModule = {
           ),
         ];
 
-        await postJournal(env.DB, res.journal_input, idempotencyKey, {
+        await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
           extraStatements,
         });
 
