@@ -18901,7 +18901,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       }
                     : undefined
                 }
-                className={`relative min-w-0 min-h-[48px] px-1 rounded-[8px] flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-semibold transition-colors overflow-hidden ${
+                className={`relative min-w-0 min-h-[52px] px-0.5 rounded-[8px] flex flex-col items-center justify-center gap-0.5 text-[clamp(8.5px,2.5vw,10.5px)] font-semibold transition-colors overflow-visible ${
                   active ? '' : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
@@ -18912,7 +18912,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   />
                 )}
                 <span className="shrink-0">{item.icon}</span>
-                <span className="w-full truncate text-center leading-tight px-0.5">
+                <span className="w-full min-w-0 whitespace-normal break-words text-center leading-tight px-0.5">
                   {item.label}
                 </span>
               </button>

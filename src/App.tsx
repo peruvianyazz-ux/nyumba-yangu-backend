@@ -1332,7 +1332,7 @@ export default function App() {
         </React.Suspense>
       ) : (
         <div className="warm-bento-canvas min-h-screen text-[#111827] flex flex-col pb-8">
-          {/* Adaptive Top Bar (<768px compact bar + drawer; >=768px desktop primary nav + More dropdown) */}
+          {/* Adaptive Top Bar (<1024px compact bar + drawer; >=1024px desktop primary nav + More dropdown) */}
           <header className="sticky top-0 z-30 safe-top bg-white border-b border-gray-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="maze-container px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
               {/* Brand Left */}
@@ -1359,9 +1359,9 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Desktop Primary Nav (>= 768px) */}
+              {/* Desktop Primary Nav (>= 1024px) */}
               <nav
-                className="hidden md:flex items-center gap-1 lg:gap-1.5"
+                className="hidden lg:flex items-center gap-1 lg:gap-1.5"
                 aria-label="Primary navigation"
               >
                 {DESKTOP_PRIMARY_TABS.map((item) => {
@@ -1526,7 +1526,7 @@ export default function App() {
                 </div>
               </nav>
 
-              {/* Right Utility Strip: Mobile (<768px) shows Basket/Trip + Hamburger; Desktop (>=768px) shows Sync/Messages/Account */}
+              {/* Right Utility Strip: Mobile (<1024px) shows Basket/Trip + Hamburger; Desktop (>=1024px) shows Sync/Messages/Account */}
               <div className="flex items-center gap-1.5 shrink-0">
                 {!isOnline && (
                   <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C2410C] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg">
@@ -1535,11 +1535,11 @@ export default function App() {
                   </span>
                 )}
 
-                {/* Mobile (< 768px): Basket / Trip pill button */}
+                {/* Mobile (< 1024px): Basket / Trip pill button */}
                 <button
                   type="button"
                   onClick={() => selectMainTab('planner')}
-                  className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#E03A26] text-white text-xs font-bold shadow-xs hover:bg-[#C8321F] transition-colors"
+                  className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#E03A26] text-white text-xs font-bold shadow-xs hover:bg-[#C8321F] transition-colors"
                 >
                   <ShoppingCart className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                   <span>Trip</span>
@@ -1558,7 +1558,7 @@ export default function App() {
                   disabled={syncing || !isOnline}
                   aria-label={syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
                   title={syncing ? 'Syncing...' : pendingCount > 0 ? `Sync (${pendingCount} pending)` : 'Cloud Synced — Click to refresh'}
-                  className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold disabled:opacity-50 transition-colors tabular-nums ${
+                  className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold disabled:opacity-50 transition-colors tabular-nums ${
                     pendingCount > 0
                       ? 'border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C] hover:bg-[#FFEDD5]'
                       : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
@@ -1611,7 +1611,7 @@ export default function App() {
                   type="button"
                   onClick={() => setAccountModal({ open: true, tab: 'account' })}
                   title={session.admin ? 'Admin & Account Settings' : 'Account Settings'}
-                  className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800 transition-colors shrink-0"
+                  className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800 transition-colors shrink-0"
                 >
                   {session.admin ? (
                     <Shield className="w-3.5 h-3.5 text-emerald-300 shrink-0" strokeWidth={1.75} />
@@ -1621,22 +1621,22 @@ export default function App() {
                   <span className="max-w-[78px] truncate">{session.username}</span>
                 </button>
 
-                {/* Mobile (< 768px): Hamburger Drawer Toggle */}
+                {/* Mobile (< 1024px): Hamburger Drawer Toggle */}
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen((prev) => !prev)}
                   aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
                   aria-expanded={mobileMenuOpen}
-                  className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-white text-gray-800 hover:bg-gray-50 transition-colors"
+                  className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-white text-gray-800 hover:bg-gray-50 transition-colors"
                 >
                   {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
                 </button>
               </div>
             </div>
 
-            {/* Mobile Slide-Down Navigation Drawer (< 768px) */}
+            {/* Mobile Slide-Down Navigation Drawer (< 1024px) */}
             {mobileMenuOpen && (
-              <div className="md:hidden border-t border-gray-200 bg-white px-3 py-3 space-y-2 shadow-lg">
+              <div className="lg:hidden border-t border-gray-200 bg-white px-3 py-3 space-y-2 shadow-lg">
                 <div className="grid grid-cols-2 gap-2">
                   {[
                     { id: 'prices' as MainTab, label: 'Prices', icon: <Store className="w-4 h-4" /> },
