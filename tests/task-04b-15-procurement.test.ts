@@ -326,13 +326,20 @@ test('three-way match authorizes the purchase-order branch before replay and rej
     sqlite.prepare(`INSERT INTO sync_idempotency (
       business_id, idempotency_key, table_name, row_key, status, result_json, created_at, expires_at
     ) VALUES (?, ?, 'procurement_three_way_matches', ?, 'applied', ?, ?, ?)`)
-      .run('biz_proc_match', 'branch_a:foreign-po-replay', 'match_secret', JSON.stringify({ ok: true, secret: 'branch_a_match' }), now, Math.floor(Date.now() / 1000) + 3600);
+      .run('biz_proc_match', 'foreign-po-replay', 'match_secret', JSON.stringify({ ok: true, secret: 'branch_a_match' }), now, Math.floor(Date.now() / 1000) + 3600);
 
     const foreignPo = await call(env, 'token_proc_match', 'POST', '/api/v2/procurement/three-way-match', {
       branch_id: 'branch_a', po_id: 'po_match_b', bill_no: 'BILL-B', idempotency_key: 'foreign-po-replay',
     }, 'staff_match_a');
     assert.equal(foreignPo.status, 403);
     assert.equal(foreignPo.json.secret, undefined);
+
+    const sameBranchLegacyReplay = await call(env, 'token_proc_match', 'POST', '/api/v2/procurement/three-way-match', {
+      branch_id: 'branch_a', po_id: 'po_match_a', bill_no: 'BILL-A', idempotency_key: 'foreign-po-replay',
+    }, 'staff_match_a');
+    assert.equal(sameBranchLegacyReplay.status, 200);
+    assert.equal(sameBranchLegacyReplay.json.secret, 'branch_a_match');
+    assert.equal(sameBranchLegacyReplay.json.deduplicated, true);
 
     const foreignBranchBill = await call(env, 'token_proc_match', 'POST', '/api/v2/procurement/three-way-match', {
       branch_id: 'branch_a', po_id: 'po_match_a', bill_id: 'bill_match_b',
