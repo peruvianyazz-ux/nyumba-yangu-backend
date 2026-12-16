@@ -600,7 +600,6 @@ export const etimsComplianceModule: WorkerModule = {
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const nowIso = new Date().toISOString();
-      const rules = await ensureEtimsRegulatoryRulesSeed(env.DB, businessId, nowIso);
       const receiptId = cleanText(body.receipt_id, 96);
       if (!receiptId) {
         throw new GuardError(400, 'MISSING_RECEIPT_ID', 'receipt_id is required.');
@@ -626,6 +625,7 @@ export const etimsComplianceModule: WorkerModule = {
           throw new GuardError(404, 'JOURNAL_NOT_FOUND', 'Journal entry does not belong to this business and branch.');
         }
       }
+      const rules = await ensureEtimsRegulatoryRulesSeed(env.DB, businessId, nowIso);
       const salesDate = (cleanText(body.sales_date, 10) || nowIso.slice(0, 10)).slice(0, 10);
       const maxAttempts = getEffectiveRuleInt(rules, 'MAX_RETRY_ATTEMPTS', salesDate, 5);
       const mode =
