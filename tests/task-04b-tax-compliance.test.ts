@@ -1,6 +1,223 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import workerApp from '../worker/index.ts';
+import { createSqliteD1Adapter } from './helpers/testDb.ts';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
+
+
+type TestEnv = Parameters<typeof workerApp.fetch>[1];
+
+function createTestEnv() {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const env = {
+    DB: createSqliteD1Adapter(sqlite),
+    JWT_SECRET: '04b-7-test-jwt-secret',
+    R2_SIGNING_SECRET: '04b-7-test-r2-secret',
+  } as unknown as TestEnv;
+  return { sqlite, env };
+}
+
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function seedBusiness(
+  sqlite: DatabaseSync,
+  opts: { uid: string; username: string; token: string }
+) {
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const shopName = `${opts.username} Shop`;
+  const paidUntil = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const vendorProfile = JSON.stringify({
+    shop_name: shopName,
+    county: 'Nairobi',
+    town: 'Westlands',
+    business_type: 'Retail & Wholesale',
+    tax_regime: 'vat_registered',
+    branch_ids: ['main'],
+  });
+  sqlite.prepare(`INSERT INTO users (
+    uid, username, salt, iterations, hash, admin, role, msg_visible,
+    vendor_profile, approved, email, email_verified, pending, created, created_ts
+  ) VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`).run(
+    opts.uid, opts.username, vendorProfile, `${opts.uid}@example.test`, nowIso, nowSec
+  );
+  sqlite.prepare(`INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+    VALUES (?, ?, ?, ?, '04b-7-test', ?, ?)`).run(
+    sha256Hex(opts.token), `session_${opts.uid}`, opts.uid, nowSec + 3600, nowIso, nowIso
+  );
+  sqlite.prepare(`INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev)
+    VALUES (?, ?, ?, 'tables', 1)`).run(
+    opts.uid,
+    JSON.stringify({ skus: [], sales: [], restocks: [], dispatches: [], subscription_tier: 'enterprise', subscription_billing: 'monthly', subscription_paid_until: paidUntil }),
+    nowIso
+  );
+  sqlite.prepare(`INSERT INTO organisations (id, owner_uid, name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)`).run(`org_${opts.uid}`, opts.uid, shopName, nowIso, nowIso);
+  sqlite.prepare(`INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 1, ?, ?)`).run(`ent_${opts.uid}`, `org_${opts.uid}`, opts.uid, shopName, nowIso, nowIso);
+  sqlite.prepare(`INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'Retail & Wholesale', ?, 'ACTIVE', ?, ?)`).run(
+    opts.uid, opts.uid, `org_${opts.uid}`, `ent_${opts.uid}`, shopName, nowIso, nowIso
+  );
+  sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'main', ?, 'MAIN', 'Main Branch', 1, 1, ?, ?)`).run(opts.uid, `ent_${opts.uid}`, nowIso, nowIso);
+}
+
+function seedJurisdiction(sqlite: DatabaseSync, businessId: string, id: string) {
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO jurisdictions (
+    id, business_id, code, name, country_code, currency, effective_from,
+    verification_status, active, created_at, updated_at
+  ) VALUES (?, ?, 'KE', 'Kenya', 'KE', 'KES', '2026-01-01', 'VERIFIED', 1, ?, ?)`).run(
+    id, businessId, nowIso, nowIso
+  );
+}
+
+function seedSale(sqlite: DatabaseSync, businessId: string, id: string) {
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO vendor_sales (business_id, id, branch_id, receipt_no, sale_date, payment_method, updated_at)
+    VALUES (?, ?, 'main', ?, '2026-12-15', 'cash', ?)`).run(businessId, id, `R-${id}`, nowIso);
+}
+
+async function requestJson(
+  env: TestEnv,
+  opts: { token: string; path: string; body: Record<string, unknown>; idempotencyKey: string }
+) {
+  const response = await workerApp.fetch(new Request(`https://maze-04b.test${opts.path}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${opts.token}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'maze-web',
+      'Idempotency-Key': opts.idempotencyKey,
+    },
+    body: JSON.stringify(opts.body),
+  }), env);
+  const raw = await response.text();
+  let json: Record<string, unknown> = {};
+  try { json = raw ? JSON.parse(raw) as Record<string, unknown> : {}; } catch { json = { raw }; }
+  return { status: response.status, json };
+}
+
+test('04B-7 tax exemption IDs cannot update another business and same-business creation still works', async () => {
+  const { sqlite, env } = createTestEnv();
+  try {
+    seedBusiness(sqlite, { uid: 'tax_business_a', username: 'taxa', token: 'tax-token-a' });
+    seedBusiness(sqlite, { uid: 'tax_business_b', username: 'taxb', token: 'tax-token-b' });
+    seedJurisdiction(sqlite, 'tax_business_a', 'jur_tax_a');
+    seedJurisdiction(sqlite, 'tax_business_b', 'jur_tax_b');
+    const nowIso = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO exemptions (
+      id, business_id, branch_id, jurisdiction_id, exemption_type, subject_id, certificate_ref,
+      exemption_rate_bps, effective_from, verification_status, active, created_at, updated_at
+    ) VALUES ('ex_shared', 'tax_business_a', 'main', 'jur_tax_a', 'CERTIFICATE', 'cert-a', 'cert-a',
+      10000, '2026-01-01', 'VERIFIED', 1, ?, ?)`).run(nowIso, nowIso);
+
+    const allowed = await requestJson(env, {
+      token: 'tax-token-b',
+      path: '/api/v2/tax/exemptions',
+      idempotencyKey: 'tax-b-create',
+      body: {
+        business_id: 'tax_business_b',
+        branch_id: 'main',
+        id: 'ex_tax_b',
+        jurisdiction_id: 'jur_tax_b',
+        exemption_type: 'CERTIFICATE',
+        subject_id: 'cert-b',
+        certificate_ref: 'cert-b',
+        exemption_rate_bps: 10000,
+        effective_from: '2026-01-01',
+      },
+    });
+    assert.equal(allowed.status, 201);
+
+    const before = sqlite.prepare('SELECT business_id, branch_id, subject_id, certificate_ref FROM exemptions WHERE id = ?')
+      .get('ex_shared') as { business_id: string; branch_id: string; subject_id: string; certificate_ref: string };
+    const denied = await requestJson(env, {
+      token: 'tax-token-b',
+      path: '/api/v2/tax/exemptions',
+      idempotencyKey: 'tax-b-foreign-id',
+      body: {
+        business_id: 'tax_business_b',
+        branch_id: 'main',
+        id: 'ex_shared',
+        jurisdiction_id: 'jur_tax_b',
+        exemption_type: 'CERTIFICATE',
+        subject_id: 'cert-b',
+        certificate_ref: 'cert-b',
+        exemption_rate_bps: 10000,
+        effective_from: '2026-01-01',
+      },
+    });
+    assert.equal(denied.status, 404);
+    const after = sqlite.prepare('SELECT business_id, branch_id, subject_id, certificate_ref FROM exemptions WHERE id = ?')
+      .get('ex_shared');
+    assert.deepEqual(after, before);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('04B-7 eTIMS refuses a receipt owned by another business without creating a submission', async () => {
+  const { sqlite, env } = createTestEnv();
+  try {
+    seedBusiness(sqlite, { uid: 'etims_business_a', username: 'etimsa', token: 'etims-token-a' });
+    seedBusiness(sqlite, { uid: 'etims_business_b', username: 'etimsb', token: 'etims-token-b' });
+    seedSale(sqlite, 'etims_business_a', 'sale_foreign_a');
+    seedSale(sqlite, 'etims_business_b', 'sale_owned_b');
+
+    const allowed = await requestJson(env, {
+      token: 'etims-token-b',
+      path: '/api/v2/etims/submissions/track',
+      idempotencyKey: 'etims-b-owned-sale',
+      body: {
+        business_id: 'etims_business_b',
+        branch_id: 'main',
+        receipt_id: 'sale_owned_b',
+        receipt_no: 'R-sale_owned_b',
+        sales_date: '2026-12-15',
+        status: 'queued',
+      },
+    });
+    assert.equal(allowed.status, 201);
+    const beforeSubmissions = Number((sqlite.prepare(
+      'SELECT COUNT(*) AS count FROM etims_submissions WHERE business_id = ?'
+    ).get('etims_business_b') as { count: number }).count);
+    const beforeEvents = Number((sqlite.prepare(
+      'SELECT COUNT(*) AS count FROM etims_submission_events WHERE business_id = ?'
+    ).get('etims_business_b') as { count: number }).count);
+
+    const denied = await requestJson(env, {
+      token: 'etims-token-b',
+      path: '/api/v2/etims/submissions/track',
+      idempotencyKey: 'etims-b-foreign-sale',
+      body: {
+        business_id: 'etims_business_b',
+        branch_id: 'main',
+        receipt_id: 'sale_foreign_a',
+        receipt_no: 'R-sale_foreign_a',
+        sales_date: '2026-12-15',
+        status: 'queued',
+      },
+    });
+    assert.equal(denied.status, 404);
+    assert.equal(Number((sqlite.prepare(
+      'SELECT COUNT(*) AS count FROM etims_submissions WHERE business_id = ?'
+    ).get('etims_business_b') as { count: number }).count), beforeSubmissions);
+    assert.equal(Number((sqlite.prepare(
+      'SELECT COUNT(*) AS count FROM etims_submission_events WHERE business_id = ?'
+    ).get('etims_business_b') as { count: number }).count), beforeEvents);
+  } finally {
+    sqlite.close();
+  }
+});
 
 function source(path: string): string {
   return readFileSync(new URL(path, import.meta.url), 'utf8');
