@@ -53,6 +53,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -123,25 +124,37 @@ export const commerceModule: WorkerModule = {
     // 1. Commerce Policies (effective-dated, NEEDS_VERIFICATION defaults)
     router.get('/api/v2/commerce/policies', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
-        `SELECT * FROM commerce_policy_rules
-         WHERE business_id = ?
-         ORDER BY rule_key ASC, effective_from DESC
-         LIMIT 60`
-      )
-        .bind(businessId)
-        .all<CommercePolicyRuleRow>();
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), { allowStar: true });
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      const res =
+        branchScope === '__consolidated__'
+          ? await env.DB.prepare(
+              `SELECT * FROM commerce_policy_rules
+               WHERE business_id = ?
+               ORDER BY rule_key ASC, effective_from DESC
+               LIMIT 60`
+            )
+              .bind(businessId)
+              .all<CommercePolicyRuleRow>()
+          : await env.DB.prepare(
+              `SELECT * FROM commerce_policy_rules
+               WHERE business_id = ? AND branch_id IN (?, '*')
+               ORDER BY rule_key ASC, effective_from DESC
+               LIMIT 60`
+            )
+              .bind(businessId, branchScope)
+              .all<CommercePolicyRuleRow>();
       return jsonResponse({ ok: true, business_id: businessId, policies: res.results || [] });
     });
 
     router.post('/api/v2/commerce/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = cleanText(body.branch_id, 48) || '*';
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+      requirePermission(ctx, 'branches.manage', branchScope === '__consolidated__' ? undefined : branchScope);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -191,27 +204,27 @@ export const commerceModule: WorkerModule = {
     // 2. Consumer Price-Publishing Switch
     router.get('/api/v2/commerce/publish-switch', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchId);
       const asOf = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
 
       const [settingsRes, levelsRes] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM commerce_price_publish_settings
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id IN (?, 'main', '*')
            ORDER BY effective_from DESC, updated_at DESC
            LIMIT 30`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PricePublishSettingsRecord>(),
         env.DB.prepare(
           `SELECT * FROM commerce_price_levels
-           WHERE business_id = ? AND active = 1
+           WHERE business_id = ? AND branch_id IN (?, 'main', '*') AND active = 1
            ORDER BY is_default DESC, level_code ASC
            LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PriceLevelRecord>(),
       ]);
 
@@ -233,10 +246,10 @@ export const commerceModule: WorkerModule = {
 
     router.post('/api/v2/commerce/publish-switch', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -253,8 +266,34 @@ export const commerceModule: WorkerModule = {
       const hideOutOfStock =
         body.hide_out_of_stock === true || body.hide_out_of_stock === 1 ? 1 : 0;
       const verStatus = body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
-      const id = cleanText(body.id, 64) || nextId('pubsw');
+      const requestedId = cleanText(body.id, 64);
+      const id = requestedId || nextId('pubsw');
       const nowIso = new Date().toISOString();
+
+      if (publishedPriceLevelId) {
+        const lvl = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, publishedPriceLevelId)
+          .first<{ id: string; branch_id: string }>();
+        if (!lvl) {
+          throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Published price level not found.');
+        }
+        if (lvl.branch_id !== branchId && lvl.branch_id !== 'main' && lvl.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Price level belongs to another branch.');
+        }
+      }
+
+      if (requestedId) {
+        const existingSetting = await env.DB.prepare(
+          'SELECT branch_id FROM commerce_price_publish_settings WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, requestedId)
+          .first<{ branch_id: string }>();
+        if (existingSetting && existingSetting.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Publish setting belongs to another branch.');
+        }
+      }
 
       const setting: PricePublishSettingsRecord = {
         id,
@@ -292,7 +331,8 @@ export const commerceModule: WorkerModule = {
             verification_status = excluded.verification_status,
             notes = excluded.notes,
             updated_by = excluded.updated_by,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE commerce_price_publish_settings.branch_id = excluded.branch_id`
         ).bind(
           setting.id,
           businessId,
@@ -322,31 +362,36 @@ export const commerceModule: WorkerModule = {
 
     router.get('/api/v2/commerce/consumer-prices', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchId);
       const asOf = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
 
       const [settingsRes, levelsRes, tiersRes, promosRes, skusRes] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM commerce_price_publish_settings WHERE business_id = ? ORDER BY effective_from DESC, updated_at DESC LIMIT 20'
+          `SELECT * FROM commerce_price_publish_settings
+           WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+           ORDER BY effective_from DESC, updated_at DESC LIMIT 20`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PricePublishSettingsRecord>(),
         env.DB.prepare(
-          'SELECT * FROM commerce_price_levels WHERE business_id = ? AND active = 1 LIMIT 50'
+          `SELECT * FROM commerce_price_levels
+           WHERE business_id = ? AND branch_id IN (?, 'main', '*') AND active = 1 LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PriceLevelRecord>(),
         env.DB.prepare(
-          'SELECT * FROM commerce_sku_prices WHERE business_id = ? AND active = 1 ORDER BY tier_min_qty ASC LIMIT 500'
+          `SELECT * FROM commerce_sku_prices
+           WHERE business_id = ? AND branch_id IN (?, 'main', '*') AND active = 1 ORDER BY tier_min_qty ASC LIMIT 500`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<SkuPriceTierRecord>(),
         env.DB.prepare(
-          'SELECT * FROM commerce_promotions WHERE business_id = ? AND active = 1 AND start_date <= ? AND end_date >= ? ORDER BY priority ASC LIMIT 100'
+          `SELECT * FROM commerce_promotions
+           WHERE business_id = ? AND branch_id IN (?, 'main', '*') AND active = 1 AND start_date <= ? AND end_date >= ? ORDER BY priority ASC LIMIT 100`
         )
-          .bind(businessId, asOf, asOf)
+          .bind(businessId, branchId, asOf, asOf)
           .all<PromotionRecord>()
           .catch(() => ({ results: [] as PromotionRecord[] })),
         env.DB.prepare(
@@ -354,12 +399,12 @@ export const commerceModule: WorkerModule = {
                   COALESCE(l.qty, 0) AS qty
            FROM vendor_skus s
            LEFT JOIN vendor_stock_levels l
-             ON l.business_id = s.business_id AND l.sku_id = s.id AND l.deleted_at IS NULL
+             ON l.business_id = s.business_id AND l.sku_id = s.id AND l.branch_id = ? AND l.deleted_at IS NULL
            WHERE s.business_id = ? AND s.deleted_at IS NULL
            ORDER BY s.name ASC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(branchId, businessId)
           .all<{
             id: string;
             sku_code: string;
@@ -444,25 +489,36 @@ export const commerceModule: WorkerModule = {
     // 3. Price Levels & Tiered SKU Prices
     router.get('/api/v2/commerce/price-levels', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
-        `SELECT * FROM commerce_price_levels
-         WHERE business_id = ?
-         ORDER BY is_default DESC, level_code ASC
-         LIMIT 50`
-      )
-        .bind(businessId)
-        .all<PriceLevelRecord>();
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), { allowStar: true });
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+      const res =
+        branchScope === '__consolidated__'
+          ? await env.DB.prepare(
+              `SELECT * FROM commerce_price_levels
+               WHERE business_id = ?
+               ORDER BY is_default DESC, level_code ASC
+               LIMIT 50`
+            )
+              .bind(businessId)
+              .all<PriceLevelRecord>()
+          : await env.DB.prepare(
+              `SELECT * FROM commerce_price_levels
+               WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+               ORDER BY is_default DESC, level_code ASC
+               LIMIT 50`
+            )
+              .bind(businessId, branchScope)
+              .all<PriceLevelRecord>();
       return jsonResponse({ ok: true, business_id: businessId, price_levels: res.results || [] });
     });
 
     router.post('/api/v2/commerce/price-levels', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -475,6 +531,17 @@ export const commerceModule: WorkerModule = {
       }
 
       const id = cleanText(body.id, 64) || nextId('plvl');
+      const existingLevels = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND (level_code = ? OR id = ?)'
+      )
+        .bind(businessId, levelCode, id)
+        .all<{ id: string; branch_id: string }>();
+      for (const ex of existingLevels.results || []) {
+        if (ex.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Price level belongs to another branch.');
+        }
+      }
+
       const effectiveFrom = cleanIsoDate(body.effective_from, todayIsoDate());
       const effectiveTo = body.effective_to ? cleanIsoDate(body.effective_to, effectiveFrom) : null;
       const nowIso = new Date().toISOString();
@@ -500,7 +567,10 @@ export const commerceModule: WorkerModule = {
       const stmts: D1Statement[] = [];
       if (level.is_default === 1) {
         stmts.push(
-          env.DB.prepare('UPDATE commerce_price_levels SET is_default = 0 WHERE business_id = ?').bind(businessId)
+          env.DB.prepare('UPDATE commerce_price_levels SET is_default = 0 WHERE business_id = ? AND branch_id = ?').bind(
+            businessId,
+            branchId
+          )
         );
       }
       stmts.push(
@@ -556,35 +626,55 @@ export const commerceModule: WorkerModule = {
 
     router.get('/api/v2/commerce/sku-prices', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), { allowStar: true });
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
       const skuId = cleanText(url.searchParams.get('sku_id'), 64);
-      const res = skuId
-        ? await env.DB.prepare(
-            `SELECT * FROM commerce_sku_prices
-             WHERE business_id = ? AND sku_id = ?
-             ORDER BY price_level_id ASC, tier_min_qty ASC
-             LIMIT 100`
-          )
-            .bind(businessId, skuId)
-            .all<SkuPriceTierRecord>()
-        : await env.DB.prepare(
-            `SELECT * FROM commerce_sku_prices
-             WHERE business_id = ?
-             ORDER BY sku_id ASC, tier_min_qty ASC
-             LIMIT 300`
-          )
-            .bind(businessId)
-            .all<SkuPriceTierRecord>();
+      const res =
+        branchScope === '__consolidated__'
+          ? skuId
+            ? await env.DB.prepare(
+                `SELECT * FROM commerce_sku_prices
+                 WHERE business_id = ? AND sku_id = ?
+                 ORDER BY price_level_id ASC, tier_min_qty ASC
+                 LIMIT 100`
+              )
+                .bind(businessId, skuId)
+                .all<SkuPriceTierRecord>()
+            : await env.DB.prepare(
+                `SELECT * FROM commerce_sku_prices
+                 WHERE business_id = ?
+                 ORDER BY sku_id ASC, tier_min_qty ASC
+                 LIMIT 300`
+              )
+                .bind(businessId)
+                .all<SkuPriceTierRecord>()
+          : skuId
+            ? await env.DB.prepare(
+                `SELECT * FROM commerce_sku_prices
+                 WHERE business_id = ? AND branch_id IN (?, 'main', '*') AND sku_id = ?
+                 ORDER BY price_level_id ASC, tier_min_qty ASC
+                 LIMIT 100`
+              )
+                .bind(businessId, branchScope, skuId)
+                .all<SkuPriceTierRecord>()
+            : await env.DB.prepare(
+                `SELECT * FROM commerce_sku_prices
+                 WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+                 ORDER BY sku_id ASC, tier_min_qty ASC
+                 LIMIT 300`
+              )
+                .bind(businessId, branchScope)
+                .all<SkuPriceTierRecord>();
       return jsonResponse({ ok: true, business_id: businessId, sku_prices: res.results || [] });
     });
 
     router.post('/api/v2/commerce/sku-prices', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.discount');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.discount', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -596,7 +686,33 @@ export const commerceModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_SKU_PRICE', 'price_level_id, sku_id, and unit_price_minor >= 0 are required.');
       }
 
-      const id = cleanText(body.id, 64) || nextId('skup');
+      const [lvl, skuRow] = await Promise.all([
+        env.DB.prepare('SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, priceLevelId)
+          .first<{ id: string; branch_id: string }>(),
+        env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+          .bind(businessId, skuId)
+          .first<{ id: string }>(),
+      ]);
+      if (!lvl) throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Price level not found.');
+      if (lvl.branch_id !== branchId && lvl.branch_id !== 'main' && lvl.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Price level belongs to another branch.');
+      }
+      if (!skuRow) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found.');
+
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existingTier = await env.DB.prepare(
+          'SELECT branch_id FROM commerce_sku_prices WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, requestedId)
+          .first<{ branch_id: string }>();
+        if (existingTier && existingTier.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'SKU price tier belongs to another branch.');
+        }
+      }
+
+      const id = requestedId || nextId('skup');
       const effectiveFrom = cleanIsoDate(body.effective_from, todayIsoDate());
       const effectiveTo = body.effective_to ? cleanIsoDate(body.effective_to, effectiveFrom) : null;
       const nowIso = new Date().toISOString();
@@ -638,7 +754,8 @@ export const commerceModule: WorkerModule = {
             effective_from = excluded.effective_from,
             effective_to = excluded.effective_to,
             active = excluded.active,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE commerce_sku_prices.branch_id = excluded.branch_id`
         ).bind(
           tier.id,
           businessId,
@@ -665,35 +782,55 @@ export const commerceModule: WorkerModule = {
     // 4. Customer-Specific Prices & Commercial Credit Profiles
     router.get('/api/v2/commerce/customer-prices', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), { allowStar: true });
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT * FROM commerce_customer_prices
-             WHERE business_id = ? AND customer_id = ?
-             ORDER BY min_qty ASC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<CustomerSpecificPriceRecord>()
-        : await env.DB.prepare(
-            `SELECT * FROM commerce_customer_prices
-             WHERE business_id = ?
-             ORDER BY customer_id ASC, min_qty ASC
-             LIMIT 250`
-          )
-            .bind(businessId)
-            .all<CustomerSpecificPriceRecord>();
+      const res =
+        branchScope === '__consolidated__'
+          ? customerId
+            ? await env.DB.prepare(
+                `SELECT * FROM commerce_customer_prices
+                 WHERE business_id = ? AND customer_id = ?
+                 ORDER BY min_qty ASC
+                 LIMIT 100`
+              )
+                .bind(businessId, customerId)
+                .all<CustomerSpecificPriceRecord>()
+            : await env.DB.prepare(
+                `SELECT * FROM commerce_customer_prices
+                 WHERE business_id = ?
+                 ORDER BY customer_id ASC, min_qty ASC
+                 LIMIT 250`
+              )
+                .bind(businessId)
+                .all<CustomerSpecificPriceRecord>()
+          : customerId
+            ? await env.DB.prepare(
+                `SELECT * FROM commerce_customer_prices
+                 WHERE business_id = ? AND branch_id IN (?, 'main', '*') AND customer_id = ?
+                 ORDER BY min_qty ASC
+                 LIMIT 100`
+              )
+                .bind(businessId, branchScope, customerId)
+                .all<CustomerSpecificPriceRecord>()
+            : await env.DB.prepare(
+                `SELECT * FROM commerce_customer_prices
+                 WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+                 ORDER BY customer_id ASC, min_qty ASC
+                 LIMIT 250`
+              )
+                .bind(businessId, branchScope)
+                .all<CustomerSpecificPriceRecord>();
       return jsonResponse({ ok: true, business_id: businessId, customer_prices: res.results || [] });
     });
 
     router.post('/api/v2/commerce/customer-prices', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.discount');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.discount', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -702,8 +839,34 @@ export const commerceModule: WorkerModule = {
       if (!customerId) {
         throw new GuardError(400, 'INVALID_CUSTOMER_PRICE', 'customer_id is required.');
       }
+      const skuIdInput = cleanText(body.sku_id, 64);
 
-      const id = cleanText(body.id, 64) || nextId('cprice');
+      const [custRow, skuRow] = await Promise.all([
+        env.DB.prepare('SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, customerId)
+          .first<{ id: string }>(),
+        skuIdInput
+          ? env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+              .bind(businessId, skuIdInput)
+              .first<{ id: string }>()
+          : Promise.resolve({ id: '__none__' }),
+      ]);
+      if (!custRow) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'AR customer not found.');
+      if (skuIdInput && !skuRow) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found.');
+
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existingPrice = await env.DB.prepare(
+          'SELECT branch_id FROM commerce_customer_prices WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, requestedId)
+          .first<{ branch_id: string }>();
+        if (existingPrice && existingPrice.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Customer price belongs to another branch.');
+        }
+      }
+
+      const id = requestedId || nextId('cprice');
       const effectiveFrom = cleanIsoDate(body.effective_from, todayIsoDate());
       const effectiveTo = body.effective_to ? cleanIsoDate(body.effective_to, effectiveFrom) : null;
       const nowIso = new Date().toISOString();
@@ -713,7 +876,7 @@ export const commerceModule: WorkerModule = {
         business_id: businessId,
         branch_id: branchId,
         customer_id: customerId,
-        sku_id: cleanText(body.sku_id, 64),
+        sku_id: skuIdInput,
         category: cleanText(body.category, 64),
         min_qty: Math.max(1, cleanNum(body.min_qty, 1)),
         unit_price_minor:
@@ -745,7 +908,8 @@ export const commerceModule: WorkerModule = {
             effective_to = excluded.effective_to,
             active = excluded.active,
             notes = excluded.notes,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE commerce_customer_prices.branch_id = excluded.branch_id`
         ).bind(
           rec.id,
           businessId,
@@ -771,8 +935,9 @@ export const commerceModule: WorkerModule = {
 
     router.get('/api/v2/commerce/customers', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), { allowStar: true });
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
       const [custRes, profRes] = await Promise.all([
         env.DB.prepare(
           `SELECT id, name, phone, credit_limit_minor, credit_limit_enforced, payment_terms_days, status
@@ -800,9 +965,10 @@ export const commerceModule: WorkerModule = {
 
     router.post('/api/v2/commerce/customers/:id/commercial-profile', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -820,12 +986,50 @@ export const commerceModule: WorkerModule = {
       const tierDiscountBps = Math.max(0, Math.min(10000, cleanInt(body.tier_discount_bps, 0)));
       const nowIso = new Date().toISOString();
 
+      const priceLevelIdInput = cleanText(body.price_level_id, 64);
+      const territoryIdInput = cleanText(body.territory_id, 64);
+      const repIdInput = cleanText(body.rep_id, 64);
+
+      if (priceLevelIdInput) {
+        const lvl = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, priceLevelIdInput)
+          .first<{ id: string; branch_id: string }>();
+        if (!lvl) throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Price level not found.');
+        if (branchScope !== '__consolidated__' && lvl.branch_id !== branchScope && lvl.branch_id !== 'main' && lvl.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Price level belongs to another branch.');
+        }
+      }
+      if (territoryIdInput) {
+        const terr = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_sales_territories WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, territoryIdInput)
+          .first<{ id: string; branch_id: string }>();
+        if (!terr) throw new GuardError(404, 'TERRITORY_NOT_FOUND', 'Sales territory not found.');
+        if (branchScope !== '__consolidated__' && terr.branch_id !== branchScope && terr.branch_id !== 'main' && terr.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Sales territory belongs to another branch.');
+        }
+      }
+      if (repIdInput) {
+        const rep = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_sales_reps WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, repIdInput)
+          .first<{ id: string; branch_id: string }>();
+        if (!rep) throw new GuardError(404, 'REP_NOT_FOUND', 'Sales rep not found.');
+        if (branchScope !== '__consolidated__' && rep.branch_id !== branchScope && rep.branch_id !== 'main' && rep.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Sales rep belongs to another branch.');
+        }
+      }
+
       const profile: CustomerCommercialProfile = {
         business_id: businessId,
         customer_id: cust.id,
-        price_level_id: cleanText(body.price_level_id, 64),
-        territory_id: cleanText(body.territory_id, 64),
-        rep_id: cleanText(body.rep_id, 64),
+        price_level_id: priceLevelIdInput,
+        territory_id: territoryIdInput,
+        rep_id: repIdInput,
         credit_limit_minor: creditLimitMinor,
         payment_terms_days: paymentTermsDays,
         credit_hold: creditHold,
@@ -888,10 +1092,10 @@ export const commerceModule: WorkerModule = {
     // 5. Quote Price Preview (applies price level + customer + volume tier + promos + coupon)
     router.post('/api/v2/commerce/quote-price', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.read', branchId);
       const asOf = cleanIsoDate(body.as_of_date, todayIsoDate());
       const customerId = cleanText(body.customer_id, 64);
       const couponCode = cleanText(body.coupon_code, 40);
@@ -901,13 +1105,41 @@ export const commerceModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_LINES', 'At least one line is required to quote.');
       }
 
+      if (customerId) {
+        const cust = await env.DB.prepare(
+          'SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, customerId)
+          .first<{ id: string }>();
+        if (!cust) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'AR customer not found.');
+      }
+      if (priceLevelId) {
+        const lvl = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND (id = ? OR UPPER(level_code) = UPPER(?)) LIMIT 1'
+        )
+          .bind(businessId, priceLevelId, priceLevelId)
+          .first<{ id: string; branch_id: string }>();
+        if (!lvl) throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Price level not found.');
+        if (lvl.branch_id !== branchId && lvl.branch_id !== 'main' && lvl.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Price level belongs to another branch.');
+        }
+      }
+
       const skuIds = rawLines
         .map((l) => (l && typeof l === 'object' ? String((l as Record<string, unknown>).sku_id || '') : ''))
-        .filter(Boolean);
+        .filter((s) => Boolean(s) && s !== 'custom');
       const [pricingCtx, skuMap] = await Promise.all([
         loadPricingContext(env.DB, { businessId, branchId, asOfDate: asOf, customerId, couponCode }),
         loadActiveSkusMap(env.DB, businessId, skuIds),
       ]);
+      if (
+        pricingCtx.coupon &&
+        pricingCtx.coupon.branch_id !== branchId &&
+        pricingCtx.coupon.branch_id !== 'main' &&
+        pricingCtx.coupon.branch_id !== '*'
+      ) {
+        throw new GuardError(403, 'FORBIDDEN', 'Coupon belongs to another branch.');
+      }
 
       const effectiveLevel = resolveEffectivePriceLevel(pricingCtx.priceLevels, {
         business_id: businessId,
@@ -917,7 +1149,11 @@ export const commerceModule: WorkerModule = {
 
       const lineInputs: CommerceOrderLineInput[] = rawLines.map((raw) => {
         const r = raw as Record<string, unknown>;
-        const skuId = cleanText(r.sku_id, 64) || 'custom';
+        const rawSkuId = cleanText(r.sku_id, 64);
+        if (rawSkuId && rawSkuId !== 'custom' && !skuMap.get(rawSkuId)) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${rawSkuId}' not found.`);
+        }
+        const skuId = rawSkuId || 'custom';
         const sku = skuMap.get(skuId);
         return {
           sku_id: skuId,
@@ -960,25 +1196,38 @@ export const commerceModule: WorkerModule = {
     // 6. Promotions & Coupons (date-bounded)
     router.get('/api/v2/commerce/promotions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
-        `SELECT * FROM commerce_promotions
-         WHERE business_id = ?
-         ORDER BY start_date DESC, priority ASC
-         LIMIT 120`
-      )
-        .bind(businessId)
-        .all<PromotionRecord>();
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), {
+        allowStar: true,
+      });
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+      const res =
+        branchScope === '__consolidated__'
+          ? await env.DB.prepare(
+              `SELECT * FROM commerce_promotions
+               WHERE business_id = ?
+               ORDER BY start_date DESC, priority ASC
+               LIMIT 120`
+            )
+              .bind(businessId)
+              .all<PromotionRecord>()
+          : await env.DB.prepare(
+              `SELECT * FROM commerce_promotions
+               WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+               ORDER BY start_date DESC, priority ASC
+               LIMIT 120`
+            )
+              .bind(businessId, branchScope)
+              .all<PromotionRecord>();
       return jsonResponse({ ok: true, business_id: businessId, promotions: res.results || [] });
     });
 
     router.post('/api/v2/commerce/promotions', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.discount');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.discount', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1000,15 +1249,68 @@ export const commerceModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_PROMOTION', 'promo_code, name, valid type/scope, and end_date >= start_date required.');
       }
 
+      const scopeRef = cleanText(body.scope_ref, 80);
+      if (scopeType === 'SKU') {
+        if (!scopeRef) {
+          throw new GuardError(400, 'INVALID_PROMOTION', 'scope_ref (SKU id or code) is required for SKU scope.');
+        }
+        const skuRow = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND (id = ? OR LOWER(sku_code) = LOWER(?)) AND deleted_at IS NULL LIMIT 1'
+        )
+          .bind(businessId, scopeRef, scopeRef)
+          .first<{ id: string }>();
+        const listingRow = skuRow
+          ? null
+          : await env.DB.prepare(
+              'SELECT id FROM vendor_listings WHERE vendor_uid = ? AND (id = ? OR LOWER(id) = LOWER(?)) LIMIT 1'
+            )
+              .bind(businessId, scopeRef, `${businessId}:${scopeRef}`)
+              .first<{ id: string }>();
+        if (!skuRow && !listingRow) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'Referenced SKU not found.');
+        }
+      } else if (scopeType === 'PRICE_LEVEL') {
+        if (!scopeRef) {
+          throw new GuardError(
+            400,
+            'INVALID_PROMOTION',
+            'scope_ref (price level id or code) is required for PRICE_LEVEL scope.'
+          );
+        }
+        const lvlRow = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND (id = ? OR UPPER(level_code) = UPPER(?)) LIMIT 1'
+        )
+          .bind(businessId, scopeRef, scopeRef)
+          .first<{ id: string; branch_id: string }>();
+        if (!lvlRow) {
+          throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Referenced price level not found.');
+        }
+        if (lvlRow.branch_id !== branchId && lvlRow.branch_id !== 'main' && lvlRow.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Referenced price level belongs to another branch.');
+        }
+      }
+
+      const promoIdInput = cleanText(body.id, 64);
+      const conflictRes = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_promotions WHERE business_id = ? AND (promo_code = ? OR id = ?) LIMIT 5'
+      )
+        .bind(businessId, promoCode, promoIdInput || '__none__')
+        .all<{ id: string; branch_id: string }>();
+      for (const existing of conflictRes.results || []) {
+        if (existing.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Promotion belongs to another branch.');
+        }
+      }
+
       const promo: PromotionRecord = {
-        id: cleanText(body.id, 64) || nextId('promo'),
+        id: promoIdInput || nextId('promo'),
         business_id: businessId,
         branch_id: branchId,
         promo_code: promoCode,
         name,
         promo_type: promoType,
         scope_type: scopeType,
-        scope_ref: cleanText(body.scope_ref, 80),
+        scope_ref: scopeRef,
         discount_bps: Math.max(0, Math.min(10000, cleanInt(body.discount_bps, 0))),
         discount_minor: Math.max(0, cleanInt(body.discount_minor, 0)),
         buy_qty: Math.max(0, cleanNum(body.buy_qty, 0)),
@@ -1054,7 +1356,8 @@ export const commerceModule: WorkerModule = {
             start_date = excluded.start_date,
             end_date = excluded.end_date,
             active = excluded.active,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE commerce_promotions.branch_id = excluded.branch_id`
         ).bind(
           promo.id,
           businessId,
@@ -1090,20 +1393,31 @@ export const commerceModule: WorkerModule = {
 
     router.post('/api/v2/commerce/promotions/toggle', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.discount');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.discount', branchId);
       const promoId = cleanText(body.id, 64);
       const active = body.active === false || body.active === 0 ? 0 : 1;
       if (!promoId) {
         throw new GuardError(400, 'INVALID_PROMOTION', 'Promotion id is required.');
       }
+      const existing = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_promotions WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, promoId)
+        .first<{ id: string; branch_id: string }>();
+      if (!existing) {
+        throw new GuardError(404, 'PROMOTION_NOT_FOUND', 'Promotion not found.');
+      }
+      if (existing.branch_id !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Promotion belongs to another branch.');
+      }
       const nowIso = new Date().toISOString();
       await env.DB.prepare(
-        'UPDATE commerce_promotions SET active = ?, updated_at = ? WHERE business_id = ? AND id = ?'
+        'UPDATE commerce_promotions SET active = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?'
       )
-        .bind(active, nowIso, businessId, promoId)
+        .bind(active, nowIso, businessId, promoId, branchId)
         .run();
       await syncVendorListingsForPublishSwitch(env.DB, businessId, branchId).catch(() => undefined);
       return jsonResponse({ ok: true, id: promoId, active });
@@ -1111,25 +1425,38 @@ export const commerceModule: WorkerModule = {
 
     router.get('/api/v2/commerce/coupons', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
-        `SELECT * FROM commerce_coupons
-         WHERE business_id = ?
-         ORDER BY start_date DESC, created_at DESC
-         LIMIT 120`
-      )
-        .bind(businessId)
-        .all<CouponRecord>();
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), {
+        allowStar: true,
+      });
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+      const res =
+        branchScope === '__consolidated__'
+          ? await env.DB.prepare(
+              `SELECT * FROM commerce_coupons
+               WHERE business_id = ?
+               ORDER BY start_date DESC, created_at DESC
+               LIMIT 120`
+            )
+              .bind(businessId)
+              .all<CouponRecord>()
+          : await env.DB.prepare(
+              `SELECT * FROM commerce_coupons
+               WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+               ORDER BY start_date DESC, created_at DESC
+               LIMIT 120`
+            )
+              .bind(businessId, branchScope)
+              .all<CouponRecord>();
       return jsonResponse({ ok: true, business_id: businessId, coupons: res.results || [] });
     });
 
     router.post('/api/v2/commerce/coupons', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.discount');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.discount', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1144,8 +1471,20 @@ export const commerceModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_COUPON', 'coupon_code, name, and end_date >= start_date are required.');
       }
 
+      const couponIdInput = cleanText(body.id, 64);
+      const conflictRes = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_coupons WHERE business_id = ? AND (coupon_code = ? OR id = ?) LIMIT 5'
+      )
+        .bind(businessId, couponCode, couponIdInput || '__none__')
+        .all<{ id: string; branch_id: string }>();
+      for (const existing of conflictRes.results || []) {
+        if (existing.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Coupon belongs to another branch.');
+        }
+      }
+
       const coupon: CouponRecord = {
-        id: cleanText(body.id, 64) || nextId('cpn'),
+        id: couponIdInput || nextId('cpn'),
         business_id: businessId,
         branch_id: branchId,
         coupon_code: couponCode,
@@ -1190,7 +1529,8 @@ export const commerceModule: WorkerModule = {
             start_date = excluded.start_date,
             end_date = excluded.end_date,
             active = excluded.active,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE commerce_coupons.branch_id = excluded.branch_id`
         ).bind(
           coupon.id,
           businessId,
@@ -1219,19 +1559,36 @@ export const commerceModule: WorkerModule = {
 
     router.post('/api/v2/commerce/coupons/validate', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchId = body.branch_id !== undefined ? resolveBranchId(ctx, body.branch_id) : resolveBranchId(ctx, undefined);
+      requirePermission(ctx, 'sales.read', branchId);
       const couponCode = String(body.coupon_code || '').trim().toUpperCase();
       const subtotalMinor = Math.max(0, cleanInt(body.order_subtotal_minor, 0));
       const asOf = cleanIsoDate(body.as_of_date, todayIsoDate());
       const customerId = cleanText(body.customer_id, 64);
+
+      if (customerId) {
+        const cust = await env.DB.prepare(
+          'SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, customerId)
+          .first<{ id: string }>();
+        if (!cust) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'AR customer not found.');
+      }
 
       const coupon = await env.DB.prepare(
         'SELECT * FROM commerce_coupons WHERE business_id = ? AND UPPER(coupon_code) = ? LIMIT 1'
       )
         .bind(businessId, couponCode)
         .first<CouponRecord>();
+
+      if (coupon && coupon.branch_id !== 'main' && coupon.branch_id !== '*') {
+        const couponBranch = resolveBranchId(ctx, coupon.branch_id);
+        if (body.branch_id !== undefined && couponBranch !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Coupon belongs to another branch.');
+        }
+      }
 
       let custUses = 0;
       if (coupon && customerId) {
@@ -1254,27 +1611,49 @@ export const commerceModule: WorkerModule = {
     // 7. Commerce Orders (Checkout with Pricing + Loyalty + Gift Card + Layaway + Credit + Fulfilment + Commissions)
     router.get('/api/v2/commerce/orders', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const [ordersRes, linesRes] = await Promise.all([
-        env.DB.prepare(
-          `SELECT * FROM commerce_orders
-           WHERE business_id = ?
-           ORDER BY order_date DESC, created_at DESC
-           LIMIT 80`
-        )
-          .bind(businessId)
-          .all<CommerceOrderRecord>(),
-        env.DB.prepare(
-          `SELECT ol.* FROM commerce_order_lines ol
-           INNER JOIN commerce_orders o ON o.business_id = ol.business_id AND o.id = ol.order_id
-           WHERE ol.business_id = ?
-           ORDER BY o.order_date DESC, ol.line_no ASC
-           LIMIT 300`
-        )
-          .bind(businessId)
-          .all<Record<string, unknown>>(),
-      ]);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+      const [ordersRes, linesRes] =
+        branchScope === '__consolidated__'
+          ? await Promise.all([
+              env.DB.prepare(
+                `SELECT * FROM commerce_orders
+                 WHERE business_id = ?
+                 ORDER BY order_date DESC, created_at DESC
+                 LIMIT 80`
+              )
+                .bind(businessId)
+                .all<CommerceOrderRecord>(),
+              env.DB.prepare(
+                `SELECT ol.* FROM commerce_order_lines ol
+                 INNER JOIN commerce_orders o ON o.business_id = ol.business_id AND o.id = ol.order_id
+                 WHERE ol.business_id = ?
+                 ORDER BY o.order_date DESC, ol.line_no ASC
+                 LIMIT 300`
+              )
+                .bind(businessId)
+                .all<Record<string, unknown>>(),
+            ])
+          : await Promise.all([
+              env.DB.prepare(
+                `SELECT * FROM commerce_orders
+                 WHERE business_id = ? AND branch_id = ?
+                 ORDER BY order_date DESC, created_at DESC
+                 LIMIT 80`
+              )
+                .bind(businessId, branchScope)
+                .all<CommerceOrderRecord>(),
+              env.DB.prepare(
+                `SELECT ol.* FROM commerce_order_lines ol
+                 INNER JOIN commerce_orders o ON o.business_id = ol.business_id AND o.id = ol.order_id
+                 WHERE ol.business_id = ? AND o.branch_id = ?
+                 ORDER BY o.order_date DESC, ol.line_no ASC
+                 LIMIT 300`
+              )
+                .bind(businessId, branchScope)
+                .all<Record<string, unknown>>(),
+            ]);
 
       const linesByOrder = new Map<string, Record<string, unknown>[]>();
       for (const ln of linesRes.results || []) {
@@ -1292,10 +1671,10 @@ export const commerceModule: WorkerModule = {
 
     router.post('/api/v2/commerce/orders', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1320,6 +1699,48 @@ export const commerceModule: WorkerModule = {
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       const nowIso = new Date().toISOString();
 
+      if (customerId) {
+        const cust = await env.DB.prepare(
+          'SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, customerId)
+          .first<{ id: string }>();
+        if (!cust) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'AR customer not found.');
+      }
+      if (priceLevelId) {
+        const lvl = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND (id = ? OR UPPER(level_code) = UPPER(?)) LIMIT 1'
+        )
+          .bind(businessId, priceLevelId, priceLevelId)
+          .first<{ id: string; branch_id: string }>();
+        if (!lvl) throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Price level not found.');
+        if (lvl.branch_id !== branchId && lvl.branch_id !== 'main' && lvl.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Price level belongs to another branch.');
+        }
+      }
+      if (repId) {
+        const rep = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_sales_reps WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, repId)
+          .first<{ id: string; branch_id: string }>();
+        if (!rep) throw new GuardError(404, 'REP_NOT_FOUND', 'Sales rep not found.');
+        if (rep.branch_id !== branchId && rep.branch_id !== 'main' && rep.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Sales rep belongs to another branch.');
+        }
+      }
+      if (territoryId) {
+        const terr = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_sales_territories WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, territoryId)
+          .first<{ id: string; branch_id: string }>();
+        if (!terr) throw new GuardError(404, 'TERRITORY_NOT_FOUND', 'Sales territory not found.');
+        if (terr.branch_id !== branchId && terr.branch_id !== 'main' && terr.branch_id !== '*') {
+          throw new GuardError(403, 'FORBIDDEN', 'Sales territory belongs to another branch.');
+        }
+      }
+
       await ensureCommerceCoaAccounts(env.DB, businessId);
       const skuIds = rawLines
         .map((l) => (l && typeof l === 'object' ? String((l as Record<string, unknown>).sku_id || '') : ''))
@@ -1329,6 +1750,14 @@ export const commerceModule: WorkerModule = {
         loadPricingContext(env.DB, { businessId, branchId, asOfDate: orderDate, customerId, couponCode }),
         loadActiveSkusMap(env.DB, businessId, skuIds),
       ]);
+      if (
+        pricingCtx.coupon &&
+        pricingCtx.coupon.branch_id !== branchId &&
+        pricingCtx.coupon.branch_id !== 'main' &&
+        pricingCtx.coupon.branch_id !== '*'
+      ) {
+        throw new GuardError(403, 'FORBIDDEN', 'Coupon belongs to another branch.');
+      }
 
       const effectiveLevel = resolveEffectivePriceLevel(pricingCtx.priceLevels, {
         business_id: businessId,
@@ -1539,9 +1968,15 @@ export const commerceModule: WorkerModule = {
             'SELECT * FROM layaway_plans WHERE business_id = ? AND id = ? LIMIT 1'
           )
             .bind(businessId, layawayIdInput)
-            .first<LayawayPlanRecord>();
+            .first<LayawayPlanRecord & { branch_id?: string }>();
           if (!lay || lay.status !== 'ACTIVE') {
             throw new GuardError(400, 'INVALID_LAYAWAY', 'Layaway plan not found or not ACTIVE.');
+          }
+          if (lay.branch_id && lay.branch_id !== branchId && lay.branch_id !== 'main') {
+            throw new GuardError(403, 'FORBIDDEN', 'Layaway plan belongs to another branch.');
+          }
+          if (customerId && lay.customer_id && lay.customer_id !== customerId) {
+            throw new GuardError(400, 'INVALID_LAYAWAY', 'Layaway plan belongs to a different customer.');
           }
           const maxRemainingAfterGc = Math.max(
             0,
@@ -1952,9 +2387,10 @@ export const commerceModule: WorkerModule = {
 
     router.post('/api/v2/commerce/orders/:id/fulfill', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1965,6 +2401,10 @@ export const commerceModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<CommerceOrderRecord>();
       if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Commerce order not found.');
+      const orderBranchId = resolveBranchId(ctx, order.branch_id);
+      if (body.branch_id !== undefined && resolveBranchId(ctx, body.branch_id) !== orderBranchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Order belongs to another branch.');
+      }
 
       const linesRes = await env.DB.prepare(
         'SELECT * FROM commerce_order_lines WHERE business_id = ? AND order_id = ? ORDER BY line_no ASC LIMIT 100'
@@ -2042,8 +2482,8 @@ export const commerceModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE commerce_orders
            SET fulfillment_status = ?, pick_list_id = COALESCE(?, pick_list_id), updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(fulfillmentStatus, pickListId, nowIso, businessId, order.id),
+           WHERE business_id = ? AND id = ? AND branch_id = ?`
+        ).bind(fulfillmentStatus, pickListId, nowIso, businessId, order.id, order.branch_id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'commerce_orders', order.id, result, nowIso)
       );
 
@@ -2054,8 +2494,9 @@ export const commerceModule: WorkerModule = {
     // 8. Returns & Exchanges with Reason Codes
     router.get('/api/v2/commerce/return-reasons', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), { allowStar: true });
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
       const res = await env.DB.prepare(
         `SELECT * FROM commerce_return_reason_codes
          WHERE business_id = ?
@@ -2069,9 +2510,10 @@ export const commerceModule: WorkerModule = {
 
     router.post('/api/v2/commerce/return-reasons', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+      requirePermission(ctx, 'branches.manage', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -2144,25 +2586,36 @@ export const commerceModule: WorkerModule = {
 
     router.get('/api/v2/commerce/returns', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
-        `SELECT * FROM commerce_returns_exchanges
-         WHERE business_id = ?
-         ORDER BY return_date DESC, created_at DESC
-         LIMIT 80`
-      )
-        .bind(businessId)
-        .all<CommerceReturnExchangeRecord>();
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+      const res =
+        branchScope === '__consolidated__'
+          ? await env.DB.prepare(
+              `SELECT * FROM commerce_returns_exchanges
+               WHERE business_id = ?
+               ORDER BY return_date DESC, created_at DESC
+               LIMIT 80`
+            )
+              .bind(businessId)
+              .all<CommerceReturnExchangeRecord>()
+          : await env.DB.prepare(
+              `SELECT * FROM commerce_returns_exchanges
+               WHERE business_id = ? AND branch_id = ?
+               ORDER BY return_date DESC, created_at DESC
+               LIMIT 80`
+            )
+              .bind(businessId, branchScope)
+              .all<CommerceReturnExchangeRecord>();
       return jsonResponse({ ok: true, business_id: businessId, returns: res.results || [] });
     });
 
     router.post('/api/v2/commerce/returns', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.void');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.void', branchId);
       const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
       const idempotencyKey = requireIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2172,6 +2625,32 @@ export const commerceModule: WorkerModule = {
       const rawExchangeLines = Array.isArray(body.exchange_lines) ? body.exchange_lines : [];
       if (rawReturnLines.length === 0) {
         throw new GuardError(400, 'INVALID_RETURN', 'At least one return_lines entry is required.');
+      }
+
+      const originalOrderId = cleanText(body.original_order_id, 64);
+      const customerId = cleanText(body.customer_id, 64);
+      if (originalOrderId) {
+        const origOrder = await env.DB.prepare(
+          'SELECT id, branch_id FROM commerce_orders WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, originalOrderId)
+          .first<{ id: string; branch_id: string }>();
+        if (!origOrder) {
+          throw new GuardError(404, 'ORDER_NOT_FOUND', 'Original commerce order not found.');
+        }
+        if (origOrder.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Original order belongs to another branch.');
+        }
+      }
+      if (customerId) {
+        const cust = await env.DB.prepare(
+          'SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, customerId)
+          .first<{ id: string }>();
+        if (!cust) {
+          throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'AR customer not found.');
+        }
       }
 
       const returnKind = rawExchangeLines.length > 0 || body.return_kind === 'EXCHANGE' ? 'EXCHANGE' : 'RETURN';
@@ -2433,8 +2912,8 @@ export const commerceModule: WorkerModule = {
           return_no: returnNo,
           return_kind: returnKind,
           return_date: returnDate,
-          original_order_id: cleanText(body.original_order_id, 64),
-          customer_id: cleanText(body.customer_id, 64),
+          original_order_id: originalOrderId,
+          customer_id: customerId,
           reason_code: reasonRow.reason_code,
           kra_rfd_rsn_cd: reasonRow.kra_rfd_rsn_cd,
           refund_method: refundMethod,
@@ -2530,61 +3009,126 @@ export const commerceModule: WorkerModule = {
     });
 
     // 9. Bounded Analytics Reports: Gross Margin, Category Profitability & Basket Analysis
-    async function loadBoundedSkuSalesRows(db: Env['DB'], businessId: string): Promise<SkuSalesAggInput[]> {
+    async function loadBoundedSkuSalesRows(
+      db: Env['DB'],
+      businessId: string,
+      branchScope: string
+    ): Promise<SkuSalesAggInput[]> {
+      const isConsolidated = branchScope === '__consolidated__';
       const [salesRes, returnsRes, commRes] = await Promise.all([
-        db
-          .prepare(
-            `SELECT ol.sku_id, ol.sku_name, ol.category,
-                    SUM(ol.qty) AS units_sold,
-                    SUM(ROUND(ol.base_unit_price_minor * ol.qty)) AS gross_revenue_minor,
-                    SUM(ol.tier_discount_minor + ol.promo_discount_minor) AS discounts_minor,
-                    SUM(ol.tax_minor) AS tax_minor,
-                    SUM(ol.cogs_minor) AS cogs_minor
-             FROM commerce_order_lines ol
-             INNER JOIN commerce_orders o
-               ON o.business_id = ol.business_id AND o.id = ol.order_id
-             WHERE ol.business_id = ? AND o.status != 'CANCELLED'
-             GROUP BY ol.sku_id, ol.sku_name, ol.category
-             LIMIT 200`
-          )
-          .bind(businessId)
-          .all<{
-            sku_id: string;
-            sku_name: string;
-            category: string;
-            units_sold: number;
-            gross_revenue_minor: number;
-            discounts_minor: number;
-            tax_minor: number;
-            cogs_minor: number;
-          }>(),
-        db
-          .prepare(
-            `SELECT rl.sku_id, rl.sku_name, rl.category,
-                    SUM(rl.total_minor - rl.tax_minor) AS returns_minor,
-                    SUM(CASE WHEN rl.restocked = 1 THEN rl.total_cost_minor ELSE 0 END) AS return_cogs_minor
-             FROM commerce_return_lines rl
-             WHERE rl.business_id = ? AND rl.line_kind = 'RETURN'
-             GROUP BY rl.sku_id, rl.sku_name, rl.category
-             LIMIT 200`
-          )
-          .bind(businessId)
-          .all<{
-            sku_id: string;
-            sku_name: string;
-            category: string;
-            returns_minor: number;
-            return_cogs_minor: number;
-          }>(),
-        db
-          .prepare(
-            `SELECT COALESCE(SUM(commission_minor), 0) AS total_comm
-             FROM commerce_commission_entries
-             WHERE business_id = ? AND status != 'REVERSED'`
-          )
-          .bind(businessId)
-          .first<{ total_comm: number }>()
-          .catch(() => ({ total_comm: 0 })),
+        isConsolidated
+          ? db
+              .prepare(
+                `SELECT ol.sku_id, ol.sku_name, ol.category,
+                        SUM(ol.qty) AS units_sold,
+                        SUM(ROUND(ol.base_unit_price_minor * ol.qty)) AS gross_revenue_minor,
+                        SUM(ol.tier_discount_minor + ol.promo_discount_minor) AS discounts_minor,
+                        SUM(ol.tax_minor) AS tax_minor,
+                        SUM(ol.cogs_minor) AS cogs_minor
+                 FROM commerce_order_lines ol
+                 INNER JOIN commerce_orders o
+                   ON o.business_id = ol.business_id AND o.id = ol.order_id
+                 WHERE ol.business_id = ? AND o.status != 'CANCELLED'
+                 GROUP BY ol.sku_id, ol.sku_name, ol.category
+                 LIMIT 200`
+              )
+              .bind(businessId)
+              .all<{
+                sku_id: string;
+                sku_name: string;
+                category: string;
+                units_sold: number;
+                gross_revenue_minor: number;
+                discounts_minor: number;
+                tax_minor: number;
+                cogs_minor: number;
+              }>()
+          : db
+              .prepare(
+                `SELECT ol.sku_id, ol.sku_name, ol.category,
+                        SUM(ol.qty) AS units_sold,
+                        SUM(ROUND(ol.base_unit_price_minor * ol.qty)) AS gross_revenue_minor,
+                        SUM(ol.tier_discount_minor + ol.promo_discount_minor) AS discounts_minor,
+                        SUM(ol.tax_minor) AS tax_minor,
+                        SUM(ol.cogs_minor) AS cogs_minor
+                 FROM commerce_order_lines ol
+                 INNER JOIN commerce_orders o
+                   ON o.business_id = ol.business_id AND o.id = ol.order_id
+                 WHERE ol.business_id = ? AND o.status != 'CANCELLED' AND o.branch_id = ?
+                 GROUP BY ol.sku_id, ol.sku_name, ol.category
+                 LIMIT 200`
+              )
+              .bind(businessId, branchScope)
+              .all<{
+                sku_id: string;
+                sku_name: string;
+                category: string;
+                units_sold: number;
+                gross_revenue_minor: number;
+                discounts_minor: number;
+                tax_minor: number;
+                cogs_minor: number;
+              }>(),
+        isConsolidated
+          ? db
+              .prepare(
+                `SELECT rl.sku_id, rl.sku_name, rl.category,
+                        SUM(rl.total_minor - rl.tax_minor) AS returns_minor,
+                        SUM(CASE WHEN rl.restocked = 1 THEN rl.total_cost_minor ELSE 0 END) AS return_cogs_minor
+                 FROM commerce_return_lines rl
+                 INNER JOIN commerce_returns_exchanges r
+                   ON r.business_id = rl.business_id AND r.id = rl.return_id
+                 WHERE rl.business_id = ? AND rl.line_kind = 'RETURN'
+                 GROUP BY rl.sku_id, rl.sku_name, rl.category
+                 LIMIT 200`
+              )
+              .bind(businessId)
+              .all<{
+                sku_id: string;
+                sku_name: string;
+                category: string;
+                returns_minor: number;
+                return_cogs_minor: number;
+              }>()
+          : db
+              .prepare(
+                `SELECT rl.sku_id, rl.sku_name, rl.category,
+                        SUM(rl.total_minor - rl.tax_minor) AS returns_minor,
+                        SUM(CASE WHEN rl.restocked = 1 THEN rl.total_cost_minor ELSE 0 END) AS return_cogs_minor
+                 FROM commerce_return_lines rl
+                 INNER JOIN commerce_returns_exchanges r
+                   ON r.business_id = rl.business_id AND r.id = rl.return_id
+                 WHERE rl.business_id = ? AND rl.line_kind = 'RETURN' AND r.branch_id = ?
+                 GROUP BY rl.sku_id, rl.sku_name, rl.category
+                 LIMIT 200`
+              )
+              .bind(businessId, branchScope)
+              .all<{
+                sku_id: string;
+                sku_name: string;
+                category: string;
+                returns_minor: number;
+                return_cogs_minor: number;
+              }>(),
+        isConsolidated
+          ? db
+              .prepare(
+                `SELECT COALESCE(SUM(commission_minor), 0) AS total_comm
+                 FROM commerce_commission_entries
+                 WHERE business_id = ? AND status != 'REVERSED'`
+              )
+              .bind(businessId)
+              .first<{ total_comm: number }>()
+              .catch(() => ({ total_comm: 0 }))
+          : db
+              .prepare(
+                `SELECT COALESCE(SUM(commission_minor), 0) AS total_comm
+                 FROM commerce_commission_entries
+                 WHERE business_id = ? AND status != 'REVERSED' AND branch_id = ?`
+              )
+              .bind(businessId, branchScope)
+              .first<{ total_comm: number }>()
+              .catch(() => ({ total_comm: 0 })),
       ]);
 
       const retBySku = new Map((returnsRes.results || []).map((r) => [r.sku_id, r]));
@@ -2618,38 +3162,54 @@ export const commerceModule: WorkerModule = {
 
     router.get('/api/v2/commerce/reports/gross-margin', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const skuInputs = await loadBoundedSkuSalesRows(env.DB, businessId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      const skuInputs = await loadBoundedSkuSalesRows(env.DB, businessId, branchScope);
       const report = computeGrossMarginReport(skuInputs);
       return jsonResponse({ ok: true, business_id: businessId, ...report });
     });
 
     router.get('/api/v2/commerce/reports/category-profitability', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const skuInputs = await loadBoundedSkuSalesRows(env.DB, businessId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      const skuInputs = await loadBoundedSkuSalesRows(env.DB, businessId, branchScope);
       const categories = computeCategoryProfitabilityReport(skuInputs);
       return jsonResponse({ ok: true, business_id: businessId, categories });
     });
 
     router.get('/api/v2/commerce/reports/basket-analysis', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const topN = Math.min(30, Math.max(5, cleanInt(url.searchParams.get('top_n'), 15)));
-      const linesRes = await env.DB.prepare(
-        `SELECT ol.order_id, o.total_minor AS order_total_minor, ol.sku_id, ol.sku_name, ol.qty
-         FROM commerce_order_lines ol
-         INNER JOIN commerce_orders o
-           ON o.business_id = ol.business_id AND o.id = ol.order_id
-         WHERE ol.business_id = ? AND o.status != 'CANCELLED'
-         ORDER BY o.order_date DESC, o.created_at DESC
-         LIMIT 600`
-      )
-        .bind(businessId)
-        .all<BasketOrderLineInput>();
+      const linesRes =
+        branchScope === '__consolidated__'
+          ? await env.DB.prepare(
+              `SELECT ol.order_id, o.total_minor AS order_total_minor, ol.sku_id, ol.sku_name, ol.qty
+               FROM commerce_order_lines ol
+               INNER JOIN commerce_orders o
+                 ON o.business_id = ol.business_id AND o.id = ol.order_id
+               WHERE ol.business_id = ? AND o.status != 'CANCELLED'
+               ORDER BY o.order_date DESC, o.created_at DESC
+               LIMIT 600`
+            )
+              .bind(businessId)
+              .all<BasketOrderLineInput>()
+          : await env.DB.prepare(
+              `SELECT ol.order_id, o.total_minor AS order_total_minor, ol.sku_id, ol.sku_name, ol.qty
+               FROM commerce_order_lines ol
+               INNER JOIN commerce_orders o
+                 ON o.business_id = ol.business_id AND o.id = ol.order_id
+               WHERE ol.business_id = ? AND o.status != 'CANCELLED' AND o.branch_id = ?
+               ORDER BY o.order_date DESC, o.created_at DESC
+               LIMIT 600`
+            )
+              .bind(businessId, branchScope)
+              .all<BasketOrderLineInput>();
 
       const report = computeBasketAnalysisReport(linesRes.results || [], topN);
       return jsonResponse({ ok: true, business_id: businessId, report });

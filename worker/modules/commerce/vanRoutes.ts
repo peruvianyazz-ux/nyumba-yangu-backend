@@ -27,6 +27,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -65,25 +66,38 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
   // ---------- Sales Territories ----------
   router.get('/api/v2/commerce/territories', async ({ request, env, url }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'sales.read');
     const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-    const res = await env.DB.prepare(
-      `SELECT * FROM commerce_sales_territories
-       WHERE business_id = ?
-       ORDER BY name ASC
-       LIMIT 100`
-    )
-      .bind(businessId)
-      .all<SalesTerritoryRecord>();
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), {
+      allowStar: true,
+    });
+    requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+    const res =
+      branchScope === '__consolidated__'
+        ? await env.DB.prepare(
+            `SELECT * FROM commerce_sales_territories
+             WHERE business_id = ?
+             ORDER BY name ASC
+             LIMIT 100`
+          )
+            .bind(businessId)
+            .all<SalesTerritoryRecord>()
+        : await env.DB.prepare(
+            `SELECT * FROM commerce_sales_territories
+             WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+             ORDER BY name ASC
+             LIMIT 100`
+          )
+            .bind(businessId, branchScope)
+            .all<SalesTerritoryRecord>();
     return jsonResponse({ ok: true, business_id: businessId, territories: res.results || [] });
   });
 
   router.post('/api/v2/commerce/territories', async ({ request, env }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'branches.manage');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
     const branchId = resolveBranchId(ctx, body.branch_id);
+    requirePermission(ctx, 'branches.manage', branchId);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
@@ -94,7 +108,19 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       throw new GuardError(400, 'INVALID_TERRITORY', 'territory_code and name are required.');
     }
 
-    const id = cleanText(body.id, 64) || nextId('terr');
+    const territoryIdInput = cleanText(body.id, 64);
+    const conflictRes = await env.DB.prepare(
+      'SELECT id, branch_id FROM commerce_sales_territories WHERE business_id = ? AND (territory_code = ? OR id = ?) LIMIT 5'
+    )
+      .bind(businessId, code, territoryIdInput || '__none__')
+      .all<{ id: string; branch_id: string }>();
+    for (const existing of conflictRes.results || []) {
+      if (existing.branch_id !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales territory belongs to another branch.');
+      }
+    }
+
+    const id = territoryIdInput || nextId('terr');
     const nowIso = new Date().toISOString();
     const territory: SalesTerritoryRecord = {
       id,
@@ -118,7 +144,8 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
           county = excluded.county,
           region = excluded.region,
           active = excluded.active,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at
+        WHERE commerce_sales_territories.branch_id = excluded.branch_id`
       ).bind(
         territory.id,
         businessId,
@@ -140,25 +167,38 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
   // ---------- Sales Representatives ----------
   router.get('/api/v2/commerce/reps', async ({ request, env, url }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'sales.read');
     const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-    const res = await env.DB.prepare(
-      `SELECT * FROM commerce_sales_reps
-       WHERE business_id = ?
-       ORDER BY full_name ASC
-       LIMIT 150`
-    )
-      .bind(businessId)
-      .all<SalesRepRecord>();
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), {
+      allowStar: true,
+    });
+    requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+    const res =
+      branchScope === '__consolidated__'
+        ? await env.DB.prepare(
+            `SELECT * FROM commerce_sales_reps
+             WHERE business_id = ?
+             ORDER BY full_name ASC
+             LIMIT 150`
+          )
+            .bind(businessId)
+            .all<SalesRepRecord>()
+        : await env.DB.prepare(
+            `SELECT * FROM commerce_sales_reps
+             WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+             ORDER BY full_name ASC
+             LIMIT 150`
+          )
+            .bind(businessId, branchScope)
+            .all<SalesRepRecord>();
     return jsonResponse({ ok: true, business_id: businessId, reps: res.results || [] });
   });
 
   router.post('/api/v2/commerce/reps', async ({ request, env }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'staff.manage');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
     const branchId = resolveBranchId(ctx, body.branch_id);
+    requirePermission(ctx, 'staff.manage', branchId);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
@@ -169,16 +209,73 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       throw new GuardError(400, 'INVALID_REP', 'rep_code and full_name are required.');
     }
 
+    const territoryId = cleanText(body.territory_id, 64);
+    const defaultPriceLevelId = cleanText(body.default_price_level_id, 64);
+    const staffUid = cleanText(body.staff_uid, 80);
+
+    if (territoryId) {
+      const terr = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_sales_territories WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, territoryId)
+        .first<{ id: string; branch_id: string }>();
+      if (!terr) throw new GuardError(404, 'TERRITORY_NOT_FOUND', 'Sales territory not found.');
+      if (terr.branch_id !== branchId && terr.branch_id !== 'main' && terr.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales territory belongs to another branch.');
+      }
+    }
+    if (defaultPriceLevelId) {
+      const lvl = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND (id = ? OR UPPER(level_code) = UPPER(?)) LIMIT 1'
+      )
+        .bind(businessId, defaultPriceLevelId, defaultPriceLevelId)
+        .first<{ id: string; branch_id: string }>();
+      if (!lvl) throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Default price level not found.');
+      if (lvl.branch_id !== branchId && lvl.branch_id !== 'main' && lvl.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Default price level belongs to another branch.');
+      }
+    }
+    if (staffUid) {
+      const [staffRow, bizOwnerRow, roleRow] = await Promise.all([
+        env.DB.prepare('SELECT id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
+          .bind(businessId, staffUid)
+          .first<{ id: string }>(),
+        env.DB.prepare('SELECT id FROM businesses WHERE id = ? AND owner_uid = ? LIMIT 1')
+          .bind(businessId, staffUid)
+          .first<{ id: string }>(),
+        env.DB.prepare(
+          'SELECT id FROM role_assignments WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) LIMIT 1'
+        )
+          .bind(businessId, staffUid, staffUid)
+          .first<{ id: string }>(),
+      ]);
+      if (!staffRow && !bizOwnerRow && !roleRow) {
+        throw new GuardError(404, 'STAFF_NOT_FOUND', 'Referenced staff user does not belong to this business.');
+      }
+    }
+
+    const repIdInput = cleanText(body.id, 64);
+    const conflictRes = await env.DB.prepare(
+      'SELECT id, branch_id FROM commerce_sales_reps WHERE business_id = ? AND (rep_code = ? OR id = ?) LIMIT 5'
+    )
+      .bind(businessId, repCode, repIdInput || '__none__')
+      .all<{ id: string; branch_id: string }>();
+    for (const existing of conflictRes.results || []) {
+      if (existing.branch_id !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales rep belongs to another branch.');
+      }
+    }
+
     const rep: SalesRepRecord = {
-      id: cleanText(body.id, 64) || nextId('rep'),
+      id: repIdInput || nextId('rep'),
       business_id: businessId,
       branch_id: branchId,
       rep_code: repCode,
-      staff_uid: cleanText(body.staff_uid, 80),
+      staff_uid: staffUid,
       full_name: fullName,
       phone: cleanText(body.phone, 32),
-      territory_id: cleanText(body.territory_id, 64),
-      default_price_level_id: cleanText(body.default_price_level_id, 64),
+      territory_id: territoryId,
+      default_price_level_id: defaultPriceLevelId,
       active: body.active === false || body.active === 0 ? 0 : 1,
     };
     const nowIso = new Date().toISOString();
@@ -197,7 +294,8 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
           territory_id = excluded.territory_id,
           default_price_level_id = excluded.default_price_level_id,
           active = excluded.active,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at
+        WHERE commerce_sales_reps.branch_id = excluded.branch_id`
       ).bind(
         rep.id,
         businessId,
@@ -221,25 +319,38 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
   // ---------- Commission Rules & Entries ----------
   router.get('/api/v2/commerce/commission-rules', async ({ request, env, url }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'reports.view');
     const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-    const res = await env.DB.prepare(
-      `SELECT * FROM commerce_commission_rules
-       WHERE business_id = ?
-       ORDER BY effective_from DESC
-       LIMIT 100`
-    )
-      .bind(businessId)
-      .all<CommissionRuleRecord>();
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), {
+      allowStar: true,
+    });
+    requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+    const res =
+      branchScope === '__consolidated__'
+        ? await env.DB.prepare(
+            `SELECT * FROM commerce_commission_rules
+             WHERE business_id = ?
+             ORDER BY effective_from DESC
+             LIMIT 100`
+          )
+            .bind(businessId)
+            .all<CommissionRuleRecord>()
+        : await env.DB.prepare(
+            `SELECT * FROM commerce_commission_rules
+             WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+             ORDER BY effective_from DESC
+             LIMIT 100`
+          )
+            .bind(businessId, branchScope)
+            .all<CommissionRuleRecord>();
     return jsonResponse({ ok: true, business_id: businessId, rules: res.results || [] });
   });
 
   router.post('/api/v2/commerce/commission-rules', async ({ request, env }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'staff.manage');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
     const branchId = resolveBranchId(ctx, body.branch_id);
+    requirePermission(ctx, 'staff.manage', branchId);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
@@ -249,11 +360,61 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
     if (!ruleName || rateBps < 0 || rateBps > 10000) {
       throw new GuardError(400, 'INVALID_COMMISSION_RULE', 'rule_name and valid rate_bps (0..10000) are required.');
     }
+    const repId = cleanText(body.rep_id, 64);
+    const territoryId = cleanText(body.territory_id, 64);
+    const priceLevelId = cleanText(body.price_level_id, 64);
+
+    if (repId) {
+      const rep = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_sales_reps WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, repId)
+        .first<{ id: string; branch_id: string }>();
+      if (!rep) throw new GuardError(404, 'REP_NOT_FOUND', 'Sales rep not found.');
+      if (rep.branch_id !== branchId && rep.branch_id !== 'main' && rep.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales rep belongs to another branch.');
+      }
+    }
+    if (territoryId) {
+      const terr = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_sales_territories WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, territoryId)
+        .first<{ id: string; branch_id: string }>();
+      if (!terr) throw new GuardError(404, 'TERRITORY_NOT_FOUND', 'Sales territory not found.');
+      if (terr.branch_id !== branchId && terr.branch_id !== 'main' && terr.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales territory belongs to another branch.');
+      }
+    }
+    if (priceLevelId) {
+      const lvl = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND (id = ? OR UPPER(level_code) = UPPER(?)) LIMIT 1'
+      )
+        .bind(businessId, priceLevelId, priceLevelId)
+        .first<{ id: string; branch_id: string }>();
+      if (!lvl) throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Price level not found.');
+      if (lvl.branch_id !== branchId && lvl.branch_id !== 'main' && lvl.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Price level belongs to another branch.');
+      }
+    }
+
+    const ruleIdInput = cleanText(body.id, 64);
+    if (ruleIdInput) {
+      const existing = await env.DB.prepare(
+        'SELECT branch_id FROM commerce_commission_rules WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, ruleIdInput)
+        .first<{ branch_id: string }>();
+      if (existing && existing.branch_id !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Commission rule belongs to another branch.');
+      }
+    }
+
     const basis = body.basis === 'GROSS_MARGIN' ? 'GROSS_MARGIN' : 'NET_SALES';
     const effectiveFrom = cleanIsoDate(body.effective_from, todayIsoDate());
     const effectiveTo = body.effective_to ? cleanIsoDate(body.effective_to, effectiveFrom) : null;
     const verStatus = body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
-    const id = cleanText(body.id, 64) || nextId('crule');
+    const id = ruleIdInput || nextId('crule');
     const nowIso = new Date().toISOString();
 
     const rule: CommissionRuleRecord = {
@@ -261,9 +422,9 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       business_id: businessId,
       branch_id: branchId,
       rule_name: ruleName,
-      rep_id: cleanText(body.rep_id, 64),
-      territory_id: cleanText(body.territory_id, 64),
-      price_level_id: cleanText(body.price_level_id, 64),
+      rep_id: repId,
+      territory_id: territoryId,
+      price_level_id: priceLevelId,
       category: cleanText(body.category, 64),
       rate_bps: rateBps,
       basis,
@@ -291,7 +452,8 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
           effective_to = excluded.effective_to,
           verification_status = excluded.verification_status,
           active = excluded.active,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at
+        WHERE commerce_commission_rules.branch_id = excluded.branch_id`
       ).bind(
         rule.id,
         businessId,
@@ -321,34 +483,55 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
 
   router.get('/api/v2/commerce/commissions', async ({ request, env, url }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'reports.view');
     const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+    requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
     const statusFilter = cleanText(url.searchParams.get('status'), 24);
-    const res = statusFilter
-      ? await env.DB.prepare(
-          `SELECT * FROM commerce_commission_entries
-           WHERE business_id = ? AND status = ?
-           ORDER BY order_date DESC, created_at DESC
-           LIMIT 150`
-        )
-          .bind(businessId, statusFilter)
-          .all<CommissionEntryRecord>()
-      : await env.DB.prepare(
-          `SELECT * FROM commerce_commission_entries
-           WHERE business_id = ?
-           ORDER BY order_date DESC, created_at DESC
-           LIMIT 150`
-        )
-          .bind(businessId)
-          .all<CommissionEntryRecord>();
+    const res =
+      branchScope === '__consolidated__'
+        ? statusFilter
+          ? await env.DB.prepare(
+              `SELECT * FROM commerce_commission_entries
+               WHERE business_id = ? AND status = ?
+               ORDER BY order_date DESC, created_at DESC
+               LIMIT 150`
+            )
+              .bind(businessId, statusFilter)
+              .all<CommissionEntryRecord>()
+          : await env.DB.prepare(
+              `SELECT * FROM commerce_commission_entries
+               WHERE business_id = ?
+               ORDER BY order_date DESC, created_at DESC
+               LIMIT 150`
+            )
+              .bind(businessId)
+              .all<CommissionEntryRecord>()
+        : statusFilter
+          ? await env.DB.prepare(
+              `SELECT * FROM commerce_commission_entries
+               WHERE business_id = ? AND branch_id = ? AND status = ?
+               ORDER BY order_date DESC, created_at DESC
+               LIMIT 150`
+            )
+              .bind(businessId, branchScope, statusFilter)
+              .all<CommissionEntryRecord>()
+          : await env.DB.prepare(
+              `SELECT * FROM commerce_commission_entries
+               WHERE business_id = ? AND branch_id = ?
+               ORDER BY order_date DESC, created_at DESC
+               LIMIT 150`
+            )
+              .bind(businessId, branchScope)
+              .all<CommissionEntryRecord>();
     return jsonResponse({ ok: true, business_id: businessId, commissions: res.results || [] });
   });
 
   router.post('/api/v2/commerce/commissions/:id/pay', async ({ request, env, params }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'ledger.post');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+    requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
@@ -361,6 +544,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       .bind(businessId, params.id)
       .first<CommissionEntryRecord>();
     if (!entry) throw new GuardError(404, 'NOT_FOUND', 'Commission entry not found.');
+    const branchId = resolveBranchId(ctx, entry.branch_id);
+    if (body.branch_id !== undefined && resolveBranchId(ctx, body.branch_id) !== branchId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Commission entry belongs to another branch.');
+    }
     if (entry.status !== 'ACCRUED') {
       throw new GuardError(409, 'INVALID_STATUS', `Commission entry is already ${entry.status}.`);
     }
@@ -375,7 +562,6 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
     const paidDate = cleanIsoDate(body.paid_date, todayIsoDate());
     const paymentMethod = cleanText(body.payment_method, 24) || 'mpesa';
     const paymentRef = cleanText(body.payment_reference, 80);
-    const branchId = resolveBranchId(ctx, entry.branch_id);
     const legalEntityId = resolveLegalEntityId(ctx, branchId);
     const nowIso = new Date().toISOString();
 
@@ -410,8 +596,8 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
           `UPDATE commerce_commission_entries
            SET status = 'PAID', payout_journal_id = ?, paid_at = ?, payment_method = ?,
                payment_reference = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(built.journal_id, paidDate, paymentMethod, paymentRef, nowIso, businessId, entry.id),
+           WHERE business_id = ? AND id = ? AND branch_id = ?`
+        ).bind(built.journal_id, paidDate, paymentMethod, paymentRef, nowIso, businessId, entry.id, entry.branch_id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'commerce_commission_entries', entry.id, result, nowIso),
       ]);
       return jsonResponse(result);
@@ -423,25 +609,38 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
   // ---------- Van Sales & Route Accounting ----------
   router.get('/api/v2/commerce/van-routes', async ({ request, env, url }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'sales.read');
     const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-    const res = await env.DB.prepare(
-      `SELECT * FROM commerce_van_routes
-       WHERE business_id = ?
-       ORDER BY name ASC
-       LIMIT 100`
-    )
-      .bind(businessId)
-      .all<VanRouteRecord>();
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), {
+      allowStar: true,
+    });
+    requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+    const res =
+      branchScope === '__consolidated__'
+        ? await env.DB.prepare(
+            `SELECT * FROM commerce_van_routes
+             WHERE business_id = ?
+             ORDER BY name ASC
+             LIMIT 100`
+          )
+            .bind(businessId)
+            .all<VanRouteRecord>()
+        : await env.DB.prepare(
+            `SELECT * FROM commerce_van_routes
+             WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+             ORDER BY name ASC
+             LIMIT 100`
+          )
+            .bind(businessId, branchScope)
+            .all<VanRouteRecord>();
     return jsonResponse({ ok: true, business_id: businessId, routes: res.results || [] });
   });
 
   router.post('/api/v2/commerce/van-routes', async ({ request, env }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'branches.manage');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
     const branchId = resolveBranchId(ctx, body.branch_id);
+    requirePermission(ctx, 'branches.manage', branchId);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
@@ -451,15 +650,53 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
     if (!routeCode || !name) {
       throw new GuardError(400, 'INVALID_ROUTE', 'route_code and name are required.');
     }
+
+    const territoryId = cleanText(body.territory_id, 64);
+    const repId = cleanText(body.rep_id, 64);
+    if (territoryId) {
+      const terr = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_sales_territories WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, territoryId)
+        .first<{ id: string; branch_id: string }>();
+      if (!terr) throw new GuardError(404, 'TERRITORY_NOT_FOUND', 'Sales territory not found.');
+      if (terr.branch_id !== branchId && terr.branch_id !== 'main' && terr.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales territory belongs to another branch.');
+      }
+    }
+    if (repId) {
+      const rep = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_sales_reps WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, repId)
+        .first<{ id: string; branch_id: string }>();
+      if (!rep) throw new GuardError(404, 'REP_NOT_FOUND', 'Sales rep not found.');
+      if (rep.branch_id !== branchId && rep.branch_id !== 'main' && rep.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales rep belongs to another branch.');
+      }
+    }
+
+    const routeIdInput = cleanText(body.id, 64);
+    const conflictRes = await env.DB.prepare(
+      'SELECT id, branch_id FROM commerce_van_routes WHERE business_id = ? AND (route_code = ? OR id = ?) LIMIT 5'
+    )
+      .bind(businessId, routeCode, routeIdInput || '__none__')
+      .all<{ id: string; branch_id: string }>();
+    for (const existing of conflictRes.results || []) {
+      if (existing.branch_id !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Van route belongs to another branch.');
+      }
+    }
+
     const route: VanRouteRecord = {
-      id: cleanText(body.id, 64) || nextId('vroute'),
+      id: routeIdInput || nextId('vroute'),
       business_id: businessId,
       branch_id: branchId,
       route_code: routeCode,
       name,
       vehicle_plate: cleanText(body.vehicle_plate, 24),
-      territory_id: cleanText(body.territory_id, 64),
-      rep_id: cleanText(body.rep_id, 64),
+      territory_id: territoryId,
+      rep_id: repId,
       active: body.active === false || body.active === 0 ? 0 : 1,
     };
     const nowIso = new Date().toISOString();
@@ -477,7 +714,8 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
           territory_id = excluded.territory_id,
           rep_id = excluded.rep_id,
           active = excluded.active,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at
+        WHERE commerce_van_routes.branch_id = excluded.branch_id`
       ).bind(
         route.id,
         businessId,
@@ -499,36 +737,66 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
 
   router.get('/api/v2/commerce/van-loads', async ({ request, env, url }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'sales.read');
     const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+    requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
 
-    const [loadsRes, linesRes, salesRes] = await Promise.all([
-      env.DB.prepare(
-        `SELECT * FROM commerce_van_loads
-         WHERE business_id = ?
-         ORDER BY load_date DESC, created_at DESC
-         LIMIT 60`
-      )
-        .bind(businessId)
-        .all<VanLoadRecord>(),
-      env.DB.prepare(
-        `SELECT l.* FROM commerce_van_load_lines l
-         INNER JOIN commerce_van_loads v ON v.business_id = l.business_id AND v.id = l.load_id
-         WHERE l.business_id = ?
-         ORDER BY v.load_date DESC, l.line_no ASC
-         LIMIT 300`
-      )
-        .bind(businessId)
-        .all<VanLoadLineRecord>(),
-      env.DB.prepare(
-        `SELECT * FROM commerce_van_sales
-         WHERE business_id = ?
-         ORDER BY sale_date DESC, created_at DESC
-         LIMIT 100`
-      )
-        .bind(businessId)
-        .all<VanSaleRecord>(),
-    ]);
+    const [loadsRes, linesRes, salesRes] =
+      branchScope === '__consolidated__'
+        ? await Promise.all([
+            env.DB.prepare(
+              `SELECT * FROM commerce_van_loads
+               WHERE business_id = ?
+               ORDER BY load_date DESC, created_at DESC
+               LIMIT 60`
+            )
+              .bind(businessId)
+              .all<VanLoadRecord>(),
+            env.DB.prepare(
+              `SELECT l.* FROM commerce_van_load_lines l
+               INNER JOIN commerce_van_loads v ON v.business_id = l.business_id AND v.id = l.load_id
+               WHERE l.business_id = ?
+               ORDER BY v.load_date DESC, l.line_no ASC
+               LIMIT 300`
+            )
+              .bind(businessId)
+              .all<VanLoadLineRecord>(),
+            env.DB.prepare(
+              `SELECT * FROM commerce_van_sales
+               WHERE business_id = ?
+               ORDER BY sale_date DESC, created_at DESC
+               LIMIT 100`
+            )
+              .bind(businessId)
+              .all<VanSaleRecord>(),
+          ])
+        : await Promise.all([
+            env.DB.prepare(
+              `SELECT * FROM commerce_van_loads
+               WHERE business_id = ? AND branch_id = ?
+               ORDER BY load_date DESC, created_at DESC
+               LIMIT 60`
+            )
+              .bind(businessId, branchScope)
+              .all<VanLoadRecord>(),
+            env.DB.prepare(
+              `SELECT l.* FROM commerce_van_load_lines l
+               INNER JOIN commerce_van_loads v ON v.business_id = l.business_id AND v.id = l.load_id
+               WHERE l.business_id = ? AND v.branch_id = ?
+               ORDER BY v.load_date DESC, l.line_no ASC
+               LIMIT 300`
+            )
+              .bind(businessId, branchScope)
+              .all<VanLoadLineRecord>(),
+            env.DB.prepare(
+              `SELECT * FROM commerce_van_sales
+               WHERE business_id = ? AND branch_id = ?
+               ORDER BY sale_date DESC, created_at DESC
+               LIMIT 100`
+            )
+              .bind(businessId, branchScope)
+              .all<VanSaleRecord>(),
+          ]);
 
     const linesByLoad = new Map<string, VanLoadLineRecord[]>();
     for (const ln of linesRes.results || []) {
@@ -552,10 +820,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
   // Van Step 1: LOAD stock onto van (Dr 1330 Van Stock / Cr 1300 Inventory)
   router.post('/api/v2/commerce/van-loads', async ({ request, env }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'sales.create');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
     const branchId = resolveBranchId(ctx, body.branch_id);
+    requirePermission(ctx, 'sales.create', branchId);
     const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -566,6 +834,39 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
     const rawLines = Array.isArray(body.lines) ? body.lines : [];
     if (!routeId || !repId || rawLines.length === 0) {
       throw new GuardError(400, 'INVALID_VAN_LOAD', 'route_id, rep_id, and at least one load line are required.');
+    }
+
+    const routeRow = await env.DB.prepare(
+      'SELECT id, branch_id, territory_id FROM commerce_van_routes WHERE business_id = ? AND id = ? LIMIT 1'
+    )
+      .bind(businessId, routeId)
+      .first<{ id: string; branch_id: string; territory_id: string | null }>();
+    if (!routeRow) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Van route not found.');
+    if (routeRow.branch_id !== branchId && routeRow.branch_id !== 'main' && routeRow.branch_id !== '*') {
+      throw new GuardError(403, 'FORBIDDEN', 'Van route belongs to another branch.');
+    }
+
+    const repRow = await env.DB.prepare(
+      'SELECT id, branch_id FROM commerce_sales_reps WHERE business_id = ? AND id = ? LIMIT 1'
+    )
+      .bind(businessId, repId)
+      .first<{ id: string; branch_id: string }>();
+    if (!repRow) throw new GuardError(404, 'REP_NOT_FOUND', 'Sales rep not found.');
+    if (repRow.branch_id !== branchId && repRow.branch_id !== 'main' && repRow.branch_id !== '*') {
+      throw new GuardError(403, 'FORBIDDEN', 'Sales rep belongs to another branch.');
+    }
+
+    const territoryInput = cleanText(body.territory_id, 64);
+    if (territoryInput) {
+      const terrRow = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_sales_territories WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, territoryInput)
+        .first<{ id: string; branch_id: string }>();
+      if (!terrRow) throw new GuardError(404, 'TERRITORY_NOT_FOUND', 'Sales territory not found.');
+      if (terrRow.branch_id !== branchId && terrRow.branch_id !== 'main' && terrRow.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales territory belongs to another branch.');
+      }
     }
 
     const loadDate = cleanIsoDate(body.load_date, todayIsoDate());
@@ -580,12 +881,6 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       .map((l) => (l && typeof l === 'object' ? String((l as Record<string, unknown>).sku_id || '') : ''))
       .filter(Boolean);
     const skuMap = await loadActiveSkusMap(env.DB, businessId, skuIds);
-
-    const routeRow = await env.DB.prepare(
-      'SELECT territory_id FROM commerce_van_routes WHERE business_id = ? AND id = ? LIMIT 1'
-    )
-      .bind(businessId, routeId)
-      .first<{ territory_id: string | null }>();
 
     const stmts: D1Statement[] = [];
     const loadLines: VanLoadLineRecord[] = [];
@@ -750,9 +1045,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
   // Van Step 2: SELL from loaded van stock (Dr Tender / AR, Cr Revenue & VAT, Dr COGS / Cr 1330 Van Stock)
   router.post('/api/v2/commerce/van-loads/:id/sell', async ({ request, env, params }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'sales.create');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+    requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
@@ -763,6 +1059,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       .bind(businessId, params.id)
       .first<VanLoadRecord>();
     if (!load) throw new GuardError(404, 'NOT_FOUND', 'Van load not found.');
+    const loadBranchId = resolveBranchId(ctx, load.branch_id);
+    if (body.branch_id !== undefined && resolveBranchId(ctx, body.branch_id) !== loadBranchId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Van load belongs to another branch.');
+    }
     if (load.status === 'RETURNED' || load.status === 'RECONCILED') {
       throw new GuardError(409, 'INVALID_STATUS', `Cannot record van sales on ${load.status} load.`);
     }
@@ -789,6 +1089,26 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
     const legalEntityId = resolveLegalEntityId(ctx, load.branch_id);
     const nowIso = new Date().toISOString();
 
+    if (customerId) {
+      const cust = await env.DB.prepare(
+        'SELECT id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, customerId)
+        .first<{ id: string }>();
+      if (!cust) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'AR customer not found.');
+    }
+    if (priceLevelId) {
+      const lvl = await env.DB.prepare(
+        'SELECT id, branch_id FROM commerce_price_levels WHERE business_id = ? AND (id = ? OR UPPER(level_code) = UPPER(?)) LIMIT 1'
+      )
+        .bind(businessId, priceLevelId, priceLevelId)
+        .first<{ id: string; branch_id: string }>();
+      if (!lvl) throw new GuardError(404, 'PRICE_LEVEL_NOT_FOUND', 'Price level not found.');
+      if (lvl.branch_id !== load.branch_id && lvl.branch_id !== 'main' && lvl.branch_id !== '*') {
+        throw new GuardError(403, 'FORBIDDEN', 'Price level belongs to another branch.');
+      }
+    }
+
     await ensureCommerceCoaAccounts(env.DB, businessId);
     const pricingCtx = await loadPricingContext(env.DB, {
       businessId,
@@ -797,6 +1117,14 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       customerId,
       couponCode,
     });
+    if (
+      pricingCtx.coupon &&
+      pricingCtx.coupon.branch_id !== load.branch_id &&
+      pricingCtx.coupon.branch_id !== 'main' &&
+      pricingCtx.coupon.branch_id !== '*'
+    ) {
+      throw new GuardError(403, 'FORBIDDEN', 'Coupon belongs to another branch.');
+    }
     const effectiveLevel = resolveEffectivePriceLevel(pricingCtx.priceLevels, {
       business_id: businessId,
       price_level_id: priceLevelId || pricingCtx.customerProfile?.price_level_id || null,
@@ -1038,9 +1366,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
   // Van Step 3: RETURN unsold / damaged stock back to warehouse
   router.post('/api/v2/commerce/van-loads/:id/return', async ({ request, env, params }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'inventory.adjust');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+    requirePermission(ctx, 'inventory.adjust', branchScope === '__consolidated__' ? undefined : branchScope);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
@@ -1051,6 +1380,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       .bind(businessId, params.id)
       .first<VanLoadRecord>();
     if (!load) throw new GuardError(404, 'NOT_FOUND', 'Van load not found.');
+    const loadBranchId = resolveBranchId(ctx, load.branch_id);
+    if (body.branch_id !== undefined && resolveBranchId(ctx, body.branch_id) !== loadBranchId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Van load belongs to another branch.');
+    }
     if (load.status === 'RECONCILED') {
       throw new GuardError(409, 'INVALID_STATUS', 'Van load is already RECONCILED.');
     }
@@ -1173,9 +1506,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
   // Van Step 4: RECONCILE route cash & stock variance (Dr 5105 / Cr 1010/1330 or Dr 1010 / Cr 4130)
   router.post('/api/v2/commerce/van-loads/:id/reconcile', async ({ request, env, params }) => {
     const ctx = await requireBusiness(request, env);
-    requirePermission(ctx, 'ledger.post');
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
+    const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+    requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
@@ -1186,6 +1520,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
       .bind(businessId, params.id)
       .first<VanLoadRecord>();
     if (!load) throw new GuardError(404, 'NOT_FOUND', 'Van load not found.');
+    const loadBranchId = resolveBranchId(ctx, load.branch_id);
+    if (body.branch_id !== undefined && resolveBranchId(ctx, body.branch_id) !== loadBranchId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Van load belongs to another branch.');
+    }
     if (load.status === 'RECONCILED') {
       throw new GuardError(409, 'ALREADY_RECONCILED', 'Van load is already reconciled.');
     }

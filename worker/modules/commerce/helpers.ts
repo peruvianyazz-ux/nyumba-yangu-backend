@@ -101,29 +101,29 @@ export async function loadPricingContext(
     db
       .prepare(
         `SELECT * FROM commerce_price_levels
-         WHERE business_id = ? AND active = 1
+         WHERE business_id = ? AND active = 1 AND branch_id IN (?, 'main', '*')
          ORDER BY is_default DESC, level_code ASC
          LIMIT 50`
       )
-      .bind(opts.businessId)
+      .bind(opts.businessId, opts.branchId)
       .all<PriceLevelRecord>(),
     db
       .prepare(
         `SELECT * FROM commerce_sku_prices
-         WHERE business_id = ? AND active = 1
+         WHERE business_id = ? AND active = 1 AND branch_id IN (?, 'main', '*')
          ORDER BY tier_min_qty DESC
          LIMIT 500`
       )
-      .bind(opts.businessId)
+      .bind(opts.businessId, opts.branchId)
       .all<SkuPriceTierRecord>(),
     db
       .prepare(
         `SELECT * FROM commerce_promotions
-         WHERE business_id = ? AND active = 1
+         WHERE business_id = ? AND active = 1 AND branch_id IN (?, 'main', '*')
          ORDER BY priority ASC, start_date DESC
          LIMIT 150`
       )
-      .bind(opts.businessId)
+      .bind(opts.businessId, opts.branchId)
       .all<PromotionRecord>(),
     cleanCustId
       ? db
@@ -139,11 +139,11 @@ export async function loadPricingContext(
       ? db
           .prepare(
             `SELECT * FROM commerce_customer_prices
-             WHERE business_id = ? AND customer_id = ? AND active = 1
+             WHERE business_id = ? AND customer_id = ? AND active = 1 AND branch_id IN (?, 'main', '*')
              ORDER BY min_qty DESC
              LIMIT 200`
           )
-          .bind(opts.businessId, cleanCustId)
+          .bind(opts.businessId, cleanCustId, opts.branchId)
           .all<CustomerSpecificPriceRecord>()
       : Promise.resolve({ results: [] as CustomerSpecificPriceRecord[] }),
     cleanCoupon
@@ -286,18 +286,21 @@ export async function prepareRepCommissionAccrual(
   const [repRow, rulesRes] = await Promise.all([
     db
       .prepare(
-        'SELECT id, full_name, territory_id FROM commerce_sales_reps WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1'
+        `SELECT id, full_name, territory_id
+         FROM commerce_sales_reps
+         WHERE business_id = ? AND id = ? AND branch_id IN (?, 'main', '*') AND active = 1
+         LIMIT 1`
       )
-      .bind(opts.businessId, opts.repId)
+      .bind(opts.businessId, opts.repId, opts.branchId)
       .first<{ id: string; full_name: string; territory_id: string | null }>(),
     db
       .prepare(
         `SELECT * FROM commerce_commission_rules
-         WHERE business_id = ? AND active = 1
+         WHERE business_id = ? AND branch_id IN (?, 'main', '*') AND active = 1
          ORDER BY effective_from DESC
          LIMIT 100`
       )
-      .bind(opts.businessId)
+      .bind(opts.businessId, opts.branchId)
       .all<CommissionRuleRecord>(),
   ]);
 

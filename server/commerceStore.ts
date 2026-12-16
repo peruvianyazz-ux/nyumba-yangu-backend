@@ -667,6 +667,10 @@ export async function handleNodeCommerceRoute(opts: {
 
   if (method === 'POST' && path === '/api/v2/commerce/promotions/toggle') {
     const id = String(body.id || '').trim();
+    const existing = doc.promotions.find((p) => p.id === id);
+    if (!existing) {
+      return { status: 404, payload: { error: { code: 'PROMOTION_NOT_FOUND', message: 'Promotion not found.' } } };
+    }
     const active = body.active === false || body.active === 0 ? 0 : 1;
     doc.promotions = doc.promotions.map((p) => (p.id === id ? { ...p, active } : p));
     await saveNodeCommerceDoc(kv, businessId, doc);
@@ -864,6 +868,10 @@ export async function handleNodeCommerceRoute(opts: {
   const fulfillMatch = /^\/api\/v2\/commerce\/orders\/([^/]+)\/fulfill$/.exec(path);
   if (method === 'POST' && fulfillMatch) {
     const orderId = decodeURIComponent(fulfillMatch[1]);
+    const existingOrder = doc.orders.find((o) => o.id === orderId);
+    if (!existingOrder) {
+      return { status: 404, payload: { error: { code: 'ORDER_NOT_FOUND', message: 'Commerce order not found.' } } };
+    }
     const mode = body.mode === 'CREATE_PICK_LIST' ? 'CREATE_PICK_LIST' : 'COUNTER_HANDOVER';
     const nextStatus = mode === 'CREATE_PICK_LIST' ? 'PICKING' : 'FULFILLED';
     const pickListId = mode === 'CREATE_PICK_LIST' ? nextId('pick') : null;
