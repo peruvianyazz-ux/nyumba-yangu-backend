@@ -136,22 +136,43 @@ function extractIdempotencyKey(request: Request, body: Record<string, unknown>):
 async function checkIdempotencyReplay(
   db: Env['DB'],
   businessId: string,
-  idempotencyKey: string
+  idempotencyKey: string,
+  expectedTable: 'entity_accounting_policies' | 'reporting_policy_rules' | 'entity_note_disclosures',
+  ctx: BusinessContext
 ): Promise<Record<string, unknown> | null> {
   const nowSec = Math.floor(Date.now() / 1000);
   const row = await db
     .prepare(
-      'SELECT result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+      'SELECT table_name, row_key, result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
     )
     .bind(businessId, idempotencyKey, nowSec)
-    .first<{ result_json: string }>()
+    .first<{ table_name: string; row_key: string; result_json: string }>()
     .catch(() => null);
   if (!row) return null;
+  if (row.table_name !== expectedTable) {
+    throw new GuardError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key was already used for a different reporting operation.');
+  }
+
+  let replay: Record<string, unknown>;
   try {
-    return JSON.parse(row.result_json) as Record<string, unknown>;
+    const parsed = JSON.parse(row.result_json) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    replay = parsed as Record<string, unknown>;
   } catch {
     return null;
   }
+
+  const stored = await db
+    .prepare(`SELECT legal_entity_id FROM ${expectedTable} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, row.row_key)
+    .first<{ legal_entity_id: string | null }>()
+    .catch(() => null);
+  const replayEntityId = stored?.legal_entity_id ?? cleanText(replay.legal_entity_id, 64);
+  assertReportingEntityAccess(ctx, replayEntityId);
+  if (reportingEntityScope(ctx).restricted && !replayEntityId) {
+    throw new GuardError(403, 'FORBIDDEN', 'The reporting record is outside your assigned entity scope.');
+  }
+  return replay;
 }
 
 function buildIdempotencyStmt(
@@ -579,7 +600,7 @@ export const reportingModule: WorkerModule = {
         throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
       }
       assertReportingEntityAccess(ctx, legalEntityId);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, 'entity_accounting_policies', ctx);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const fwRaw = String(body.reporting_framework || 'IFRS_SME').toUpperCase();
@@ -714,7 +735,7 @@ export const reportingModule: WorkerModule = {
         }
       }
       assertReportingEntityAccess(ctx, legalEntityId);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, 'reporting_policy_rules', ctx);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const effectiveFrom = isIsoDate(body.effective_from)
@@ -740,7 +761,7 @@ export const reportingModule: WorkerModule = {
       const ruleId = cleanId(body.id, 'rpr');
       await assertReportingRecordIdBusiness(env.DB, 'reporting_policy_rules', ruleId, businessId, ctx, legalEntityId);
       const nowIso = new Date().toISOString();
-      const payload = { ok: true, rule_id: ruleId, rule_code: ruleCode };
+      const payload = { ok: true, rule_id: ruleId, rule_code: ruleCode, legal_entity_id: legalEntityId };
 
       await runBatch(env.DB, [
         env.DB.prepare(
@@ -827,7 +848,7 @@ export const reportingModule: WorkerModule = {
         throw new GuardError(404, 'ENTITY_NOT_FOUND', 'Legal entity not found for this business.');
       }
       assertReportingEntityAccess(ctx, legalEntityId);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey, 'entity_note_disclosures', ctx);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
       const fwRaw = String(body.framework || 'IFRS_SME').toUpperCase();
       const framework: ReportingFramework =
@@ -840,7 +861,7 @@ export const reportingModule: WorkerModule = {
       const noteId = cleanId(body.id, 'note');
       await assertReportingRecordIdBusiness(env.DB, 'entity_note_disclosures', noteId, businessId, ctx, legalEntityId);
       const nowIso = new Date().toISOString();
-      const payload = { ok: true, note_code: noteCode, period_ym: periodYm };
+      const payload = { ok: true, note_code: noteCode, period_ym: periodYm, legal_entity_id: legalEntityId };
 
       await runBatch(env.DB, [
         env.DB.prepare(
