@@ -199,6 +199,7 @@ test('inventory handlers validate tenant SKU and stored branch ownership', () =>
   );
   assert.match(gitReceive, /resolveBranchId\(ctx, gitRow\.branch_id\)/);
   assert.match(gitReceive, /WHERE business_id = \? AND id = \? AND branch_id = \?/);
+  assert.ok(gitReceive.indexOf('checkIdempotencyReplay') > gitReceive.indexOf("requirePermission(ctx, 'purchases.create', branchId)"));
 
   const consignment = routeBlock(
     inventory,
@@ -207,6 +208,7 @@ test('inventory handlers validate tenant SKU and stored branch ownership', () =>
   );
   assert.equal((consignment.match(/resolveBranchId\(ctx, lot\.branch_id\)/g) || []).length, 2);
   assert.equal((consignment.match(/WHERE business_id = \? AND id = \? AND branch_id = \?/g) || []).length, 4);
+  assert.ok(consignment.indexOf('checkIdempotencyReplay') > consignment.indexOf('resolveBranchId(ctx, storedLot.branch_id)'));
 });
 
 test('warehouse handlers enforce branch-scoped lists and validate nested records', () => {
@@ -233,6 +235,10 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
 
   const reservations = routeBlock(warehouse, "router.post('/api/v2/warehouse/reservations'", "router.get('/api/v2/warehouse/transfers'");
   assert.match(reservations, /resolveBranchId\(ctx, existing\.branch_id\)/);
+  const reservationReplayPositions = [...reservations.matchAll(/checkIdempotencyReplay/g)].map((match) => match.index ?? -1);
+  assert.equal(reservationReplayPositions.length, 2);
+  assert.ok(reservationReplayPositions[0] > reservations.indexOf('requirePermission(ctx, \'inventory.adjust\', reservationBranchId)'));
+  assert.ok(reservationReplayPositions[1] > reservations.indexOf('requirePermission(ctx, \'inventory.adjust\', branchId)'));
 
   const transfersGet = routeBlock(warehouse, "router.get('/api/v2/warehouse/transfers'", "router.post('/api/v2/warehouse/transfers'");
   assert.match(transfersGet, /resolveConsolidatedOrBranchScope\(ctx/);
@@ -241,10 +247,12 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
   const dispatch = routeBlock(warehouse, "router.post('/api/v2/warehouse/transfers/:id/dispatch'", "router.post('/api/v2/warehouse/transfers/:id/receive'");
   assert.match(dispatch, /resolveBranchId\(ctx, order\.from_branch_id\)/);
   assert.match(dispatch, /SELECT id FROM branches WHERE business_id = \? AND id = \? AND active = 1/);
+  assert.ok(dispatch.indexOf('checkIdempotencyReplay') > dispatch.indexOf("requirePermission(ctx, 'inventory.adjust', fromBranchId)"));
 
   const receive = routeBlock(warehouse, "router.post('/api/v2/warehouse/transfers/:id/receive'", "router.get('/api/v2/warehouse/stocktakes'");
   assert.match(receive, /resolveBranchId\(ctx, order\.to_branch_id\)/);
   assert.match(receive, /SELECT id FROM branches WHERE business_id = \? AND id = \? AND active = 1/);
+  assert.ok(receive.indexOf('checkIdempotencyReplay') > receive.indexOf("requirePermission(ctx, 'inventory.adjust', toBranchId)"));
 
   const stocktakeCreate = routeBlock(warehouse, "router.post('/api/v2/warehouse/stocktakes'", "router.post('/api/v2/warehouse/stocktakes/:id/counts'");
   assert.match(stocktakeCreate, /resolveBranchId\(ctx, body\.branch_id\)/);
@@ -263,12 +271,15 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
     const block = routeBlock(warehouse, start, end);
     assert.match(block, /resolveBranchId\(ctx, session\.branch_id\)/);
     assert.ok(block.includes(`requirePermission(ctx, '${permission}', sessionBranchId)`));
+    assert.ok(block.indexOf('checkIdempotencyReplay') > block.indexOf(`requirePermission(ctx, '${permission}', sessionBranchId)`));
   }
 
   const approval = routeBlock(warehouse, "router.post('/api/v2/warehouse/stocktakes/:id/approve'", "router.post('/api/v2/warehouse/stocktakes/:id/post'");
   assert.match(approval, /aprRow\.entity_type !== 'stocktake_session'/);
   assert.match(approval, /aprRow\.entity_id !== session\.id/);
   assert.match(approval, /aprRow\.branch_id !== sessionBranchId/);
+  assert.match(approval, /if \(!session\.approval_id\)/);
+  assert.ok(approval.indexOf('checkIdempotencyReplay') > approval.indexOf("requirePermission(ctx, 'purchases.approve', sessionBranchId)"));
 });
 
 test('warehouse list route policies allow consolidated handling only through the scope resolver', () => {
