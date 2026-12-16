@@ -471,12 +471,23 @@ export const documentIntelligenceModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const branchId = resolveBranchId(ctx, body.branch_id);
-        requirePermission(ctx, 'purchases.approve', branchId);
-        const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
+        const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+        if (branchScope !== '__consolidated__') {
+          throw new GuardError(403, 'FORBIDDEN', 'Document intelligence quota rules are business-wide and require consolidated access.');
+        }
+        requirePermission(ctx, 'purchases.approve');
+        const idempotencyKey = requireIdempotencyKey(request, body);
 
         const nowIso = new Date().toISOString();
         const ruleId = cleanText(body.id, 64) || `di_quota_biz_${businessId}`;
+        const existingRule = await env.DB.prepare(
+          'SELECT business_id FROM doc_intel_quota_rules WHERE id = ? LIMIT 1'
+        )
+          .bind(ruleId)
+          .first<{ business_id: string }>();
+        if (existingRule && existingRule.business_id !== businessId) {
+          throw new GuardError(404, 'QUOTA_RULE_NOT_FOUND', 'Quota rule not found for this business.');
+        }
         const dailyScanLimit = Math.max(0, Math.min(10_000, Math.trunc(Number(body.daily_scan_limit ?? 25))));
         const dailyCacheHitLimit = Math.max(
           1,
@@ -532,7 +543,8 @@ export const documentIntelligenceModule: WorkerModule = {
               active = excluded.active,
               note = excluded.note,
               updated_by = excluded.updated_by,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE doc_intel_quota_rules.business_id = excluded.business_id`
           ).bind(
             rule.id,
             rule.business_id,
