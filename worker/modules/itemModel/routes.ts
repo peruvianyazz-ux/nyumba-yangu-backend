@@ -753,14 +753,19 @@ export const itemModelModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse(replay);
 
         const skuId = cleanText(body.sku_id, 80);
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        ).bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
 
         const skuCode = cleanText(body.sku_code, 40) || skuId.slice(0, 12);
         const replaceAll = body.replace_all === true;
@@ -903,7 +908,7 @@ export const itemModelModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'item_variants',
             skuId,
             responseBody,
@@ -926,8 +931,9 @@ export const itemModelModule: WorkerModule = {
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse(replay);
 
         const skuId = cleanText(body.sku_id, 80);
@@ -938,6 +944,32 @@ export const itemModelModule: WorkerModule = {
 
         const warehouseId = cleanText(body.warehouse_id, 48) || 'main';
         const variantId = cleanText(body.variant_id, 80);
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        ).bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        if (variantId) {
+          const variant = await env.DB.prepare(
+            'SELECT id FROM item_variants WHERE business_id = ? AND id = ? AND branch_id = ? AND sku_id = ? LIMIT 1'
+          ).bind(businessId, variantId, branchId, skuId).first<{ id: string }>();
+          if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Variant was not found in this branch and SKU.');
+        }
+        if (warehouseId !== 'main' && warehouseId !== 'default') {
+          const warehouse = await env.DB.prepare(
+            'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+          ).bind(businessId, warehouseId, branchId).first<{ id: string }>();
+          if (!warehouse) throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+        }
+        const requestedBatchId = cleanText(body.id, 80);
+        if (requestedBatchId) {
+          const existingBatch = await env.DB.prepare(
+            'SELECT business_id, branch_id, sku_id FROM item_batches WHERE id = ? LIMIT 1'
+          ).bind(requestedBatchId).first<{ business_id: string; branch_id: string; sku_id: string }>();
+          if (existingBatch && (existingBatch.business_id !== businessId ||
+            existingBatch.branch_id !== branchId || existingBatch.sku_id !== skuId)) {
+            throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch was not found in this business, branch and SKU.');
+          }
+        }
         const lotCode = cleanText(body.lot_code, 64);
         const receivedDate = cleanIsoDate(body.received_date, todayIsoDate())!;
         const mfgDate = cleanIsoDate(body.mfg_date);
@@ -1008,7 +1040,10 @@ export const itemModelModule: WorkerModule = {
               unit_cost_minor = excluded.unit_cost_minor,
               status = excluded.status,
               notes = excluded.notes,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE item_batches.business_id = excluded.business_id
+              AND item_batches.branch_id = excluded.branch_id
+              AND item_batches.sku_id = excluded.sku_id`
           ).bind(
             id,
             businessId,
@@ -1036,7 +1071,7 @@ export const itemModelModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'item_batches',
             id,
             responseBody,
