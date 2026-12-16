@@ -11152,7 +11152,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               )}
 
                               {/* Editable Fields Grid (Tailored per Business Mini-App, No Horizontal Overflow) */}
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                              <div className="sku-mobile-fields grid gap-2 text-xs">
                                 {vertical.itemModes && vertical.itemModes.length > 0 && (
                                   <div className="sm:col-span-2">
                                     <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
@@ -11412,13 +11412,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     ))}
                                   </select>
                                 </div>
-                                <div>
-                                  <div className="flex items-center justify-between gap-1 mb-0.5">
-                                    <label className="block text-[10px] font-semibold text-amber-700">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 mb-1">
+                                    <label className="block shrink-0 text-[10px] font-semibold text-amber-700">
                                       Promo Price (Optional)
                                     </label>
                                     {Number(row.sell_price || 0) > 0 && (
-                                      <div className="flex items-center gap-1">
+                                      <div className="flex flex-wrap items-center gap-1 shrink-0">
                                         {[10, 15, 20].map((pct) => (
                                           <button
                                             key={pct}
@@ -11477,11 +11477,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     );
                                   })()}
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
                                     Offer Tag / Buffer
                                   </label>
-                                  <div className="flex items-center gap-1">
+                                  <div className="grid grid-cols-[minmax(0,1fr)_4.5rem] gap-1">
                                     <input
                                       type="text"
                                       placeholder="Weekend Deal"
@@ -11493,7 +11493,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px]"
+                                      className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px]"
                                     />
                                     <input
                                       type="number"
@@ -11510,7 +11510,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      className="w-14 rounded-lg border border-slate-300 bg-white px-1.5 py-1.5 text-[11px] tabular-nums"
+                                      className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-1.5 py-1.5 text-[11px] tabular-nums"
                                     />
                                   </div>
                                 </div>
