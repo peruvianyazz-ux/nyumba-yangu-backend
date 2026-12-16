@@ -174,7 +174,7 @@ test('04B-8 consumer, planner, storage, document intelligence and vault routes r
   const vault = source('../worker/modules/vault/routes.ts');
 
   const count = (text: string, prefix: string) =>
-    [...text.matchAll(/router\.(?:get|post|put|patch|delete)\('([^']+)'/g)]
+    [...text.matchAll(/router\.(?:get|post|put|patch|delete)\(\s*'([^']+)'/g)]
       .filter((match) => match[1].startsWith(prefix)).length;
 
   assert.equal(count(personal, '/api/v2/personal-finance/'), 14);
