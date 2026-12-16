@@ -689,7 +689,7 @@ export const warehouseModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'branches.manage', branchId);
-      const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = requireIdempotencyKey(request, body);
 
       const code = cleanText(body.code, 24)?.toUpperCase();
       const name = cleanText(body.name, 80);
@@ -790,7 +790,7 @@ export const warehouseModule: WorkerModule = {
           resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
         }
         requirePermission(ctx, 'inventory.adjust', branchId === '*' ? undefined : branchId);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
         const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
         const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
