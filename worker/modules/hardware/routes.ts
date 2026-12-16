@@ -2970,15 +2970,28 @@ export const hardwareModule: WorkerModule = {
     // 19. Project Progress Billing Claim -> Generates Progress Invoice & Balanced Journal
     router.post('/api/v2/hardware/progress-claims', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const projectId = cleanText(body.project_id, 64);
+      if (projectId) await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, true);
+      const contractorId = cleanText(body.contractor_id, 64);
+      if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
+      const boqId = cleanText(body.boq_id, 64);
+      if (boqId) {
+        await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
+        const boq = await env.DB.prepare('SELECT project_id FROM hw_boqs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, boqId).first<{ project_id: string }>();
+        if (boq && boq.project_id !== projectId) {
+          throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ does not belong to this project.');
+        }
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_progress_claims', branchId);
       if (replay) return jsonResponse(replay);
 
-      const projectId = cleanText(body.project_id, 64);
       const projectName = cleanText(body.project_name, 140);
       const milestoneTitle = cleanText(body.milestone_title, 140);
       if (!projectId || !projectName || !milestoneTitle) {
@@ -2989,7 +3002,6 @@ export const hardwareModule: WorkerModule = {
       const contractValMinor = Math.max(1, cleanInt(body.contract_value_minor, 0));
       const cumulativeBps = Math.max(1, Math.min(10000, cleanInt(body.cumulative_pct_bps, 0)));
       const taxCode = (cleanText(body.tax_code, 24) || 'STD').toUpperCase();
-      const contractorId = cleanText(body.contractor_id, 64);
       const actor = effectiveActorUid(ctx);
 
       await Promise.all([
@@ -2999,20 +3011,20 @@ export const hardwareModule: WorkerModule = {
 
       const [prevClaimsRes, taxRulesRes, policyRulesRes, contractor] = await Promise.all([
         env.DB.prepare(
-          'SELECT cumulative_pct_bps, current_claim_minor FROM hw_progress_claims WHERE business_id = ? AND project_id = ? ORDER BY cumulative_pct_bps DESC LIMIT 50'
+          'SELECT cumulative_pct_bps, current_claim_minor FROM hw_progress_claims WHERE business_id = ? AND branch_id = ? AND project_id = ? ORDER BY cumulative_pct_bps DESC LIMIT 50'
         )
-          .bind(businessId, projectId)
+          .bind(businessId, branchId, projectId)
           .all<{ cumulative_pct_bps: number; current_claim_minor: number }>(),
-        env.DB.prepare('SELECT * FROM hw_tax_rules WHERE business_id = ? AND active = 1 LIMIT 30')
-          .bind(businessId)
+        env.DB.prepare("SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 30")
+          .bind(businessId, branchId)
           .all<HardwareTaxRuleRecord>(),
-        env.DB.prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50')
-          .bind(businessId)
+        env.DB.prepare("SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50")
+          .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
         contractorId
           ? env.DB
-              .prepare('SELECT * FROM hw_contractors WHERE business_id = ? AND id = ? LIMIT 1')
-              .bind(businessId, contractorId)
+              .prepare('SELECT * FROM hw_contractors WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, branchId, contractorId)
               .first<HardwareContractorRecord>()
           : Promise.resolve(null),
       ]);
@@ -3134,7 +3146,7 @@ export const hardwareModule: WorkerModule = {
             projectName,
             contractorId,
             cleanText(body.contractor_name, 120) || contractor?.company_name || null,
-            cleanText(body.boq_id, 64),
+            boqId,
             cleanTagsJson(body.project_tags),
             payMethod,
             cumulativeBps,
@@ -3177,7 +3189,7 @@ export const hardwareModule: WorkerModule = {
             projectName,
             contractorId,
             cleanText(body.contractor_name, 120) || contractor?.company_name || null,
-            cleanText(body.boq_id, 64),
+            boqId,
             milestoneTitle,
             claimDate,
             contractValMinor,
@@ -3206,9 +3218,9 @@ export const hardwareModule: WorkerModule = {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE hw_contractors SET credit_used_minor = credit_used_minor + ?, updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE hw_contractors SET credit_used_minor = credit_used_minor + ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?'
             )
-            .bind(calc.netPayableMinor, nowIso, businessId, contractor.id)
+            .bind(calc.netPayableMinor, nowIso, businessId, branchId, contractor.id)
         );
       }
 
