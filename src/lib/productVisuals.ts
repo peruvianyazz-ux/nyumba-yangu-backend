@@ -96,87 +96,87 @@ const DEPARTMENT_STYLES: Record<
   { frameClass: string; badgeClass: string }
 > = {
   Shopping: {
-    frameClass: 'bg-gradient-to-br from-emerald-50/95 via-lime-50/90 to-white border-emerald-200/80 shadow-xs',
+    frameClass: 'bg-emerald-50 border-emerald-200 shadow-xs',
     badgeClass: 'bg-emerald-500/12 text-emerald-800 border-emerald-200/70',
   },
   'Travelling & Transport': {
-    frameClass: 'bg-gradient-to-br from-sky-50/95 via-cyan-50/90 to-white border-sky-200/80 shadow-xs',
+    frameClass: 'bg-sky-50 border-sky-200 shadow-xs',
     badgeClass: 'bg-sky-500/12 text-sky-900 border-sky-200/70',
   },
   'Building & Construction': {
-    frameClass: 'bg-gradient-to-br from-amber-50/95 via-stone-50/90 to-white border-amber-200/80 shadow-xs',
+    frameClass: 'bg-amber-50 border-amber-200 shadow-xs',
     badgeClass: 'bg-amber-500/12 text-amber-900 border-amber-200/70',
   },
   Electronics: {
-    frameClass: 'bg-gradient-to-br from-blue-50/95 via-slate-50/90 to-white border-blue-200/80 shadow-xs',
+    frameClass: 'bg-blue-50 border-blue-200 shadow-xs',
     badgeClass: 'bg-blue-500/12 text-blue-900 border-blue-200/70',
   },
   'Clothes & Shoes': {
-    frameClass: 'bg-gradient-to-br from-indigo-50/95 via-sky-50/90 to-white border-indigo-200/80 shadow-xs',
-    badgeClass: 'bg-indigo-500/12 text-indigo-900 border-indigo-200/70',
+    frameClass: 'bg-rose-50 border-rose-200 shadow-xs',
+    badgeClass: 'bg-sky-500/12 text-sky-900 border-sky-200/70',
   },
   Fashion: {
-    frameClass: 'bg-gradient-to-br from-fuchsia-50/95 via-purple-50/90 to-white border-fuchsia-200/80 shadow-xs',
-    badgeClass: 'bg-purple-500/12 text-purple-800 border-purple-200/70',
+    frameClass: 'bg-rose-50 border-rose-200 shadow-xs',
+    badgeClass: 'bg-rose-500/12 text-rose-800 border-rose-200/70',
   },
   'Utilities & Tools': {
-    frameClass: 'bg-gradient-to-br from-orange-50/95 via-amber-50/90 to-white border-orange-200/80 shadow-xs',
+    frameClass: 'bg-orange-50 border-orange-200 shadow-xs',
     badgeClass: 'bg-orange-500/12 text-orange-900 border-orange-200/70',
   },
   School: {
-    frameClass: 'bg-gradient-to-br from-blue-50/95 via-indigo-50/90 to-white border-blue-200/80 shadow-xs',
+    frameClass: 'bg-yellow-50 border-yellow-200 shadow-xs',
     badgeClass: 'bg-blue-500/12 text-blue-900 border-blue-200/70',
   },
   'Events & Planners': {
-    frameClass: 'bg-gradient-to-br from-rose-50/95 via-amber-50/90 to-white border-rose-200/80 shadow-xs',
+    frameClass: 'bg-rose-50 border-rose-200 shadow-xs',
     badgeClass: 'bg-rose-500/12 text-rose-900 border-rose-200/70',
   },
   Furniture: {
-    frameClass: 'bg-gradient-to-br from-teal-50/95 via-emerald-50/90 to-white border-teal-200/80 shadow-xs',
+    frameClass: 'bg-teal-50 border-teal-200 shadow-xs',
     badgeClass: 'bg-teal-500/12 text-teal-900 border-teal-200/70',
   },
   'Home Accessories': {
-    frameClass: 'bg-gradient-to-br from-violet-50/95 via-purple-50/90 to-white border-violet-200/80 shadow-xs',
-    badgeClass: 'bg-violet-500/12 text-violet-900 border-violet-200/70',
+    frameClass: 'bg-amber-50 border-amber-200 shadow-xs',
+    badgeClass: 'bg-amber-500/12 text-amber-900 border-amber-200/70',
   },
   Kitchen: {
-    frameClass: 'bg-gradient-to-br from-slate-50/95 via-zinc-50/90 to-white border-slate-200/80 shadow-xs',
+    frameClass: 'bg-slate-50 border-slate-200 shadow-xs',
     badgeClass: 'bg-slate-500/12 text-slate-800 border-slate-200/70',
   },
   Food: {
-    frameClass: 'bg-gradient-to-br from-orange-50/95 via-rose-50/90 to-white border-orange-200/80 shadow-xs',
+    frameClass: 'bg-orange-50 border-orange-200 shadow-xs',
     badgeClass: 'bg-orange-500/12 text-orange-900 border-orange-200/70',
   },
   Groceries: {
-    frameClass: 'bg-gradient-to-br from-lime-50/95 via-emerald-50/90 to-white border-lime-200/80 shadow-xs',
+    frameClass: 'bg-lime-50 border-lime-200 shadow-xs',
     badgeClass: 'bg-lime-600/12 text-lime-900 border-lime-300/70',
   },
   Services: {
-    frameClass: 'bg-gradient-to-br from-cyan-50/95 via-indigo-50/90 to-white border-cyan-200/80 shadow-xs',
+    frameClass: 'bg-cyan-50 border-cyan-200 shadow-xs',
     badgeClass: 'bg-cyan-500/12 text-cyan-900 border-cyan-200/70',
   },
   'Real Estate': {
-    frameClass: 'bg-gradient-to-br from-indigo-50/95 via-violet-50/90 to-white border-indigo-200/80 shadow-xs',
-    badgeClass: 'bg-indigo-500/12 text-indigo-900 border-indigo-200/70',
+    frameClass: 'bg-sky-50 border-sky-200 shadow-xs',
+    badgeClass: 'bg-sky-500/12 text-sky-900 border-sky-200/70',
   },
   ISPs: {
-    frameClass: 'bg-gradient-to-br from-cyan-50/95 via-sky-50/90 to-white border-cyan-200/80 shadow-xs',
+    frameClass: 'bg-cyan-50 border-cyan-200 shadow-xs',
     badgeClass: 'bg-cyan-500/12 text-cyan-900 border-cyan-200/70',
   },
   Energy: {
-    frameClass: 'bg-gradient-to-br from-yellow-50/95 via-amber-50/90 to-white border-yellow-200/80 shadow-xs',
+    frameClass: 'bg-yellow-50 border-yellow-200 shadow-xs',
     badgeClass: 'bg-yellow-500/12 text-yellow-900 border-yellow-200/70',
   },
   'Wholesalers & Distributors': {
-    frameClass: 'bg-gradient-to-br from-slate-100/95 via-stone-50/90 to-white border-slate-300/80 shadow-xs',
+    frameClass: 'bg-slate-100 border-slate-300 shadow-xs',
     badgeClass: 'bg-slate-600/12 text-slate-900 border-slate-300/70',
   },
   'Agrovet & Farm': {
-    frameClass: 'bg-gradient-to-br from-green-50/95 via-emerald-50/90 to-white border-green-300/80 shadow-xs',
+    frameClass: 'bg-green-50 border-green-300 shadow-xs',
     badgeClass: 'bg-green-600/12 text-green-900 border-green-300/70',
   },
   'Pharmacy & Chemists': {
-    frameClass: 'bg-gradient-to-br from-teal-50/95 via-cyan-50/90 to-white border-teal-300/80 shadow-xs',
+    frameClass: 'bg-teal-50 border-teal-300 shadow-xs',
     badgeClass: 'bg-teal-600/12 text-teal-900 border-teal-300/70',
   },
 };
