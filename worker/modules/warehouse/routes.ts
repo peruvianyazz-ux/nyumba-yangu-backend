@@ -692,7 +692,7 @@ export const warehouseModule: WorkerModule = {
         business_id: businessId,
         branches: (branchesRes.results || []).filter((row) => !branchFilter || row.id === branchFilter),
         warehouses: (warehousesRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
-        skus: (skusRes.results || []).filter((sku) => projections.some((row) => row.sku_id === sku.id)),
+        skus: skusRes.results || [], // Tenant-wide SKU catalogue; stock quantities and warehouse resources are branch-filtered above.
         stock: projections,
         reorder_rules: rules.filter((row) => !branchFilter || row.branch_id === branchFilter || row.branch_id === '*'),
         reservations: (reservationsRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
