@@ -436,3 +436,13 @@ button .truncate,
   white-space: normal !important;
   overflow-wrap: anywhere;
 }
+
+/* Inventory SKU editor: let fields use the actual card width instead of reserving empty grid tracks. */
+.sku-mobile-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  align-items: start;
+}
+
+.sku-mobile-fields > * {
+  min-width: 0;
+}
