@@ -43,12 +43,12 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
   buildIdempotencyStatement,
   buildJournalStatementsForBusiness,
-  checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
   issueSkuStockForOperation,
@@ -246,6 +246,109 @@ async function ensureHardwareDefaultsSeeded(
   );
 
   await runBatches(db, stmts);
+}
+
+type HardwareReplayTable =
+  | 'hw_policy_rules'
+  | 'hw_tax_rules'
+  | 'hw_dimensional_items'
+  | 'hw_stock_pieces'
+  | 'hw_cutting_jobs'
+  | 'hw_contractors'
+  | 'hw_boqs'
+  | 'hw_quotations'
+  | 'hw_stock_reservations'
+  | 'hw_deliveries'
+  | 'hw_supplier_quotes'
+  | 'hw_project_invoices'
+  | 'hw_progress_claims'
+  | 'hw_project_material_issues';
+
+function scopedHardwareIdempotencyKey(branchId: string, requestKey: string): string {
+  return `${branchId}:${requestKey}`;
+}
+
+function requireHardwareBranchPermission(
+  ctx: Parameters<typeof requirePermission>[0],
+  permission: string,
+  branchId: string
+): void {
+  if (branchId === '*') {
+    if (resolveConsolidatedOrBranchScope(ctx, null) !== '__consolidated__') {
+      throw new GuardError(403, 'CONSOLIDATED_ACCESS_REQUIRED', 'Global Hardware rules require consolidated business access.');
+    }
+    requirePermission(ctx, permission);
+    return;
+  }
+  requirePermission(ctx, permission, branchId);
+}
+
+function resolveHardwareResourceBranch(
+  ctx: Parameters<typeof requirePermission>[0],
+  requestedBranchId: unknown,
+  storedBranchId: string
+): string {
+  if (storedBranchId === '*') {
+    if (resolveConsolidatedOrBranchScope(ctx, null) !== '__consolidated__') {
+      throw new GuardError(403, 'CONSOLIDATED_ACCESS_REQUIRED', 'Global Hardware resources require consolidated business access.');
+    }
+    if (requestedBranchId != null && String(requestedBranchId).trim() && String(requestedBranchId).trim() !== '*') {
+      throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in the requested branch.');
+    }
+    return '*';
+  }
+  const resourceBranchId = resolveBranchId(ctx, storedBranchId);
+  if (requestedBranchId != null && String(requestedBranchId).trim()) {
+    if (String(requestedBranchId).trim() === '*') {
+      throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in the requested branch.');
+    }
+    const requested = resolveBranchId(ctx, requestedBranchId);
+    if (requested !== resourceBranchId) {
+      throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in the requested branch.');
+    }
+  }
+  return resourceBranchId;
+}
+
+async function checkHardwareBranchReplay(
+  db: Env['DB'],
+  businessId: string,
+  requestKey: string,
+  expectedTable: HardwareReplayTable,
+  branchId: string
+): Promise<Record<string, unknown> | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const scopedKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+  const lookup = async (key: string) =>
+    db
+      .prepare(
+        `SELECT table_name, row_key, result_json
+         FROM sync_idempotency
+         WHERE business_id = ? AND idempotency_key = ? AND expires_at > ?
+         LIMIT 1`
+      )
+      .bind(businessId, key, nowSec)
+      .first<{ table_name: string; row_key: string; result_json: string }>()
+      .catch(() => null);
+  let row = await lookup(scopedKey);
+  if (!row && scopedKey !== requestKey) row = await lookup(requestKey);
+  if (!row) return null;
+  if (row.table_name !== expectedTable) {
+    throw new GuardError(409, 'IDEMPOTENCY_KEY_REUSED', 'This Hardware idempotency key was already used for another operation.');
+  }
+  const resource = await db
+    .prepare(`SELECT branch_id FROM ${expectedTable} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, row.row_key)
+    .first<{ branch_id: string }>()
+    .catch(() => null);
+  if (!resource || resource.branch_id !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Hardware idempotency key belongs to another branch or missing resource.');
+  }
+  try {
+    return JSON.parse(row.result_json) as Record<string, unknown>;
+  } catch {
+    throw new GuardError(409, 'IDEMPOTENCY_REPLAY_INVALID', 'Stored Hardware idempotency result is invalid.');
+  }
 }
 
 export const hardwareModule: WorkerModule = {
