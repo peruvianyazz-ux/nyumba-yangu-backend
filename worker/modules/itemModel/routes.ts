@@ -28,6 +28,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -402,6 +403,7 @@ export const itemModelModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
+        resolveConsolidatedOrBranchScope(ctx, '__consolidated__');
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
@@ -523,7 +525,9 @@ export const itemModelModule: WorkerModule = {
                   effective_to = excluded.effective_to,
                   verification_status = excluded.verification_status,
                   notes = excluded.notes,
-                  updated_at = excluded.updated_at`
+                  updated_at = excluded.updated_at
+                WHERE item_model_policies.business_id = excluded.business_id
+                  AND item_model_policies.branch_id = excluded.branch_id`
               ).bind(
                 pId,
                 businessId,
@@ -594,6 +598,7 @@ export const itemModelModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
+        resolveConsolidatedOrBranchScope(ctx, '__consolidated__');
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
