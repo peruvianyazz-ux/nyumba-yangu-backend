@@ -2793,15 +2793,29 @@ export const hardwareModule: WorkerModule = {
     // 18. Issue Materials to Project (updates BOQ actuals, deducts stock, posts WIP journal)
     router.post('/api/v2/hardware/projects/:id/issue-materials', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const projectId = params.id;
+      await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, true);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const boqId = cleanText(body.boq_id, 64);
+      if (boqId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
+      const boqLineId = cleanText(body.boq_line_id, 64);
+      if (boqLineId) {
+        const line = await env.DB.prepare(
+          'SELECT l.boq_id, b.branch_id FROM hw_boq_lines l INNER JOIN hw_boqs b ON b.business_id = l.business_id AND b.id = l.boq_id WHERE l.business_id = ? AND l.id = ? LIMIT 1'
+        ).bind(businessId, boqLineId).first<{ boq_id: string; branch_id: string }>();
+        if (!line || line.branch_id !== branchId || (boqId && line.boq_id !== boqId)) {
+          throw new GuardError(404, 'BOQ_LINE_NOT_FOUND', 'BOQ line not found in this branch.');
+        }
+      }
+      const deliveryId = cleanText(body.delivery_id, 64);
+      if (deliveryId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_deliveries', deliveryId, branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_material_issues', branchId);
+      if (replay) return jsonResponse(replay);
       const itemName = cleanText(body.item_name, 140);
       if (!itemName) throw new GuardError(400, 'MISSING_ITEM_NAME', 'item_name is required.');
 
@@ -2809,6 +2823,7 @@ export const hardwareModule: WorkerModule = {
       let unitCostMinor = Math.max(0, cleanInt(body.unit_cost_minor, 0));
       let totalCostMinor = Math.round((qtyMilli * unitCostMinor) / 1000);
       const skuId = cleanText(body.sku_id, 64);
+      if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
       const warehouseId = cleanText(body.warehouse_id, 40) || 'main';
       const issueDate = cleanIsoDate(body.issue_date, todayIsoDate());
       const issueId = nextId('hwiss');
@@ -2879,8 +2894,6 @@ export const hardwareModule: WorkerModule = {
         rethrowDomainError(err);
       }
 
-      const boqId = cleanText(body.boq_id, 64);
-      const boqLineId = cleanText(body.boq_line_id, 64);
       stmts.push(
         env.DB
           .prepare(
@@ -2905,7 +2918,7 @@ export const hardwareModule: WorkerModule = {
             unitCostMinor,
             totalCostMinor,
             issueDate,
-            cleanText(body.delivery_id, 64),
+            deliveryId,
             journalId,
             cleanText(body.notes, 240),
             idempotencyKey,
@@ -2920,9 +2933,10 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_boq_lines
                SET issued_qty_milli = issued_qty_milli + ?, actual_cost_minor = actual_cost_minor + ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ?
+                 AND boq_id IN (SELECT id FROM hw_boqs WHERE business_id = ? AND branch_id = ?)`
             )
-            .bind(qtyMilli, totalCostMinor, businessId, boqLineId)
+            .bind(qtyMilli, totalCostMinor, businessId, boqLineId, businessId, branchId)
         );
       }
       if (boqId) {
@@ -2933,9 +2947,9 @@ export const hardwareModule: WorkerModule = {
                SET actual_material_cost_minor = actual_material_cost_minor + ?,
                    status = CASE WHEN status IN ('DRAFT','APPROVED','QUOTED') THEN 'IN_PROGRESS' ELSE status END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(totalCostMinor, nowIso, businessId, boqId)
+            .bind(totalCostMinor, nowIso, businessId, branchId, boqId)
         );
       }
 
