@@ -473,10 +473,7 @@ export const documentIntelligenceModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'purchases.approve', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
         const nowIso = new Date().toISOString();
         const ruleId = cleanText(body.id, 64) || `di_quota_biz_${businessId}`;
@@ -579,10 +576,7 @@ export const documentIntelligenceModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'purchases.create', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
         if (!isDocIntelDocumentType(body.document_type)) {
           throw new GuardError(
@@ -1244,6 +1238,9 @@ export const documentIntelligenceModule: WorkerModule = {
           throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
         }
         requirePermission(ctx, 'purchases.approve', row.branch_id);
+        const scopedIdempotencyKey = `${row.branch_id}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         if (row.status === 'REJECTED') {
           throw new GuardError(409, 'ALREADY_REJECTED', 'Rejected documents cannot be approved.');
@@ -1525,7 +1522,7 @@ export const documentIntelligenceModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'doc_intel_extractions',
             row.id,
             payload,
@@ -1580,6 +1577,9 @@ export const documentIntelligenceModule: WorkerModule = {
           throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
         }
         requirePermission(ctx, 'ledger.post', row.branch_id);
+        const scopedIdempotencyKey = `${row.branch_id}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         if (row.status !== 'APPROVED') {
           throw new GuardError(
@@ -1634,7 +1634,7 @@ export const documentIntelligenceModule: WorkerModule = {
           );
         }
 
-        const posted = await postJournal(env.DB, proposed.posting_input, `${idempotencyKey}:docint`, {
+        const posted = await postJournal(env.DB, proposed.posting_input, `${scopedIdempotencyKey}:docint`, {
           coa,
           extraStatements: extraStmts,
         });
@@ -1665,7 +1665,7 @@ export const documentIntelligenceModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'doc_intel_extractions',
             row.id,
             payload,
