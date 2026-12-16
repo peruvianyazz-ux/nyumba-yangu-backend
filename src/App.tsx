@@ -1213,8 +1213,8 @@ export default function App() {
     { scope: 'all', label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
     { scope: 'all', label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
     { scope: 'all', label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
-    ...(IS_UNIFIED_FLAVOR && portal !== 'vendor' ? [{ scope: 'all', label: 'Switch to Business', detail: 'Open the business workspace', run: () => navigateBusinessTab('inventory') }] : []),
-    ...(IS_UNIFIED_FLAVOR && portal === 'vendor' ? [{ scope: 'all', label: 'Switch to Household', detail: 'Return to the household app', run: () => navigatePortal('consumer') }] : []),
+    ...(IS_UNIFIED_FLAVOR && portal !== 'vendor' ? [{ scope: 'all' as const, label: 'Switch to Business', detail: 'Open the business workspace', run: () => navigateBusinessTab('inventory') }] : []),
+    ...(IS_UNIFIED_FLAVOR && portal === 'vendor' ? [{ scope: 'all' as const, label: 'Switch to Household', detail: 'Return to the household app', run: () => navigatePortal('consumer') }] : []),
   ];
   const visibleCommandActions = commandActions.filter((item) => item.scope === 'all' || item.scope === (portal === 'vendor' ? 'business' : 'consumer'));
 
