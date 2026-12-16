@@ -147,6 +147,31 @@ const warehouse = source('../worker/modules/warehouse/routes.ts');
 const routePolicies = source('../worker/modules/_shared/routePolicies.ts');
 
 test('inventory handlers validate tenant SKU and stored branch ownership', () => {
+  const valuationPoliciesGet = routeBlock(
+    inventory,
+    "router.get('/api/v2/inventory/policies'",
+    "router.post('/api/v2/inventory/policies'"
+  );
+  assert.match(valuationPoliciesGet, /inventory_valuation_policies/);
+  assert.match(valuationPoliciesGet, /inventory_valuation_policy_audit/);
+  assert.match(valuationPoliciesGet, /WHERE business_id = \?/);
+
+  const valuationPoliciesPost = routeBlock(
+    inventory,
+    "router.post('/api/v2/inventory/policies'",
+    "router.post('/api/v2/inventory/standard-costs'"
+  );
+  assert.match(valuationPoliciesPost, /resolveBusinessId\(ctx, body\.business_id\)/);
+  assert.match(valuationPoliciesPost, /INSERT INTO inventory_valuation_policy_audit/);
+
+  const valuationGet = routeBlock(
+    inventory,
+    "router.get('/api/v2/inventory/valuation'",
+    "router.post('/api/v2/inventory/receipts'"
+  );
+  assert.match(valuationGet, /resolveBranchId\(ctx, url\.searchParams\.get\('branch_id'\)\)/);
+  assert.match(valuationGet, /WHERE business_id = \? AND branch_id = \?/);
+
   const standardCosts = routeBlock(
     inventory,
     "router.post('/api/v2/inventory/standard-costs'",
@@ -202,6 +227,10 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
   assert.match(rulesPost, /resolveConsolidatedOrBranchScope\(ctx, '\*', \{ allowStar: true \}\)/);
   assert.match(rulesPost, /SELECT id FROM vendor_skus WHERE business_id = \? AND id = \?/);
 
+  const transferCreate = routeBlock(warehouse, "router.post('/api/v2/warehouse/transfers'", "router.post('/api/v2/warehouse/transfers/:id/dispatch'");
+  assert.match(transferCreate, /resolveBranchId\(ctx, body\.from_branch_id\)/);
+  assert.match(transferCreate, /resolveBranchId\(ctx, body\.to_branch_id\)/);
+
   const reservations = routeBlock(warehouse, "router.post('/api/v2/warehouse/reservations'", "router.get('/api/v2/warehouse/transfers'");
   assert.match(reservations, /resolveBranchId\(ctx, existing\.branch_id\)/);
 
@@ -216,6 +245,10 @@ test('warehouse handlers enforce branch-scoped lists and validate nested records
   const receive = routeBlock(warehouse, "router.post('/api/v2/warehouse/transfers/:id/receive'", "router.get('/api/v2/warehouse/stocktakes'");
   assert.match(receive, /resolveBranchId\(ctx, order\.to_branch_id\)/);
   assert.match(receive, /SELECT id FROM branches WHERE business_id = \? AND id = \? AND active = 1/);
+
+  const stocktakeCreate = routeBlock(warehouse, "router.post('/api/v2/warehouse/stocktakes'", "router.post('/api/v2/warehouse/stocktakes/:id/counts'");
+  assert.match(stocktakeCreate, /resolveBranchId\(ctx, body\.branch_id\)/);
+  assert.match(stocktakeCreate, /WHERE business_id = \? AND branch_id = \? AND warehouse_id = \?/);
 
   const stocktakesGet = routeBlock(warehouse, "router.get('/api/v2/warehouse/stocktakes'", "router.post('/api/v2/warehouse/stocktakes'");
   assert.match(stocktakesGet, /resolveConsolidatedOrBranchScope\(ctx/);
