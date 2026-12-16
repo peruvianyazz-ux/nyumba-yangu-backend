@@ -135,6 +135,7 @@ export const vaultContractsModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'purchases.create', branchId);
       const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -181,14 +182,14 @@ export const vaultContractsModule: WorkerModule = {
         bytes,
         mimeType,
         uploadedBy: actorUid,
-        linkedEntity: cleanText(body.linked_entity, 120) || `vault:${vaultCategory.toLowerCase()}`,
+        linkedEntity: `vault:${vaultCategory.toLowerCase()}`,
         filename,
         nowIso,
       });
 
       const counterpartyName = cleanText(body.counterparty_name, 140);
       const contractRef = cleanText(body.contract_ref, 64);
-      const ownerUid = cleanText(body.owner_uid, 64) || actorUid;
+      const ownerUid = actorUid;
       const notes = cleanText(body.notes, 300);
 
       await env.DB.prepare(
