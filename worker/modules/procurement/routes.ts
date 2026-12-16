@@ -2389,10 +2389,7 @@ export const procurementModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const poId = cleanText(body.po_id, 64);
@@ -2405,11 +2402,43 @@ export const procurementModule: WorkerModule = {
           );
         }
 
-        const [poRow, poLinesRes, grnsRes, grnLinesRes] = await Promise.all([
-          env.DB
-            .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, poId)
-            .first<PurchaseOrderRecord>(),
+        // Resolve and authorize the stored PO branch before loading dependent rows or replaying a key.
+        const poRow = await env.DB
+          .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, poId)
+          .first<PurchaseOrderRecord>();
+        if (!poRow) {
+          throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
+        }
+        const branchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.approve', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, poRow.warehouse_id);
+        await assertProcurementSupplierBranch(env.DB, businessId, branchId, poRow.supplier_id);
+
+        let linkedBillId = cleanText(body.bill_id, 64);
+        if (linkedBillId) {
+          const linkedBill = await env.DB
+            .prepare('SELECT id, legal_entity_id, branch_id, supplier_id, bill_no, total_minor, status FROM ap_bills WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, linkedBillId)
+            .first<{ id: string; legal_entity_id: string | null; branch_id: string; supplier_id: string; bill_no: string; total_minor: number; status: string }>();
+          const normalizedBillNo = billNo.trim().replace(/\\s+/g, ' ').toUpperCase();
+          if (
+            !linkedBill ||
+            linkedBill.branch_id !== branchId ||
+            linkedBill.supplier_id !== poRow.supplier_id ||
+            (linkedBill.legal_entity_id && poRow.legal_entity_id && linkedBill.legal_entity_id !== poRow.legal_entity_id) ||
+            linkedBill.bill_no.trim().replace(/\\s+/g, ' ').toUpperCase() !== normalizedBillNo ||
+            !['OPEN', 'PARTIAL'].includes(linkedBill.status)
+          ) {
+            throw new GuardError(404, 'BILL_NOT_FOUND', 'Supplier bill not found for this purchase order.');
+          }
+        }
+
+        const [poLinesRes, grnsRes, grnLinesRes] = await Promise.all([
           env.DB
             .prepare(
               'SELECT * FROM purchase_order_lines WHERE business_id = ? AND po_id = ? ORDER BY line_no ASC LIMIT 200'
@@ -2419,25 +2448,22 @@ export const procurementModule: WorkerModule = {
           env.DB
             .prepare(
               `SELECT * FROM goods_received_notes
-               WHERE business_id = ? AND po_id = ? AND status != 'VOID'
+               WHERE business_id = ? AND po_id = ? AND branch_id = ? AND status != 'VOID'
                ORDER BY received_date ASC LIMIT 100`
             )
-            .bind(businessId, poId)
+            .bind(businessId, poId, branchId)
             .all<GoodsReceivedNoteRecord>(),
           env.DB
             .prepare(
-              `SELECT * FROM goods_received_note_lines
-               WHERE business_id = ? AND po_id = ?
-               ORDER BY line_no ASC LIMIT 500`
+              `SELECT grnl.* FROM goods_received_note_lines grnl
+               INNER JOIN goods_received_notes grn
+                 ON grn.business_id = grnl.business_id AND grn.id = grnl.grn_id
+               WHERE grnl.business_id = ? AND grnl.po_id = ? AND grn.branch_id = ?
+               ORDER BY grnl.line_no ASC LIMIT 500`
             )
-            .bind(businessId, poId)
+            .bind(businessId, poId, branchId)
             .all<GrnLineRecord>(),
         ]);
-
-        if (!poRow) {
-          throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
-        }
-        requirePermission(ctx, 'purchases.approve', poRow.branch_id);
 
         const poLines = poLinesRes.results || [];
         const grns = grnsRes.results || [];
@@ -2462,7 +2488,7 @@ export const procurementModule: WorkerModule = {
           ensureProcurementCoa(env.DB, businessId),
           ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid),
           loadTaxRateRules(env.DB),
-          resolveSupplierInfo(env.DB, businessId, poRow.supplier_id, poRow.supplier_name),
+          resolveSupplierInfo(env.DB, businessId, poRow.supplier_id, poRow.supplier_name, branchId),
         ]);
         const policy = resolveProcurementPolicyBundle(rules, {
           business_id: businessId,
@@ -2490,8 +2516,6 @@ export const procurementModule: WorkerModule = {
         });
 
         const grnIdsJson = JSON.stringify(grns.map((g) => g.id));
-        let linkedBillId = cleanText(body.bill_id, 64);
-
         const baseStatements: D1Statement[] = [];
         for (const ln of evalResult.lines) {
           baseStatements.push(
