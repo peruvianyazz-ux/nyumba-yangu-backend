@@ -132,6 +132,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   onDataMutated,
 }) => {
   const [section, setSection] = useState<AdminConsoleSection>('summary');
+  const [isHeaderCompact, setIsHeaderCompact] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Core executive datasets
@@ -1155,6 +1156,20 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     { id: 'policies', label: 'Policies & Test Lab', icon: Scale },
   ];
 
+  const departments = [
+    { id: 'overview', label: 'Overview', sections: ['summary', 'analytics'] },
+    { id: 'commerce', label: 'Commerce & Revenue', sections: ['saas_erp', 'payments', 'plans', 'stk'] },
+    { id: 'network', label: 'Business Network', sections: ['vendors', 'accounts', 'partners'] },
+    { id: 'trust', label: 'Trust & Operations', sections: ['moderation', 'jobs', 'etims_rejections', 'compliance_rules'] },
+    { id: 'governance', label: 'Governance', sections: ['policies'] },
+  ] as const;
+  const activeDepartment = departments.find((department) =>
+    (department.sections as readonly string[]).includes(section)
+  ) || departments[0];
+  const departmentItems = navItems.filter((item) =>
+    (activeDepartment.sections as readonly string[]).includes(item.id)
+  );
+
   const allVerticalKeys = Object.keys(pricingDraft.free_sku_limits_by_vertical || {}).sort((a, b) =>
     a.localeCompare(b)
   );
@@ -1167,8 +1182,8 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
       aria-label="Maze Executive Admin Console"
     >
       {/* Top 3-Zone Executive Header */}
-      <header className="bg-white border-b border-slate-200 px-3 sm:px-6 py-3 shrink-0">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <header className={`bg-white border-b border-slate-200 shrink-0 transition-[padding] duration-200 ${isHeaderCompact ? 'px-3 py-1.5' : 'px-3 sm:px-6 py-3'}`}>
+        <div className={`max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 ${isHeaderCompact ? 'hidden' : ''}`}>
           {/* Left Zone */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -1242,12 +1257,37 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
           </div>
         </div>
 
-        {/* Navigation Strip */}
+        {/* Department navigation keeps the console organised without changing section behaviour. */}
         <nav
-          className="max-w-[1440px] mx-auto mt-3 grid grid-cols-2 sm:grid-cols-4 lg:flex lg:flex-wrap items-stretch gap-1.5"
-          aria-label="Admin console sections"
+          className={`max-w-[1440px] mx-auto flex items-center gap-1.5 overflow-x-auto overscroll-x-contain ${isHeaderCompact ? 'mt-0' : 'mt-3'} pb-0.5`}
+          aria-label="Admin departments"
         >
-          {navItems.map((item) => {
+          {departments.map((department) => {
+            const active = activeDepartment.id === department.id;
+            return (
+              <button
+                key={department.id}
+                type="button"
+                onClick={() => setSection(department.sections[0] as AdminConsoleSection)}
+                aria-current={active ? 'page' : undefined}
+                className={`shrink-0 min-h-[38px] max-w-full px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-normal break-words leading-tight ${
+                  active
+                    ? 'bg-[#2EAB48] text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {department.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Actions for the selected department; only relevant controls occupy the navigation strip. */}
+        <nav
+          className={`max-w-[1440px] mx-auto flex flex-wrap items-stretch gap-1.5 ${isHeaderCompact ? 'mt-1' : 'mt-2'}`}
+          aria-label={`${activeDepartment.label} sections`}
+        >
+          {departmentItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
             return (
@@ -1255,17 +1295,18 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold min-w-0 transition-colors ${
+                aria-current={active ? 'page' : undefined}
+                className={`inline-flex flex-1 basis-[calc(50%-0.375rem)] sm:flex-none sm:basis-auto items-center justify-center gap-1.5 min-w-0 min-h-[40px] px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
                   active
                     ? 'bg-slate-900 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="min-w-0 whitespace-normal break-words text-center leading-tight">{item.label}</span>
                 {typeof item.badge === 'number' && item.badge > 0 && (
                   <span
-                    className={`ml-0.5 px-1.5 py-0.2 rounded-md text-[10px] font-mono font-bold shrink-0 ${
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 ${
                       active ? 'bg-amber-400 text-slate-900' : 'bg-amber-100 text-amber-800'
                     }`}
                   >
@@ -1279,7 +1320,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
       </header>
 
       {/* Main Scrollable Content */}
-      <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-5">
+      <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-6 py-5" onScroll={(event) => setIsHeaderCompact(event.currentTarget.scrollTop > 24)}>
         <div className="max-w-[1440px] mx-auto space-y-5">
           {feedback && (
             <div
