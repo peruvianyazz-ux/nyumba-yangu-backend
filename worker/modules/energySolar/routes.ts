@@ -1868,15 +1868,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/maintenance/:id/visits', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const contract = await ctx.env.DB.prepare(
           `SELECT * FROM energy_maintenance_contracts WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -1885,6 +1878,19 @@ export const energySolarModule: WorkerModule = {
         if (!contract) {
           throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Maintenance contract not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, contract.branch_id);
+        if (requestedBranchId && requestedBranchId !== contract.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Maintenance contract belongs to a different branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_maintenance_visits'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const techName = cleanText(body.technician_name, 120);
         const findings = cleanText(body.findings, 280);
@@ -1984,8 +1990,8 @@ export const energySolarModule: WorkerModule = {
           ),
           ctx.env.DB.prepare(
             `UPDATE energy_maintenance_contracts SET next_service_date = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(nextDate, nowIso, contract.id, businessId),
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(nextDate, nowIso, contract.id, businessId, branchId),
           buildIdempotencyStatement(
             ctx.env.DB,
             businessId,
