@@ -1120,6 +1120,22 @@ export const etimsComplianceModule: WorkerModule = {
         };
       });
 
+      const requestedSkuIds = Array.from(new Set(lines.map((line) => line.sku_id).filter((id): id is string => Boolean(id))));
+      if (requestedSkuIds.length > 0) {
+        const placeholders = requestedSkuIds.map(() => '?').join(', ');
+        const skuRows = await env.DB.prepare(
+          `SELECT id FROM vendor_skus
+           WHERE business_id = ? AND branch_id = ? AND deleted_at IS NULL
+             AND id IN (${placeholders})`
+        )
+          .bind(businessId, branchId, ...requestedSkuIds)
+          .all<{ id: string }>();
+        const ownedSkuIds = new Set((skuRows.results || []).map((row) => row.id));
+        if (requestedSkuIds.some((id) => !ownedSkuIds.has(id))) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'One or more purchase line SKUs do not belong to this business and branch.');
+        }
+      }
+
       // Resolve effective-dated DB tax rate & optional WHT rate (never hardcoded)
       const taxCategoryId =
         cleanText(body.tax_category_id, 80) || `tcat_vat_std_${businessId}`;
@@ -1415,9 +1431,9 @@ export const etimsComplianceModule: WorkerModule = {
     // 6. GET /api/v2/etims/stock-master & POST /api/v2/etims/stock-master/sync
     router.get('/api/v2/etims/stock-master', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = assertBranchBelongsToBusiness(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
 
       const [skusRes, masterRes] = await Promise.all([
         env.DB
@@ -1428,11 +1444,11 @@ export const etimsComplianceModule: WorkerModule = {
              FROM vendor_skus s
              LEFT JOIN vendor_stock_levels l
                ON l.business_id = s.business_id AND l.sku_id = s.id AND l.branch_id = ? AND l.warehouse_id = 'default'
-             WHERE s.business_id = ? AND s.deleted_at IS NULL
+             WHERE s.business_id = ? AND s.branch_id = ? AND s.deleted_at IS NULL
              ORDER BY s.name ASC
              LIMIT 200`
           )
-          .bind(branchId, businessId)
+          .bind(branchId, businessId, branchId)
           .all<{
             id: string;
             sku_code: string;
@@ -1611,9 +1627,9 @@ export const etimsComplianceModule: WorkerModule = {
     // 7. GET /api/v2/etims/stock-movements & POST /api/v2/etims/stock-movements
     router.get('/api/v2/etims/stock-movements', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = assertBranchBelongsToBusiness(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const periodYm = cleanText(url.searchParams.get('period_ym'), 7);
 
       const movRes = await env.DB
