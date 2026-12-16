@@ -200,6 +200,20 @@ test('procurement branch rules, price comparisons and reorder drafts stay within
       currency, source_type, effective_date, created_at
     ) VALUES ('price_branch_b_for_sku_a', 'biz_proc_scope', 'branch_b', 'supplier_b', 'supplier_b', 'sku_a', 'sku_a', 1, 'KES', 'QUOTE', '2026-12-02', ?)`).run(now);
 
+    const pricesA = await call(env, 'token_proc_scope', 'GET', '/api/v2/procurement/prices?branch_id=branch_a&sku_id=sku_a', undefined, 'staff_proc_a');
+    assert.equal(pricesA.status, 200);
+    const visiblePricesA = pricesA.json.history as Array<{ branch_id: string; supplier_id: string; unit_cost_minor: number }>;
+    assert.equal(visiblePricesA.length, 1);
+    assert.equal(visiblePricesA[0].branch_id, 'branch_a');
+    assert.equal(visiblePricesA[0].supplier_id, 'supplier_a');
+
+    const scoresA = await call(env, 'token_proc_scope', 'GET', '/api/v2/procurement/suppliers/scores', undefined, 'staff_proc_a');
+    assert.equal(scoresA.status, 403);
+    const recomputeScoresA = await call(env, 'token_proc_scope', 'POST', '/api/v2/procurement/suppliers/scores/recompute', {
+      idempotency_key: 'branch-score-recompute',
+    }, 'staff_proc_a');
+    assert.equal(recomputeScoresA.status, 403);
+
     const plansA = await call(env, 'token_proc_scope', 'GET', '/api/v2/procurement/reorder-drafts?branch_id=branch_a&warehouse_id=default&as_of_date=2026-12-17', undefined, 'staff_proc_a');
     const plansB = await call(env, 'token_proc_scope', 'GET', '/api/v2/procurement/reorder-drafts?branch_id=branch_b&warehouse_id=default&as_of_date=2026-12-17', undefined, 'staff_proc_b');
     assert.equal(plansA.status, 200);
