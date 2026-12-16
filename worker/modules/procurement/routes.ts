@@ -3024,11 +3024,13 @@ export const procurementModule: WorkerModule = {
           );
         }
 
+        await assertProcurementSkuTenant(env.DB, businessId, branchId, skuId);
         const supplier = await resolveSupplierInfo(
           env.DB,
           businessId,
           supplierId,
-          cleanText(body.supplier_name, 120)
+          cleanText(body.supplier_name, 120),
+          branchId
         );
         const nowIso = new Date().toISOString();
         const effectiveDate = cleanText(body.effective_date, 10) || nowIso.slice(0, 10);
@@ -3148,6 +3150,7 @@ export const procurementModule: WorkerModule = {
 
       try {
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.as_of_date, 10) || nowIso.slice(0, 10);
         const actorUid = effectiveActorUid(ctx);
@@ -3175,6 +3178,10 @@ export const procurementModule: WorkerModule = {
 
         for (let idx = 0; idx < plans.length; idx++) {
           const plan = plans[idx];
+          await assertProcurementSupplierBranch(env.DB, businessId, branchId, plan.supplier_id);
+          for (const line of plan.lines) {
+            await assertProcurementSkuTenant(env.DB, businessId, branchId, line.sku_id);
+          }
           const poCalc = computePurchaseOrderLines({
             poDate,
             taxRules,
@@ -3369,7 +3376,7 @@ async function computeReorderPlansForWarehouse(
     actorUid: string;
   }
 ) {
-  const [rules, reorderRes, stockRes, skusRes, openPoLinesRes, histRes, suppliersRes, scoreRes] =
+  const [rules, reorderRes, stockRes, skusRes, openPoLinesRes, histRes, suppliersRes] =
     await Promise.all([
       ensureDefaultProcurementRulesSeeded(db, opts.businessId, opts.actorUid),
       db
@@ -3406,10 +3413,10 @@ async function computeReorderPlansForWarehouse(
         .prepare(
           `SELECT id, name, cost_price_minor, tax_ty_cd
            FROM vendor_skus
-           WHERE business_id = ? AND deleted_at IS NULL
+           WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') AND deleted_at IS NULL
            LIMIT 300`
         )
-        .bind(opts.businessId)
+        .bind(opts.businessId, opts.branchId)
         .all<{ id: string; name: string; cost_price_minor: number; tax_ty_cd: string | null }>(),
       db
         .prepare(
@@ -3429,19 +3436,15 @@ async function computeReorderPlansForWarehouse(
       db
         .prepare(
           `SELECT * FROM supplier_price_history
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY effective_date DESC, created_at DESC LIMIT 300`
         )
-        .bind(opts.businessId)
+        .bind(opts.businessId, opts.branchId)
         .all<SupplierPriceHistoryRecord>(),
       db
-        .prepare('SELECT id, name FROM ap_suppliers WHERE business_id = ? LIMIT 100')
-        .bind(opts.businessId)
+        .prepare("SELECT id, name FROM ap_suppliers WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 100")
+        .bind(opts.businessId, opts.branchId)
         .all<{ id: string; name: string }>(),
-      db
-        .prepare('SELECT supplier_id, composite_score_bps FROM supplier_score_snapshots WHERE business_id = ? LIMIT 100')
-        .bind(opts.businessId)
-        .all<{ supplier_id: string; composite_score_bps: number }>(),
     ]);
 
   const policy = resolveProcurementPolicyBundle(rules, {
@@ -3487,6 +3490,10 @@ async function computeReorderPlansForWarehouse(
       if (byName) {
         prefSupId = byName.id;
         prefSupName = byName.name;
+      } else {
+        // A preferred supplier outside this branch must not flow into a branch-owned draft PO.
+        prefSupId = null;
+        prefSupName = null;
       }
     }
     candidates.push({
@@ -3509,10 +3516,11 @@ async function computeReorderPlansForWarehouse(
     });
   }
 
-  const scoreMap = new Map((scoreRes.results || []).map((s) => [s.supplier_id, s.composite_score_bps]));
+  // Supplier score snapshots are business-wide and consolidated-only; branch reorder suggestions
+  // must not use them as a side channel for another branch's performance data.
   const comparisons = buildSupplierPriceComparison({
     history: histRes.results || [],
-    scoresBySupplierId: scoreMap,
+    scoresBySupplierId: new Map<string, number>(),
   });
 
   return buildReorderDraftPoSuggestions({
