@@ -2442,9 +2442,9 @@ export const fleetModule: WorkerModule = {
           if (rule && rule.commission_type === 'FLAT_PER_TRIP_MINOR') {
             const existingTripComm = await env.DB
               .prepare(
-                "SELECT id FROM fleet_commission_entries WHERE business_id = ? AND trip_id = ? AND ticket_id IS NULL AND status != 'REVERSED' LIMIT 1"
+                "SELECT id FROM fleet_commission_entries WHERE business_id = ? AND trip_id = ? AND branch_id = ? AND ticket_id IS NULL AND status != 'REVERSED' LIMIT 1"
               )
-              .bind(businessId, trip.id)
+              .bind(businessId, trip.id, branchId)
               .first<{ id: string }>();
             if (!existingTripComm) {
               const driver = await env.DB
@@ -2514,7 +2514,7 @@ export const fleetModule: WorkerModule = {
             `UPDATE fleet_trips
              SET status = ?, start_odometer_km = ?, end_odometer_km = ?,
                  stage_levy_minor = ?, other_expense_minor = ?, expense_journal_id = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             statusRaw,
@@ -2525,7 +2525,8 @@ export const fleetModule: WorkerModule = {
             expenseJournalId ?? null,
             nowIso,
             businessId,
-            tripId
+            tripId,
+            branchId
           )
       );
 
@@ -2968,6 +2969,8 @@ export const fleetModule: WorkerModule = {
       ]);
       if (!vehicle) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Trip vehicle not found.');
       if (!route) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Trip route not found.');
+      assertFleetParentBranch(ctx, branchId, route.branch_id, 'Route', true);
+      if (trip.driver_id && !driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Trip driver not found.');
 
       let out;
       try {
@@ -3082,6 +3085,7 @@ export const fleetModule: WorkerModule = {
             .bind(businessId, ticketUuid)
             .first<FleetTicketRecord>();
           if (existingByUuid) {
+            assertFleetParentBranch(ctx, branchId, existingByUuid.branch_id, 'Ticket');
             results.push({
               ticket_uuid: ticketUuid,
               status: 'SYNCED',
@@ -3160,7 +3164,7 @@ export const fleetModule: WorkerModule = {
 
           const vehicle = vehicleCache.get(trip.vehicle_id) || null;
           const route = routeCache.get(trip.route_id) || null;
-          if (!vehicle || !route) {
+          if (!vehicle || !route || (trip.driver_id && !driverCache.get(trip.driver_id))) {
             results.push({
               ticket_uuid: ticketUuid,
               status: 'FAILED',
@@ -3499,6 +3503,11 @@ export const fleetModule: WorkerModule = {
 
       const driverId = cleanText(body.driver_id, 64);
       if (!driverId) throw new GuardError(400, 'INVALID_PAYOUT', 'driver_id is required.');
+      const driver = await env.DB
+        .prepare('SELECT id FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, driverId, branchId)
+        .first<{ id: string }>();
+      if (!driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Driver not found.');
 
       const payRaw = (cleanText(body.payment_method, 16) || 'mpesa') as FleetPayoutMethod;
       const payMethod = VALID_PAYOUT_METHODS.has(payRaw) ? payRaw : 'mpesa';
@@ -3506,9 +3515,9 @@ export const fleetModule: WorkerModule = {
 
       const accrued = await env.DB
         .prepare(
-          "SELECT * FROM fleet_commission_entries WHERE business_id = ? AND driver_id = ? AND status = 'ACCRUED' ORDER BY entry_date ASC LIMIT 200"
+          "SELECT * FROM fleet_commission_entries WHERE business_id = ? AND driver_id = ? AND branch_id = ? AND status = 'ACCRUED' ORDER BY entry_date ASC LIMIT 200"
         )
-        .bind(businessId, driverId)
+        .bind(businessId, driverId, branchId)
         .all<FleetCommissionEntryRecord>();
       const rows = accrued.results || [];
       if (rows.length === 0) {
@@ -3548,9 +3557,9 @@ export const fleetModule: WorkerModule = {
           stmts.push(
             env.DB
               .prepare(
-                "UPDATE fleet_commission_entries SET status = 'PAID', payout_journal_id = ?, paid_at = ? WHERE business_id = ? AND id = ?"
+                "UPDATE fleet_commission_entries SET status = 'PAID', payout_journal_id = ?, paid_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?"
               )
-              .bind(payBuild.journal_id, nowIso, businessId, r.id)
+              .bind(payBuild.journal_id, nowIso, businessId, r.id, branchId)
           );
         }
         const result = {
