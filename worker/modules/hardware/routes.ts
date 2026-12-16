@@ -3246,18 +3246,22 @@ export const hardwareModule: WorkerModule = {
     // 20. Record Payment Against a Project Invoice
     router.post('/api/v2/hardware/invoices/:id/record-payment', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const inv = await env.DB
         .prepare('SELECT * FROM hw_project_invoices WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<HardwareProjectInvoiceRecord>();
       if (!inv) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Project invoice not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, inv.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      if (inv.contractor_id) {
+        await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', inv.contractor_id, branchId);
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_invoices', branchId);
+      if (replay) return jsonResponse(replay);
       if (inv.status === 'PAID' || inv.status === 'VOID') {
         throw new GuardError(400, 'INVALID_INVOICE_STATUS', `Invoice ${inv.invoice_no} is already ${inv.status}.`);
       }
@@ -3315,9 +3319,9 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_project_invoices
              SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(nextPaid, nextBal, nextStatus, nowIso, businessId, inv.id)
+          .bind(nextPaid, nextBal, nextStatus, nowIso, businessId, branchId, inv.id)
       );
 
       if (inv.contractor_id) {
@@ -3326,9 +3330,9 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_contractors
                SET credit_used_minor = MAX(0, credit_used_minor - ?), updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(amountMinor, nowIso, businessId, inv.contractor_id)
+            .bind(amountMinor, nowIso, businessId, branchId, inv.contractor_id)
         );
       }
 
