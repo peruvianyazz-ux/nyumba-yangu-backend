@@ -92,6 +92,29 @@ function seedAsset(sqlite: DatabaseSync, businessId: string, id: string, branchI
   );
 }
 
+
+function seedLocation(sqlite: DatabaseSync, businessId: string, id: string, branchId: string, code: string): void {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO fixed_asset_locations (
+    id, business_id, branch_id, code, name, active, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)`).run(id, businessId, branchId, code, id, now, now);
+}
+
+function seedLease(sqlite: DatabaseSync, businessId: string, id: string, branchId: string): void {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO fixed_asset_leases (
+    id, business_id, branch_id, lease_code, lessor_name, asset_description,
+    start_date, term_months, payment_frequency, payment_minor, discount_rate_bps,
+    initial_direct_costs_minor, initial_rou_minor, initial_liability_minor,
+    rou_accum_dep_minor, liability_balance_minor, status, verification_status,
+    idempotency_key, created_by, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'Protected Lessor', 'Protected Lease', '2026-01-01', 12,
+    'monthly', 10000, 0, 0, 10000, 10000, 0, 10000, 'ACTIVE',
+    'VERIFIED', ?, ?, ?, ?)`).run(
+    id, businessId, branchId, `lease_${id}`, `lease_${id}`, businessId, now, now
+  );
+}
+
 async function requestJson(
   env: TestEnv,
   opts: {
@@ -273,4 +296,146 @@ test('fixed-asset branch-sensitive routes declare gateway scope', () => {
   assert.match(policies, /"GET \/api\/v2\/fixed-assets\/overview": \{"kind":"business","permission":"reports\.view","branchScope":"consolidated"\}/);
   assert.match(policies, /"POST \/api\/v2\/fixed-assets\/assets\/:id\/revalue": \{"kind":"business","permission":"ledger\.post","branchScope":"branch"\}/);
   assert.match(policies, /"POST \/api\/v2\/fixed-assets\/leases\/:id\/post-period": \{"kind":"business","permission":"ledger\.post","branchScope":"branch"\}/);
+});
+
+
+test('fixed-asset location upserts cannot move a location across branches', async () => {
+  const { sqlite, env } = createTestEnv();
+  try {
+    seedBusiness(sqlite, 'biz_location', 'token_location');
+    const created = await requestJson(env, {
+      token: 'token_location',
+      method: 'POST',
+      path: '/api/v2/fixed-assets/locations',
+      body: {
+        id: 'location_main',
+        branch_id: 'branch_a',
+        code: 'HQ',
+        name: 'Main Location',
+        idempotency_key: 'location-a',
+      },
+    });
+    assert.equal(created.status, 200);
+
+    const move = await requestJson(env, {
+      token: 'token_location',
+      method: 'POST',
+      path: '/api/v2/fixed-assets/locations',
+      body: {
+        id: 'location_main',
+        branch_id: 'branch_b',
+        code: 'HQ',
+        name: 'Moved Location',
+        idempotency_key: 'location-b',
+      },
+    });
+    assert.equal(move.status, 409);
+    const row = sqlite.prepare(
+      'SELECT branch_id, name FROM fixed_asset_locations WHERE business_id = ? AND code = ?'
+    ).get('biz_location', 'HQ') as { branch_id: string; name: string };
+    assert.deepEqual(row, { branch_id: 'branch_a', name: 'Main Location' });
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('asset and lease creation reject locations owned by another branch', async () => {
+  const { sqlite, env } = createTestEnv();
+  try {
+    seedBusiness(sqlite, 'biz_refs', 'token_refs');
+    seedBranchManager(sqlite, 'biz_refs', 'staff_refs_a', 'branch_a');
+    seedLocation(sqlite, 'biz_refs', 'location_b', 'branch_b', 'BR-B');
+
+    const assetCountBefore = (sqlite.prepare(
+      'SELECT COUNT(*) AS c FROM fixed_assets WHERE business_id = ?'
+    ).get('biz_refs') as { c: number }).c;
+    const asset = await requestJson(env, {
+      token: 'token_refs',
+      staffId: 'staff_refs_a',
+      method: 'POST',
+      path: '/api/v2/fixed-assets/assets',
+      body: {
+        branch_id: 'branch_a',
+        location_id: 'location_b',
+        name: 'Attempted Foreign-Branch Asset',
+        cost_minor: 10000,
+        idempotency_key: 'asset-foreign-location',
+      },
+    });
+    assert.equal(asset.status, 404);
+    const assetCountAfter = (sqlite.prepare(
+      'SELECT COUNT(*) AS c FROM fixed_assets WHERE business_id = ?'
+    ).get('biz_refs') as { c: number }).c;
+    assert.equal(assetCountAfter, assetCountBefore);
+
+    const lease = await requestJson(env, {
+      token: 'token_refs',
+      staffId: 'staff_refs_a',
+      method: 'POST',
+      path: '/api/v2/fixed-assets/leases',
+      body: {
+        branch_id: 'branch_a',
+        location_id: 'location_b',
+        lessor_name: 'Lessor',
+        asset_description: 'Lease with foreign location',
+        payment_minor: 10000,
+        term_months: 12,
+        idempotency_key: 'lease-foreign-location',
+      },
+    });
+    assert.equal(lease.status, 404);
+    const leaseCount = (sqlite.prepare(
+      'SELECT COUNT(*) AS c FROM fixed_asset_leases WHERE business_id = ?'
+    ).get('biz_refs') as { c: number }).c;
+    assert.equal(leaseCount, 0);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('lease schedule posting checks stored lease branch before replay or line access', async () => {
+  const { sqlite, env } = createTestEnv();
+  try {
+    seedBusiness(sqlite, 'biz_lease_scope', 'token_lease_scope');
+    seedBranchManager(sqlite, 'biz_lease_scope', 'staff_lease_a', 'branch_a');
+    seedLease(sqlite, 'biz_lease_scope', 'lease_branch_b', 'branch_b');
+
+    const response = await requestJson(env, {
+      token: 'token_lease_scope',
+      staffId: 'staff_lease_a',
+      method: 'POST',
+      path: '/api/v2/fixed-assets/leases/lease_branch_b/post-period',
+      body: { idempotency_key: 'lease-post-shared-key' },
+    });
+    assert.equal(response.status, 403);
+    const row = sqlite.prepare(
+      'SELECT branch_id, status FROM fixed_asset_leases WHERE business_id = ? AND id = ?'
+    ).get('biz_lease_scope', 'lease_branch_b') as { branch_id: string; status: string };
+    assert.deepEqual(row, { branch_id: 'branch_b', status: 'ACTIVE' });
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('branch-restricted staff cannot run business-wide deferred tax computation', async () => {
+  const { sqlite, env } = createTestEnv();
+  try {
+    seedBusiness(sqlite, 'biz_tax_scope', 'token_tax_scope');
+    seedBranchManager(sqlite, 'biz_tax_scope', 'staff_tax_scope', 'branch_a');
+
+    const response = await requestJson(env, {
+      token: 'token_tax_scope',
+      staffId: 'staff_tax_scope',
+      method: 'POST',
+      path: '/api/v2/fixed-assets/deferred-tax/compute',
+      body: { branch_id: 'branch_a', period_ym: '2026-06', idempotency_key: 'branch-tax' },
+    });
+    assert.equal(response.status, 403);
+    const count = (sqlite.prepare(
+      'SELECT COUNT(*) AS c FROM deferred_tax_snapshots WHERE business_id = ?'
+    ).get('biz_tax_scope') as { c: number }).c;
+    assert.equal(count, 0);
+  } finally {
+    sqlite.close();
+  }
 });
