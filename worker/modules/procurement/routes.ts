@@ -155,6 +155,52 @@ async function checkIdempotencyReplay(
   }
 }
 
+async function checkBranchScopedProcurementReplay(
+  db: Env['DB'],
+  businessId: string,
+  idempotencyKey: string,
+  expectedTable: 'procurement_rules' | 'supplier_price_history' | 'procurement_three_way_matches' | 'purchase_orders',
+  branchId: string,
+  expectedRowKey?: string
+): Promise<Record<string, unknown> | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const row = await db
+    .prepare(
+      'SELECT table_name, row_key, result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+    )
+    .bind(businessId, idempotencyKey, nowSec)
+    .first<{ table_name: string; row_key: string; result_json: string }>()
+    .catch(() => null);
+  if (!row) return null;
+  if (row.table_name !== expectedTable) {
+    throw new GuardError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key was already used for a different procurement operation.');
+  }
+
+  if (expectedTable === 'purchase_orders') {
+    if (!expectedRowKey || row.row_key !== expectedRowKey) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch or warehouse.');
+    }
+  } else {
+    const resource = await db
+      .prepare(`SELECT branch_id FROM ${expectedTable} WHERE business_id = ? AND id = ? LIMIT 1`)
+      .bind(businessId, row.row_key)
+      .first<{ branch_id: string }>()
+      .catch(() => null);
+    if (!resource || (resource.branch_id !== branchId && resource.branch_id !== '*')) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch.');
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(row.result_json) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function buildIdempotencyStatement(
   db: Env['DB'],
   businessId: string,
