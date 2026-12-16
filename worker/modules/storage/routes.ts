@@ -15,6 +15,7 @@ import {
   requireBusiness,
   requirePermission,
   requireSessionIdentity,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -537,12 +538,13 @@ export const storageModule: WorkerModule = {
 
     router.get('/api/v2/storage/documents', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sync.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sync.read', branchScope === '__consolidated__' ? undefined : branchScope);
       const rawKind = url.searchParams.get('kind');
       const kind: DocumentKind | undefined = isValidDocumentKind(rawKind) ? rawKind : undefined;
       const linkedEntity = url.searchParams.get('linked_entity')?.trim() || undefined;
-      const branchId = url.searchParams.get('branch_id')?.trim() || undefined;
+      const branchId = branchScope === '__consolidated__' ? undefined : branchScope;
       const limit = Number(url.searchParams.get('limit') || 50);
 
       const storage = new WorkerStorageService(env);
@@ -629,6 +631,17 @@ export const storageModule: WorkerModule = {
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) {
         return jsonResponse({ ...replay, idempotent_replay: true });
+      }
+
+      const sale = await env.DB.prepare(
+        `SELECT id FROM vendor_sales
+         WHERE business_id = ? AND branch_id = ? AND id = ? AND deleted_at IS NULL
+         LIMIT 1`
+      )
+        .bind(businessId, branchId, saleId)
+        .first<{ id: string }>();
+      if (!sale) {
+        throw new GuardError(404, 'SALE_NOT_FOUND', 'Receipt sale does not belong to this business and branch.');
       }
 
       const { bytes, mimeType } = decodeDocumentPayload(body);
@@ -739,6 +752,13 @@ export const storageModule: WorkerModule = {
       if (!documentId) {
         throw new GuardError(400, 'MISSING_DOCUMENT_ID', 'Document id is required.');
       }
+      const documentScope = await env.DB.prepare(
+        'SELECT branch_id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, documentId)
+        .first<{ branch_id: string }>();
+      if (!documentScope) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Document not found for this business.');
+      requirePermission(ctx, 'sync.read', documentScope.branch_id);
       const storage = new WorkerStorageService(env);
       const fetched = await storage.get({ businessId, documentId });
       return makeBinaryResponse(fetched.stream, fetched.bytes, fetched.document.mime_type, {
@@ -757,6 +777,13 @@ export const storageModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_DOCUMENT_ID', 'Document id is required.');
       }
 
+      const documentScope = await env.DB.prepare(
+        'SELECT branch_id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, documentId)
+        .first<{ branch_id: string }>();
+      if (!documentScope) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Document not found for this business.');
+      requirePermission(ctx, 'sync.read', documentScope.branch_id);
       const storage = new WorkerStorageService(env);
       const signed = await storage.createSignedUrl({
         baseUrl: url.origin,
@@ -786,6 +813,13 @@ export const storageModule: WorkerModule = {
         return jsonResponse({ ...replay, idempotent_replay: true });
       }
 
+      const documentScope = await env.DB.prepare(
+        'SELECT branch_id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, documentId)
+        .first<{ branch_id: string }>();
+      if (!documentScope) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Document not found for this business.');
+      requirePermission(ctx, 'sync.write', documentScope.branch_id);
       const storage = new WorkerStorageService(env);
       const result = await storage.delete({ businessId, documentId });
       await recordIdempotencyReplay(env.DB, businessId, idempotencyKey, documentId, result);
