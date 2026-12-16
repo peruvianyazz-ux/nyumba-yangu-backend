@@ -296,6 +296,10 @@
 
 /* Shared surfaces across the existing consumer and business workspaces. */
 :root[data-maze-theme="dark"] #root .bg-white,
+:root[data-maze-theme="dark"] #root [class*="bg-white/"],
+:root[data-maze-theme="dark"] #root [class*="bg-slate-50/"],
+:root[data-maze-theme="dark"] #root [class*="bg-slate-100/"],
+:root[data-maze-theme="dark"] #root [class*="bg-gray-50/"],
 :root[data-maze-theme="dark"] #root [class*="bg-[#FFFFFF]"],
 :root[data-maze-theme="dark"] #root .bg-slate-50,
 :root[data-maze-theme="dark"] #root .bg-gray-50,
