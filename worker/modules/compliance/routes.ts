@@ -1493,6 +1493,16 @@ export const complianceModule: WorkerModule = {
         body.evidence_document_id !== undefined
           ? cleanText(body.evidence_document_id, 96)
           : existing.evidence_document_id;
+      if (evidenceDocId) {
+        const evidenceDocument = await env.DB.prepare(
+          'SELECT id FROM documents WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, existing.branch_id, evidenceDocId)
+          .first<{ id: string }>();
+        if (!evidenceDocument) {
+          throw new GuardError(404, 'EVIDENCE_DOCUMENT_NOT_FOUND', 'Evidence document does not belong to this business and branch.');
+        }
+      }
 
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
