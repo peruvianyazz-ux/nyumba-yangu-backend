@@ -2248,36 +2248,41 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/payg/payments', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const planId = cleanText(body.plan_id, 60);
         const amountMinor = Math.round(Number(body.amount_minor || 0));
         if (!planId || amountMinor <= 0) {
           throw new GuardError(400, 'INVALID_PAYG_PAYMENT', 'Plan ID and positive payment amount are required.');
         }
 
-        const [plan, instRes] = await Promise.all([
-          ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_plans WHERE id = ? AND business_id = ? LIMIT 1`
-          )
-            .bind(planId, businessId)
-            .first<EnergyPaygPlanRecord>(),
-          ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_installments WHERE plan_id = ? AND business_id = ? ORDER BY installment_seq ASC LIMIT 120`
-          )
-            .bind(planId, businessId)
-            .all<EnergyPaygInstallmentRecord>(),
-        ]);
+        const plan = await ctx.env.DB.prepare(
+          `SELECT * FROM energy_payg_plans WHERE id = ? AND business_id = ? LIMIT 1`
+        )
+          .bind(planId, businessId)
+          .first<EnergyPaygPlanRecord>();
         if (!plan) {
           throw new GuardError(404, 'PAYG_PLAN_NOT_FOUND', 'PAYG instalment plan not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, plan.branch_id);
+        if (requestedBranchId && requestedBranchId !== plan.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'PAYG plan belongs to a different branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_payg_payments'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
+
+        const instRes = await ctx.env.DB.prepare(
+          `SELECT * FROM energy_payg_installments WHERE plan_id = ? AND business_id = ? AND branch_id = ? ORDER BY installment_seq ASC LIMIT 120`
+        )
+          .bind(planId, businessId, branchId)
+          .all<EnergyPaygInstallmentRecord>();
         if (plan.balance_minor <= 0) {
           throw new GuardError(409, 'PAYG_ALREADY_PAID', 'PAYG plan is already fully settled.');
         }
@@ -2305,8 +2310,8 @@ export const energySolarModule: WorkerModule = {
             nextPaid >= totalDue ? 'PAID' : inst.status;
           instUpdates.push(
             ctx.env.DB.prepare(
-              `UPDATE energy_payg_installments SET paid_minor = ?, status = ? WHERE id = ? AND business_id = ?`
-            ).bind(nextPaid, nextStatus, inst.id, businessId)
+              `UPDATE energy_payg_installments SET paid_minor = ?, status = ? WHERE id = ? AND business_id = ? AND branch_id = ? AND plan_id = ?`
+            ).bind(nextPaid, nextStatus, inst.id, businessId, branchId, planId)
           );
           return { ...inst, paid_minor: nextPaid, status: nextStatus };
         });
@@ -2446,7 +2451,7 @@ export const energySolarModule: WorkerModule = {
                  next_due_date = ?,
                  last_arrears_eval_at = ?,
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             appliedAmount,
             newLateFeeRemaining,
@@ -2458,7 +2463,8 @@ export const energySolarModule: WorkerModule = {
             nowIso,
             nowIso,
             plan.id,
-            businessId
+            businessId,
+            branchId
           ),
           buildIdempotencyStatement(
             ctx.env.DB,
