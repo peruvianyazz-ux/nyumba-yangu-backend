@@ -1930,36 +1930,55 @@ export const procurementModule: WorkerModule = {
     // 4. Goods Received Notes (GRN) with Partial Deliveries & GL Inventory/GRNI Posting
     router.get('/api/v2/procurement/grns', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const poId = cleanText(url.searchParams.get('po_id'), 64);
+      let grnRes;
+      if (poId) {
+        const poRow = await env.DB.prepare(
+          'SELECT branch_id FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, poId)
+          .first<{ branch_id: string }>();
+        if (!poRow) {
+          throw new GuardError(404, 'PURCHASE_ORDER_NOT_FOUND', `Purchase order '${poId}' not found.`);
+        }
+        const poBranchId = resolveBranchId(ctx, poRow.branch_id);
+        if (branchScope !== '__consolidated__' && poBranchId !== branchScope) {
+          throw new GuardError(404, 'PURCHASE_ORDER_NOT_FOUND', `Purchase order '${poId}' not found.`);
+        }
+        grnRes = await env.DB
+          .prepare(
+            `SELECT * FROM goods_received_notes
+             WHERE business_id = ? AND po_id = ? AND branch_id = ?
+             ORDER BY received_date DESC, created_at DESC LIMIT 100`
+          )
+          .bind(businessId, poId, poBranchId)
+          .all<GoodsReceivedNoteRecord>();
+      } else {
+        grnRes = await env.DB
+          .prepare(
+            `SELECT * FROM goods_received_notes
+             WHERE business_id = ?
+               AND (? = '__consolidated__' OR branch_id = ?)
+             ORDER BY received_date DESC, created_at DESC LIMIT 100`
+          )
+          .bind(businessId, branchScope, branchScope)
+          .all<GoodsReceivedNoteRecord>();
+      }
 
-      const grnRes = poId
+      const grnIds = (grnRes.results || []).map((row) => row.id);
+      const lineRes = grnIds.length > 0
         ? await env.DB
             .prepare(
-              `SELECT * FROM goods_received_notes
-               WHERE business_id = ? AND po_id = ?
-               ORDER BY received_date DESC, created_at DESC LIMIT 100`
+              `SELECT * FROM goods_received_note_lines
+               WHERE business_id = ? AND grn_id IN (${grnIds.map(() => '?').join(',')})
+               ORDER BY line_no ASC LIMIT 500`
             )
-            .bind(businessId, poId)
-            .all<GoodsReceivedNoteRecord>()
-        : await env.DB
-            .prepare(
-              `SELECT * FROM goods_received_notes
-               WHERE business_id = ?
-               ORDER BY received_date DESC, created_at DESC LIMIT 100`
-            )
-            .bind(businessId)
-            .all<GoodsReceivedNoteRecord>();
-
-      const lineRes = await env.DB
-        .prepare(
-          `SELECT * FROM goods_received_note_lines
-           WHERE business_id = ?
-           ORDER BY line_no ASC LIMIT 500`
-        )
-        .bind(businessId)
-        .all<GrnLineRecord>();
+            .bind(businessId, ...grnIds)
+            .all<GrnLineRecord>()
+        : { results: [] as GrnLineRecord[] };
 
       const linesByGrn = new Map<string, GrnLineRecord[]>();
       for (const ln of lineRes.results || []) {
