@@ -370,7 +370,7 @@ export function buildJournalForPosSalesBatch(opts: {
       account_code: receivableCode,
       debit_kes: receivableDebit,
       credit_kes: 0,
-      line_memo: 'Customer credit receivable (Deni)',
+      line_memo: 'Customer credit receivable',
     });
   }
 
@@ -632,10 +632,10 @@ export function buildJournalForDeniPayment(opts: {
     entry_date: opts.entryDate,
     source_type: 'DENI_PAYMENT',
     source_id: opts.saleId,
-    memo: `Deni Repayment${opts.customerName ? ` · ${opts.customerName}` : ''}`,
+    memo: `Credit repayment${opts.customerName ? ` · ${opts.customerName}` : ''}`,
     created_by: opts.createdBy,
     lines: [
-      { account_code: cashAcct, debit_kes: amt, credit_kes: 0, line_memo: `Deni received via ${opts.method}` },
+      { account_code: cashAcct, debit_kes: amt, credit_kes: 0, line_memo: `Credit received via ${opts.method}` },
       {
         account_code: resolveAccountCodeByRole(roles, 'receivables', opts.coa),
         debit_kes: 0,

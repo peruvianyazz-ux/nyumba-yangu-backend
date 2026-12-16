@@ -164,7 +164,7 @@ async function ensureWarrantyCoaAccounts(db: Env['DB'], businessId: string): Pro
   const required: Array<
     [string, string, 'ASSET' | 'LIABILITY' | 'REVENUE' | 'EXPENSE', 'DEBIT' | 'CREDIT', string, string]
   > = [
-    ['1100', 'Accounts Receivable (Deni)', 'ASSET', 'DEBIT', '1105', 'receivable'],
+    ['1100', 'Accounts Receivable', 'ASSET', 'DEBIT', '1105', 'receivable'],
     ['1140', 'Supplier Warranty Claims Receivable', 'ASSET', 'DEBIT', '1105', 'warranty_claim_receivable'],
     ['1300', 'Inventory Asset (WAC)', 'ASSET', 'DEBIT', '1200', 'inventory'],
     ['2010', 'Accounts Payable (Suppliers)', 'LIABILITY', 'CREDIT', '2005', 'payable'],

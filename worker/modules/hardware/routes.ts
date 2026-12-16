@@ -140,7 +140,7 @@ async function ensureHardwareCoaAccounts(db: Env['DB'], businessId: string): Pro
   const required: Array<
     [string, string, 'ASSET' | 'LIABILITY' | 'REVENUE' | 'EXPENSE', 'DEBIT' | 'CREDIT', string, string]
   > = [
-    ['1100', 'Accounts Receivable (Deni)', 'ASSET', 'DEBIT', '1105', 'receivable'],
+    ['1100', 'Accounts Receivable', 'ASSET', 'DEBIT', '1105', 'receivable'],
     ['1125', 'Contractor Retention Receivable', 'ASSET', 'DEBIT', '1105', 'retention_receivable'],
     ['1300', 'Inventory Asset (WAC)', 'ASSET', 'DEBIT', '1200', 'inventory'],
     ['1345', 'Project Work-In-Progress (WIP)', 'ASSET', 'DEBIT', '1200', 'wip'],
