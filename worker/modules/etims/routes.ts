@@ -1017,7 +1017,7 @@ export const etimsComplianceModule: WorkerModule = {
           .prepare(
             `SELECT r.*, s.status AS submission_status, s.cu_invc_no, s.is_compliant_tax_invoice, s.compliance_label
              FROM etims_reverse_invoices r
-             LEFT JOIN etims_submissions s ON s.id = r.submission_id AND s.business_id = r.business_id
+             LEFT JOIN etims_submissions s ON s.id = r.submission_id AND s.business_id = r.business_id AND s.branch_id = r.branch_id
              WHERE r.business_id = ? ${periodYm ? 'AND r.period_ym = ?' : ''}
              ORDER BY r.tx_date DESC, r.created_at DESC LIMIT 150`
           )
@@ -1636,7 +1636,7 @@ export const etimsComplianceModule: WorkerModule = {
         .prepare(
           `SELECT m.*, s.name AS sku_name, s.unit AS sku_unit
            FROM etims_stock_movements m
-           LEFT JOIN vendor_skus s ON s.business_id = m.business_id AND s.id = m.sku_id
+           LEFT JOIN vendor_skus s ON s.business_id = m.business_id AND s.id = m.sku_id AND s.branch_id = m.branch_id
            WHERE m.business_id = ? AND m.branch_id = ? ${periodYm ? 'AND m.period_ym = ?' : ''}
            ORDER BY m.created_at DESC
            LIMIT 200`
