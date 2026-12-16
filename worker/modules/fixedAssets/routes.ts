@@ -1855,35 +1855,33 @@ export const fixedAssetsModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const leaseId = params.id;
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_lease_post', idempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
-      const [lease, nextLine] = await Promise.all([
-        env.DB.prepare(
-          `SELECT * FROM fixed_asset_leases WHERE business_id = ? AND id = ? LIMIT 1`
-        )
-          .bind(businessId, leaseId)
-          .first<LeaseEntityRow>(),
-        body.line_id
-          ? env.DB.prepare(
-              `SELECT * FROM fixed_asset_lease_schedule_lines
-               WHERE business_id = ? AND lease_id = ? AND id = ?
-               LIMIT 1`
-            )
-              .bind(businessId, leaseId, String(body.line_id))
-              .first<LeaseScheduleLineGenerated & { id: string; status: string }>()
-          : env.DB.prepare(
-              `SELECT * FROM fixed_asset_lease_schedule_lines
-               WHERE business_id = ? AND lease_id = ? AND status = 'PENDING'
-               ORDER BY seq ASC
-               LIMIT 1`
-            )
-              .bind(businessId, leaseId)
-              .first<LeaseScheduleLineGenerated & { id: string; status: string }>(),
-      ]);
+      const lease = await env.DB.prepare(
+        `SELECT * FROM fixed_asset_leases WHERE business_id = ? AND id = ? LIMIT 1`
+      )
+        .bind(businessId, leaseId)
+        .first<LeaseEntityRow>();
 
       if (!lease) throw new GuardError(404, 'LEASE_NOT_FOUND', 'Lease not found.');
       requirePermission(ctx, 'ledger.post', lease.branch_id);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_lease_post', idempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
+
+      const nextLine = body.line_id
+        ? await env.DB.prepare(
+            `SELECT * FROM fixed_asset_lease_schedule_lines
+             WHERE business_id = ? AND lease_id = ? AND id = ?
+             LIMIT 1`
+          )
+            .bind(businessId, leaseId, String(body.line_id))
+            .first<LeaseScheduleLineGenerated & { id: string; status: string }>()
+        : await env.DB.prepare(
+            `SELECT * FROM fixed_asset_lease_schedule_lines
+             WHERE business_id = ? AND lease_id = ? AND status = 'PENDING'
+             ORDER BY seq ASC
+             LIMIT 1`
+          )
+            .bind(businessId, leaseId)
+            .first<LeaseScheduleLineGenerated & { id: string; status: string }>();
       if (!nextLine) throw new GuardError(404, 'SCHEDULE_COMPLETE', 'No pending lease schedule line found.');
       if (nextLine.status === 'POSTED') {
         throw new GuardError(409, 'ALREADY_POSTED', 'Lease period is already posted.');
@@ -1947,13 +1945,13 @@ export const fixedAssetsModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE fixed_asset_lease_schedule_lines
              SET status = 'POSTED', payment_journal_id = ?, dep_journal_id = ?, posted_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(payValidated.entry.id, depJournalId, nowIso, nextLine.id, businessId),
+             WHERE id = ? AND business_id = ? AND lease_id = ?`
+          ).bind(payValidated.entry.id, depJournalId, nowIso, nextLine.id, businessId, lease.id),
           env.DB.prepare(
             `UPDATE fixed_asset_leases
              SET rou_accum_dep_minor = ?, liability_balance_minor = ?, status = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(newRouAccum, newLiabBal, newStatus, nowIso, lease.id, businessId)
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(newRouAccum, newLiabBal, newStatus, nowIso, lease.id, businessId, lease.branch_id)
         );
 
         const resultPayload = {
