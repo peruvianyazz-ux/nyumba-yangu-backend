@@ -95,6 +95,23 @@ function effectiveActorUid(ctx: BusinessContext): string {
   return ctx.staff_id || ctx.uid;
 }
 
+async function assertWarehouseBranch(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  warehouseId: string
+): Promise<void> {
+  if (warehouseId === 'default') return;
+  const warehouse = await db.prepare(
+    'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+  )
+    .bind(businessId, warehouseId, branchId)
+    .first<{ id: string }>();
+  if (!warehouse) {
+    throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+  }
+}
+
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text();
   if (!text.trim()) return {};
@@ -1202,13 +1219,15 @@ export const warehouseModule: WorkerModule = {
         const fromBranchId = resolveBranchId(ctx, body.from_branch_id);
         const toBranchId = resolveBranchId(ctx, body.to_branch_id);
         requirePermission(ctx, 'inventory.adjust', fromBranchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const scopedIdempotencyKey = `${fromBranchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const fromWarehouseId = cleanText(body.from_warehouse_id, 64) || 'default';
         const toWarehouseId = cleanText(body.to_warehouse_id, 64) || 'default';
+        await assertWarehouseBranch(env.DB, businessId, fromBranchId, fromWarehouseId);
+        await assertWarehouseBranch(env.DB, businessId, toBranchId, toWarehouseId);
         const scope = resolveTransferScope(
           fromBranchId,
           fromWarehouseId,
@@ -1289,7 +1308,7 @@ export const warehouseModule: WorkerModule = {
                 val.qty_reserved,
                 `Transfer ${transferNo}`,
                 effectiveActorUid(ctx),
-                `${idempotencyKey}:resv:${skuId}`,
+                `${scopedIdempotencyKey}:resv:${skuId}`,
                 nowIso,
                 nowIso
               ),
@@ -1408,7 +1427,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stock_transfer_orders',
             order.id,
             payload,
