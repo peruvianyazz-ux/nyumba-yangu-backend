@@ -1794,7 +1794,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 value={productModal.name}
                 disabled={Boolean(productModal.editingName)}
                 onChange={(e) => setProductModal((s) => ({ ...s, name: e.target.value }))}
-                placeholder="e.g. White Maize Flour (Unga)"
+                placeholder="e.g. White Maize Flour"
                 className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
               />
             </div>

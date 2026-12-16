@@ -998,7 +998,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       {
         id: 'bundles',
         title: 'Campus & Weekend Bundles',
-        subtitle: 'Stock unga, cooking oil, dairy & home care with Click & Collect ready.',
+        subtitle: 'Stock maize flour, cooking oil, dairy & home care with Click & Collect ready.',
         ctaLabel: 'Shop Bundles',
         cardTint: 'bg-[#FFF7ED] border-[#FED7AA] hover:border-[#E85D04]',
         ctaClass: 'bg-[#E85D04] hover:bg-[#C2410C] text-white',
