@@ -274,8 +274,8 @@ type HardwareReplayTable =
   | 'hw_progress_claims'
   | 'hw_project_material_issues';
 
-function scopedHardwareIdempotencyKey(branchId: string, requestKey: string): string {
-  return `${branchId}:${requestKey}`;
+function scopedHardwareIdempotencyKey(branchId: string, requestKey: string, operation: string): string {
+  return `${branchId}:${operation}:${requestKey}`;
 }
 
 function requireHardwareBranchPermission(
@@ -402,10 +402,11 @@ async function checkHardwareBranchReplay(
   businessId: string,
   requestKey: string,
   expectedTable: HardwareReplayTable,
-  branchId: string
+  branchId: string,
+  operation: string
 ): Promise<Record<string, unknown> | null> {
   const nowSec = Math.floor(Date.now() / 1000);
-  const scopedKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+  const scopedKey = scopedHardwareIdempotencyKey(branchId, requestKey, operation);
   const lookup = async (key: string) =>
     db
       .prepare(
@@ -665,8 +666,8 @@ export const hardwareModule: WorkerModule = {
           : resolveBranchId(ctx, body.branch_id);
       requireHardwareBranchPermission(ctx, 'branches.manage', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_policy_rules', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'policy-rule-upsert');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_policy_rules', branchId, 'policy-rule-upsert');
       if (replay) return jsonResponse(replay);
 
       const ruleKey = String(body.rule_key || '').trim().toUpperCase() as HardwareRuleKey;
@@ -744,8 +745,8 @@ export const hardwareModule: WorkerModule = {
           : resolveBranchId(ctx, body.branch_id);
       requireHardwareBranchPermission(ctx, 'branches.manage', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_tax_rules', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'tax-rule-upsert');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_tax_rules', branchId, 'tax-rule-upsert');
       if (replay) return jsonResponse(replay);
 
       const taxCode = (cleanText(body.tax_code, 24) || 'STD').toUpperCase();
@@ -815,8 +816,8 @@ export const hardwareModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_dimensional_items', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'dimensional-item-upsert');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_dimensional_items', branchId, 'dimensional-item-upsert');
       if (replay) return jsonResponse(replay);
 
       const itemName = cleanText(body.item_name, 140);
@@ -934,8 +935,8 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
       }
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_stock_pieces', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'stock-piece-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_stock_pieces', branchId, 'stock-piece-create');
       if (replay) return jsonResponse(replay);
 
       const skuId = cleanText(body.sku_id, 64);
@@ -1035,8 +1036,8 @@ export const hardwareModule: WorkerModule = {
         if (!quotation || quotation.branch_id !== branchId) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found in this branch.');
       }
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_cutting_jobs', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'cutting-job-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_cutting_jobs', branchId, 'cutting-job-create');
       if (replay) return jsonResponse(replay);
 
       const skuId = cleanText(body.sku_id, 64);
@@ -1282,8 +1283,8 @@ export const hardwareModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_contractors', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'contractor-upsert');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_contractors', branchId, 'contractor-upsert');
       if (replay) return jsonResponse(replay);
 
       const companyName = cleanText(body.company_name, 140);
@@ -1388,8 +1389,8 @@ export const hardwareModule: WorkerModule = {
       const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, contractor.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_contractors', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'contractor-payment');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_contractors', branchId, 'contractor-payment');
       if (replay) return jsonResponse(replay);
 
       const amountMinor = Math.max(0, cleanInt(body.amount_minor, 0));
@@ -1504,8 +1505,8 @@ export const hardwareModule: WorkerModule = {
       const contractorId = cleanText(body.contractor_id, 64);
       if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_boqs', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'boq-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_boqs', branchId, 'boq-create');
       if (replay) return jsonResponse(replay);
 
       const projectName = cleanText(body.project_name, 140);
@@ -1919,8 +1920,8 @@ export const hardwareModule: WorkerModule = {
       const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, boq.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'boq-create-quotation');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'boq-create-quotation');
       if (replay) return jsonResponse(replay);
       await assertHardwareProjectBranch(env.DB, businessId, boq.project_id, branchId, true);
       if (boq.contractor_id) {
@@ -2001,8 +2002,8 @@ export const hardwareModule: WorkerModule = {
         if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
       }
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'quotation-create');
       if (replay) return jsonResponse(replay);
 
       if (rawLines.length === 0) {
@@ -2104,8 +2105,8 @@ export const hardwareModule: WorkerModule = {
       const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, quote.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-reserve');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'quotation-reserve');
       if (replay) return jsonResponse(replay);
       const [linesRes, rulesRes] = await Promise.all([
         env.DB.prepare('SELECT * FROM hw_quotation_lines WHERE business_id = ? AND quotation_id = ? LIMIT 100')
@@ -2231,8 +2232,8 @@ export const hardwareModule: WorkerModule = {
       const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, quote.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-release');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'quotation-release');
       if (replay) return jsonResponse(replay);
       const resRows = await env.DB.prepare(
         "SELECT * FROM hw_stock_reservations WHERE business_id = ? AND branch_id = ? AND quotation_id = ? AND status = 'ACTIVE' LIMIT 100"
@@ -2299,8 +2300,8 @@ export const hardwareModule: WorkerModule = {
       const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, quote.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_invoices', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-convert-invoice');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_invoices', branchId, 'quotation-convert-invoice');
       if (replay) return jsonResponse(replay);
       const [linesRes, resRows] = await Promise.all([
         env.DB.prepare('SELECT * FROM hw_quotation_lines WHERE business_id = ? AND quotation_id = ? ORDER BY line_no ASC LIMIT 100')
@@ -2621,8 +2622,8 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Quotation and invoice do not belong to the same project.');
       }
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'delivery-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId, 'delivery-create');
       if (replay) return jsonResponse(replay);
 
       const siteAddress = cleanText(body.site_address, 180);
@@ -2705,8 +2706,8 @@ export const hardwareModule: WorkerModule = {
       const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, existing.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'delivery-status');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId, 'delivery-status');
       if (replay) return jsonResponse(replay);
 
       const nextStatus = String(body.status || '').trim().toUpperCase();
@@ -2763,8 +2764,8 @@ export const hardwareModule: WorkerModule = {
       const supplierId = cleanText(body.supplier_id, 64);
       if (supplierId) await assertHardwareResourceBranch(env.DB, businessId, 'ap_suppliers', supplierId, branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_supplier_quotes', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'supplier-quote-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_supplier_quotes', branchId, 'supplier-quote-create');
       if (replay) return jsonResponse(replay);
 
       const itemName = cleanText(body.item_name, 140);
@@ -2874,8 +2875,8 @@ export const hardwareModule: WorkerModule = {
       const skuId = cleanText(body.sku_id, 64);
       if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_material_issues', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'project-material-issue');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_material_issues', branchId, 'project-material-issue');
       if (replay) return jsonResponse(replay);
       const itemName = cleanText(body.item_name, 140);
       if (!itemName) throw new GuardError(400, 'MISSING_ITEM_NAME', 'item_name is required.');
@@ -3047,8 +3048,8 @@ export const hardwareModule: WorkerModule = {
         }
       }
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_progress_claims', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'progress-claim-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_progress_claims', branchId, 'progress-claim-create');
       if (replay) return jsonResponse(replay);
 
       const projectName = cleanText(body.project_name, 140);
@@ -3318,8 +3319,8 @@ export const hardwareModule: WorkerModule = {
         await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', inv.contractor_id, branchId);
       }
       const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_invoices', branchId);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'invoice-record-payment');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_invoices', branchId, 'invoice-record-payment');
       if (replay) return jsonResponse(replay);
       if (inv.status === 'PAID' || inv.status === 'VOID') {
         throw new GuardError(400, 'INVALID_INVOICE_STATUS', `Invoice ${inv.invoice_no} is already ${inv.status}.`);
