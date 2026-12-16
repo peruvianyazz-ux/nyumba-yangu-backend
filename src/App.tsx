@@ -178,6 +178,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('calendar');
   const [calendarResetSeq, setCalendarResetSeq] = useState(0);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [businessNavRequest, setBusinessNavRequest] = useState<{ tab: 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more'; requestId: number } | null>(null);
   const [commandQuery, setCommandQuery] = useState('');
   const commandInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1187,19 +1188,35 @@ export default function App() {
     [cache.local.shopping_items]
   );
 
+  const navigateBusinessTab = (tab: 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more') => {
+    setBusinessNavRequest((current) => ({ tab, requestId: (current?.requestId || 0) + 1 }));
+    if (portal !== 'vendor') navigatePortal('vendor');
+  };
+
   const commandActions = [
-                { label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
-                { label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
-                { label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
-                { label: 'Personal finance', detail: 'Review household income and expenses', run: () => selectMainTab('finance') },
-                { label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
-                { label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
-                { label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
-                { label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
-                { label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
-                { label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
-                { label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
-              ];
+    { scope: 'consumer', label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
+    { scope: 'consumer', label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
+    { scope: 'consumer', label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
+    { scope: 'consumer', label: 'Personal finance', detail: 'Review household income and expenses', run: () => selectMainTab('finance') },
+    { scope: 'consumer', label: 'Market prices', detail: 'Compare prices shared by the community', run: () => selectMainTab('prices') },
+    { scope: 'consumer', label: 'Maze Mall', detail: 'Browse participating stores and products', run: () => openMarketplaceMall(null) },
+    { scope: 'consumer', label: 'Shortcuts & tools', detail: 'Open additional household tools', run: () => selectMainTab('more') },
+    { scope: 'business', label: 'Quick POS', detail: 'Open the sales counter and checkout', run: () => navigateBusinessTab('sales') },
+    { scope: 'business', label: 'Inventory & stock', detail: 'Manage products, quantities and stock movements', run: () => navigateBusinessTab('inventory') },
+    { scope: 'business', label: 'Purchases & suppliers', detail: 'Receive stock and manage supplier purchases', run: () => navigateBusinessTab('purchases') },
+    { scope: 'business', label: 'Vendor market', detail: 'Manage published listings and market activity', run: () => navigateBusinessTab('market') },
+    { scope: 'business', label: 'Incoming B2B orders', detail: 'Review wholesale and business orders', run: () => navigateBusinessTab('b2b_inbox') },
+    { scope: 'business', label: 'Business reports', detail: 'View sales and operating summaries', run: () => navigateBusinessTab('summary') },
+    { scope: 'business', label: 'Accounting & ERP', detail: 'Open grouped accounting, tax and operations tools', run: () => navigateBusinessTab('erp') },
+    { scope: 'business', label: 'More business tools', detail: 'Open the complete tools and settings area', run: () => navigateBusinessTab('more') },
+    { scope: 'all', label: 'Messages', detail: 'Open conversations with people and stores', run: () => { setChatInitialTopic(''); setChatOpen(true); refreshChat(); } },
+    { scope: 'all', label: 'Account & settings', detail: 'Manage your account and devices', run: () => setAccountModal({ open: true, tab: 'account' }) },
+    { scope: 'all', label: 'Personalization', detail: 'Choose light or dark appearance', run: () => setAccountModal({ open: true, tab: 'personalization' }) },
+    { scope: 'all', label: 'Help & guides', detail: 'Find instructions and support', run: () => setAccountModal({ open: true, tab: 'help' }) },
+    ...(IS_UNIFIED_FLAVOR && portal !== 'vendor' ? [{ scope: 'all', label: 'Switch to Business', detail: 'Open the business workspace', run: () => navigateBusinessTab('inventory') }] : []),
+    ...(IS_UNIFIED_FLAVOR && portal === 'vendor' ? [{ scope: 'all', label: 'Switch to Household', detail: 'Return to the household app', run: () => navigatePortal('consumer') }] : []),
+  ];
+  const visibleCommandActions = commandActions.filter((item) => item.scope === 'all' || item.scope === (portal === 'vendor' ? 'business' : 'consumer'));
 
   if (showDownloads) {
     return (
@@ -1355,6 +1372,7 @@ export default function App() {
               isOnline={isOnline}
               mediaStorageMode={policies.storage_mode || 'd1_inline_webp'}
               onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
+              navigationRequest={businessNavRequest}
               onUpdateSessionProfile={(next) =>
                 setSession((cur) => (cur ? { ...cur, ...next } : cur))
               }
@@ -2358,7 +2376,7 @@ export default function App() {
                 onChange={(event) => setCommandQuery(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
-                    const firstMatch = commandActions.find((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase()));
+                    const firstMatch = visibleCommandActions.find((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase()));
                     if (firstMatch) {
                       firstMatch.run();
                       setCommandOpen(false);
@@ -2372,7 +2390,7 @@ export default function App() {
               <kbd className="rounded-md border border-slate-200 bg-white/80 px-1.5 py-1 text-[10px] text-slate-500">ESC</kbd>
             </div>
             <div className="max-h-[min(56vh,460px)] overflow-y-auto p-2">
-              {commandActions.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).map((item) => (
+              {visibleCommandActions.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).map((item) => (
                 <button
                   key={item.label}
                   type="button"

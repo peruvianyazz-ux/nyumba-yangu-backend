@@ -391,6 +391,7 @@ interface BusinessAppProps {
   isOnline: boolean;
   mediaStorageMode?: MediaStorageMode;
   onSwitchToHousehold?: () => void;
+  navigationRequest?: { tab: BizTab; requestId: number } | null;
   onUpdateSessionProfile: (next: Partial<SessionInfo>) => void;
   onRefreshVendorMarket: () => Promise<void>;
   onOpenChat: (target?: { uid: string; username: string; topic?: string }) => void;
@@ -590,6 +591,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   isOnline,
   mediaStorageMode = 'd1_inline_webp',
   onSwitchToHousehold,
+  navigationRequest,
   onUpdateSessionProfile,
   onRefreshVendorMarket,
   onOpenChat,
@@ -635,6 +637,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     },
     [tab, scrollViewportToTop]
   );
+
+  const lastNavigationRequestRef = useRef(0);
+  useEffect(() => {
+    if (!navigationRequest || navigationRequest.requestId === lastNavigationRequestRef.current) return;
+    lastNavigationRequestRef.current = navigationRequest.requestId;
+    selectTab(navigationRequest.tab);
+  }, [navigationRequest, selectTab]);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
