@@ -207,7 +207,7 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [cfg.dotScale, cfg.px, lattice]);
+  }, [cfg.dotScale, cfg.px, lattice, tone]);
 
   return (
     <div
