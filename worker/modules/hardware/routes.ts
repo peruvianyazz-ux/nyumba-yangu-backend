@@ -1669,12 +1669,12 @@ export const hardwareModule: WorkerModule = {
       await ensureHardwareDefaultsSeeded(opts.db, opts.businessId, opts.actor);
       const [taxRulesRes, policyRulesRes] = await Promise.all([
         opts.db
-          .prepare('SELECT * FROM hw_tax_rules WHERE business_id = ? AND active = 1 LIMIT 30')
-          .bind(opts.businessId)
+          .prepare('SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 30')
+          .bind(opts.businessId, opts.branchId)
           .all<HardwareTaxRuleRecord>(),
         opts.db
-          .prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50')
-          .bind(opts.businessId)
+          .prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50')
+          .bind(opts.businessId, opts.branchId)
           .all<HardwarePolicyRuleRecord>(),
       ]);
 
@@ -1862,8 +1862,8 @@ export const hardwareModule: WorkerModule = {
       if (opts.boqId) {
         stmts.push(
           opts.db
-            .prepare("UPDATE hw_boqs SET status = 'QUOTED', updated_at = ? WHERE business_id = ? AND id = ?")
-            .bind(nowIso, opts.businessId, opts.boqId)
+            .prepare("UPDATE hw_boqs SET status = 'QUOTED', updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?")
+            .bind(nowIso, opts.businessId, opts.branchId, opts.boqId)
         );
       }
 
