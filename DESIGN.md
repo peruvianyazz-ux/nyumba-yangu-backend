@@ -59,7 +59,7 @@ Defined via Google Fonts in `index.html` and mapped in `src/index.css` `@theme`:
 | **Supermarket Red (Retail / Mall)** | `#E03A26` | `#C8321F` | Maze Mall Tier-2 bar, Consumer active nav underline (`h-[2px]`), mobile `Trip` tab pill, product card `+` quick-add buttons, PDF export button, flash deals banner (`from-[#E03A26] via-[#DC2626] to-[#B91C1C]`). |
 | **Merchant Forest Green** | `#0F5132` | `#0B3D26` | Default Shopping vertical primary, Business primary CTAs, Store Mini-Page header accents, Bag Checkout CTA, Personal Finance Excel export, Synced badge ink, HTML default `theme-color`. |
 | **Business Brand Emerald** | `#2EAB48` | `#248F3B` | Runtime vendor `theme-color`, Business Auth portal accent & segmented toggle, Business POS/intake primary green CTAs. |
-| **Consumer Blue** | `#1F5FCF` | `#194EB0` | Runtime consumer `theme-color`, Consumer Auth portal accent, Consumer View CTAs (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`). |
+| **Consumer Graphite** | `#536779` | `#45596B` | Consumer action buttons, auth accent and browser theme colour; red remains a separate navigation cue. |
 | **Actuarial Retail Orange** | `#E85D04` | — | Merchant action count badges (`rounded-[4px] bg-[#E85D04] text-white`), retail attention accents. |
 | **Error / Destructive Red** | `#DC2626` / `#D92B2B` | — | Low/Out-of-stock alerts, failed sync badge, delete row buttons, discount `-X%` pills. |
 
@@ -84,7 +84,7 @@ Defined via Google Fonts in `index.html` and mapped in `src/index.css` `@theme`:
   - `Partner`: `bg-[#FEF3C7] text-[#92400E]`
   - `Affiliate`: `bg-[#F1F5F9] text-[#334155]`
 - **Sponsored Integrity (`SponsoredSlotStrip`):** Amber-tinted container `border-[#FCD34D]/80 bg-[#FFFBEB]/75`, `Sponsored` tag in `#92400E`, discount badge `-X%` in `#DC2626`, plus mandatory transparency subtitle: *"Separate paid slot · Never alters cheapest-first order"*.
-- **Sponsored `row_break` Rotating Header Palettes (`SponsoredAdBanner`):** Cycles across 4 vertical/category headers: `#E03A26` (Retail Red), `#0284C7` (Sky Blue), `#15803D` (Market Green), `#7E22CE` (Boutique Purple).
+- **Sponsored `row_break` Rotating Header Palettes (`SponsoredAdBanner`):** Uses solid, restrained category headers: retail orange, graphite, market green and warm amber. No purple or decorative gradients.
 - **Consumer Showcase Category Tiles (`SHOWCASE_CATEGORY_TILES`):** Mint `#ECF9F0`, Sand `#FEF8EC`, Sky `#EEF4FC`, Cool Slate `#F2F5FA`.
 
 ---
@@ -237,7 +237,7 @@ When a SKU lacks a custom photo or external URL, `ProductStudioImage` renders a 
 - **Cream (`#FEF3C7` / ring `#FDE68A` / accent `#B45309`):** Dry Pantry, Stationery, General Retail fallback.
 
 ### B. Store Icons & Photo Compression (`StoreIconPicker.tsx`, `lib/imageCompression.ts`)
-- **`StoreAvatar`:** Sizes `xs`, `sm`, `chat`, `md`, `lg`; selects from **33** `STORE_ICON_PRESETS` (`icon:*` Tailwind gradient tokens + Lucide glyph) or custom WebP logo.
+- **`StoreAvatar`:** Sizes `xs`, `sm`, `chat`, `md`, `lg`; selects from **33** `STORE_ICON_PRESETS` (`icon:*` solid primary-colour surfaces + Lucide glyph) or custom WebP logo.
 - **Logo Budget:** Custom uploaded store logos are client-compressed to **WebP <= 8 KB** (`data:image/webp`) for zero-bloat D1/sync replication.
 - **External Media:** All rendered external product/banner images must include `referrerPolicy="no-referrer"` and fallback cleanly on `onError` to `ProductStudioImage`.
 
@@ -260,7 +260,7 @@ When a SKU lacks a custom photo or external URL, `ProductStudioImage` renders a 
 
 This section supersedes conflicting older visual prescriptions above for the surfaces being redesigned. Preserve domain behaviour, permissions, workflows, and existing user-facing capabilities.
 
-- **Consumer visual language:** warm neutrals, graphite, soft ivory and restrained slate-blue accents. Avoid saturated blue surfaces, purple, decorative gradients, oversized hero banners and generic AI-generated dashboard decoration. Let real product and lifestyle photography provide colour.
+- **Consumer visual language:** warm neutrals, graphite, soft ivory and restrained slate accents. Avoid saturated blue surfaces, purple, decorative gradients, oversized hero banners and generic AI-generated dashboard decoration. Let real product and lifestyle photography provide colour.
 - **Business visual language:** retain each business vertical's established identity colour for status and primary actions, while sharing the same spacing, typography, frosted surfaces and navigation behaviour.
 - **Messaging:** full-viewport conversation experience on desktop and mobile; neutral charcoal consumer surfaces; sent bubbles darker than received bubbles; received bubbles slightly lighter; no blue-purple consumer orb. Business orb may use restrained green. Non-assistant business conversations describe the business and the reason to message; consumer-to-consumer conversations use a warm, concise connection description.
 - **Assistant activity:** active orb particles may rotate around multiple axes while work is genuinely in progress. On completion, activity should recede smoothly and the actual response should enter with a restrained depth/opacity transition. Do not imply an AI task is running when only a normal conversation fetch is occurring.

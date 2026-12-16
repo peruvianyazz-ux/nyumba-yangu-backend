@@ -40,27 +40,27 @@ interface SponsoredAdBannerProps {
 const ROW_BREAK_CARD_ACCENTS = [
   {
     border: 'border-[#FED7AA] hover:border-[#E03A26]',
-    headerBg: 'bg-gradient-to-r from-[#FFF7ED] to-[#FFEDD5]/70',
+    headerBg: 'bg-[#FFF7ED]',
     badge: 'bg-[#E03A26] text-white',
     cta: 'bg-[#E03A26] hover:bg-[#C82E1C] text-white',
   },
   {
-    border: 'border-[#BAE6FD] hover:border-[#0284C7]',
-    headerBg: 'bg-gradient-to-r from-[#F0F9FF] to-[#E0F2FE]/80',
-    badge: 'bg-[#0284C7] text-white',
-    cta: 'bg-[#0284C7] hover:bg-[#0369A1] text-white',
+    border: 'border-slate-300 hover:border-slate-500',
+    headerBg: 'bg-slate-50',
+    badge: 'bg-slate-600 text-white',
+    cta: 'bg-slate-600 hover:bg-slate-700 text-white',
   },
   {
     border: 'border-[#BBF7D0] hover:border-[#15803D]',
-    headerBg: 'bg-gradient-to-r from-[#F0FDF4] to-[#DCFCE7]/80',
+    headerBg: 'bg-[#F0FDF4]',
     badge: 'bg-[#15803D] text-white',
     cta: 'bg-[#15803D] hover:bg-[#166534] text-white',
   },
   {
-    border: 'border-[#E9D5FF] hover:border-[#7E22CE]',
-    headerBg: 'bg-gradient-to-r from-[#FAF5FF] to-[#F3E8FF]/80',
-    badge: 'bg-[#7E22CE] text-white',
-    cta: 'bg-[#7E22CE] hover:bg-[#6B21A8] text-white',
+    border: 'border-[#FDE68A] hover:border-[#D97706]',
+    headerBg: 'bg-[#FFFBEB]',
+    badge: 'bg-[#B45309] text-white',
+    cta: 'bg-[#B45309] hover:bg-[#92400E] text-white',
   },
 ] as const;
 
