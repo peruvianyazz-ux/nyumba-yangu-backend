@@ -1900,25 +1900,30 @@ export const hardwareModule: WorkerModule = {
     // 10. Generate Quotation directly from BOQ
     router.post('/api/v2/hardware/boqs/:id/create-quotation', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      const [boq, linesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM hw_boqs WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<HardwareBoqRecord>(),
-        env.DB.prepare('SELECT * FROM hw_boq_lines WHERE business_id = ? AND boq_id = ? ORDER BY line_no ASC LIMIT 100')
-          .bind(businessId, params.id)
-          .all<HardwareBoqLineRecord>(),
-      ]);
+      const boq = await env.DB.prepare('SELECT * FROM hw_boqs WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareBoqRecord>();
       if (!boq) throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, boq.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId);
+      if (replay) return jsonResponse(replay);
+      await assertHardwareProjectBranch(env.DB, businessId, boq.project_id, branchId, true);
+      if (boq.contractor_id) {
+        await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', boq.contractor_id, branchId);
+      }
+      const linesRes = await env.DB.prepare('SELECT * FROM hw_boq_lines WHERE business_id = ? AND boq_id = ? ORDER BY line_no ASC LIMIT 100')
+        .bind(businessId, params.id)
+        .all<HardwareBoqLineRecord>();
       const lines = linesRes.results || [];
       if (lines.length === 0) throw new GuardError(400, 'EMPTY_BOQ', 'BOQ has no lines.');
+      for (const line of lines) {
+        if (line.sku_id) await assertHardwareSkuBranchIfExists(env.DB, businessId, line.sku_id, branchId);
+      }
 
       const quoteDate = cleanIsoDate(body.quote_date, todayIsoDate());
       const res = await createQuotationInternal({
