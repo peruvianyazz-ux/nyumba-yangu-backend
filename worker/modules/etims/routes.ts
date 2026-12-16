@@ -1486,19 +1486,20 @@ export const etimsComplianceModule: WorkerModule = {
 
       const skusRes = await env.DB
         .prepare(
-          `SELECT s.id, s.sku_code, s.name, s.category, s.unit, s.sell_price_minor,
+          `SELECT s.id, s.branch_id, s.sku_code, s.name, s.category, s.unit, s.sell_price_minor,
                   s.tax_ty_cd, s.item_cls_cd, s.kra_item_cd, s.pkg_unit_cd, s.qty_unit_cd,
                   COALESCE(l.qty, 0) AS qty
            FROM vendor_skus s
            LEFT JOIN vendor_stock_levels l
              ON l.business_id = s.business_id AND l.sku_id = s.id AND l.branch_id = ? AND l.warehouse_id = 'default'
-           WHERE s.business_id = ? AND s.deleted_at IS NULL
+           WHERE s.business_id = ? AND s.branch_id = ? AND s.deleted_at IS NULL
            ORDER BY s.updated_at DESC
            LIMIT 100`
         )
-        .bind(branchId, businessId)
+        .bind(branchId, businessId, branchId)
         .all<{
           id: string;
+          branch_id: string;
           sku_code: string;
           name: string;
           category: string;
@@ -1513,6 +1514,11 @@ export const etimsComplianceModule: WorkerModule = {
         }>();
 
       const allSkus = skusRes.results || [];
+      const availableSkuIds = new Set(allSkus.map((sku) => sku.id));
+      const missingSkuId = skuIds.find((skuId) => !availableSkuIds.has(skuId));
+      if (missingSkuId) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'One or more selected SKUs do not belong to this business and branch.');
+      }
       const targetSkus =
         skuIds.length > 0 ? allSkus.filter((s) => skuIds.includes(s.id)) : allSkus.slice(0, 40);
 
@@ -1663,7 +1669,7 @@ export const etimsComplianceModule: WorkerModule = {
       const [skuRow, maxSarRow, cfg] = await Promise.all([
         env.DB
           .prepare(
-            `SELECT id, sku_code, name, category, unit, cost_price_minor, sell_price_minor,
+            `SELECT id, branch_id, sku_code, name, category, unit, cost_price_minor, sell_price_minor,
                     tax_ty_cd, item_cls_cd, kra_item_cd, pkg_unit_cd, qty_unit_cd
              FROM vendor_skus
              WHERE business_id = ? AND id = ? AND deleted_at IS NULL
@@ -1672,6 +1678,7 @@ export const etimsComplianceModule: WorkerModule = {
           .bind(businessId, skuId)
           .first<{
             id: string;
+            branch_id: string;
             sku_code: string;
             name: string;
             category: string;
@@ -1693,6 +1700,10 @@ export const etimsComplianceModule: WorkerModule = {
       ]);
 
       if (!skuRow) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found for business.');
+      if (skuRow.branch_id !== branchId) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found for this business and branch.');
+      }
+      requirePermission(ctx, 'inventory.adjust', skuRow.branch_id);
 
       const unitCostMinor =
         body.unit_cost_minor !== undefined
