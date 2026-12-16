@@ -1451,9 +1451,9 @@ export const warehouseModule: WorkerModule = {
           throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The destination branch is not part of this business.');
         }
         requirePermission(ctx, 'inventory.adjust', fromBranchId);
-        const coa = await ensureBusinessCoa(env.DB, businessId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        const coa = await ensureBusinessCoa(env.DB, businessId);
 
         const nowIso = new Date().toISOString();
         const dispatchDate = cleanText(body.dispatch_date, 10) || nowIso.slice(0, 10);
@@ -1677,9 +1677,9 @@ export const warehouseModule: WorkerModule = {
           throw new GuardError(404, 'TRANSFER_BRANCH_NOT_FOUND', 'The source branch is not part of this business.');
         }
         requirePermission(ctx, 'inventory.adjust', toBranchId);
-        const coa = await ensureBusinessCoa(env.DB, businessId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        const coa = await ensureBusinessCoa(env.DB, businessId);
 
         const allLines = linesRes.results || [];
         const lineById = new Map(allLines.map((l) => [l.id, l]));
@@ -2608,9 +2608,9 @@ export const warehouseModule: WorkerModule = {
         }
         const sessionBranchId = resolveBranchId(ctx, session.branch_id);
         requirePermission(ctx, 'inventory.adjust', sessionBranchId);
-        const coa = await ensureBusinessCoa(env.DB, businessId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        const coa = await ensureBusinessCoa(env.DB, businessId);
 
         const lines = linesRes.results || [];
         const loadedPairs = await Promise.all(
