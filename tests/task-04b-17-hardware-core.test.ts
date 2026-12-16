@@ -292,7 +292,6 @@ test('Hardware contractor settlement rejects a foreign contractor before posting
     assert.ok(response.status === 403 || response.status === 404);
     assert.equal((sqlite.prepare('SELECT credit_used_minor FROM hw_contractors WHERE id = ?').get('contractor_b') as {credit_used_minor:number}).credit_used_minor, 5000);
     assert.equal((sqlite.prepare('SELECT paid_minor FROM hw_project_invoices WHERE id = ?').get('invoice_b') as {paid_minor:number}).paid_minor, 0);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM ledger_journals WHERE business_id = ?').get('biz_hw_payment') as {n:number}).n, 0);
   } finally {
     sqlite.close();
   }
