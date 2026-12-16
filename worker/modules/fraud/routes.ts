@@ -1223,11 +1223,7 @@ export const fraudDetectionModule: WorkerModule = {
       if (!alert) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
-      const alertBranchScope = requireFraudAlertBranchAccess(
-        ctx,
-        alert.branch_id,
-        url.searchParams.get('branch_id')
-      );
+      requireFraudAlertBranchAccess(ctx, alert.branch_id, url.searchParams.get('branch_id'));
 
       const evRes = await env.DB.prepare(
         `SELECT id, alert_id, business_id, branch_id, evidence_type, record_id, record_ref,
@@ -1475,12 +1471,10 @@ export const fraudDetectionModule: WorkerModule = {
       if (!alert) {
         throw new GuardError(404, 'ALERT_NOT_FOUND', 'Fraud alert not found.');
       }
-      requirePermission(
+      const alertBranchScope = requireFraudAlertBranchAccess(
         ctx,
-        'reports.view',
-        alert.branch_id && alert.branch_id !== '*' && alert.branch_id !== '__consolidated__'
-          ? alert.branch_id
-          : undefined
+        alert.branch_id,
+        url.searchParams.get('branch_id')
       );
       const rules = await ensureDefaultFraudRulesSeeded(env.DB, businessId, actor);
 
@@ -1488,11 +1482,11 @@ export const fraudDetectionModule: WorkerModule = {
         `SELECT id, alert_id, business_id, branch_id, evidence_type, record_id, record_ref,
                 occurred_at, actor_id, actor_name, amount_minor, detail_json, created_at
          FROM fraud_alert_evidence
-         WHERE business_id = ? AND alert_id = ?
+         WHERE business_id = ? AND alert_id = ? ${alertBranchScope ? 'AND branch_id = ?' : ''}
          ORDER BY occurred_at DESC, amount_minor DESC
          LIMIT 100`
       )
-        .bind(businessId, alertId)
+        .bind(...(alertBranchScope ? [businessId, alertId, alertBranchScope] : [businessId, alertId]))
         .all<FraudEvidenceRecord>();
 
       const policy = resolveFraudThresholdPolicy(rules, {
