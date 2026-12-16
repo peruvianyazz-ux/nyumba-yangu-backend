@@ -15,7 +15,7 @@ Branch: `claude/04b3-ar-ap-bank` (based on `main`). Files: `worker/modules/custo
 ### STATUS (update after every group; one commit per group)
 | Group | Routes | Test file | State |
 |---|---|---|---|
-| G1 ar | 17 | tests/task-04b-ar.test.ts | NOT STARTED |
+| G1 ar | 17 | tests/task-04b-ar.test.ts | DONE (15 tested, 2 static review: dunning rules) |
 | G2 ap | 12 | tests/task-04b-ap.test.ts | NOT STARTED |
 | G3 bank-reconciliation | 9 | tests/task-04b-bank.test.ts | NOT STARTED |
 | G4 treasury-fx | 9 | tests/task-04b-treasury.test.ts | NOT STARTED |
@@ -53,7 +53,8 @@ Node 24.24.0, Bun 1.4.5: `bun install --frozen-lockfile`; `npm run lint`; the gr
 - Do not add a migration without telling the owner first (Cloudflare may not apply it; the live D1 migration record is complete through 0087).
 
 ## Mutation log
-(none yet)
+- G1 ar: removing the tenant predicate from the customer-by-id lookups (7 places), invoice-by-id lookups (4) and the dunning invoice query each makes tests/task-04b-ar.test.ts fail. Removing it from the receipt-allocation invoice query alone does NOT fail (equivalent mutant: the query is also bound to the caller's own customer_id).
+- G1 note: the 404 message echoes the ID the caller sent; that is not a leak. Assert on B's data (`SECRET-B...`) not on the ID.
 
 ## Resume prompt (paste to any Claude agent)
 "Read docs/maze/HANDOFF.md on branch claude/04b3-ar-ap-bank of peruvianyazz-ux/nyumba-yangu-backend, continue from the STATUS table, finish the next group, update the file, commit and push to that branch. Do not push to main."
