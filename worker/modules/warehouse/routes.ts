@@ -1448,7 +1448,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
         const transferId = params.id;
         const [order, linesRes, coa] = await Promise.all([
           env.DB.prepare(
@@ -1667,7 +1667,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
         const transferId = params.id;
         const [order, linesRes, coa] = await Promise.all([
           env.DB.prepare(
@@ -2149,7 +2149,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
         const [session, linesRes] = await Promise.all([
@@ -2321,7 +2321,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
         const [session, linesRes] = await Promise.all([
@@ -2451,7 +2451,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
         const session = await env.DB.prepare(
@@ -2597,7 +2597,7 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+        const idempotencyKey = requireIdempotencyKey(request, body);
 
         const sessionId = params.id;
         const [session, linesRes, coa] = await Promise.all([
