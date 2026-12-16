@@ -1276,9 +1276,6 @@ export const fixedAssetsModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const assetId = params.id;
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_reval', idempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
       const raw = await env.DB.prepare(
         `SELECT * FROM fixed_assets WHERE business_id = ? AND id = ? LIMIT 1`
       )
@@ -1287,6 +1284,15 @@ export const fixedAssetsModule: WorkerModule = {
       if (!raw) throw new GuardError(404, 'ASSET_NOT_FOUND', 'Fixed asset not found.');
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_disposal', idempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
+
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_impair', idempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
+
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_reval', idempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
+
 
       const revalDate = String(body.reval_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const fairValueMinor = parseMinor(body.fair_value_minor, body.fair_value_kes);
@@ -1311,7 +1317,7 @@ export const fixedAssetsModule: WorkerModule = {
                impairment_loss_minor = ?,
                carrying_amount_minor = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           calc.new_net_revaluation_minor,
           calc.new_revaluation_reserve_minor,
@@ -1319,7 +1325,8 @@ export const fixedAssetsModule: WorkerModule = {
           calc.fair_value_minor,
           nowIso,
           asset.id,
-          businessId
+          businessId,
+          asset.branch_id
         );
 
         const evStmt = env.DB.prepare(
@@ -1389,9 +1396,6 @@ export const fixedAssetsModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const assetId = params.id;
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_impair', idempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
       const raw = await env.DB.prepare(
         `SELECT * FROM fixed_assets WHERE business_id = ? AND id = ? LIMIT 1`
       )
@@ -1439,7 +1443,7 @@ export const fixedAssetsModule: WorkerModule = {
                carrying_amount_minor = ?,
                status = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           calc.new_impairment_loss_minor,
           calc.new_revaluation_reserve_minor,
@@ -1447,7 +1451,8 @@ export const fixedAssetsModule: WorkerModule = {
           newStatus,
           nowIso,
           asset.id,
-          businessId
+          businessId,
+          asset.branch_id
         );
 
         const evType = calc.outcome === 'REVERSED' ? 'IMPAIRMENT_REVERSAL' : 'IMPAIRMENT';
@@ -1521,9 +1526,6 @@ export const fixedAssetsModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const assetId = params.id;
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_disposal', idempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
       const raw = await env.DB.prepare(
         `SELECT * FROM fixed_assets WHERE business_id = ? AND id = ? LIMIT 1`
       )
@@ -1561,7 +1563,7 @@ export const fixedAssetsModule: WorkerModule = {
                disposal_gain_loss_minor = ?,
                disposal_journal_id = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           disposalDate,
           calc.proceeds_minor,
@@ -1569,7 +1571,8 @@ export const fixedAssetsModule: WorkerModule = {
           journal.id!,
           nowIso,
           asset.id,
-          businessId
+          businessId,
+          asset.branch_id
         );
 
         const evStmt = env.DB.prepare(
