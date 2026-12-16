@@ -226,7 +226,7 @@ test('procurement branch rules, price comparisons and reorder drafts stay within
   }
 });
 
-test('supplier price quotes validate supplier and SKU branch ownership and isolate idempotency keys', async () => {
+test('supplier price quotes validate supplier branch and SKU tenant ownership and isolate idempotency keys', async () => {
   const { sqlite, env } = setup();
   try {
     seedBusiness(sqlite, 'biz_proc_prices', 'token_proc_prices');
@@ -311,6 +311,12 @@ test('three-way match authorizes the purchase-order branch before replay and rej
       id: 'bill_match_b', businessId: 'biz_proc_match', entityId: 'entity_biz_proc_match',
       branchId: 'branch_b', supplierId: 'supplier_match_b', billNo: 'BILL-B', now,
     });
+    sqlite.prepare(`INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at)
+      VALUES ('entity_proc_match_other', 'org_biz_proc_match', 'biz_proc_match', 'Other Procurement Entity', 0, ?, ?)`).run(now, now);
+    insertApBill(sqlite, {
+      id: 'bill_wrong_entity', businessId: 'biz_proc_match', entityId: 'entity_proc_match_other',
+      branchId: 'branch_a', supplierId: 'supplier_match_a', billNo: 'BILL-WRONG-ENTITY', now,
+    });
     seedBusiness(sqlite, 'biz_proc_foreign', 'token_proc_foreign');
     insertApBill(sqlite, {
       id: 'bill_foreign_tenant', businessId: 'biz_proc_foreign', entityId: 'entity_biz_proc_foreign',
@@ -346,6 +352,12 @@ test('three-way match authorizes the purchase-order branch before replay and rej
       bill_no: 'BILL-B', idempotency_key: 'foreign-branch-bill',
     }, 'staff_match_a');
     assert.equal(foreignBranchBill.status, 404);
+
+    const wrongEntityBill = await call(env, 'token_proc_match', 'POST', '/api/v2/procurement/three-way-match', {
+      branch_id: 'branch_a', po_id: 'po_match_a', bill_id: 'bill_wrong_entity',
+      bill_no: 'BILL-WRONG-ENTITY', idempotency_key: 'wrong-entity-bill',
+    }, 'staff_match_a');
+    assert.equal(wrongEntityBill.status, 404);
 
     const foreignTenantBill = await call(env, 'token_proc_match', 'POST', '/api/v2/procurement/three-way-match', {
       branch_id: 'branch_a', po_id: 'po_match_a', bill_id: 'bill_foreign_tenant',
