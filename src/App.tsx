@@ -1193,7 +1193,7 @@ export default function App() {
     if (portal !== 'vendor') navigatePortal('vendor');
   };
 
-  const commandActions = [
+  const commandActions: Array<{ scope: 'consumer' | 'business' | 'all'; label: string; detail: string; run: () => void }> = [
     { scope: 'consumer', label: 'Calendar', detail: 'View upcoming household events', run: () => selectMainTab('calendar') },
     { scope: 'consumer', label: 'Shopping list', detail: 'Plan items and track what to buy', run: () => selectMainTab('purchases') },
     { scope: 'consumer', label: 'Trip planner', detail: 'Organise purchases and travel costs', run: () => selectMainTab('planner') },
@@ -1216,7 +1216,7 @@ export default function App() {
     ...(IS_UNIFIED_FLAVOR && portal !== 'vendor' ? [{ scope: 'all', label: 'Switch to Business', detail: 'Open the business workspace', run: () => navigateBusinessTab('inventory') }] : []),
     ...(IS_UNIFIED_FLAVOR && portal === 'vendor' ? [{ scope: 'all', label: 'Switch to Household', detail: 'Return to the household app', run: () => navigatePortal('consumer') }] : []),
   ];
-  const visibleCommandActions = visibleCommandActions.filter((item) => item.scope === 'all' || item.scope === (portal === 'vendor' ? 'business' : 'consumer'));
+  const visibleCommandActions = commandActions.filter((item) => item.scope === 'all' || item.scope === (portal === 'vendor' ? 'business' : 'consumer'));
 
   if (showDownloads) {
     return (
