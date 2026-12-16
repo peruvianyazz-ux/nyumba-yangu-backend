@@ -1483,12 +1483,19 @@ export const hardwareModule: WorkerModule = {
     // 9. Create Bill of Quantities (BOQ) with Material Estimates & Wastage Allowances
     router.post('/api/v2/hardware/boqs', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const projectId = cleanText(body.project_id, 64) || nextId('hwprj');
+      if (cleanText(body.project_id, 64)) {
+        await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, false);
+      }
+      const contractorId = cleanText(body.contractor_id, 64);
+      if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_boqs', branchId);
       if (replay) return jsonResponse(replay);
 
       const projectName = cleanText(body.project_name, 140);
@@ -1503,8 +1510,8 @@ export const hardwareModule: WorkerModule = {
       const actor = effectiveActorUid(ctx);
       await ensureHardwareDefaultsSeeded(env.DB, businessId, actor);
       const rulesRes = await env.DB
-        .prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50')
-        .bind(businessId)
+        .prepare("SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50")
+        .bind(businessId, branchId)
         .all<HardwarePolicyRuleRecord>();
       const defaultWasteRule = resolveEffectiveHwPolicyRule(rulesRes.results || [], {
         business_id: businessId,
@@ -1516,7 +1523,6 @@ export const hardwareModule: WorkerModule = {
 
       const boqId = nextId('hwboq');
       const boqNo = cleanText(body.boq_no, 40) || genDocNo('BOQ');
-      const projectId = cleanText(body.project_id, 64) || nextId('hwprj');
       const nowIso = new Date().toISOString();
       let estMatCost = 0;
       let estWastage = 0;
@@ -1525,6 +1531,12 @@ export const hardwareModule: WorkerModule = {
 
       for (let i = 0; i < Math.min(100, rawLines.length); i += 1) {
         const line = rawLines[i] as Record<string, unknown>;
+        const skuId = cleanText(line.sku_id, 64);
+        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+        const preferredSupplierId = cleanText(line.preferred_supplier_id, 64);
+        if (preferredSupplierId) {
+          await assertHardwareResourceBranch(env.DB, businessId, 'hw_supplier_quotes', preferredSupplierId, branchId);
+        }
         const itemName = cleanText(line.item_name, 140) || `Material Line ${i + 1}`;
         const dimType = VALID_DIMENSIONS.has(
           String(line.dimension_type || 'UNIT').toUpperCase() as HardwareDimensionType
@@ -1566,7 +1578,7 @@ export const hardwareModule: WorkerModule = {
               boqId,
               i + 1,
               cleanText(line.section_name, 64) || 'General Works',
-              cleanText(line.sku_id, 64),
+              skuId,
               itemName,
               dimType,
               cleanText(line.unit, 24) || 'piece',
@@ -1578,7 +1590,7 @@ export const hardwareModule: WorkerModule = {
               calc.estimatedCostMinor,
               calc.estimatedWastageMinor,
               calc.estimatedTotalMinor,
-              cleanText(line.preferred_supplier_id, 64),
+              preferredSupplierId,
               cleanText(line.notes, 200),
               nowIso
             )
@@ -1604,7 +1616,7 @@ export const hardwareModule: WorkerModule = {
             boqNo,
             projectId,
             projectName,
-            cleanText(body.contractor_id, 64),
+            contractorId,
             cleanText(body.contractor_name, 120),
             cleanText(body.site_location, 160),
             cleanTagsJson(body.project_tags),
