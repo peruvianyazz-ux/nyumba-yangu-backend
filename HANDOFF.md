@@ -1,0 +1,113 @@
+# Handoff: Maze authorization work (WP04 / 04B) — read this first
+
+Any Claude agent (or person) can resume from this file. Update the STATUS table in the same commit as the work.
+
+## Goal
+04B: every `/api/v2` route that takes a record ID, a nested record, an export or a related record must prove it only
+touches the caller's tenant (and branch where the route declares branch scope). The gateway (`authorizeRoute`) already
+checks permission and tenant for all 908 protected routes (`tests/wp04b-route-matrix.test.ts`). What is left is the
+**handler level**: rows marked `TODO` in `docs/maze/authz-routes.md`.
+
+## Current batch: 04B-3 (all four groups DONE; next: follow-up scan below, then 04B-4) — receivables, payables, bank reconciliation, treasury/FX (47 routes)
+Branch: `claude/04b3-ar-ap-bank` (based on `main`). Files: `worker/modules/customerLedger/routes.ts` (ar),
+`supplierLedger/routes.ts` (ap), `bankReconciliation/routes.ts`, `treasuryFx/routes.ts`.
+
+### STATUS (update after every group; one commit per group)
+| Group | Routes | Test file | State |
+|---|---|---|---|
+| G1 ar | 17 | tests/task-04b-ar.test.ts | DONE (15 tested, 2 static review: dunning rules) |
+| G2 ap | 12 | tests/task-04b-ap.test.ts | DONE (12 tested) |
+| G3 bank-reconciliation | 9 | tests/task-04b-bank.test.ts | DONE (9 tested; 1 real bug fixed: rules upsert) |
+| G4 treasury-fx | 9 | tests/task-04b-treasury.test.ts | DONE (9 tested; 6 handler gaps fixed: foreign legal_entity_id / parent_entity_id / treasury_account_id links, reused primary-key ids -> 409, unchecked intercompany branches) |
+
+States: NOT STARTED, IN PROGRESS (say what is left), DONE (tests pass, mutation proof recorded, docs rows updated).
+
+## How to do a group (one whole group per commit)
+1. Read the group's handlers (grep the route paths; read only those functions). Never read `worker/index.ts` or `server.ts` whole.
+2. For each route check: tenant tables are read/written with `business_id` (and `branch_id` where branch scope is declared) from the
+   verified context, never body/query/params; a record fetched by ID is proven to belong to the tenant (and branch) before it is
+   read, changed, deleted or exported; child records match the parent's tenant and branch; list filters and exports cannot widen scope.
+   Fix gaps in place, no rewrites. If a fix needs a migration: STOP that route, mark it BLOCKED in `authz-routes.md`, tell the owner.
+3. Write the test file listed above. Seed with the helpers in `tests/ledger-reporting-integrity.test.ts` (`createMigratedTestEnv`,
+   `seedVendorTenant`, `apiJson`, copied at the top of `tests/task-04b-accounting.test.ts` — copy that header). Two tenants
+   (`biz_a`/`tok_a`, `biz_b`/`tok_b`). For each ID route: A allowed on A's record; A denied on B's record, B's rows unchanged
+   (compare counts/fields before and after) and B's values not in the response. Branch-scoped cases: see the last test in
+   `tests/task-04b-accounting.test.ts` (`seedTestStaff`, `signStaffHeaders`). Many POST routes need an `Idempotency-Key` header.
+4. Mutation proof: replace a tenant predicate (`business_id = ?`) in one or two queries with `(? IS NOT NULL)` (keeps the bind count), confirm
+   a test fails, then restore. Record it in the Mutation log below.
+5. Update the group's rows in `docs/maze/authz-routes.md`: tested routes cite the test; routes with no client-supplied ID are marked
+   "Static review <date>: ..." (not "tested"). Do not mark a row verified unless a test exercises it.
+6. Run the checks, commit, push.
+
+## Checks (all must pass before a group is DONE)
+Node 24.24.0, Bun 1.4.5: `bun install --frozen-lockfile`; `npm run lint`; the group's test file; `npm test` once at the end of the batch
+(about 6 min); `VITE_APP_ENV=production npm run build`; `bun scripts/scan-secrets.ts`; `bun scripts/audit-deps.ts`; `npm run check:migrations`.
+
+## Pitfalls seen so far
+- AI Studio / other tools have dropped `"packageManager": "bun@1.4.5"` from `package.json` three times and deleted lines of
+  `docs/maze/PROGRESS.md`. Never reformat `package.json`. Check `grep -c packageManager package.json` = 1 before every push.
+- Do not write tests against a guessed schema: copy seeds from existing passing tests. A test that was never run is not evidence.
+- A test that only adds `?business_id=other` checks the gateway, not the handler. Test the direct ID.
+- Staff headers need a signed token: use `signStaffHeaders` from `tests/helpers/staffHeaders.ts`.
+- Do NOT set `REQUIRE_STAFF_TOKEN=true` in production until a real till test is done (owner decision).
+- Do not add a migration without telling the owner first (Cloudflare may not apply it; the live D1 migration record is complete through 0087).
+
+## Follow-up scan (open): client-supplied ids upserted by primary key alone
+G3 found `POST /api/v2/bank-reconciliation/rules` accepting a client `id` with `ON CONFLICT(id) DO UPDATE` and no business guard, so tenant A could overwrite tenant B's row. Fixed in G3 (pre-check returns 404 for another tenant's id, plus `WHERE <table>.business_id = excluded.business_id` on the upsert).
+`grep -rn "ON CONFLICT(id) DO UPDATE" worker/modules/*/routes.ts` finds about 55 more. For each: is `id` taken from the request body, and is the table's primary key `id` alone? If both, apply the same two-part fix and add a collision test (B creates id X, A posts id X with other values, B's row unchanged). Do this scan in the batch that owns each module and record it in the table below.
+
+## Follow-up queue: client-supplied ids upserted by primary key alone (scan 2026-12-16, after G4)
+Scan: `INSERT ... ON CONFLICT(id) DO UPDATE` on a table whose primary key is `id` alone, update branch has no `business_id` guard, id appears to come from the request. 49 upserts in total; 42 lack the guard; 8 of those use a server-generated id (not exploitable) and treasury_accounts is fixed in G4, leaving the 33 below (static triage: confirm the id really is client-supplied before changing anything; `supplierLedger/routes.ts:440` was read in G2 and needs a re-check for this specific pattern).
+Recipe (as G3 bank rules and G4 treasury accounts): (1) before the upsert, `SELECT <owner column> FROM <table> WHERE id = ?`; if the row exists for another owner return 404/409 without echoing data; (2) add `WHERE <table>.<owner column> = excluded.<owner column>` to the DO UPDATE; (3) collision test: B creates a row with a known value, A posts B's id, assert 404/409 and B's row byte-identical; plus an own-id re-save control that still updates. Do not assume the owner column: `pf_*` tables use the owner column shown below, not business_id.
+
+| File:line | Table | Owner column(s) in migrations | State |
+|---|---|---|---|
+| reporting/routes.ts:581 | entity_accounting_policies | business_id | TODO |
+| reporting/routes.ts:686 | reporting_policy_rules | business_id | TODO |
+| schoolBookshop/routes.ts:498 | bookshop_policy_rules | business_id | TODO |
+| schoolBookshop/routes.ts:981 | bookshop_course_catalogues | business_id | TODO |
+| schoolBookshop/routes.ts:1166 | bookshop_stationery_items | business_id | TODO |
+| eventsErp/routes.ts:1362 | event_ticket_categories | business_id | TODO |
+| eventsErp/routes.ts:2238 | event_guests | business_id | TODO |
+| apparelFashion/routes.ts:820 | fashion_markdown_schedules | business_id | TODO |
+| apparelFashion/routes.ts:1249 | fashion_item_valuations | business_id | TODO |
+| apparelFashion/routes.ts:2347 | fashion_policy_rules | business_id | TODO |
+| tax/routes.ts:1076 | exemptions | business_id | TODO |
+| crmSales/routes.ts:4537 | support_sla_policies | business_id | TODO |
+| fixedAssets/routes.ts:1015 | fixed_asset_rules | business_id | TODO |
+| accounting/posting.ts:1989 | recurring_journal_templates | business_id | TODO |
+| cashFlow/routes.ts:1359 | cash_flow_commitments | business_id | TODO |
+| realEstate/routes.ts:684 | re_landlords | business_id | TODO |
+| realEstate/routes.ts:806 | re_properties | business_id | TODO |
+| realEstate/routes.ts:968 | re_units | business_id | TODO |
+| realEstate/routes.ts:1080 | re_tenants | business_id | TODO |
+| budgets/routes.ts:613 | budget_capital_rules | business_id | TODO |
+| pharmacy/routes.ts:736 | pharmacy_policy_rules | business_id | TODO |
+| pharmacy/routes.ts:1461 | pharmacy_patients | business_id | TODO |
+| pharmacy/routes.ts:1672 | pharmacy_licences | business_id | TODO |
+| personalFinance/routes.ts:1206 | pf_category_rules | household_id, owner_uid | TODO |
+| personalFinance/routes.ts:1301 | pf_recurring_bills | household_id, owner_uid | TODO |
+| personalFinance/routes.ts:1538 | pf_savings_goals | household_id, owner_uid | TODO |
+| personalFinance/routes.ts:1760 | pf_debts | household_id, owner_uid | TODO |
+| itemModel/routes.ts:990 | item_batches | business_id | TODO |
+| costAccounting/routes.ts:452 | cost_accounting_rules | business_id | TODO |
+| costAccounting/routes.ts:1904 | standard_cost_cards | business_id | TODO |
+| accountingClose/routes.ts:1960 | accounting_close_rules | business_id | TODO |
+| supplierLedger/routes.ts:440 | ap_suppliers | business_id | TODO |
+| documentIntelligence/routes.ts:521 | doc_intel_quota_rules | business_id | TODO |
+
+## Mutation log
+- G3 bank: removing the tenant predicate from the three statement-line-by-id lookups (manual-match, unmatch, create-journal) and the journal-line lookup each fails tests/task-04b-bank.test.ts; removing the rules pre-check fails the rule-collision test (before the fix that test failed with 200). Equivalent (second layer): the rules upsert `WHERE business_id` guard alone, and the C2B select alone (the C2B UPDATE repeats the uid check).
+- G1 ar: removing the tenant predicate from the customer-by-id lookups (7 places), invoice-by-id lookups (4) and the dunning invoice query each makes tests/task-04b-ar.test.ts fail. Removing it from the receipt-allocation invoice query alone does NOT fail (equivalent mutant: the query is also bound to the caller's own customer_id).
+- G2 ap: removing the tenant predicate from supplier-by-id (4 places), the B2C supplier lookup, the payment bills IN-list and the B2C payment lookup each fails tests/task-04b-ap.test.ts. Removing it from the credit-note bill lookup alone does NOT fail (equivalent mutant: the bill must also match the supplier).
+- G2 note: payments on the caller's own bill are parked by the rules engine (409 APPROVAL_REQUIRED); the test treats that as 'reached own bill' and requires that another tenant's bill never creates an approval.
+- G1 note: the 404 message echoes the ID the caller sent; that is not a leak. Assert on B's data (`SECRET-B...`) not on the ID.
+
+- G4 treasury: removing the tenant predicate from the overview treasury-accounts query, from the entity-in-business check, or from the treasury-account link check each fails tests/task-04b-treasury.test.ts; removing the intercompany source/target branch resolvers fails it. Removing the `resolveTenantBranchId` call on body `branch_id` alone does NOT fail it: the gateway already rejects a foreign `branch_id` in the body, so the handler check is a second layer.
+- G4 notes: (1) every treasury table has `id TEXT PRIMARY KEY` alone, so a client `id` that exists in another business used to fail the INSERT with a database error; handlers now return 409 `ID_CONFLICT` before writing and before posting any journal. (2) Treasury handlers call `requirePermission` without a branch, so staff whose role is limited to one branch are refused on every branch (403), including their own; this is safe but stricter than the declared scope `none` (owner decision if branch staff should use treasury). (3) Functional gap, NOT fixed (not an isolation issue): migration 0039 seeds the FX accounts 1195, 2195, 3050, 3060, 4105, 5285 only for businesses that existed when it ran; a business created later gets `JournalPostingError: Unknown chart of accounts code` (HTTP 500) on `/revalue` and `/intercompany` and the realised-FX settlement. The test seeds them with `seedFxAccounts`. Owner decision: seed them in `ensureBusinessCoa` or via a new migration (do not add a migration without asking).
+
+## Resume prompt (paste to any Claude agent)
+"Read docs/maze/HANDOFF.md on branch claude/04b3-ar-ap-bank of peruvianyazz-ux/nyumba-yangu-backend, continue from the STATUS table, finish the next group, update the file, commit and push to that branch. Do not push to main."
+
+## Later batches
+04B-4 .. 04B-18 are defined on the owner's prompt page (module groups, same method). After each batch the owner sends the branch name for review.
