@@ -235,7 +235,7 @@ Positioned cleanly above the mobile bottom dock (`bottom-[calc(4.75rem+env(safe-
 When a SKU lacks a custom photo or external URL, `ProductStudioImage` renders a zero-bandwidth, 4-layer `120x90` studio SVG illustration inside one of 5 category pastel backdrops (`getCategoryPastelPalette`):
 - **Sky (`#E0F2FE` / ring `#BAE6FD` / accent `#0284C7`):** Beverages, Soap/Household, Electronics, ISPs, Transport, Tiles.
 - **Mint (`#DCFCE7` / ring `#BBF7D0` / accent `#15803D`):** Fresh Produce, Greens, Pharmacy, Agro/Tea.
-- **Lavender (`#F3E8FF` / ring `#E9D5FF` / accent `#7E22CE`):** Fashion, Apparel, Shoes, Salons, Real Estate.
+- **Rose (`#FFE4E6` / ring `#FDA4AF` / accent `#BE123C`):** Fashion, Apparel, Shoes, Salons, Real Estate.
 - **Peach (`#FFEDD5` / ring `#FED7AA` / accent `#C2410C`):** Hot Food, Bakery, LPG/Gas, Meat, Hardware Tools.
 - **Cream (`#FEF3C7` / ring `#FDE68A` / accent `#B45309`):** Dry Pantry, Stationery, General Retail fallback.
 

@@ -42,7 +42,6 @@ import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import {
-  CONSUMER_GALLERY_BANNERS,
   SHOWCASE_CATEGORY_TILES,
   VISUAL_BANNERS,
 } from '../lib/visualAssets.ts';
