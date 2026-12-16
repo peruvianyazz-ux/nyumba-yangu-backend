@@ -2876,6 +2876,10 @@ export const procurementModule: WorkerModule = {
     // 6. Supplier Evaluation Scores
     router.get('/api/v2/procurement/suppliers/scores', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (branchScope !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Supplier scores are business-wide and require consolidated reporting access.');
+      }
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const res = await env.DB
@@ -2953,33 +2957,35 @@ export const procurementModule: WorkerModule = {
     // 7. Supplier Price History & Cross-Supplier Comparison
     router.get('/api/v2/procurement/prices', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const skuId = cleanText(url.searchParams.get('sku_id'), 64);
-
-      const [histRes, scoreRes] = await Promise.all([
-        skuId
-          ? env.DB
-              .prepare(
-                `SELECT * FROM supplier_price_history
-                 WHERE business_id = ? AND sku_id = ?
-                 ORDER BY effective_date DESC, created_at DESC LIMIT 200`
-              )
-              .bind(businessId, skuId)
-              .all<SupplierPriceHistoryRecord>()
-          : env.DB
-              .prepare(
-                `SELECT * FROM supplier_price_history
-                 WHERE business_id = ?
-                 ORDER BY effective_date DESC, created_at DESC LIMIT 200`
-              )
-              .bind(businessId)
-              .all<SupplierPriceHistoryRecord>(),
-        env.DB
-          .prepare('SELECT supplier_id, composite_score_bps FROM supplier_score_snapshots WHERE business_id = ? LIMIT 100')
-          .bind(businessId)
-          .all<{ supplier_id: string; composite_score_bps: number }>(),
-      ]);
+      const histRes = skuId
+        ? await env.DB
+            .prepare(
+              `SELECT * FROM supplier_price_history
+               WHERE business_id = ? AND sku_id = ?
+                 AND (? = '__consolidated__' OR branch_id = ?)
+               ORDER BY effective_date DESC, created_at DESC LIMIT 200`
+            )
+            .bind(businessId, skuId, branchScope, branchScope)
+            .all<SupplierPriceHistoryRecord>()
+        : await env.DB
+            .prepare(
+              `SELECT * FROM supplier_price_history
+               WHERE business_id = ?
+                 AND (? = '__consolidated__' OR branch_id = ?)
+               ORDER BY effective_date DESC, created_at DESC LIMIT 200`
+            )
+            .bind(businessId, branchScope, branchScope)
+            .all<SupplierPriceHistoryRecord>();
+      const scoreRes = branchScope === '__consolidated__'
+        ? await env.DB
+            .prepare('SELECT supplier_id, composite_score_bps FROM supplier_score_snapshots WHERE business_id = ? LIMIT 100')
+            .bind(businessId)
+            .all<{ supplier_id: string; composite_score_bps: number }>()
+        : { results: [] as Array<{ supplier_id: string; composite_score_bps: number }> };
 
       const history = histRes.results || [];
       const scoreMap = new Map(
@@ -3105,9 +3111,9 @@ export const procurementModule: WorkerModule = {
     // 8. Reorder-Driven Draft POs (Strictly Draft Only — Human Approval Required)
     router.get('/api/v2/procurement/reorder-drafts', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
       const asOfDate =
         cleanText(url.searchParams.get('as_of_date'), 10) ||
