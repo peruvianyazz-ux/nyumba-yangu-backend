@@ -1123,7 +1123,7 @@ export const documentIntelligenceModule: WorkerModule = {
         'SELECT document_id, mime_type, branch_id FROM doc_intel_extractions WHERE business_id = ? AND id = ? LIMIT 1'
       )
         .bind(businessId, extractionId)
-        .first<{ document_id: string; mime_type: string }>();
+        .first<{ document_id: string; mime_type: string; branch_id: string }>();
 
       if (!row) {
         throw new GuardError(404, 'EXTRACTION_NOT_FOUND', `Extraction '${extractionId}' not found.`);
@@ -1235,9 +1235,6 @@ export const documentIntelligenceModule: WorkerModule = {
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const extractionId = String(params.id || '').trim();
         const row = await env.DB.prepare(
@@ -1574,9 +1571,6 @@ export const documentIntelligenceModule: WorkerModule = {
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const extractionId = String(params.id || '').trim();
         const row = await env.DB.prepare(
