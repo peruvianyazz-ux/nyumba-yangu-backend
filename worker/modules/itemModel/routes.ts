@@ -962,11 +962,14 @@ export const itemModelModule: WorkerModule = {
           ).bind(businessId, variantId, branchId, skuId).first<{ id: string }>();
           if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Variant was not found in this branch and SKU.');
         }
-        if (warehouseId !== 'main' && warehouseId !== 'default') {
-          const warehouse = await env.DB.prepare(
-            'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
-          ).bind(businessId, warehouseId, branchId).first<{ id: string }>();
-          if (!warehouse) throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+        const warehouse = await env.DB.prepare(
+          'SELECT id, branch_id, active FROM warehouses WHERE business_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, warehouseId).first<{ id: string; branch_id: string; active: number }>();
+        if (
+          (warehouse && (warehouse.branch_id !== branchId || Number(warehouse.active) !== 1)) ||
+          (!warehouse && warehouseId !== 'main' && warehouseId !== 'default')
+        ) {
+          throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
         }
         const requestedBatchId = cleanText(body.id, 80);
         if (requestedBatchId) {
