@@ -446,7 +446,7 @@ test('04B-12 item-model handlers enforce global configuration and branch parent 
   for (const path of ['/api/v2/item-model/variants', '/api/v2/item-model/batches', '/api/v2/item-model/serials']) {
     assertRouteContains(source, 'POST', path, [
       'scopedIdempotencyKey',
-      'vendor_skus WHERE business_id = ? AND id = ?',
+      'assertSkuBelongsToBusinessOrLegacy(env.DB, businessId, skuId)',
     ]);
   }
   assertRouteContains(source, 'POST', '/api/v2/item-model/batches', [
