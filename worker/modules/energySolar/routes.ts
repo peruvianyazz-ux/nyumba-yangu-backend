@@ -3069,15 +3069,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/fuel/reconcile', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const pumpId = cleanText(body.pump_id, 60);
         const attendantName = cleanText(body.attendant_name, 120);
         if (!pumpId || !attendantName) {
@@ -3092,6 +3085,19 @@ export const energySolarModule: WorkerModule = {
         if (!pump) {
           throw new GuardError(404, 'PUMP_NOT_FOUND', 'Fuel pump nozzle not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, pump.branch_id);
+        if (requestedBranchId && requestedBranchId !== pump.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Fuel pump belongs to a different branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_fuel_shift_reconciliations'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         await ensureEnergyCoaAndPolicySeeds(ctx.env.DB, businessId);
         const policies = await loadEnergyPolicyRules(ctx.env.DB, businessId);
@@ -3246,8 +3252,8 @@ export const energySolarModule: WorkerModule = {
             recon.created_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE energy_fuel_pumps SET current_meter_ml = ?, updated_at = ? WHERE id = ? AND business_id = ?`
-          ).bind(closingMl, nowIso, pump.id, businessId),
+            `UPDATE energy_fuel_pumps SET current_meter_ml = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(closingMl, nowIso, pump.id, businessId, branchId),
           buildIdempotencyStatement(
             ctx.env.DB,
             businessId,
