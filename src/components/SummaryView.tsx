@@ -75,26 +75,22 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Spend Analytics & Statements Hero */}
-      <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[172px] flex items-center">
+      <div className="relative rounded-2xl overflow-hidden border border-slate-200/75 bg-white/78 backdrop-blur-xl shadow-sm min-h-[172px] flex items-center">
         <img
           src={CONSUMER_GALLERY_BANNERS.boutiqueBags}
           alt="Household spending summary and A4 statement overview"
-          className="absolute inset-0 w-full h-full object-cover object-center"
+          className="absolute right-0 top-0 hidden h-full w-[34%] object-cover object-center sm:block"
           referrerPolicy="no-referrer"
         />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45"
-        />
-        <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div className="relative z-10 w-full p-4 sm:p-5 sm:pr-[36%] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="max-w-xl">
-            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">
               Spend Analytics &amp; Statements
             </p>
-            <h2 className="mt-1 text-xl sm:text-2xl font-bold text-white tracking-tight">
+            <h2 className="mt-1 text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
               Monthly Spend: {formatMoney(summary.month_spent)}
             </h2>
-            <p className="mt-1 text-xs sm:text-sm text-white/85 tabular-nums">
+            <p className="mt-1 text-xs sm:text-sm text-slate-600 tabular-nums">
               All-time {formatMoney(summary.total_spent)} · {summary.purchases} purchases ·{' '}
               {summary.subscriptions_paid_count} paid renewals
             </p>
@@ -103,7 +99,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
             <button
               type="button"
               onClick={handleExportPdf}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-xs font-bold min-h-[42px] shadow-md transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#536779] hover:bg-[#45596B] text-white text-xs font-bold min-h-[42px] shadow-md transition-colors whitespace-nowrap"
             >
               <FileDown className="w-4 h-4" />
               Download A4 PDF
@@ -113,7 +109,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
               onClick={handlePrintPdf}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-900 text-xs font-bold min-h-[42px] shadow-sm transition-colors whitespace-nowrap"
             >
-              <Printer className="w-4 h-4 text-[#1F5FCF]" />
+              <Printer className="w-4 h-4 text-slate-600" />
               Print / Android PDF
             </button>
           </div>
@@ -122,21 +118,21 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
 
       {/* KPI Cards (including Subscriptions Paid) */}
       <div className="maze-bento-grid-sm">
-        <div className="bg-gradient-to-br from-[#0F172A] via-[#152B56] to-[#1B428A] text-white rounded-2xl p-4 sm:p-5 shadow-md shadow-[#1F5FCF]/15">
-          <div className="flex items-center justify-between text-xs font-medium text-blue-200">
+        <div className="bg-[#27313A] text-white rounded-2xl p-4 sm:p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-300">
             <span>Spent This Month</span>
-            <Wallet className="w-4 h-4 text-blue-300" />
+            <Wallet className="w-4 h-4 text-slate-300" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-white font-mono tabular-nums">
             {formatMoney(summary.month_spent)}
           </p>
-          <p className="mt-1 text-xs text-blue-200/90 font-mono">{summary.month}</p>
+          <p className="mt-1 text-xs text-slate-300/90 font-mono">{summary.month}</p>
         </div>
 
-        <div className="bg-[#EEF4FC]/90 border border-[#C9DCF8] rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.03]">
+        <div className="bg-slate-100 border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.03]">
           <div className="flex items-center justify-between text-xs font-medium text-[#194EB0]">
             <span>All-Time Spend</span>
-            <TrendingUp className="w-4 h-4 text-[#1F5FCF]" />
+            <TrendingUp className="w-4 h-4 text-slate-600" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
             {formatMoney(summary.total_spent)}
@@ -151,7 +147,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
         <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm shadow-slate-900/[0.04]">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Purchases Logged</span>
-            <Receipt className="w-4 h-4 text-[#1F5FCF]" />
+            <Receipt className="w-4 h-4 text-slate-600" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
             {summary.purchases}
@@ -277,7 +273,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
           </div>
 
           <div className="rounded-xl bg-blue-50/60 border border-blue-200 p-3.5">
-            <p className="font-bold text-[#1F5FCF] mb-2">
+            <p className="font-bold text-slate-600 mb-2">
               Plans Done ({daily.donePlans.length})
             </p>
             {daily.donePlans.length === 0 ? (
@@ -301,7 +297,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-              <CalendarRange className="w-5 h-5 text-[#1F5FCF]" />
+              <CalendarRange className="w-5 h-5 text-slate-600" />
               A4 Expenditure Statement (PDF &amp; Print)
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">

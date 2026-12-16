@@ -499,25 +499,24 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Receipts & Spend Ledger Hero */}
-      <div className="relative overflow-hidden rounded-3xl border border-blue-400/25 bg-[#0F172A] shadow-md shadow-[#1F5FCF]/10">
+      <div className="relative overflow-hidden rounded-2xl border border-slate-200/75 bg-white/78 shadow-sm backdrop-blur-xl">
         <img
           src={CONSUMER_GALLERY_BANNERS.cartAisle}
           alt="Supermarket trolley with groceries, eggs, and household essentials"
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-80"
+          className="absolute right-0 top-0 hidden h-full w-[34%] object-cover object-center sm:block"
           referrerPolicy="no-referrer"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45" />
 
-        <div className="relative z-10 p-4 sm:p-6 flex flex-col gap-4">
+        <div className="relative z-10 p-4 sm:p-5 sm:pr-[36%] flex flex-col gap-4">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-sky-300">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">
                 Receipts &amp; Spend Ledger
               </p>
-              <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-white tracking-tight">
+              <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
                 Purchases &amp; Subscriptions
               </h2>
-              <p className="mt-0.5 text-xs text-blue-100/90 tabular-nums">
+              <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
                 {filteredPurchases.length} purchases · {filteredSubscriptions.length} subscriptions · Filtered Total{' '}
                 {formatMoney(totalShown)}
               </p>
@@ -528,7 +527,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 <button
                   type="button"
                   onClick={openNewPurchaseModal}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] border border-[#1F5FCF] min-h-[38px] whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#536779] text-white text-xs font-semibold hover:bg-[#45596B] border border-slate-600 min-h-[38px] whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Record Purchase
@@ -536,7 +535,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 <button
                   type="button"
                   onClick={openNewSubModal}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#1F5FCF] text-xs font-semibold hover:bg-[#F5F5F4] min-h-[38px] whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#536779] text-xs font-semibold hover:bg-[#F5F5F4] min-h-[38px] whitespace-nowrap shrink-0"
                 >
                   <CreditCard className="w-3.5 h-3.5" />
                   Record Subscription
@@ -546,7 +545,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     type="button"
                     onClick={() => setRecordMenuOpen((v) => !v)}
                     aria-label="More record options"
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[6px] border border-white/30 bg-slate-900/60 text-white text-xs font-semibold hover:bg-slate-900/80 min-h-[38px]"
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-[6px] border border-slate-300 bg-white/85 text-slate-700 text-xs font-semibold hover:bg-white min-h-[38px]"
                   >
                     Quick Menu
                     <ChevronDown className="w-3.5 h-3.5" />
@@ -558,7 +557,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         onClick={openNewPurchaseModal}
                         className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F5F5F4] flex items-center gap-2"
                       >
-                        <Plus className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                        <Plus className="w-3.5 h-3.5 text-[#536779]" />
                         Record Purchase
                       </button>
                       <button
@@ -717,7 +716,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                           })
                         }
                         title="Share subscription price"
-                        className="p-2 text-slate-500 hover:text-[#1F5FCF] rounded-lg"
+                        className="p-2 text-slate-500 hover:text-[#536779] rounded-lg"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -725,7 +724,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         type="button"
                         onClick={() => openEditSubModal(s)}
                         aria-label="Edit subscription"
-                        className="p-2 text-slate-500 hover:text-[#1F5FCF] rounded-lg"
+                        className="p-2 text-slate-500 hover:text-[#536779] rounded-lg"
                       >
                         <Edit3 className="w-4 h-4" />
                       </button>
@@ -857,7 +856,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                             })
                           }
                           title="Share price to Community Market"
-                          className="p-2 text-slate-500 hover:text-[#1F5FCF] rounded-lg min-h-[36px] min-w-[36px] flex items-center justify-center"
+                          className="p-2 text-slate-500 hover:text-[#536779] rounded-lg min-h-[36px] min-w-[36px] flex items-center justify-center"
                         >
                           <Share2 className="w-4 h-4" />
                         </button>
@@ -877,7 +876,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         type="button"
                         onClick={() => openEditModal(p)}
                         aria-label="Edit purchase"
-                        className="p-2 text-slate-500 hover:text-[#1F5FCF] rounded-lg min-h-[36px] min-w-[36px] flex items-center justify-center"
+                        className="p-2 text-slate-500 hover:text-[#536779] rounded-lg min-h-[36px] min-w-[36px] flex items-center justify-center"
                       >
                         <Edit3 className="w-4 h-4" />
                       </button>
@@ -1084,7 +1083,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               {!modal.editingId && (
                 <div className="p-3.5 rounded-xl bg-[#F5F7FA] border border-slate-200 space-y-2">
                   <p className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
-                    <Share2 className="w-4 h-4 text-[#1F5FCF]" />
+                    <Share2 className="w-4 h-4 text-[#536779]" />
                     Community Market Price Sharing
                   </p>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1258,7 +1257,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             {!subModal.editingId && (
               <div className="p-3 rounded-xl bg-[#F5F7FA] border border-slate-200 space-y-2">
                 <p className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
-                  <Share2 className="w-3.5 h-3.5 text-[#1F5FCF]" />
+                  <Share2 className="w-3.5 h-3.5 text-[#536779]" />
                   Community Market Price Sharing
                 </p>
                 <div className="grid grid-cols-3 gap-1.5">
