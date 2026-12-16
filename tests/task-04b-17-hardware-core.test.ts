@@ -154,6 +154,21 @@ function seedInvoice(sqlite: DatabaseSync, businessId: string, id: string, branc
     .run(id, businessId, `entity_${businessId}`, branchId, `INV-${id}`, contractorId, `seed-${id}`, now, now);
 }
 
+function seedApSupplier(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO ap_suppliers (id, business_id, branch_id, name, created_at, updated_at)
+    VALUES (?, ?, ?, 'Test supplier', ?, ?)`).run(id, businessId, branchId, now, now);
+}
+
+function seedDelivery(sqlite: DatabaseSync, businessId: string, id: string, branchId: string, projectId: string | null = null) {
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO hw_deliveries (
+    id, business_id, branch_id, delivery_no, project_id, scheduled_date,
+    site_address, status, idempotency_key, created_by, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, '2026-12-17', 'Test site', 'SCHEDULED', ?, 'seed', ?, ?)`)
+    .run(id, businessId, branchId, `DEL-${id}`, projectId, `seed-${id}`, now, now);
+}
+
 function seedBoq(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
   const now = new Date().toISOString();
   sqlite.prepare(`INSERT INTO hw_boqs (
@@ -351,6 +366,62 @@ test('Hardware idempotency is branch-scoped and global policy writes require con
       branch_id: 'main', id: 'policy_b', rule_key: 'KERF_WIDTH_MM', value_int: 8, idempotency_key: 'cross-branch-rule-id',
     }, 'staff_hw_replay');
     assert.ok(crossBranchId.status === 403 || crossBranchId.status === 404);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('remaining Hardware routes reject foreign-branch BOQ, quotation, delivery, supplier and project resources', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedHardwareBusiness(sqlite, 'biz_hw_commercial', 'token_hw_commercial');
+    seedBranchManager(sqlite, 'biz_hw_commercial', 'staff_hw_commercial');
+    seedProject(sqlite, 'biz_hw_commercial', 'project_b', 'branch_b');
+    seedItem(sqlite, 'biz_hw_commercial', 'item_b', 'branch_b', 'SKU-B');
+    seedItem(sqlite, 'biz_hw_commercial', 'item_main', 'main', 'SKU-MAIN');
+    seedContractor(sqlite, 'biz_hw_commercial', 'contractor_b', 'branch_b');
+    seedBoq(sqlite, 'biz_hw_commercial', 'boq_b', 'branch_b');
+    seedBoqLine(sqlite, 'biz_hw_commercial', 'boq_line_b', 'boq_b');
+    seedProjectQuote(sqlite, 'biz_hw_commercial', 'quote_b', 'branch_b');
+    seedInvoice(sqlite, 'biz_hw_commercial', 'invoice_b', 'branch_b', 'contractor_b');
+    seedSupplierQuote(sqlite, 'biz_hw_commercial', 'supplier_quote_b', 'branch_b');
+    seedApSupplier(sqlite, 'biz_hw_commercial', 'ap_supplier_b', 'branch_b');
+    seedDelivery(sqlite, 'biz_hw_commercial', 'delivery_b', 'branch_b', 'project_b');
+
+    const denied: Array<{path:string;body:Record<string,unknown>}> = [
+      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', project_id:'project_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'boq-foreign-project' } },
+      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', contractor_id:'contractor_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'boq-foreign-contractor' } },
+      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', lines:[{item_name:'Panel',sku_id:'SKU-B',qty:1}], idempotency_key:'boq-foreign-sku' } },
+      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', lines:[{item_name:'Panel',preferred_supplier_id:'supplier_quote_b',qty:1}], idempotency_key:'boq-foreign-supplier-quote' } },
+      { path: '/api/v2/hardware/boqs/boq_b/create-quotation', body: { branch_id:'main', idempotency_key:'boq-b-create-quote' } },
+      { path: '/api/v2/hardware/quotations', body: { branch_id:'main', project_id:'project_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'quote-foreign-project' } },
+      { path: '/api/v2/hardware/quotations', body: { branch_id:'main', boq_id:'boq_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'quote-foreign-boq' } },
+      { path: '/api/v2/hardware/quotations', body: { branch_id:'main', contractor_id:'contractor_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'quote-foreign-contractor' } },
+      { path: '/api/v2/hardware/quotations', body: { branch_id:'main', lines:[{item_name:'Panel',sku_id:'SKU-B',qty:1}], idempotency_key:'quote-foreign-sku' } },
+      { path: '/api/v2/hardware/quotations/quote_b/reserve', body: { branch_id:'main', idempotency_key:'reserve-foreign-quote' } },
+      { path: '/api/v2/hardware/quotations/quote_b/release', body: { branch_id:'main', idempotency_key:'release-foreign-quote' } },
+      { path: '/api/v2/hardware/quotations/quote_b/convert-to-invoice', body: { branch_id:'main', idempotency_key:'convert-foreign-quote' } },
+      { path: '/api/v2/hardware/deliveries', body: { branch_id:'main', project_id:'project_b', site_address:'Test site', idempotency_key:'delivery-foreign-project' } },
+      { path: '/api/v2/hardware/deliveries', body: { branch_id:'main', contractor_id:'contractor_b', site_address:'Test site', idempotency_key:'delivery-foreign-contractor' } },
+      { path: '/api/v2/hardware/deliveries', body: { branch_id:'main', quotation_id:'quote_b', site_address:'Test site', idempotency_key:'delivery-foreign-quote' } },
+      { path: '/api/v2/hardware/deliveries', body: { branch_id:'main', invoice_id:'invoice_b', site_address:'Test site', idempotency_key:'delivery-foreign-invoice' } },
+      { path: '/api/v2/hardware/deliveries/delivery_b/status', body: { branch_id:'main', status:'IN_TRANSIT', idempotency_key:'status-foreign-delivery' } },
+      { path: '/api/v2/hardware/supplier-quotes', body: { branch_id:'main', sku_id:'SKU-B', item_name:'Panel', supplier_name:'Supplier', quoted_price_minor:1000, idempotency_key:'supplier-quote-foreign-sku' } },
+      { path: '/api/v2/hardware/supplier-quotes', body: { branch_id:'main', sku_id:'SKU-MAIN', supplier_id:'ap_supplier_b', item_name:'Panel', supplier_name:'Supplier', quoted_price_minor:1000, idempotency_key:'supplier-quote-foreign-supplier' } },
+      { path: '/api/v2/hardware/projects/project_b/issue-materials', body: { branch_id:'main', item_name:'Panel', unit_cost_minor:1000, qty:1, idempotency_key:'issue-foreign-project' } },
+      { path: '/api/v2/hardware/progress-claims', body: { branch_id:'main', project_id:'project_b', project_name:'Project B', milestone_title:'Stage 1', contract_value_minor:10000, cumulative_pct_bps:1000, idempotency_key:'claim-foreign-project' } },
+      { path: '/api/v2/hardware/invoices/invoice_b/record-payment', body: { branch_id:'main', amount_minor:1000, idempotency_key:'payment-foreign-invoice' } },
+    ];
+    for (const action of denied) {
+      const response = await call(env, 'token_hw_commercial', 'POST', action.path, action.body, 'staff_hw_commercial');
+      assert.ok(response.status === 403 || response.status === 404, `${action.path}: ${response.status}`);
+    }
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_boqs WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 1);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_quotations WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 1);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_deliveries WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 1);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_project_material_issues WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_progress_claims WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 0);
+    assert.equal((sqlite.prepare('SELECT paid_minor FROM hw_project_invoices WHERE id = ?').get('invoice_b') as {paid_minor:number}).paid_minor, 0);
   } finally {
     sqlite.close();
   }
