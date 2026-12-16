@@ -1495,19 +1495,41 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/equipment', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const projectId = cleanText(body.project_id, 60);
+        if (projectId) {
+          const project = await ctx.env.DB.prepare(
+            'SELECT branch_id FROM energy_install_projects WHERE business_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, projectId).first<{ branch_id: string }>();
+          if (!project || project.branch_id !== branchId) {
+            throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found in this branch.');
+          }
+        }
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_equipment_register'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const serialNo = cleanText(body.serial_no, 80);
         const brandModel = cleanText(body.brand_model, 140);
         if (!serialNo || !brandModel) {
           throw new GuardError(400, 'MISSING_EQUIPMENT_FIELDS', 'Serial number and brand/model are required.');
+        }
+
+        const existingSerial = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM energy_equipment_register WHERE business_id = ? AND serial_no = ? LIMIT 1'
+        ).bind(businessId, serialNo.toUpperCase()).first<{ id: string; branch_id: string }>();
+        if (existingSerial) {
+          if (existingSerial.branch_id !== branchId) {
+            throw new GuardError(403, 'FORBIDDEN', 'Equipment serial is registered to a different branch.');
+          }
+          throw new GuardError(409, 'EQUIPMENT_ALREADY_REGISTERED', 'Equipment serial is already registered.');
         }
 
         const nowIso = new Date().toISOString();
@@ -1527,7 +1549,7 @@ export const energySolarModule: WorkerModule = {
           equipment_type: VALID_EQUIP_TYPES.has(typeRaw) ? typeRaw : 'OTHER',
           brand_model: brandModel,
           rated_spec: cleanText(body.rated_spec, 120),
-          project_id: cleanText(body.project_id, 60),
+          project_id: projectId,
           customer_name: cleanText(body.customer_name, 140),
           customer_phone: cleanText(body.customer_phone, 40),
           purchase_date: cleanText(body.purchase_date, 20) || todayIsoDate(),
