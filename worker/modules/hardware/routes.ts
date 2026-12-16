@@ -1961,15 +1961,28 @@ export const hardwareModule: WorkerModule = {
     // 11. Create Quotation (supports dimensional conversion per line)
     router.post('/api/v2/hardware/quotations', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const projectId = cleanText(body.project_id, 64) || nextId('hwprj');
+      if (cleanText(body.project_id, 64)) {
+        await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, false);
+      }
+      const boqId = cleanText(body.boq_id, 64);
+      if (boqId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
+      const contractorId = cleanText(body.contractor_id, 64);
+      if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
+      const rawLines = Array.isArray(body.lines) ? body.lines : [];
+      for (const raw of rawLines.slice(0, 80)) {
+        const skuId = cleanText((raw as Record<string, unknown>).sku_id, 64);
+        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId);
       if (replay) return jsonResponse(replay);
 
-      const rawLines = Array.isArray(body.lines) ? body.lines : [];
       if (rawLines.length === 0) {
         throw new GuardError(400, 'EMPTY_LINES', 'At least one quotation line is required.');
       }
@@ -2040,10 +2053,10 @@ export const hardwareModule: WorkerModule = {
         warehouseId: cleanText(body.warehouse_id, 40) || 'main',
         actor: effectiveActorUid(ctx),
         idempotencyKey,
-        projectId: cleanText(body.project_id, 64) || nextId('hwprj'),
+        projectId,
         projectName: cleanText(body.project_name, 140) || 'Hardware Supply Quote',
-        boqId: cleanText(body.boq_id, 64),
-        contractorId: cleanText(body.contractor_id, 64),
+        boqId,
+        contractorId,
         contractorName: cleanText(body.contractor_name, 120),
         tagsJson: cleanTagsJson(body.project_tags),
         quoteDate,
