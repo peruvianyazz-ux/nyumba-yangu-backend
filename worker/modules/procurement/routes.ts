@@ -404,14 +404,15 @@ async function assertProcurementWarehouseBranch(
 async function assertProcurementSkuTenant(
   db: Env['DB'],
   businessId: string,
+  branchId: string,
   skuId: string | null | undefined
 ): Promise<void> {
   if (!skuId) return;
   const sku = await db
-    .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+    .prepare('SELECT id, branch_id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
     .bind(businessId, skuId)
-    .first<{ id: string }>();
-  if (!sku) {
+    .first<{ id: string; branch_id: string }>();
+  if (!sku || (sku.branch_id !== branchId && sku.branch_id !== '*')) {
     throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found.');
   }
 }
@@ -651,9 +652,9 @@ export const procurementModule: WorkerModule = {
     // 1. Rules & Policy Bundle
     router.get('/api/v2/procurement/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate =
         cleanText(url.searchParams.get('as_of_date'), 10) ||
         new Date().toISOString().slice(0, 10);
@@ -696,7 +697,7 @@ export const procurementModule: WorkerModule = {
         'purchases.approve',
         branchId === '*' ? undefined : branchId
       );
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
@@ -865,7 +866,7 @@ export const procurementModule: WorkerModule = {
         const preferredSupplierId = cleanText(body.preferred_supplier_id, 64);
         await assertProcurementSupplierBranch(env.DB, businessId, branchId, preferredSupplierId);
         for (const line of validated.lines) {
-          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+          await assertProcurementSkuTenant(env.DB, businessId, branchId, line.sku_id);
           await assertProcurementSupplierBranch(env.DB, businessId, branchId, line.preferred_supplier_id);
         }
 
@@ -1415,7 +1416,7 @@ export const procurementModule: WorkerModule = {
         });
 
         for (const line of poCalc.lines) {
-          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+          await assertProcurementSkuTenant(env.DB, businessId, branchId, line.sku_id);
         }
 
         const approvalReq = evaluatePoApprovalRequirement({
@@ -2159,7 +2160,7 @@ export const procurementModule: WorkerModule = {
             ),
         ];
 
-        for (const line of validated.lines) await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+        for (const line of validated.lines) await assertProcurementSkuTenant(env.DB, businessId, branchId, line.sku_id);
 
         const grnLineRecords: GrnLineRecord[] = [];
         for (const ln of validated.lines) {
@@ -3005,7 +3006,7 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
@@ -3111,10 +3112,11 @@ export const procurementModule: WorkerModule = {
     // 8. Reorder-Driven Draft POs (Strictly Draft Only — Human Approval Required)
     router.get('/api/v2/procurement/reorder-drafts', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
+      await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
       const asOfDate =
         cleanText(url.searchParams.get('as_of_date'), 10) ||
         new Date().toISOString().slice(0, 10);
@@ -3139,7 +3141,7 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
