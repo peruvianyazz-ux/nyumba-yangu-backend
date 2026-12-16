@@ -172,6 +172,7 @@ function genFleetNo(prefix: string): string {
 
 
 type FleetBranchOwnedTable =
+  | 'fleet_trips'
   | 'fleet_policy_rules'
   | 'fleet_tax_rules'
   | 'fleet_vehicles'
@@ -344,13 +345,13 @@ async function loadFleetWorkspaceData(db: Env['DB'], businessId: string, branchI
   ] = await Promise.all([
     db
       .prepare(
-        "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = "*") ORDER BY effective_from DESC LIMIT 100"
+        "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
       .bind(businessId, branchId)
       .all<FleetPolicyRuleRecord>(),
     db
       .prepare(
-        "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = "*") ORDER BY effective_from DESC LIMIT 100"
+        "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
       .bind(businessId, branchId)
       .all<FleetTaxRuleRecord>(),
@@ -385,20 +386,20 @@ async function loadFleetWorkspaceData(db: Env['DB'], businessId: string, branchI
       .bind(businessId, branchId)
       .all<FleetFuelLogRecord>(),
     db
-      .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND branch_id = ? ORDER BY name ASC LIMIT 100')
+      .prepare("SELECT * FROM fleet_routes WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') ORDER BY name ASC LIMIT 100")
       .bind(businessId, branchId)
       .all<FleetRouteRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_route_stops WHERE business_id = ? AND route_id IN (SELECT id FROM fleet_routes WHERE business_id = ? AND branch_id = ?) ORDER BY route_id ASC, stop_order ASC LIMIT 400'
+        "SELECT * FROM fleet_route_stops WHERE business_id = ? AND route_id IN (SELECT id FROM fleet_routes WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')) ORDER BY route_id ASC, stop_order ASC LIMIT 400"
       )
       .bind(businessId, businessId, branchId)
       .all<FleetRouteStopRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 250'
+        "SELECT ft.* FROM fleet_fare_tables ft WHERE ft.business_id = ? AND ft.active = 1 AND (ft.branch_id = ? OR (ft.branch_id = '*' AND EXISTS (SELECT 1 FROM fleet_routes r WHERE r.business_id = ft.business_id AND r.id = ft.route_id AND (r.branch_id = ? OR r.branch_id = '*')))) ORDER BY ft.effective_from DESC LIMIT 250"
       )
-      .bind(businessId, branchId)
+      .bind(businessId, branchId, branchId)
       .all<FleetFareTableRecord>(),
     db
       .prepare(
@@ -414,7 +415,7 @@ async function loadFleetWorkspaceData(db: Env['DB'], businessId: string, branchI
       .all<FleetTicketRecord>(),
     db
       .prepare(
-        "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = "*") ORDER BY effective_from DESC LIMIT 100"
+        "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
       .bind(businessId, branchId)
       .all<FleetCommissionRuleRecord>(),
@@ -2243,6 +2244,7 @@ export const fleetModule: WorkerModule = {
         JSON.stringify(generateSeatLayout(seatsTotal, vehicle.vehicle_class));
       const tripNo = cleanText(body.trip_no, 32)?.toUpperCase() || genFleetNo('TRP');
       const id = cleanText(body.id, 64) || nextId('ftrp');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_trips', id, branchId);
       const nowIso = new Date().toISOString();
 
       const trip: FleetTripRecord = {
@@ -2596,9 +2598,9 @@ export const fleetModule: WorkerModule = {
       const ticketUuid = cleanText(opts.payload.ticket_uuid, 80) || nextId('tuuid');
       const existingSeat = await opts.db
         .prepare(
-          "SELECT id, ticket_uuid FROM fleet_tickets WHERE business_id = ? AND trip_id = ? AND seat_no = ? AND boarding_status != 'VOID' LIMIT 1"
+          "SELECT id, ticket_uuid FROM fleet_tickets WHERE business_id = ? AND branch_id = ? AND trip_id = ? AND seat_no = ? AND boarding_status != 'VOID' LIMIT 1"
         )
-        .bind(opts.businessId, opts.trip.id, seatNo)
+        .bind(opts.businessId, opts.branchId, opts.trip.id, seatNo)
         .first<{ id: string; ticket_uuid: string }>();
       if (existingSeat && existingSeat.ticket_uuid !== ticketUuid) {
         throw new FleetDomainError(
