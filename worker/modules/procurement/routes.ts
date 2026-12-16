@@ -2421,9 +2421,9 @@ export const procurementModule: WorkerModule = {
         let linkedBillId = cleanText(body.bill_id, 64);
         if (linkedBillId) {
           const linkedBill = await env.DB
-            .prepare('SELECT id, legal_entity_id, branch_id, supplier_id, bill_no, total_minor, status FROM ap_bills WHERE business_id = ? AND id = ? LIMIT 1')
+            .prepare('SELECT id, legal_entity_id, branch_id, supplier_id, bill_no, status FROM ap_bills WHERE business_id = ? AND id = ? LIMIT 1')
             .bind(businessId, linkedBillId)
-            .first<{ id: string; legal_entity_id: string | null; branch_id: string; supplier_id: string; bill_no: string; total_minor: number; status: string }>();
+            .first<{ id: string; legal_entity_id: string | null; branch_id: string; supplier_id: string; bill_no: string; status: string }>();
           const normalizedBillNo = billNo.trim().replace(/\s+/g, ' ').toUpperCase();
           if (
             !linkedBill ||
