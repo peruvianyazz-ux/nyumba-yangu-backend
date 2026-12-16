@@ -146,3 +146,16 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 - **Next: 04B-16 — Energy Solar (21 resource-level routes).**
 
+## COMPLETED 04B-16 — Energy Solar resource authorization
+- Reviewed and secured all **21 Energy Solar routes** in `worker/modules/energySolar/routes.ts`.
+- Bootstrap now filters every collection by the selected branch and constrains nested BOM, milestone, labour, warranty, maintenance visit, PAYG, LPG and fuel reconciliation rows to parents in that same branch. Linked projects/quotes/equipment/maintenance records are also branch-consistent.
+- All 19 branch-scoped mutation routes now pass branch context to permission checks and use table/branch-aware idempotency replay. Legacy raw-key replays are checked against the stored resource branch; cross-operation reuse is rejected.
+- Direct-ID actions resolve and authorize the stored parent branch before replay or mutation: quote conversion, project milestones/labour/billing, equipment claims, maintenance visits, PAYG payments, LPG transactions and fuel reconciliation. Create routes validate linked quote/project/equipment ownership before writing.
+- PAYG arrears evaluation is consolidated-only at both route-policy and handler levels. Consolidated updates retain each plan/installment's stored branch predicate.
+- Added targeted regression coverage in `tests/task-04b-16-energy-solar.test.ts` and strengthened `tests/energy-solar.test.ts` for branch-specific bootstrap, nested-parent filtering, direct-ID cross-branch denial, branch-scoped and legacy idempotency replay, and consolidated-only arrears.
+- Resource-level route inventory updated: **523/891 verified; 368 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Full CI run **#436** (`49925164670`) passed on code/test commit `2c4f400ad79ac938daaba458e40bd7b9e39d0de4`: **625/625 JavaScript/TypeScript tests passed**, Python analytics tests passed, production frontend build passed, and Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration and Firestore rules checks also passed.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-16.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+- **Next: 04B-17 — Hardware (20 resource-level routes).**
+
