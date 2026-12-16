@@ -172,6 +172,7 @@ function genFleetNo(prefix: string): string {
 
 
 type FleetBranchOwnedTable =
+  | 'fleet_maintenance_schedules'
   | 'fleet_trips'
   | 'fleet_policy_rules'
   | 'fleet_tax_rules'
@@ -885,6 +886,14 @@ export const fleetModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const id = cleanText(body.id, 64) || nextId('fdrv');
       await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_drivers', id, branchId);
+      const assignedVehicleId = cleanText(body.assigned_vehicle_id, 64);
+      if (assignedVehicleId) {
+        const vehicle = await env.DB
+          .prepare('SELECT id FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, assignedVehicleId, branchId)
+          .first<{ id: string }>();
+        if (!vehicle) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
+      }
       const nowIso = new Date().toISOString();
 
       const driver: FleetDriverRecord = {
@@ -900,7 +909,7 @@ export const fleetModule: WorkerModule = {
         licence_expiry_date: cleanOptionalIsoDate(body.licence_expiry_date),
         psv_badge_no: cleanText(body.psv_badge_no, 48),
         psv_badge_expiry_date: cleanOptionalIsoDate(body.psv_badge_expiry_date),
-        assigned_vehicle_id: cleanText(body.assigned_vehicle_id, 64),
+        assigned_vehicle_id: assignedVehicleId,
         default_commission_bps: defaultCommBps,
         status,
         verification_status: verificationStatus,
@@ -1007,6 +1016,7 @@ export const fleetModule: WorkerModule = {
       const estCostMinor = Math.max(0, cleanInt(body.est_cost_minor, 0));
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const id = cleanText(body.id, 64) || nextId('fmnt');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_maintenance_schedules', id, branchId);
       const nowIso = new Date().toISOString();
 
       const schedule: FleetMaintenanceScheduleRecord = {
@@ -2960,6 +2970,26 @@ export const fleetModule: WorkerModule = {
           .all<FleetCommissionRuleRecord>(),
       ]);
       if (!trip) throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
+      const [statusVehicle, statusRoute, statusDriver] = await Promise.all([
+        env.DB
+          .prepare('SELECT id FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, trip.vehicle_id, branchId)
+          .first<{ id: string }>(),
+        env.DB
+          .prepare("SELECT id, branch_id FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
+          .bind(businessId, trip.route_id, branchId)
+          .first<{ id: string; branch_id: string }>(),
+        trip.driver_id
+          ? env.DB
+              .prepare('SELECT id FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+              .bind(businessId, trip.driver_id, branchId)
+              .first<{ id: string }>()
+          : Promise.resolve(null),
+      ]);
+      if (!statusVehicle || !statusRoute || (trip.driver_id && !statusDriver)) {
+        throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
+      }
+      assertFleetParentBranch(ctx, branchId, statusRoute.branch_id, 'Route', true);
       if (trip.status === 'CANCELLED') {
         throw new GuardError(409, 'TRIP_CANCELLED', 'Cannot issue tickets on a cancelled trip.');
       }
@@ -3321,6 +3351,11 @@ export const fleetModule: WorkerModule = {
         .bind(businessId, ticketId, branchId)
         .first<FleetTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
+      const parentTrip = await env.DB
+        .prepare('SELECT id FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, ticket.trip_id, branchId)
+        .first<{ id: string }>();
+      if (!parentTrip) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
       if (ticket.boarding_status === 'VOID') {
         throw new GuardError(409, 'ALREADY_VOIDED', 'Ticket is already voided.');
       }
