@@ -294,14 +294,13 @@ test('04B-10 warehouse read endpoints return only the selected branch resources'
       staffId: 'authz_warehouse_reads_manager',
     });
     assert.equal(stocktakes.status, 200);
-    assert.deepEqual(
-      (stocktakes.json.sessions as Array<{ id: string }>).map((r) => r.id),
-      ['stocktake_a']
-    );
-    assert.equal(
-      (stocktakes.json.lines as Array<{ session_id: string }>).every((r) => r.session_id === 'stocktake_a'),
-      true
-    );
+    const visibleSessions = stocktakes.json.sessions as Array<{
+      id: string;
+      lines: Array<{ session_id: string }>;
+    }>;
+    assert.deepEqual(visibleSessions.map((r) => r.id), ['stocktake_a']);
+    assert.equal(visibleSessions[0]?.lines.length, 1);
+    assert.equal(visibleSessions[0]?.lines.every((line) => line.session_id === 'stocktake_a'), true);
   } finally {
     sqlite.close();
   }
