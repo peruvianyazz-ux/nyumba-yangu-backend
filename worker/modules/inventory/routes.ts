@@ -404,7 +404,11 @@ function buildLayerSyncStatements(
               remaining_qty = excluded.remaining_qty,
               remaining_value_minor = excluded.remaining_value_minor,
               status = excluded.status,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE inventory_cost_layers.business_id = excluded.business_id
+              AND inventory_cost_layers.branch_id = excluded.branch_id
+              AND inventory_cost_layers.warehouse_id = excluded.warehouse_id
+              AND inventory_cost_layers.sku_id = excluded.sku_id`
           )
           .bind(
             lyr.id,
@@ -449,7 +453,7 @@ function buildLayerSyncStatements(
                  remaining_value_minor = ?,
                  status = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ? AND warehouse_id = ? AND sku_id = ?`
           )
           .bind(
             lyr.unit_cost_minor,
@@ -460,7 +464,10 @@ function buildLayerSyncStatements(
             lyr.status,
             lyr.updated_at || nowIso,
             nextState.business_id,
-            lyr.id
+            lyr.id,
+            nextState.branch_id,
+            nextState.warehouse_id,
+            nextState.sku_id
           )
       );
     }
@@ -476,9 +483,16 @@ function buildLayerSyncStatements(
                  remaining_value_minor = 0,
                  status = 'EXHAUSTED',
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ? AND warehouse_id = ? AND sku_id = ?`
           )
-          .bind(nowIso, nextState.business_id, prev.id)
+          .bind(
+            nowIso,
+            nextState.business_id,
+            prev.id,
+            nextState.branch_id,
+            nextState.warehouse_id,
+            nextState.sku_id
+          )
       );
     }
   }
