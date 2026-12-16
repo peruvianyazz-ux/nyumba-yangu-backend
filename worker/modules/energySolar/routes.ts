@@ -2628,13 +2628,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/lpg/cylinders', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_lpg_cylinders'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const brandName = cleanText(body.brand_name, 100);
