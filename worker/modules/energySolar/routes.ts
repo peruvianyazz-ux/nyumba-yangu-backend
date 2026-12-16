@@ -755,15 +755,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/quotes/:id/convert-to-project', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const quote = await ctx.env.DB.prepare(
           `SELECT * FROM energy_solar_quotes WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -772,6 +765,19 @@ export const energySolarModule: WorkerModule = {
         if (!quote) {
           throw new GuardError(404, 'QUOTE_NOT_FOUND', 'Solar quotation not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, quote.branch_id);
+        if (requestedBranchId && requestedBranchId !== quote.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Quotation belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_install_projects'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
         if (quote.status === 'CONVERTED' && quote.project_id) {
           throw new GuardError(409, 'ALREADY_CONVERTED', 'Quotation was already converted to a project.');
         }
@@ -894,8 +900,8 @@ export const energySolarModule: WorkerModule = {
         const stmts: D1Statement[] = [
           ctx.env.DB.prepare(
             `UPDATE energy_solar_quotes SET status = 'CONVERTED', project_id = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(projectId, nowIso, quote.id, businessId),
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(projectId, nowIso, quote.id, businessId, branchId),
           ctx.env.DB.prepare(
             `INSERT INTO energy_install_projects (
               id, business_id, branch_id, project_no, quote_id, project_name, customer_name, customer_phone,
