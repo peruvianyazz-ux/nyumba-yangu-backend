@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  Moon,
+  Palette,
+  Sun,
   Download,
   Eye,
   FileText,
@@ -52,6 +55,7 @@ import {
   listAllVerticalDocGuides,
 } from '../shared/appDocumentation.ts';
 import { validateUsernamePolicy } from '../shared/usernamePolicy.ts';
+import { getUiThemePreference, setUiThemePreference, type UiThemePreference } from '../lib/uiPreferences.ts';
 
 function resolveVerticalDocId(raw?: string | null): BusinessVerticalId {
   if (raw && BUSINESS_VERTICALS.some((v) => v.id === raw)) {
@@ -70,7 +74,7 @@ import {
 
 interface AccountAndHelpModalProps {
   open: boolean;
-  initialTab?: 'account' | 'help' | 'admin';
+  initialTab?: 'account' | 'help' | 'admin' | 'personalization';
   onClose: () => void;
   session: SessionInfo;
   lastSynced: string | null;
@@ -125,7 +129,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   onEnableEncryption,
   onDisableEncryption,
 }) => {
-  const [tab, setTab] = useState<'account' | 'help' | 'admin'>(initialTab);
+  const [tab, setTab] = useState<'account' | 'help' | 'admin' | 'personalization'>(initialTab);
+  const [uiTheme, setUiTheme] = useState<UiThemePreference>(getUiThemePreference);
   const [newUsername, setNewUsername] = useState(session.username);
   const [currPass, setCurrPass] = useState('');
   const [newPass, setNewPass] = useState('');
@@ -193,6 +198,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   useEffect(() => {
     if (open) {
       setTab(initialTab);
+      setUiTheme(getUiThemePreference());
       setNewUsername(session.username);
       setFeedback(null);
       setShowDeleteConfirm(false);
@@ -535,7 +541,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       <div className="w-full max-w-3xl bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[92vh]">
         {/* Modal Header & Tabs */}
         <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1 sm:gap-1.5 min-w-0 flex-1">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch gap-1 sm:gap-1.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => {
@@ -550,6 +556,19 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
               <span className="truncate">
                 Settings<span className="hidden sm:inline"> &amp; Account</span>
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFeedback(null);
+                setTab('personalization');
+              }}
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
+                tab === 'personalization' ? 'bg-[#334155] text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Personalization</span>
             </button>
             <button
               type="button"
@@ -605,6 +624,54 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
             >
               {feedback.text}
             </div>
+          )}
+
+          {tab === 'personalization' && (
+            <section className="maze-glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
+              <div>
+                <p className="text-sm font-bold text-slate-900">Appearance</p>
+                <p className="text-xs text-slate-500 mt-1">Choose the look that is comfortable for your day. Your choice is saved on this device.</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="group" aria-label="App colour theme">
+                <button
+                  type="button"
+                  aria-pressed={uiTheme === 'light'}
+                  onClick={() => {
+                    setUiTheme('light');
+                    setUiThemePreference('light');
+                  }}
+                  className={`rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500 ${
+                    uiTheme === 'light' ? 'border-slate-700 bg-white shadow-md ring-2 ring-slate-300' : 'border-slate-200 bg-white/60 hover:border-slate-400'
+                  }`}
+                >
+                  <span className="block h-20 rounded-lg border border-slate-200 bg-gradient-to-br from-white via-slate-100 to-slate-200 p-2">
+                    <span className="block h-3 w-1/2 rounded bg-slate-800/80" />
+                    <span className="mt-2 block h-8 rounded bg-white shadow-sm" />
+                  </span>
+                  <span className="mt-3 flex items-center gap-2 text-sm font-semibold text-slate-900"><Sun className="h-4 w-4" /> Light</span>
+                  <span className="mt-1 block text-xs text-slate-500">Bright surfaces and soft contrast</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={uiTheme === 'dark'}
+                  onClick={() => {
+                    setUiTheme('dark');
+                    setUiThemePreference('dark');
+                  }}
+                  className={`rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500 ${
+                    uiTheme === 'dark' ? 'border-slate-300 bg-[#171B20] shadow-md ring-2 ring-slate-500' : 'border-slate-700 bg-[#171B20]/90 hover:border-slate-400'
+                  }`}
+                >
+                  <span className="block h-20 rounded-lg border border-slate-600 bg-gradient-to-br from-[#171B20] via-[#242B33] to-[#3A444E] p-2">
+                    <span className="block h-3 w-1/2 rounded bg-slate-100/80" />
+                    <span className="mt-2 block h-8 rounded border border-white/10 bg-[#303942]" />
+                  </span>
+                  <span className="mt-3 flex items-center gap-2 text-sm font-semibold text-white"><Moon className="h-4 w-4" /> Dark</span>
+                  <span className="mt-1 block text-xs text-slate-300">Deep charcoal surfaces and muted highlights</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">Some specialised workspaces retain their own status and business colours for clarity.</p>
+            </section>
           )}
 
           {tab === 'account' && (

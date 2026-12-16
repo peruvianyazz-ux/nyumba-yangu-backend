@@ -47,6 +47,7 @@ import {
   wrapDekWithPassword,
 } from './lib/crypto.ts';
 import { firebaseSignOut, testConnection } from './lib/firebase.ts';
+import { applyUiThemePreference, getUiThemePreference } from './lib/uiPreferences.ts';
 import {
   IS_BUSINESS_FLAVOR,
   IS_CONSUMER_FLAVOR,
@@ -176,6 +177,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('calendar');
   const [calendarResetSeq, setCalendarResetSeq] = useState(0);
 
+  useEffect(() => {
+    applyUiThemePreference(getUiThemePreference());
+  }, []);
+
   const scrollViewportToTop = useCallback((smooth = false) => {
     if (typeof window === 'undefined') return;
     const behavior: ScrollBehavior = smooth ? 'smooth' : 'auto';
@@ -227,7 +232,7 @@ export default function App() {
   const [hasUnreadChat, setHasUnreadChat] = useState(false);
   const [accountModal, setAccountModal] = useState<{
     open: boolean;
-    tab: 'account' | 'help' | 'admin';
+    tab: 'account' | 'help' | 'admin' | 'personalization';
   }>({ open: false, tab: 'account' });
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const [purchasePrefill, setPurchasePrefill] = useState<PurchasePrefill | null>(null);
@@ -325,7 +330,7 @@ export default function App() {
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isVendor ? '#2EAB48' : '#1F5FCF');
+      metaTheme.setAttribute('content', isVendor ? '#2EAB48' : '#64748B');
     }
     const faviconEl = document.querySelector('link[rel="icon"]');
     if (faviconEl) {
