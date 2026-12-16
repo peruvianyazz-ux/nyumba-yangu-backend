@@ -331,11 +331,11 @@ async function assertHardwareProjectBranch(
     .bind(businessId, projectId)
     .first<{ branch_id: string }>();
   const boqProjects = await db
-    .prepare('SELECT branch_id FROM hw_boqs WHERE business_id = ? AND project_id = ? LIMIT 20')
+    .prepare('SELECT branch_id FROM hw_boqs WHERE business_id = ? AND project_id = ?')
     .bind(businessId, projectId)
     .all<{ branch_id: string }>();
   const quotationProjects = await db
-    .prepare('SELECT branch_id FROM hw_quotations WHERE business_id = ? AND project_id = ? LIMIT 20')
+    .prepare('SELECT branch_id FROM hw_quotations WHERE business_id = ? AND project_id = ?')
     .bind(businessId, projectId)
     .all<{ branch_id: string }>();
   const branches = [
