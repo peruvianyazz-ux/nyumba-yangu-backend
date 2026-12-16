@@ -137,7 +137,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
       )}
 
       {variant === 'row_break' ? (
-        <div className="rounded-2xl border border-[#E5E7EB] bg-gradient-to-br from-[#FFFFFF] via-[#FFFBF7] to-[#FFF3EB] p-3 sm:p-4 shadow-xs space-y-3">
+        <div className="rounded-2xl border border-[#E5E7EB] bg-[#FFFBF7] p-3 sm:p-4 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E03A26] text-white text-[11px] font-bold tracking-tight shrink-0">

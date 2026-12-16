@@ -1146,38 +1146,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </section>
         )}
 
-        {/* Calendar Card (Glassmorphic Ocean-Teal + Warm Golden Aura) */}
+        {/* Calendar Card (Frosted Graphite) */}
         {showCalendarSection && (
           <section
             ref={calendarSectionRef}
             aria-label="Purchase, Subscription and Restock Calendar"
             className="lg:col-span-7 relative overflow-hidden rounded-[28px] p-4 sm:p-6 shadow-[0_24px_60px_rgba(9,32,42,0.28)] flex flex-col"
             style={{
-              background: 'linear-gradient(155deg, #0E3A47 0%, #0C2B37 48%, #091E29 100%)',
+              background: '#26343D',
             }}
           >
-            {/* Ambient warm golden orbs glowing softly behind the frosted glass */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-2 right-3 sm:top-4 sm:right-5 w-32 h-32 sm:w-40 sm:h-40 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(235, 203, 126, 0.92) 0%, rgba(217, 180, 92, 0.52) 55%, rgba(217, 180, 92, 0) 76%)',
-                filter: 'blur(2px)',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-16 -right-12 w-72 h-72 sm:w-88 sm:h-88 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(214, 177, 94, 0.55) 0%, rgba(192, 152, 72, 0.28) 48%, rgba(192, 152, 72, 0) 75%)',
-                filter: 'blur(28px)',
-              }}
-            />
-
             {/* Main Frosted Glass Calendar Frame */}
-            <div className="relative z-10 rounded-[26px] border border-white/25 bg-[#123D49]/35 backdrop-blur-2xl px-4 py-4 sm:px-6 sm:py-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_18px_42px_rgba(6,22,30,0.34)]">
+            <div className="relative z-10 rounded-[26px] border border-white/25 bg-white/[0.055] backdrop-blur-2xl px-4 py-4 sm:px-6 sm:py-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_18px_42px_rgba(6,22,30,0.34)]">
               {/* Top Colored-Dot Legend (Bought · Depleted · Trip / Plan + Sub · Event) */}
               <div
                 aria-label="Calendar dot color legend"

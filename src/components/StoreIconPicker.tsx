@@ -378,25 +378,25 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
     </div>
   ) : isAnnouncements ? (
     <div
-      className={`${dims.box} bg-gradient-to-br from-cyan-400 via-blue-500 to-slate-700 text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
+      className={`${dims.box} bg-[#64748B] text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
     >
       <Megaphone className={dims.icon} />
     </div>
   ) : isSupport ? (
     <div
-      className={`${dims.box} bg-gradient-to-br from-blue-500 to-slate-700 text-white flex items-center justify-center shadow-sm border border-white/25`}
+      className={`${dims.box} bg-[#536779] text-white flex items-center justify-center shadow-sm border border-white/25`}
     >
       <Sparkles className={dims.icon} />
     </div>
   ) : role === 'vendor' ? (
     <div
-      className={`${dims.box} bg-gradient-to-br bg-emerald-600 text-white flex items-center justify-center shadow-sm border border-white/20`}
+      className={`${dims.box} bg-emerald-600 text-white flex items-center justify-center shadow-sm border border-white/20`}
     >
       <Store className={dims.icon} />
     </div>
   ) : (
     <div
-      className={`${dims.box} bg-gradient-to-br bg-slate-700 text-white font-bold ${dims.text} flex items-center justify-center shadow-sm border border-white/20`}
+      className={`${dims.box} bg-slate-700 text-white font-bold ${dims.text} flex items-center justify-center shadow-sm border border-white/20`}
     >
       {initials}
     </div>
