@@ -82,7 +82,7 @@ function requireConsolidatedScope(ctx: BusinessContext): void {
 }
 
 function branchScopedIdempotencyKey(branchId: string, key: string): string {
-  return `${branchId}:${key.slice(0, 79)}`.slice(0, 128);
+  return `${branchId}:${key}`;
 }
 
 function requireIdempotencyKey(
