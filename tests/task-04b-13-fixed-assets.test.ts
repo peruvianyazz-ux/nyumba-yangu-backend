@@ -327,8 +327,8 @@ test('fixed-asset branch-sensitive routes declare gateway scope', () => {
 
 test('fixed-asset depreciation selects, deduplicates and updates only the requested branch', () => {
   const source = readFileSync('worker/modules/fixedAssets/routes.ts', 'utf8');
-  assert.match(source, /WHERE business_id = \\? AND branch_id = \\? AND status IN \\('ACTIVE', 'IMPAIRED'\\)/);
-  assert.match(source, /FROM fixed_asset_depreciation_lines l\\s+INNER JOIN fixed_assets a ON a\\.id = l\\.asset_id AND a\\.business_id = l\\.business_id\\s+WHERE l\\.business_id = \\? AND l\\.period_ym = \\? AND a\\.branch_id = \\?/);
+  assert.match(source, /WHERE business_id = \? AND branch_id = \? AND status IN \('ACTIVE', 'IMPAIRED'\)/);
+  assert.match(source, /FROM fixed_asset_depreciation_lines l\s+INNER JOIN fixed_assets a ON a\.id = l\.asset_id AND a\.business_id = l\.business_id\s+WHERE l\.business_id = \? AND l\.period_ym = \? AND a\.branch_id = \?/);
 });
 
 
