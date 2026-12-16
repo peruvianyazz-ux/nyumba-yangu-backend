@@ -930,9 +930,9 @@ export const taxModule: WorkerModule = {
       }
 
       const [skuRow, catRow] = await Promise.all([
-        env.DB.prepare('SELECT id, sku_code, name, item_cls_cd FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
+        env.DB.prepare('SELECT id, branch_id, sku_code, name, item_cls_cd FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
           .bind(businessId, skuId)
-          .first<{ id: string; sku_code: string; name: string; item_cls_cd: string | null }>(),
+          .first<{ id: string; branch_id: string; sku_code: string; name: string; item_cls_cd: string | null }>(),
         env.DB.prepare('SELECT id, jurisdiction_id FROM tax_categories WHERE business_id = ? AND id = ? LIMIT 1')
           .bind(businessId, taxCategoryId)
           .first<{ id: string; jurisdiction_id: string }>(),
@@ -941,6 +941,7 @@ export const taxModule: WorkerModule = {
       if (!skuRow) {
         throw new GuardError(404, 'SKU_NOT_FOUND', `Product '${skuId}' not found for this business.`);
       }
+      requirePermission(ctx, 'ledger.post', skuRow.branch_id);
       if (!catRow || catRow.jurisdiction_id !== jurisdictionId) {
         throw new GuardError(404, 'TAX_CATEGORY_NOT_FOUND', 'Tax category not found under selected jurisdiction.');
       }
