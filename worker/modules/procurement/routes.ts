@@ -2109,7 +2109,7 @@ export const procurementModule: WorkerModule = {
         ]);
         const policy = resolveProcurementPolicyBundle(rules, {
           business_id: businessId,
-          branch_id: poRow.branch_id,
+          branch_id: poBranchId,
           as_of_date: receivedDate,
         });
 
@@ -2119,7 +2119,7 @@ export const procurementModule: WorkerModule = {
           po_no: poRow.po_no,
           business_id: businessId,
           legal_entity_id: poRow.legal_entity_id,
-          branch_id: poRow.branch_id,
+          branch_id: poBranchId,
           received_date: receivedDate,
           supplier_name: poRow.supplier_name,
           accepted_value_minor: validated.accepted_value_minor,
@@ -2302,7 +2302,7 @@ export const procurementModule: WorkerModule = {
           id: grnId,
           business_id: businessId,
           legal_entity_id: poRow.legal_entity_id,
-          branch_id: poRow.branch_id,
+          branch_id: poBranchId,
           warehouse_id: poRow.warehouse_id,
           grn_no: grnNo,
           po_id: poRow.id,
@@ -2362,7 +2362,7 @@ export const procurementModule: WorkerModule = {
 
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId: poBranchId,
           actorUid,
           actorRole: ctx.role,
           eventType: 'procurement.grn.post',
