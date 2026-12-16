@@ -641,7 +641,7 @@ test('Energy Solar route handlers retain branch predicates, parent checks, and s
     ["router.post('/api/v2/energy-solar/fuel/reconcile'", "router.post('/api/v2/energy-solar/lcoe-scenarios'", "ledger.post"],
     ["router.post('/api/v2/energy-solar/lcoe-scenarios'", "router.post('/api/v2/energy-solar/licences'", "reports.view"],
     ["router.post('/api/v2/energy-solar/licences'", "router.post('/api/v2/energy-solar/policies'", "branches.manage"],
-    ["router.post('/api/v2/energy-solar/policies'", "\\n    });\\n  },\\n};", "branches.manage"],
+    ["router.post('/api/v2/energy-solar/policies'", "return router;", "branches.manage"],
   ];
   for (const [start, end, permission] of branchWrites) {
     const block = routeBlock(start, end);
@@ -670,7 +670,7 @@ test('Energy Solar route handlers retain branch predicates, parent checks, and s
   assert.ok(source.includes("equipment.branch_id !== branchId"), 'PAYG equipment serial links must remain in the requested branch');
   assert.ok(source.includes("existingSerial.branch_id !== branchId"), 'equipment serials cannot move between branches');
   assert.ok(source.includes("rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*'"));
-  const arrearsPolicy = policies.split('\\n').find((line) => line.includes('"POST /api/v2/energy-solar/payg/evaluate-arrears"'));
+  const arrearsPolicy = policies.split('\n').find((line) => line.includes('"POST /api/v2/energy-solar/payg/evaluate-arrears"'));
   assert.ok(arrearsPolicy?.includes('"branchScope":"consolidated"'), 'arrears evaluation must be consolidated-only');
   assert.ok(source.includes('checkEnergySolarConsolidatedReplay'));
 });
