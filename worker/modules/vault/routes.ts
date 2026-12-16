@@ -6,7 +6,7 @@ import {
   type VaultCategory,
   type VaultDocumentRecord,
 } from '../../../src/shared/vault/contractVault.ts';
-import { GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
+import { GuardError, jsonResponse, requireBusiness, requirePermission, resolveConsolidatedOrBranchScope } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
   checkIdempotencyReplay,
@@ -59,8 +59,11 @@ export const vaultContractsModule: WorkerModule = {
   register(router) {
     router.get('/api/v2/vault-contracts', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      const branchClause = branchScope === '__consolidated__' ? '' : ' AND branch_id = ?';
+      const branchBinds = branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope];
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const categoryFilter = cleanText(url.searchParams.get('category'), 40)?.toUpperCase() || '';
       const alertFilter = cleanText(url.searchParams.get('alert_state'), 24)?.toUpperCase() || '';
@@ -74,20 +77,20 @@ export const vaultContractsModule: WorkerModule = {
                   expiry_date, reminder_days_before, vault_status, owner_uid, notes,
                   last_reminded_at, archived_at, created_at, updated_at
            FROM documents
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
              AND (kind IN ('uploaded_document', 'vault_file') OR vault_category IS NOT NULL OR expiry_date IS NOT NULL)
            ORDER BY CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END, expiry_date ASC, created_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(...branchBinds)
           .all<VaultDocumentRecord>(),
         env.DB.prepare(
           `SELECT * FROM document_expiry_reminders
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY CASE WHEN status IN ('PENDING', 'SENT') THEN 0 ELSE 1 END, remind_on_date DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(...branchBinds)
           .all<DocumentExpiryReminderRecord>(),
       ]);
 
@@ -302,6 +305,7 @@ export const vaultContractsModule: WorkerModule = {
         .bind(businessId, docId)
         .first<VaultDocumentRecord>();
       if (!existing) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Vault document not found.');
+      requirePermission(ctx, 'purchases.create', existing.branch_id);
 
       const expiryDate =
         body.expiry_date !== undefined ? cleanText(body.expiry_date, 10) : existing.expiry_date;
@@ -365,6 +369,10 @@ export const vaultContractsModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'purchases.create', branchScope === '__consolidated__' ? undefined : branchScope);
+      const branchClause = branchScope === '__consolidated__' ? '' : ' AND branch_id = ?';
+      const branchBinds = branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope];
       const idempotencyKey = extractIdempotencyKey(request, body);
       if (idempotencyKey) {
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -385,14 +393,14 @@ export const vaultContractsModule: WorkerModule = {
                 expiry_date, reminder_days_before, vault_status, owner_uid, notes,
                 last_reminded_at, archived_at, created_at, updated_at
          FROM documents
-         WHERE business_id = ?
+         WHERE business_id = ?${branchClause}
            AND expiry_date IS NOT NULL
            AND vault_status != 'ARCHIVED'
            AND archived_at IS NULL
          ORDER BY expiry_date ASC
          LIMIT 50`
       )
-        .bind(businessId)
+        .bind(...branchBinds)
         .all<VaultDocumentRecord>();
 
       const stmts: D1Statement[] = [];
@@ -505,6 +513,13 @@ export const vaultContractsModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const nextStatus = body.status === 'DISMISSED' ? 'DISMISSED' : 'ACKNOWLEDGED';
+      const reminder = await env.DB.prepare(
+        'SELECT branch_id FROM document_expiry_reminders WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, remId)
+        .first<{ branch_id: string }>();
+      if (!reminder) throw new GuardError(404, 'REMINDER_NOT_FOUND', 'Expiry reminder not found.');
+      requirePermission(ctx, 'purchases.create', reminder.branch_id);
 
       const info = await env.DB.prepare(
         `UPDATE document_expiry_reminders
