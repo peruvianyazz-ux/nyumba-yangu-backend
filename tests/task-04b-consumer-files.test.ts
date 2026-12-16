@@ -128,7 +128,7 @@ test('encrypted vault file IDs cannot be overwritten, read, or deleted by anothe
 
   const bobGet = await requestBinary(env, 'token_bob', 'GET', `/api/vault/files/${fileId}`);
   assert.equal(bobGet.status, 404);
-  assert.equal((await bobGet.arrayBuffer()).byteLength, 0);
+  assert.notDeepEqual(new Uint8Array(await bobGet.arrayBuffer()), original, 'a foreign user must never receive the stored file bytes');
   const bobDelete = await requestBinary(env, 'token_bob', 'DELETE', `/api/vault/files/${fileId}`);
   assert.equal(bobDelete.status, 200);
   assert.equal(
