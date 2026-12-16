@@ -270,7 +270,7 @@ function scopedHardwareIdempotencyKey(branchId: string, requestKey: string): str
 
 function requireHardwareBranchPermission(
   ctx: Parameters<typeof requirePermission>[0],
-  permission: string,
+  permission: Parameters<typeof requirePermission>[1],
   branchId: string
 ): void {
   if (branchId === '*') {
@@ -357,9 +357,9 @@ export const hardwareModule: WorkerModule = {
     // 1. Bootstrap full workspace (bounded queries)
     router.get('/api/v2/hardware/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
@@ -384,14 +384,14 @@ export const hardwareModule: WorkerModule = {
         matIssuesRes,
       ] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM hw_policy_rules WHERE business_id = ? ORDER BY rule_key ASC, effective_from DESC LIMIT 50'
+          'SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') ORDER BY rule_key ASC, effective_from DESC LIMIT 50'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_tax_rules WHERE business_id = ? ORDER BY tax_code ASC, effective_from DESC LIMIT 30'
+          'SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') ORDER BY tax_code ASC, effective_from DESC LIMIT 30'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareTaxRuleRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_dimensional_items WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 120'
@@ -409,9 +409,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<HardwareCuttingJobRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_contractors WHERE business_id = ? ORDER BY company_name ASC LIMIT 100'
+          'SELECT * FROM hw_contractors WHERE business_id = ? AND branch_id = ? ORDER BY company_name ASC LIMIT 100'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareContractorRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_boqs WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 60'
@@ -419,9 +419,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<HardwareBoqRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_boq_lines WHERE business_id = ? ORDER BY line_no ASC LIMIT 300'
+          'SELECT l.* FROM hw_boq_lines l INNER JOIN hw_boqs b ON b.business_id = l.business_id AND b.id = l.boq_id WHERE l.business_id = ? AND b.branch_id = ? ORDER BY line_no ASC LIMIT 300'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareBoqLineRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_quotations WHERE business_id = ? AND branch_id = ? ORDER BY quote_date DESC, created_at DESC LIMIT 60'
@@ -429,9 +429,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<HardwareQuotationRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_quotation_lines WHERE business_id = ? ORDER BY line_no ASC LIMIT 300'
+          'SELECT l.* FROM hw_quotation_lines l INNER JOIN hw_quotations q ON q.business_id = l.business_id AND q.id = l.quotation_id WHERE l.business_id = ? AND q.branch_id = ? ORDER BY line_no ASC LIMIT 300'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareQuotationLineRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_stock_reservations WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 120'
@@ -444,9 +444,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<HardwareDeliveryRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_supplier_quotes WHERE business_id = ? ORDER BY normalized_base_price_minor ASC LIMIT 120'
+          'SELECT * FROM hw_supplier_quotes WHERE business_id = ? AND branch_id = ? ORDER BY normalized_base_price_minor ASC LIMIT 120'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareSupplierQuoteRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_project_invoices WHERE business_id = ? AND branch_id = ? ORDER BY invoice_date DESC, created_at DESC LIMIT 80'
