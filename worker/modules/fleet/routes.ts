@@ -1225,10 +1225,14 @@ export const fleetModule: WorkerModule = {
       if (scheduleId) {
         const sched = await env.DB
           .prepare(
-            'SELECT * FROM fleet_maintenance_schedules WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT * FROM fleet_maintenance_schedules WHERE business_id = ? AND id = ? AND branch_id = ? AND vehicle_id = ? LIMIT 1'
           )
-          .bind(businessId, scheduleId)
+          .bind(businessId, scheduleId, branchId, vehicleId)
           .first<FleetMaintenanceScheduleRecord>();
+        if (!sched || sched.vehicle_id !== vehicleId) {
+          throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Maintenance schedule not found.');
+        }
+        assertFleetParentBranch(ctx, branchId, sched.branch_id, 'Maintenance schedule');
         if (sched) {
           const nextKm = odometerKm + Number(sched.interval_km || 0);
           const nextDate =
@@ -1240,9 +1244,9 @@ export const fleetModule: WorkerModule = {
               .prepare(
                 `UPDATE fleet_maintenance_schedules
                  SET last_service_km = ?, last_service_date = ?, next_due_km = ?, next_due_date = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND branch_id = ? AND vehicle_id = ?`
               )
-              .bind(odometerKm, serviceDate, nextKm, nextDate, nowIso, businessId, scheduleId)
+              .bind(odometerKm, serviceDate, nextKm, nextDate, nowIso, businessId, scheduleId, branchId, vehicleId)
           );
         }
       }
@@ -1471,6 +1475,24 @@ export const fleetModule: WorkerModule = {
           .all<FleetPolicyRuleRecord>(),
       ]);
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
+      const driverId = cleanText(body.driver_id, 64);
+      const tripId = cleanText(body.trip_id, 64);
+      if (driverId) {
+        const driver = await env.DB
+          .prepare('SELECT id FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, driverId, branchId)
+          .first<{ id: string }>();
+        if (!driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Driver not found.');
+      }
+      if (tripId) {
+        const trip = await env.DB
+          .prepare('SELECT vehicle_id, driver_id FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, tripId, branchId)
+          .first<{ vehicle_id: string; driver_id: string | null }>();
+        if (!trip || trip.vehicle_id !== vehicleId || (driverId && trip.driver_id && trip.driver_id !== driverId)) {
+          throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
+        }
+      }
 
       const fillDate = cleanIsoDate(body.fill_date, todayIsoDate());
       const litresMilli = Math.max(1, cleanInt(body.litres_milli, 0));
@@ -1558,8 +1580,8 @@ export const fleetModule: WorkerModule = {
         business_id: businessId,
         branch_id: branchId,
         vehicle_id: vehicleId,
-        driver_id: cleanText(body.driver_id, 64),
-        trip_id: cleanText(body.trip_id, 64),
+        driver_id: driverId,
+        trip_id: tripId,
         fill_date: fillDate,
         station_name: cleanText(body.station_name, 80),
         fuel_type: fuelType,
