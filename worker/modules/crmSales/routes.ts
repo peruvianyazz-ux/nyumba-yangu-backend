@@ -79,6 +79,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -118,6 +119,27 @@ function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
 
 function resolveBranchId(ctx: BusinessContext, requested: unknown): string {
   return resolveTenantBranchId(ctx, requested);
+}
+
+function assertRecordBranchScope(
+  branchScope: string,
+  recordBranchId: string | null | undefined,
+  label = 'Record'
+): void {
+  if (branchScope !== '__consolidated__' && (recordBranchId || 'main') !== branchScope) {
+    throw new GuardError(403, 'FORBIDDEN', `${label} belongs to another branch.`);
+  }
+}
+
+function assertOptionalSameBranch(
+  requestedBranch: unknown,
+  recordBranchId: string | null | undefined,
+  label = 'Record'
+): void {
+  const clean = cleanText(requestedBranch, 48);
+  if (clean && (recordBranchId || 'main') !== clean) {
+    throw new GuardError(403, 'FORBIDDEN', `${label} belongs to another branch.`);
+  }
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -300,7 +322,8 @@ async function ensureCrmCoaAccounts(
 async function ensureCrmPolicyRulesSeeded(
   db: Env['DB'],
   businessId: string,
-  actorUid: string | null = null
+  actorUid: string | null = null,
+  branchId?: string
 ): Promise<CrmPolicyRuleRow[]> {
   const countRow = await db
     .prepare('SELECT COUNT(*) AS cnt FROM crm_policy_rules WHERE business_id = ?')
@@ -340,15 +363,25 @@ async function ensureCrmPolicyRulesSeeded(
     );
   }
 
-  const res = await db
-    .prepare(
-      `SELECT * FROM crm_policy_rules
-       WHERE business_id = ?
-       ORDER BY rule_key ASC, effective_from DESC
-       LIMIT 60`
-    )
-    .bind(businessId)
-    .all<CrmPolicyRuleRow>();
+  const res = branchId
+    ? await db
+        .prepare(
+          `SELECT * FROM crm_policy_rules
+           WHERE business_id = ? AND branch_id IN (?, '*')
+           ORDER BY rule_key ASC, effective_from DESC
+           LIMIT 60`
+        )
+        .bind(businessId, branchId)
+        .all<CrmPolicyRuleRow>()
+    : await db
+        .prepare(
+          `SELECT * FROM crm_policy_rules
+           WHERE business_id = ?
+           ORDER BY rule_key ASC, effective_from DESC
+           LIMIT 60`
+        )
+        .bind(businessId)
+        .all<CrmPolicyRuleRow>();
   return res.results || [];
 }
 
@@ -674,9 +707,18 @@ export const crmSalesModule: WorkerModule = {
     // 1. Effective-Dated Commercial Policy Rules
     router.get('/api/v2/crm/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'), {
+        allowStar: true,
+      });
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const rules = await ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid);
+      const rules = await ensureCrmPolicyRulesSeeded(
+        env.DB,
+        businessId,
+        ctx.uid,
+        isBranchScoped ? branchScope : undefined
+      );
       return jsonResponse({ ok: true, business_id: businessId, rules });
     });
 
@@ -684,8 +726,11 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = cleanText(body.branch_id, 48) || '*';
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, {
+        allowStar: true,
+      });
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
+      requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -713,7 +758,21 @@ export const crmSalesModule: WorkerModule = {
           : 'VERIFIED';
       const active = body.active === false || body.active === 0 ? 0 : 1;
       const nowIso = new Date().toISOString();
-      const ruleId = cleanText(body.id, 64) || nextId('crmpol');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existingRule = await env.DB.prepare(
+          'SELECT business_id, branch_id FROM crm_policy_rules WHERE id = ? LIMIT 1'
+        )
+          .bind(requestedId)
+          .first<{ business_id: string; branch_id: string }>();
+        if (existingRule) {
+          if (existingRule.business_id !== businessId) {
+            throw new GuardError(403, 'FORBIDDEN', 'CRM policy rule belongs to another business.');
+          }
+          assertRecordBranchScope(branchScope, existingRule.branch_id, 'CRM policy rule');
+        }
+      }
+      const ruleId = requestedId || nextId('crmpol');
 
       const rule: CrmPolicyRuleRow = {
         id: ruleId,
@@ -770,27 +829,30 @@ export const crmSalesModule: WorkerModule = {
     // 2. Leads & Opportunities
     router.get('/api/v2/crm/leads', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const stage = cleanText(url.searchParams.get('stage'), 24)?.toUpperCase() || null;
 
-      const res = stage
-        ? await env.DB.prepare(
-            `SELECT * FROM crm_leads
-             WHERE business_id = ? AND stage = ?
-             ORDER BY updated_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, stage)
-            .all<CrmLeadRecord>()
-        : await env.DB.prepare(
-            `SELECT * FROM crm_leads
-             WHERE business_id = ?
-             ORDER BY updated_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<CrmLeadRecord>();
+      const conditions = ['business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (stage) {
+        conditions.push('stage = ?');
+        bindings.push(stage);
+      }
+      const res = await env.DB.prepare(
+        `SELECT * FROM crm_leads
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY updated_at DESC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<CrmLeadRecord>();
       return jsonResponse({ ok: true, business_id: businessId, leads: res.results || [] });
     });
 
@@ -813,12 +875,17 @@ export const crmSalesModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_STAGE', `Invalid lead stage '${stage}'.`);
       }
 
+      const customerId = cleanText(body.customer_id, 64);
+      if (customerId) {
+        await requireCustomer(env.DB, businessId, customerId);
+      }
+
       const nowIso = new Date().toISOString();
       const lead: CrmLeadRecord = {
         id: nextId('lead'),
         business_id: businessId,
         branch_id: branchId,
-        customer_id: cleanText(body.customer_id, 64),
+        customer_id: customerId,
         name,
         phone: cleanText(body.phone, 32),
         email: cleanText(body.email, 120),
@@ -876,7 +943,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -888,6 +956,8 @@ export const crmSalesModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<CrmLeadRecord>();
       if (!lead) throw new GuardError(404, 'LEAD_NOT_FOUND', `Lead '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, lead.branch_id, 'Lead');
+      requirePermission(ctx, 'sales.create', lead.branch_id);
 
       const stage = String(body.stage || '').trim().toUpperCase() as LeadStage;
       const validStages: LeadStage[] = ['NEW', 'CONTACTED', 'QUALIFIED', 'PROPOSAL', 'WON', 'LOST'];
@@ -915,8 +985,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE crm_leads
            SET stage = ?, probability_bps = ?, notes = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(updated.stage, updated.probability_bps, updated.notes, nowIso, businessId, lead.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(updated.stage, updated.probability_bps, updated.notes, nowIso, businessId, lead.branch_id, lead.id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'crm_leads', lead.id, payload, nowIso),
       ]);
       return jsonResponse(payload);
@@ -926,8 +996,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'sales.create', branchId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -939,6 +1009,10 @@ export const crmSalesModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<CrmLeadRecord>();
       if (!lead) throw new GuardError(404, 'LEAD_NOT_FOUND', `Lead '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, lead.branch_id, 'Lead');
+      assertOptionalSameBranch(body.branch_id, lead.branch_id, 'Lead');
+      const branchId = resolveBranchId(ctx, body.branch_id ?? lead.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
 
       const coa = await ensureCrmCoaAccounts(env.DB, businessId);
       const receivableCode = resolveCrmReceivableAccount(
@@ -1008,8 +1082,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE crm_leads
            SET customer_id = ?, converted_customer_id = ?, stage = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(customer.id, customer.id, nextLeadStage, nowIso, businessId, lead.id)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(customer.id, customer.id, nextLeadStage, nowIso, businessId, lead.branch_id, lead.id)
       );
 
       let opportunity: CrmOpportunityRecord | null = null;
@@ -1083,31 +1157,33 @@ export const crmSalesModule: WorkerModule = {
 
     router.get('/api/v2/crm/opportunities', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT o.*, c.name AS customer_name
-             FROM crm_opportunities o
-             LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
-             WHERE o.business_id = ? AND o.customer_id = ?
-             ORDER BY o.updated_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<CrmOpportunityRecord>()
-        : await env.DB.prepare(
-            `SELECT o.*, c.name AS customer_name
-             FROM crm_opportunities o
-             LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
-             WHERE o.business_id = ?
-             ORDER BY o.updated_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<CrmOpportunityRecord>();
+      const conditions = ['o.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('o.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('o.customer_id = ?');
+        bindings.push(customerId);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT o.*, c.name AS customer_name
+         FROM crm_opportunities o
+         LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY o.updated_at DESC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<CrmOpportunityRecord>();
 
       return jsonResponse({ ok: true, business_id: businessId, opportunities: res.results || [] });
     });
@@ -1142,12 +1218,44 @@ export const crmSalesModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_STAGE', `Invalid opportunity stage '${stage}'.`);
       }
 
+      const leadId = cleanText(body.lead_id, 64);
+      if (leadId) {
+        const leadRow = await env.DB.prepare(
+          'SELECT id, branch_id, customer_id FROM crm_leads WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, leadId)
+          .first<{ id: string; branch_id: string; customer_id: string | null }>();
+        if (!leadRow) throw new GuardError(404, 'LEAD_NOT_FOUND', `Lead '${leadId}' not found.`);
+        if ((leadRow.branch_id || 'main') !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Lead belongs to another branch.');
+        }
+        if (leadRow.customer_id && leadRow.customer_id !== customer.id) {
+          throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Lead belongs to a different customer.');
+        }
+      }
+
+      const quotationId = cleanText(body.quotation_id, 64);
+      if (quotationId) {
+        const quoteRow = await env.DB.prepare(
+          'SELECT id, branch_id, customer_id FROM sales_quotations WHERE business_id = ? AND id = ? LIMIT 1'
+        )
+          .bind(businessId, quotationId)
+          .first<{ id: string; branch_id: string; customer_id: string }>();
+        if (!quoteRow) throw new GuardError(404, 'QUOTATION_NOT_FOUND', `Quotation '${quotationId}' not found.`);
+        if ((quoteRow.branch_id || 'main') !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Quotation belongs to another branch.');
+        }
+        if (quoteRow.customer_id !== customer.id) {
+          throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Quotation belongs to a different customer.');
+        }
+      }
+
       const nowIso = new Date().toISOString();
       const opp: CrmOpportunityRecord = {
         id: nextId('opp'),
         business_id: businessId,
         branch_id: branchId,
-        lead_id: cleanText(body.lead_id, 64),
+        lead_id: leadId,
         customer_id: customer.id,
         customer_name: customer.name,
         title,
@@ -1156,7 +1264,7 @@ export const crmSalesModule: WorkerModule = {
         probability_bps: Math.max(0, Math.min(10000, cleanIntMinor(body.probability_bps ?? 3000))),
         expected_close_date: cleanText(body.expected_close_date, 10),
         assigned_to: cleanText(body.assigned_to, 64),
-        quotation_id: cleanText(body.quotation_id, 64),
+        quotation_id: quotationId,
         lost_reason: cleanText(body.lost_reason, 160),
         notes: cleanText(body.notes, 300),
         idempotency_key: idempotencyKey,
@@ -1202,7 +1310,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1216,6 +1325,8 @@ export const crmSalesModule: WorkerModule = {
       if (!opp) {
         throw new GuardError(404, 'OPPORTUNITY_NOT_FOUND', `Opportunity '${params.id}' not found.`);
       }
+      assertRecordBranchScope(branchScope, opp.branch_id, 'Opportunity');
+      requirePermission(ctx, 'sales.create', opp.branch_id);
 
       const stage = String(body.stage || '').trim().toUpperCase() as OpportunityStage;
       const validStages: OpportunityStage[] = [
@@ -1250,13 +1361,14 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE crm_opportunities
            SET stage = ?, probability_bps = ?, lost_reason = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           updated.stage,
           updated.probability_bps,
           updated.lost_reason,
           nowIso,
           businessId,
+          opp.branch_id,
           opp.id
         ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'crm_opportunities', opp.id, payload, nowIso),
@@ -1267,31 +1379,33 @@ export const crmSalesModule: WorkerModule = {
     // 3. Quotations -> Sales Orders -> AR Invoices
     router.get('/api/v2/crm/quotations', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT q.*, c.name AS customer_name
-             FROM sales_quotations q
-             LEFT JOIN ar_customers c ON c.business_id = q.business_id AND c.id = q.customer_id
-             WHERE q.business_id = ? AND q.customer_id = ?
-             ORDER BY q.quote_date DESC, q.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<SalesQuotationRecord>()
-        : await env.DB.prepare(
-            `SELECT q.*, c.name AS customer_name
-             FROM sales_quotations q
-             LEFT JOIN ar_customers c ON c.business_id = q.business_id AND c.id = q.customer_id
-             WHERE q.business_id = ?
-             ORDER BY q.quote_date DESC, q.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<SalesQuotationRecord>();
+      const conditions = ['q.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('q.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('q.customer_id = ?');
+        bindings.push(customerId);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT q.*, c.name AS customer_name
+         FROM sales_quotations q
+         LEFT JOIN ar_customers c ON c.business_id = q.business_id AND c.id = q.customer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY q.quote_date DESC, q.created_at DESC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<SalesQuotationRecord>();
 
       return jsonResponse({ ok: true, business_id: businessId, quotations: res.results || [] });
     });
@@ -1310,12 +1424,29 @@ export const crmSalesModule: WorkerModule = {
       const customerId = cleanText(body.customer_id, 64);
       if (!customerId) throw new GuardError(400, 'MISSING_CUSTOMER', 'customer_id is required.');
       const quoteDate = cleanText(body.quote_date, 10) || new Date().toISOString().slice(0, 10);
+      const opportunityId = cleanText(body.opportunity_id, 64);
 
-      const [customer, rules, taxRules] = await Promise.all([
+      const [customer, rules, taxRules, oppRow] = await Promise.all([
         requireCustomer(env.DB, businessId, customerId),
-        ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid),
+        ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid, branchId),
         loadTaxRateRules(env.DB),
+        opportunityId
+          ? env.DB.prepare(
+              'SELECT id, branch_id, customer_id FROM crm_opportunities WHERE business_id = ? AND id = ? LIMIT 1'
+            )
+              .bind(businessId, opportunityId)
+              .first<{ id: string; branch_id: string; customer_id: string }>()
+          : Promise.resolve(null),
       ]);
+      if (opportunityId && !oppRow) {
+        throw new GuardError(404, 'OPPORTUNITY_NOT_FOUND', `Opportunity '${opportunityId}' not found.`);
+      }
+      if (oppRow && (oppRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Opportunity belongs to another branch.');
+      }
+      if (oppRow && oppRow.customer_id !== customer.id) {
+        throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Opportunity belongs to a different customer.');
+      }
 
       const rawLines = Array.isArray(body.lines) ? (body.lines as ArInvoiceLineInput[]) : [];
       let totals;
@@ -1343,7 +1474,6 @@ export const crmSalesModule: WorkerModule = {
         cleanText(body.quote_no, 48) ||
         `QT-${quoteDate.replace(/-/g, '')}-${quoteId.slice(-5).toUpperCase()}`;
       const nowIso = new Date().toISOString();
-      const opportunityId = cleanText(body.opportunity_id, 64);
       const status: QuotationStatus =
         String(body.status || 'DRAFT').toUpperCase() === 'SENT' ? 'SENT' : 'DRAFT';
 
@@ -1447,8 +1577,8 @@ export const crmSalesModule: WorkerModule = {
             `UPDATE crm_opportunities
              SET quotation_id = ?, stage = CASE WHEN stage IN ('DISCOVERY','QUALIFICATION') THEN 'PROPOSAL' ELSE stage END,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(quotation.id, nowIso, businessId, opportunityId)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(quotation.id, nowIso, businessId, branchId, opportunityId)
         );
       }
 
@@ -1472,7 +1602,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1484,6 +1615,8 @@ export const crmSalesModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<SalesQuotationRecord>();
       if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', `Quotation '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, quote.branch_id, 'Quotation');
+      requirePermission(ctx, 'sales.create', quote.branch_id);
 
       const nextStatus = String(body.status || '').trim().toUpperCase() as QuotationStatus;
       try {
@@ -1497,8 +1630,8 @@ export const crmSalesModule: WorkerModule = {
       const payload = { ok: true, business_id: businessId, quotation: updated };
       await runBatches(env.DB, [
         env.DB.prepare(
-          `UPDATE sales_quotations SET status = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-        ).bind(nextStatus, nowIso, businessId, quote.id),
+          `UPDATE sales_quotations SET status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nextStatus, nowIso, businessId, quote.branch_id, quote.id),
         buildIdempotencyStatement(
           env.DB,
           businessId,
@@ -1516,25 +1649,27 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
-      const [quote, linesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM sales_quotations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<SalesQuotationRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM sales_quotation_lines
-           WHERE business_id = ? AND quotation_id = ?
-           ORDER BY line_no ASC LIMIT 100`
-        )
-          .bind(businessId, params.id)
-          .all<SalesLineRecord>(),
-      ]);
+      const quote = await env.DB.prepare('SELECT * FROM sales_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<SalesQuotationRecord>();
       if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', `Quotation '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, quote.branch_id, 'Quotation');
+      requirePermission(ctx, 'sales.create', quote.branch_id);
+
+      const linesRes = await env.DB.prepare(
+        `SELECT * FROM sales_quotation_lines
+         WHERE business_id = ? AND branch_id = ? AND quotation_id = ?
+         ORDER BY line_no ASC LIMIT 100`
+      )
+        .bind(businessId, quote.branch_id, quote.id)
+        .all<SalesLineRecord>();
       if (quote.converted_order_id) {
         throw new GuardError(409, 'ALREADY_CONVERTED', 'Quotation was already converted to an order.');
       }
@@ -1639,8 +1774,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE sales_quotations
            SET status = 'CONVERTED_ORDER', converted_order_id = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(order.id, nowIso, businessId, quote.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(order.id, nowIso, businessId, quote.branch_id, quote.id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'sales_orders', order.id, payload, nowIso),
       ];
       await runBatches(env.DB, stmts);
@@ -1663,25 +1798,27 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
-      const [quote, linesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM sales_quotations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<SalesQuotationRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM sales_quotation_lines
-           WHERE business_id = ? AND quotation_id = ?
-           ORDER BY line_no ASC LIMIT 100`
-        )
-          .bind(businessId, params.id)
-          .all<SalesLineRecord>(),
-      ]);
+      const quote = await env.DB.prepare('SELECT * FROM sales_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<SalesQuotationRecord>();
       if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', `Quotation '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, quote.branch_id, 'Quotation');
+      requirePermission(ctx, 'ledger.post', quote.branch_id);
+
+      const linesRes = await env.DB.prepare(
+        `SELECT * FROM sales_quotation_lines
+         WHERE business_id = ? AND branch_id = ? AND quotation_id = ?
+         ORDER BY line_no ASC LIMIT 100`
+      )
+        .bind(businessId, quote.branch_id, quote.id)
+        .all<SalesLineRecord>();
       if (quote.converted_invoice_id) {
         throw new GuardError(409, 'ALREADY_INVOICED', 'Quotation was already converted to an invoice.');
       }
@@ -1712,8 +1849,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE sales_quotations
            SET status = 'CONVERTED_INVOICE', updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nowIso, businessId, quote.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nowIso, businessId, quote.branch_id, quote.id),
       ];
 
       const { invoice, journalId } = await createArInvoiceAndPostGl(env.DB, {
@@ -1734,15 +1871,15 @@ export const crmSalesModule: WorkerModule = {
       const payload = { ok: true, business_id: businessId, quotation_id: quote.id, invoice, journal_id: journalId };
       const postUpdateStmts: D1Statement[] = [
         env.DB.prepare(
-          `UPDATE sales_quotations SET converted_invoice_id = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-        ).bind(invoice.id, nowIso, businessId, quote.id),
+          `UPDATE sales_quotations SET converted_invoice_id = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(invoice.id, nowIso, businessId, quote.branch_id, quote.id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'sales_quotations', quote.id, payload, nowIso),
       ];
       if (quote.opportunity_id) {
         postUpdateStmts.push(
           env.DB.prepare(
-            `UPDATE crm_opportunities SET stage = 'WON', probability_bps = 10000, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(nowIso, businessId, quote.opportunity_id)
+            `UPDATE crm_opportunities SET stage = 'WON', probability_bps = 10000, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nowIso, businessId, quote.branch_id, quote.opportunity_id)
         );
       }
       await runBatches(env.DB, postUpdateStmts);
@@ -1752,31 +1889,33 @@ export const crmSalesModule: WorkerModule = {
 
     router.get('/api/v2/crm/orders', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT o.*, c.name AS customer_name
-             FROM sales_orders o
-             LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
-             WHERE o.business_id = ? AND o.customer_id = ?
-             ORDER BY o.order_date DESC, o.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<SalesOrderRecord>()
-        : await env.DB.prepare(
-            `SELECT o.*, c.name AS customer_name
-             FROM sales_orders o
-             LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
-             WHERE o.business_id = ?
-             ORDER BY o.order_date DESC, o.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<SalesOrderRecord>();
+      const conditions = ['o.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('o.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('o.customer_id = ?');
+        bindings.push(customerId);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT o.*, c.name AS customer_name
+         FROM sales_orders o
+         LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY o.order_date DESC, o.created_at DESC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<SalesOrderRecord>();
 
       return jsonResponse({ ok: true, business_id: businessId, orders: res.results || [] });
     });
@@ -1795,11 +1934,28 @@ export const crmSalesModule: WorkerModule = {
       const customerId = cleanText(body.customer_id, 64);
       if (!customerId) throw new GuardError(400, 'MISSING_CUSTOMER', 'customer_id is required.');
       const orderDate = cleanText(body.order_date, 10) || new Date().toISOString().slice(0, 10);
+      const quotationId = cleanText(body.quotation_id, 64);
 
-      const [customer, taxRules] = await Promise.all([
+      const [customer, taxRules, quoteRow] = await Promise.all([
         requireCustomer(env.DB, businessId, customerId),
         loadTaxRateRules(env.DB),
+        quotationId
+          ? env.DB.prepare(
+              'SELECT id, branch_id, customer_id FROM sales_quotations WHERE business_id = ? AND id = ? LIMIT 1'
+            )
+              .bind(businessId, quotationId)
+              .first<{ id: string; branch_id: string; customer_id: string }>()
+          : Promise.resolve(null),
       ]);
+      if (quotationId && !quoteRow) {
+        throw new GuardError(404, 'QUOTATION_NOT_FOUND', `Quotation '${quotationId}' not found.`);
+      }
+      if (quoteRow && (quoteRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Quotation belongs to another branch.');
+      }
+      if (quoteRow && quoteRow.customer_id !== customer.id) {
+        throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Quotation belongs to a different customer.');
+      }
 
       const rawLines = Array.isArray(body.lines) ? (body.lines as ArInvoiceLineInput[]) : [];
       let totals;
@@ -1844,7 +2000,7 @@ export const crmSalesModule: WorkerModule = {
         order_no: orderNo,
         customer_id: customer.id,
         customer_name: customer.name,
-        quotation_id: cleanText(body.quotation_id, 64),
+        quotation_id: quotationId,
         order_date: orderDate,
         expected_date: expectedDate,
         status: 'CONFIRMED',
@@ -1924,25 +2080,27 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
-      const [order, linesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM sales_orders WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<SalesOrderRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM sales_order_lines
-           WHERE business_id = ? AND order_id = ?
-           ORDER BY line_no ASC LIMIT 100`
-        )
-          .bind(businessId, params.id)
-          .all<SalesLineRecord>(),
-      ]);
+      const order = await env.DB.prepare('SELECT * FROM sales_orders WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<SalesOrderRecord>();
       if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', `Sales order '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, order.branch_id, 'Sales order');
+      requirePermission(ctx, 'ledger.post', order.branch_id);
+
+      const linesRes = await env.DB.prepare(
+        `SELECT * FROM sales_order_lines
+         WHERE business_id = ? AND branch_id = ? AND order_id = ?
+         ORDER BY line_no ASC LIMIT 100`
+      )
+        .bind(businessId, order.branch_id, order.id)
+        .all<SalesLineRecord>();
       if (order.status === 'CANCELLED') {
         throw new GuardError(409, 'ORDER_CANCELLED', 'Cancelled order cannot be invoiced.');
       }
@@ -1985,8 +2143,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE sales_orders
            SET status = 'INVOICED', invoiced_minor = ?, converted_invoice_id = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(invoice.total_minor, invoice.id, nowIso, businessId, order.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(invoice.total_minor, invoice.id, nowIso, businessId, order.branch_id, order.id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'sales_orders', order.id, payload, nowIso),
       ];
       if (order.quotation_id) {
@@ -1994,8 +2152,8 @@ export const crmSalesModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE sales_quotations
              SET status = 'CONVERTED_INVOICE', converted_invoice_id = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(invoice.id, nowIso, businessId, order.quotation_id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(invoice.id, nowIso, businessId, order.branch_id, order.quotation_id)
         );
       }
       await runBatches(env.DB, updateStmts);
@@ -2005,40 +2163,53 @@ export const crmSalesModule: WorkerModule = {
     // 4. Customer Contracts, Schedules & Renewals
     router.get('/api/v2/crm/contracts', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
+      const conditions = ['ct.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('ct.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('ct.customer_id = ?');
+        bindings.push(customerId);
+      }
+
       const [contractsRes, schedulesRes] = await Promise.all([
-        customerId
+        env.DB.prepare(
+          `SELECT ct.*, c.name AS customer_name
+           FROM customer_contracts ct
+           LEFT JOIN ar_customers c ON c.business_id = ct.business_id AND c.id = ct.customer_id
+           WHERE ${conditions.join(' AND ')}
+           ORDER BY ct.renewal_date ASC
+           LIMIT 100`
+        )
+          .bind(...bindings)
+          .all<CustomerContractRecord>(),
+        isBranchScoped
           ? env.DB.prepare(
-              `SELECT ct.*, c.name AS customer_name
-               FROM customer_contracts ct
-               LEFT JOIN ar_customers c ON c.business_id = ct.business_id AND c.id = ct.customer_id
-               WHERE ct.business_id = ? AND ct.customer_id = ?
-               ORDER BY ct.renewal_date ASC
-               LIMIT 100`
+              `SELECT s.*
+               FROM contract_payment_schedules s
+               INNER JOIN customer_contracts ct ON ct.business_id = s.business_id AND ct.id = s.contract_id
+               WHERE s.business_id = ? AND ct.branch_id = ?
+               ORDER BY s.due_date ASC, s.installment_no ASC
+               LIMIT 300`
             )
-              .bind(businessId, customerId)
-              .all<CustomerContractRecord>()
+              .bind(businessId, branchScope)
+              .all<ContractPaymentScheduleRecord>()
           : env.DB.prepare(
-              `SELECT ct.*, c.name AS customer_name
-               FROM customer_contracts ct
-               LEFT JOIN ar_customers c ON c.business_id = ct.business_id AND c.id = ct.customer_id
-               WHERE ct.business_id = ?
-               ORDER BY ct.renewal_date ASC
-               LIMIT 100`
+              `SELECT * FROM contract_payment_schedules
+               WHERE business_id = ?
+               ORDER BY due_date ASC, installment_no ASC
+               LIMIT 300`
             )
               .bind(businessId)
-              .all<CustomerContractRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM contract_payment_schedules
-           WHERE business_id = ?
-           ORDER BY due_date ASC, installment_no ASC
-           LIMIT 300`
-        )
-          .bind(businessId)
-          .all<ContractPaymentScheduleRecord>(),
+              .all<ContractPaymentScheduleRecord>(),
       ]);
 
       const byContract = new Map<string, ContractPaymentScheduleRecord[]>();
@@ -2185,7 +2356,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2203,6 +2375,8 @@ export const crmSalesModule: WorkerModule = {
       ]);
 
       if (!contract) throw new GuardError(404, 'CONTRACT_NOT_FOUND', `Contract '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, contract.branch_id, 'Contract');
+      requirePermission(ctx, 'ledger.post', contract.branch_id);
       if (!schedule) throw new GuardError(404, 'SCHEDULE_NOT_FOUND', `Schedule '${params.scheduleId}' not found.`);
       if (schedule.invoice_id || schedule.status === 'INVOICED' || schedule.status === 'PAID') {
         throw new GuardError(409, 'ALREADY_INVOICED', 'Contract installment is already billed.');
@@ -2255,8 +2429,8 @@ export const crmSalesModule: WorkerModule = {
           `UPDATE contract_payment_schedules SET invoice_id = ? WHERE business_id = ? AND id = ?`
         ).bind(invoice.id, businessId, schedule.id),
         env.DB.prepare(
-          `UPDATE customer_contracts SET updated_at = ? WHERE business_id = ? AND id = ?`
-        ).bind(nowIso, businessId, contract.id),
+          `UPDATE customer_contracts SET updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nowIso, businessId, contract.branch_id, contract.id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'contract_payment_schedules', schedule.id, payload, nowIso),
       ]);
       return jsonResponse(payload, 201);
@@ -2266,7 +2440,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2285,6 +2460,8 @@ export const crmSalesModule: WorkerModule = {
           .first<{ max_no: number | null }>(),
       ]);
       if (!contract) throw new GuardError(404, 'CONTRACT_NOT_FOUND', `Contract '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, contract.branch_id, 'Contract');
+      requirePermission(ctx, 'sales.create', contract.branch_id);
 
       const renewMonths = Math.max(1, Math.min(60, cleanIntMinor(body.term_months ?? 12)));
       const newStartDate = cleanText(body.start_date, 10) || contract.renewal_date || contract.end_date;
@@ -2327,8 +2504,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE customer_contracts
            SET end_date = ?, renewal_date = ?, total_value_minor = ?, status = 'ACTIVE', updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(newEndDate, newRenewalDate, updated.total_value_minor, nowIso, businessId, contract.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(newEndDate, newRenewalDate, updated.total_value_minor, nowIso, businessId, contract.branch_id, contract.id),
         ...generated.map((sch) =>
           env.DB.prepare(
             `INSERT INTO contract_payment_schedules (
@@ -2356,7 +2533,9 @@ export const crmSalesModule: WorkerModule = {
     // 5. Loyalty Points & Rules
     router.get('/api/v2/crm/loyalty/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const rules = await ensureLoyaltyRulesSeeded(env.DB, businessId);
       return jsonResponse({ ok: true, business_id: businessId, rules });
@@ -2366,7 +2545,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2452,7 +2632,9 @@ export const crmSalesModule: WorkerModule = {
 
     router.get('/api/v2/crm/loyalty/accounts', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const res = await env.DB.prepare(
         `SELECT la.*, c.name AS customer_name
@@ -2652,8 +2834,9 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'sales.create', branchId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      const defaultBranchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2704,11 +2887,14 @@ export const crmSalesModule: WorkerModule = {
       if (!saleRow) {
         throw new GuardError(404, 'SALE_NOT_FOUND', 'Committed POS sale was not found.');
       }
+      const saleBranchId = saleRow.branch_id || defaultBranchId;
+      assertRecordBranchScope(branchScope, saleBranchId, 'Sale');
+      assertOptionalSameBranch(body.branch_id, saleBranchId, 'Sale');
+      requirePermission(ctx, 'sales.create', saleBranchId);
       if (saleRow.rcpt_ty_cd === 'R') {
         throw new GuardError(400, 'INVALID_SALE_TYPE', 'Credit note refunds cannot earn loyalty points.');
       }
 
-      const saleBranchId = saleRow.branch_id || branchId;
       const legalEntityId = ctx.branch_legal_entity_map[saleBranchId] || ctx.legal_entity_id;
       const actorUid = ctx.staff_id || ctx.uid;
 
@@ -2748,31 +2934,33 @@ export const crmSalesModule: WorkerModule = {
 
     router.get('/api/v2/crm/loyalty/transactions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT lt.*, c.name AS customer_name
-             FROM loyalty_transactions lt
-             LEFT JOIN ar_customers c ON c.business_id = lt.business_id AND c.id = lt.customer_id
-             WHERE lt.business_id = ? AND lt.customer_id = ?
-             ORDER BY lt.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<LoyaltyTransactionRecord>()
-        : await env.DB.prepare(
-            `SELECT lt.*, c.name AS customer_name
-             FROM loyalty_transactions lt
-             LEFT JOIN ar_customers c ON c.business_id = lt.business_id AND c.id = lt.customer_id
-             WHERE lt.business_id = ?
-             ORDER BY lt.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<LoyaltyTransactionRecord>();
+      const conditions = ['lt.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('lt.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('lt.customer_id = ?');
+        bindings.push(customerId);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT lt.*, c.name AS customer_name
+         FROM loyalty_transactions lt
+         LEFT JOIN ar_customers c ON c.business_id = lt.business_id AND c.id = lt.customer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY lt.created_at DESC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<LoyaltyTransactionRecord>();
       return jsonResponse({ ok: true, business_id: businessId, transactions: res.results || [] });
     });
 
@@ -2945,8 +3133,9 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'ledger.post', branchId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      const defaultBranchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2977,6 +3166,12 @@ export const crmSalesModule: WorkerModule = {
       if (invoiceId && !invoice) {
         throw new GuardError(404, 'INVOICE_NOT_FOUND', `Invoice '${invoiceId}' not found.`);
       }
+      if (invoice) {
+        assertRecordBranchScope(branchScope, invoice.branch_id, 'Invoice');
+        assertOptionalSameBranch(body.branch_id, invoice.branch_id, 'Invoice');
+      }
+      const effectiveBranchId = invoice ? resolveBranchId(ctx, invoice.branch_id) : defaultBranchId;
+      requirePermission(ctx, 'ledger.post', effectiveBranchId);
       if (invoice && invoice.customer_id !== customer.id) {
         throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Invoice belongs to a different customer.');
       }
@@ -3004,7 +3199,7 @@ export const crmSalesModule: WorkerModule = {
       const txnId = nextId('loytxn');
       const nowIso = new Date().toISOString();
       const actorUid = ctx.staff_id || ctx.uid;
-      const legalEntityId = ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id;
+      const legalEntityId = ctx.branch_legal_entity_map[effectiveBranchId] || ctx.legal_entity_id;
       const settlementAccountCode = invoice
         ? invoice.receivable_account_code || resolveCrmReceivableAccount(coa, customer.receivable_account_code)
         : cleanText(body.settlement_account_code, 16) || '4010';
@@ -3012,7 +3207,7 @@ export const crmSalesModule: WorkerModule = {
       const journalInput = buildLoyaltyRedeemJournalInput({
         business_id: businessId,
         legal_entity_id: legalEntityId,
-        branch_id: branchId,
+        branch_id: effectiveBranchId,
         txn_id: txnId,
         entry_date: entryDate,
         customer_id: customer.id,
@@ -3027,7 +3222,7 @@ export const crmSalesModule: WorkerModule = {
       const txn: LoyaltyTransactionRecord = {
         id: txnId,
         business_id: businessId,
-        branch_id: branchId,
+        branch_id: effectiveBranchId,
         customer_id: customer.id,
         customer_name: customer.name,
         txn_type: 'REDEEM',
@@ -3068,7 +3263,7 @@ export const crmSalesModule: WorkerModule = {
         ).bind(
           txn.id,
           businessId,
-          branchId,
+          effectiveBranchId,
           customer.id,
           txn.points_delta,
           txn.monetary_value_minor,
@@ -3103,8 +3298,8 @@ export const crmSalesModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE ar_invoices
              SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(newPaid, nextState.balance_minor, nextState.status, nowIso, businessId, invoice.id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newPaid, nextState.balance_minor, nextState.status, nowIso, businessId, invoice.branch_id, invoice.id)
         );
       }
 
@@ -3131,31 +3326,33 @@ export const crmSalesModule: WorkerModule = {
     // 6. Gift Cards
     router.get('/api/v2/crm/gift-cards', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT g.*, c.name AS customer_name
-             FROM gift_cards g
-             LEFT JOIN ar_customers c ON c.business_id = g.business_id AND c.id = g.customer_id
-             WHERE g.business_id = ? AND g.customer_id = ?
-             ORDER BY g.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<GiftCardRecord>()
-        : await env.DB.prepare(
-            `SELECT g.*, c.name AS customer_name
-             FROM gift_cards g
-             LEFT JOIN ar_customers c ON c.business_id = g.business_id AND c.id = g.customer_id
-             WHERE g.business_id = ?
-             ORDER BY g.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<GiftCardRecord>();
+      const conditions = ['g.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('g.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('g.customer_id = ?');
+        bindings.push(customerId);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT g.*, c.name AS customer_name
+         FROM gift_cards g
+         LEFT JOIN ar_customers c ON c.business_id = g.business_id AND c.id = g.customer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY g.created_at DESC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<GiftCardRecord>();
       return jsonResponse({ ok: true, business_id: businessId, gift_cards: res.results || [] });
     });
 
@@ -3180,7 +3377,7 @@ export const crmSalesModule: WorkerModule = {
 
       const [customer, rules, coa] = await Promise.all([
         customerId ? requireCustomer(env.DB, businessId, customerId) : Promise.resolve(null),
-        ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid),
+        ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid, branchId),
         ensureCrmCoaAccounts(env.DB, businessId),
       ]);
 
@@ -3323,8 +3520,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'ledger.post', branchId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -3340,6 +3537,10 @@ export const crmSalesModule: WorkerModule = {
         ensureCrmCoaAccounts(env.DB, businessId),
       ]);
       if (!card) throw new GuardError(404, 'GIFT_CARD_NOT_FOUND', `Gift card '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, card.branch_id, 'Gift card');
+      assertOptionalSameBranch(body.branch_id, card.branch_id, 'Gift card');
+      const effectiveBranchId = resolveBranchId(ctx, body.branch_id ?? card.branch_id);
+      requirePermission(ctx, 'ledger.post', effectiveBranchId);
       if (card.status === 'CANCELLED' || card.status === 'EXPIRED') {
         throw new GuardError(409, 'GIFT_CARD_INACTIVE', `Gift card '${card.card_code}' is ${card.status}.`);
       }
@@ -3349,12 +3550,12 @@ export const crmSalesModule: WorkerModule = {
       const txnId = nextId('gctxn');
       const nowIso = new Date().toISOString();
       const actorUid = ctx.staff_id || ctx.uid;
-      const legalEntityId = ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id;
+      const legalEntityId = ctx.branch_legal_entity_map[effectiveBranchId] || ctx.legal_entity_id;
 
       const journalInput = buildGiftCardIssueJournalInput({
         business_id: businessId,
         legal_entity_id: legalEntityId,
-        branch_id: branchId,
+        branch_id: effectiveBranchId,
         txn_id: txnId,
         card_code: card.card_code,
         entry_date: entryDate,
@@ -3376,7 +3577,7 @@ export const crmSalesModule: WorkerModule = {
       const txn: GiftCardTransactionRecord = {
         id: txnId,
         business_id: businessId,
-        branch_id: branchId,
+        branch_id: effectiveBranchId,
         gift_card_id: card.id,
         txn_type: 'TOPUP',
         amount_minor: amountMinor,
@@ -3397,8 +3598,8 @@ export const crmSalesModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE gift_cards
              SET current_balance_minor = ?, status = 'ACTIVE', updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(newBalance, nowIso, businessId, card.id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newBalance, nowIso, businessId, card.branch_id, card.id),
           env.DB.prepare(
             `INSERT INTO gift_card_transactions (
               id, business_id, branch_id, gift_card_id, txn_type, amount_minor, balance_after_minor,
@@ -3407,7 +3608,7 @@ export const crmSalesModule: WorkerModule = {
           ).bind(
             txn.id,
             businessId,
-            branchId,
+            effectiveBranchId,
             card.id,
             amountMinor,
             newBalance,
@@ -3428,8 +3629,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'ledger.post', branchId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -3454,6 +3655,21 @@ export const crmSalesModule: WorkerModule = {
       ]);
 
       if (!card) throw new GuardError(404, 'GIFT_CARD_NOT_FOUND', `Gift card '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, card.branch_id, 'Gift card');
+      assertOptionalSameBranch(body.branch_id, card.branch_id, 'Gift card');
+      if (invoiceId && !invoice) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', `Invoice '${invoiceId}' not found.`);
+      }
+      if (invoice) {
+        assertRecordBranchScope(branchScope, invoice.branch_id, 'Invoice');
+        assertOptionalSameBranch(body.branch_id, invoice.branch_id, 'Invoice');
+        if ((card.branch_id || 'main') !== (invoice.branch_id || 'main')) {
+          throw new GuardError(403, 'FORBIDDEN', 'Gift card and invoice belong to different branches.');
+        }
+      }
+      const effectiveBranchId = resolveBranchId(ctx, body.branch_id ?? card.branch_id);
+      requirePermission(ctx, 'ledger.post', effectiveBranchId);
+
       if (card.status !== 'ACTIVE') {
         throw new GuardError(409, 'GIFT_CARD_INACTIVE', `Gift card '${card.card_code}' is ${card.status}.`);
       }
@@ -3468,9 +3684,6 @@ export const crmSalesModule: WorkerModule = {
         );
       }
 
-      if (invoiceId && !invoice) {
-        throw new GuardError(404, 'INVOICE_NOT_FOUND', `Invoice '${invoiceId}' not found.`);
-      }
       if (invoice && amountMinor > asIntMinor(invoice.balance_minor)) {
         throw new GuardError(
           409,
@@ -3482,14 +3695,14 @@ export const crmSalesModule: WorkerModule = {
       const txnId = nextId('gctxn');
       const nowIso = new Date().toISOString();
       const actorUid = ctx.staff_id || ctx.uid;
-      const legalEntityId = ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id;
+      const legalEntityId = ctx.branch_legal_entity_map[effectiveBranchId] || ctx.legal_entity_id;
 
       let journalInput;
       try {
         journalInput = buildGiftCardRedeemJournalInput({
           business_id: businessId,
           legal_entity_id: legalEntityId,
-          branch_id: branchId,
+          branch_id: effectiveBranchId,
           txn_id: txnId,
           card_code: card.card_code,
           entry_date: entryDate,
@@ -3519,7 +3732,7 @@ export const crmSalesModule: WorkerModule = {
       const txn: GiftCardTransactionRecord = {
         id: txnId,
         business_id: businessId,
-        branch_id: branchId,
+        branch_id: effectiveBranchId,
         gift_card_id: card.id,
         txn_type: 'REDEEM',
         amount_minor: amountMinor,
@@ -3537,8 +3750,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE gift_cards
            SET current_balance_minor = ?, status = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(newBalance, nextStatus, nowIso, businessId, card.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(newBalance, nextStatus, nowIso, businessId, card.branch_id, card.id),
         env.DB.prepare(
           `INSERT INTO gift_card_transactions (
             id, business_id, branch_id, gift_card_id, txn_type, amount_minor, balance_after_minor,
@@ -3547,7 +3760,7 @@ export const crmSalesModule: WorkerModule = {
         ).bind(
           txn.id,
           businessId,
-          branchId,
+          effectiveBranchId,
           card.id,
           amountMinor,
           newBalance,
@@ -3581,8 +3794,8 @@ export const crmSalesModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE ar_invoices
              SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(newPaid, nextState.balance_minor, nextState.status, nowIso, businessId, invoice.id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newPaid, nextState.balance_minor, nextState.status, nowIso, businessId, invoice.branch_id, invoice.id)
         );
       }
 
@@ -3609,31 +3822,33 @@ export const crmSalesModule: WorkerModule = {
     // 7. Layaway Plans & Customer Deposits
     router.get('/api/v2/crm/layaways', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT l.*, c.name AS customer_name
-             FROM layaway_plans l
-             LEFT JOIN ar_customers c ON c.business_id = l.business_id AND c.id = l.customer_id
-             WHERE l.business_id = ? AND l.customer_id = ?
-             ORDER BY l.due_date ASC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<LayawayPlanRecord>()
-        : await env.DB.prepare(
-            `SELECT l.*, c.name AS customer_name
-             FROM layaway_plans l
-             LEFT JOIN ar_customers c ON c.business_id = l.business_id AND c.id = l.customer_id
-             WHERE l.business_id = ?
-             ORDER BY l.due_date ASC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<LayawayPlanRecord>();
+      const conditions = ['l.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('l.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('l.customer_id = ?');
+        bindings.push(customerId);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT l.*, c.name AS customer_name
+         FROM layaway_plans l
+         LEFT JOIN ar_customers c ON c.business_id = l.business_id AND c.id = l.customer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY l.due_date ASC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<LayawayPlanRecord>();
       return jsonResponse({ ok: true, business_id: businessId, layaways: res.results || [] });
     });
 
@@ -3654,12 +3869,27 @@ export const crmSalesModule: WorkerModule = {
       const initialDepositMinor = Math.max(0, cleanIntMinor(body.initial_deposit_minor ?? 0));
       const startDate = cleanText(body.start_date, 10) || new Date().toISOString().slice(0, 10);
       const dueDate = cleanText(body.due_date, 10) || addIsoDays(startDate, 30);
+      const orderId = cleanText(body.order_id, 64);
 
-      const [customer, rules, coa] = await Promise.all([
+      const [customer, rules, coa, orderRow] = await Promise.all([
         requireCustomer(env.DB, businessId, customerId),
-        ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid),
+        ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid, branchId),
         ensureCrmCoaAccounts(env.DB, businessId),
+        orderId
+          ? env.DB.prepare('SELECT id, branch_id, customer_id FROM sales_orders WHERE business_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, orderId)
+              .first<{ id: string; branch_id: string; customer_id: string }>()
+          : Promise.resolve(null),
       ]);
+      if (orderId && !orderRow) {
+        throw new GuardError(404, 'ORDER_NOT_FOUND', `Sales order '${orderId}' not found.`);
+      }
+      if (orderRow && (orderRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales order belongs to another branch.');
+      }
+      if (orderRow && orderRow.customer_id !== customer.id) {
+        throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Sales order belongs to a different customer.');
+      }
 
       try {
         validateLayawayCreation({
@@ -3689,7 +3919,7 @@ export const crmSalesModule: WorkerModule = {
         plan_no: planNo,
         customer_id: customer.id,
         customer_name: customer.name,
-        order_id: cleanText(body.order_id, 64),
+        order_id: orderId,
         total_minor: totalMinor,
         deposit_paid_minor: initialDepositMinor,
         balance_minor: totalMinor - initialDepositMinor,
@@ -3831,8 +4061,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'ledger.post', branchId);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -3848,6 +4078,10 @@ export const crmSalesModule: WorkerModule = {
         ensureCrmCoaAccounts(env.DB, businessId),
       ]);
       if (!layaway) throw new GuardError(404, 'LAYAWAY_NOT_FOUND', `Layaway '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, layaway.branch_id, 'Layaway');
+      assertOptionalSameBranch(body.branch_id, layaway.branch_id, 'Layaway');
+      const effectiveBranchId = resolveBranchId(ctx, body.branch_id ?? layaway.branch_id);
+      requirePermission(ctx, 'ledger.post', effectiveBranchId);
       if (layaway.status !== 'ACTIVE') {
         throw new GuardError(409, 'LAYAWAY_INACTIVE', `Layaway '${layaway.plan_no}' is ${layaway.status}.`);
       }
@@ -3866,12 +4100,12 @@ export const crmSalesModule: WorkerModule = {
       const receiptNo = `DEP-${depositDate.replace(/-/g, '').slice(2)}-${depositId.slice(-5).toUpperCase()}`;
       const nowIso = new Date().toISOString();
       const actorUid = ctx.staff_id || ctx.uid;
-      const legalEntityId = ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id;
+      const legalEntityId = ctx.branch_legal_entity_map[effectiveBranchId] || ctx.legal_entity_id;
 
       const journalInput = buildCustomerDepositJournalInput({
         business_id: businessId,
         legal_entity_id: legalEntityId,
-        branch_id: branchId,
+        branch_id: effectiveBranchId,
         deposit_id: depositId,
         receipt_no: receiptNo,
         deposit_date: depositDate,
@@ -3894,7 +4128,7 @@ export const crmSalesModule: WorkerModule = {
       const deposit: CustomerDepositRecord = {
         id: depositId,
         business_id: businessId,
-        branch_id: branchId,
+        branch_id: effectiveBranchId,
         customer_id: customer.id,
         customer_name: customer.name,
         layaway_id: layaway.id,
@@ -3929,8 +4163,8 @@ export const crmSalesModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE layaway_plans
              SET deposit_paid_minor = ?, balance_minor = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(newPaid, newBal, nowIso, businessId, layaway.id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newPaid, newBal, nowIso, businessId, layaway.branch_id, layaway.id),
           env.DB.prepare(
             `INSERT INTO customer_deposits (
               id, business_id, branch_id, customer_id, layaway_id, order_id, receipt_no,
@@ -3940,7 +4174,7 @@ export const crmSalesModule: WorkerModule = {
           ).bind(
             deposit.id,
             businessId,
-            branchId,
+            effectiveBranchId,
             customer.id,
             layaway.id,
             layaway.order_id,
@@ -3968,26 +4202,27 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
-      const [layaway, depositsRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM layaway_plans WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<LayawayPlanRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM customer_deposits
-           WHERE business_id = ? AND layaway_id = ? AND status IN ('HELD', 'PARTIAL_APPLIED')
-           ORDER BY deposit_date ASC LIMIT 50`
-        )
-          .bind(businessId, params.id)
-          .all<CustomerDepositRecord>(),
-      ]);
-
+      const layaway = await env.DB.prepare('SELECT * FROM layaway_plans WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<LayawayPlanRecord>();
       if (!layaway) throw new GuardError(404, 'LAYAWAY_NOT_FOUND', `Layaway '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, layaway.branch_id, 'Layaway');
+      requirePermission(ctx, 'ledger.post', layaway.branch_id);
+
+      const depositsRes = await env.DB.prepare(
+        `SELECT * FROM customer_deposits
+         WHERE business_id = ? AND branch_id = ? AND layaway_id = ? AND status IN ('HELD', 'PARTIAL_APPLIED')
+         ORDER BY deposit_date ASC LIMIT 50`
+      )
+        .bind(businessId, layaway.branch_id, layaway.id)
+        .all<CustomerDepositRecord>();
       if (layaway.status !== 'ACTIVE') {
         throw new GuardError(409, 'LAYAWAY_INACTIVE', `Layaway '${layaway.plan_no}' is ${layaway.status}.`);
       }
@@ -4070,8 +4305,8 @@ export const crmSalesModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE customer_deposits
                SET applied_minor = ?, unapplied_minor = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(newApplied, newUnapplied, depStatus, nowIso, businessId, dep.id),
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(newApplied, newUnapplied, depStatus, nowIso, businessId, dep.branch_id, dep.id),
           ],
         });
         totalApplied += remainingToApply;
@@ -4108,12 +4343,12 @@ export const crmSalesModule: WorkerModule = {
       await runBatches(env.DB, [
         env.DB.prepare(
           `UPDATE ar_invoices SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(totalApplied, nextInvState.balance_minor, nextInvState.status, nowIso, businessId, invoice.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(totalApplied, nextInvState.balance_minor, nextInvState.status, nowIso, businessId, layaway.branch_id, invoice.id),
         env.DB.prepare(
           `UPDATE layaway_plans SET status = 'COMPLETED', invoice_id = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(invoice.id, nowIso, businessId, layaway.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(invoice.id, nowIso, businessId, layaway.branch_id, layaway.id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'layaway_plans', layaway.id, payload, nowIso),
       ]);
 
@@ -4122,31 +4357,33 @@ export const crmSalesModule: WorkerModule = {
 
     router.get('/api/v2/crm/deposits', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT d.*, c.name AS customer_name
-             FROM customer_deposits d
-             LEFT JOIN ar_customers c ON c.business_id = d.business_id AND c.id = d.customer_id
-             WHERE d.business_id = ? AND d.customer_id = ?
-             ORDER BY d.deposit_date DESC, d.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<CustomerDepositRecord>()
-        : await env.DB.prepare(
-            `SELECT d.*, c.name AS customer_name
-             FROM customer_deposits d
-             LEFT JOIN ar_customers c ON c.business_id = d.business_id AND c.id = d.customer_id
-             WHERE d.business_id = ?
-             ORDER BY d.deposit_date DESC, d.created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<CustomerDepositRecord>();
+      const conditions = ['d.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('d.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('d.customer_id = ?');
+        bindings.push(customerId);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT d.*, c.name AS customer_name
+         FROM customer_deposits d
+         LEFT JOIN ar_customers c ON c.business_id = d.business_id AND c.id = d.customer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY d.deposit_date DESC, d.created_at DESC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<CustomerDepositRecord>();
       return jsonResponse({ ok: true, business_id: businessId, deposits: res.results || [] });
     });
 
@@ -4165,11 +4402,41 @@ export const crmSalesModule: WorkerModule = {
       if (!customerId) throw new GuardError(400, 'MISSING_CUSTOMER', 'customer_id is required.');
       const amountMinor = cleanIntMinor(body.amount_minor);
       if (amountMinor <= 0) throw new GuardError(400, 'INVALID_AMOUNT', 'amount_minor must be positive.');
+      const layawayId = cleanText(body.layaway_id, 64);
+      const orderId = cleanText(body.order_id, 64);
 
-      const [customer, coa] = await Promise.all([
+      const [customer, coa, layawayRow, orderRow] = await Promise.all([
         requireCustomer(env.DB, businessId, customerId),
         ensureCrmCoaAccounts(env.DB, businessId),
+        layawayId
+          ? env.DB.prepare('SELECT id, branch_id, customer_id FROM layaway_plans WHERE business_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, layawayId)
+              .first<{ id: string; branch_id: string; customer_id: string }>()
+          : Promise.resolve(null),
+        orderId
+          ? env.DB.prepare('SELECT id, branch_id, customer_id FROM sales_orders WHERE business_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, orderId)
+              .first<{ id: string; branch_id: string; customer_id: string }>()
+          : Promise.resolve(null),
       ]);
+      if (layawayId && !layawayRow) {
+        throw new GuardError(404, 'LAYAWAY_NOT_FOUND', `Layaway '${layawayId}' not found.`);
+      }
+      if (layawayRow && (layawayRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Layaway belongs to another branch.');
+      }
+      if (layawayRow && layawayRow.customer_id !== customer.id) {
+        throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Layaway belongs to a different customer.');
+      }
+      if (orderId && !orderRow) {
+        throw new GuardError(404, 'ORDER_NOT_FOUND', `Sales order '${orderId}' not found.`);
+      }
+      if (orderRow && (orderRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Sales order belongs to another branch.');
+      }
+      if (orderRow && orderRow.customer_id !== customer.id) {
+        throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Sales order belongs to a different customer.');
+      }
 
       const depositDate = cleanText(body.deposit_date, 10) || new Date().toISOString().slice(0, 10);
       const paymentMethod = cleanText(body.payment_method, 32) || 'mpesa';
@@ -4202,8 +4469,8 @@ export const crmSalesModule: WorkerModule = {
         branch_id: branchId,
         customer_id: customer.id,
         customer_name: customer.name,
-        layaway_id: cleanText(body.layaway_id, 64),
-        order_id: cleanText(body.order_id, 64),
+        layaway_id: layawayId,
+        order_id: orderId,
         receipt_no: receiptNo,
         deposit_date: depositDate,
         payment_method: paymentMethod,
@@ -4261,7 +4528,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -4281,7 +4549,13 @@ export const crmSalesModule: WorkerModule = {
       ]);
 
       if (!deposit) throw new GuardError(404, 'DEPOSIT_NOT_FOUND', `Deposit '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, deposit.branch_id, 'Deposit');
       if (!invoice) throw new GuardError(404, 'INVOICE_NOT_FOUND', `Invoice '${invoiceId}' not found.`);
+      assertRecordBranchScope(branchScope, invoice.branch_id, 'Invoice');
+      if ((deposit.branch_id || 'main') !== (invoice.branch_id || 'main')) {
+        throw new GuardError(403, 'FORBIDDEN', 'Deposit and invoice belong to different branches.');
+      }
+      requirePermission(ctx, 'ledger.post', deposit.branch_id);
       if (deposit.customer_id !== invoice.customer_id) {
         throw new GuardError(400, 'CUSTOMER_MISMATCH', 'Deposit and invoice belong to different customers.');
       }
@@ -4367,13 +4641,13 @@ export const crmSalesModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE customer_deposits
              SET applied_minor = ?, unapplied_minor = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(newDepApplied, newDepUnapplied, depStatus, nowIso, businessId, deposit.id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newDepApplied, newDepUnapplied, depStatus, nowIso, businessId, deposit.branch_id, deposit.id),
           env.DB.prepare(
             `UPDATE ar_invoices
              SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(newInvPaid, nextInvState.balance_minor, nextInvState.status, nowIso, businessId, invoice.id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newInvPaid, nextInvState.balance_minor, nextInvState.status, nowIso, businessId, invoice.branch_id, invoice.id),
           buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'customer_deposits', deposit.id, payload, nowIso),
         ],
       });
@@ -4385,24 +4659,30 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
-      const [deposit, rules, coa] = await Promise.all([
-        env.DB.prepare('SELECT * FROM customer_deposits WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<CustomerDepositRecord>(),
-        ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid),
-        ensureCrmCoaAccounts(env.DB, businessId),
-      ]);
+      const deposit = await env.DB.prepare(
+        'SELECT * FROM customer_deposits WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, params.id)
+        .first<CustomerDepositRecord>();
 
       if (!deposit) throw new GuardError(404, 'DEPOSIT_NOT_FOUND', `Deposit '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, deposit.branch_id, 'Deposit');
+      requirePermission(ctx, 'ledger.post', deposit.branch_id);
       if (deposit.status === 'APPLIED' || deposit.status === 'REFUNDED' || asIntMinor(deposit.unapplied_minor) <= 0) {
         throw new GuardError(409, 'DEPOSIT_UNAVAILABLE', 'Deposit has no unapplied balance to refund.');
       }
+
+      const [rules, coa] = await Promise.all([
+        ensureCrmPolicyRulesSeeded(env.DB, businessId, ctx.uid, deposit.branch_id),
+        ensureCrmCoaAccounts(env.DB, businessId),
+      ]);
 
       const customer = await requireCustomer(env.DB, businessId, deposit.customer_id);
       const refundDate = cleanText(body.refund_date, 10) || new Date().toISOString().slice(0, 10);
@@ -4454,16 +4734,16 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE customer_deposits
            SET unapplied_minor = 0, status = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nextStatus, nowIso, businessId, deposit.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nextStatus, nowIso, businessId, deposit.branch_id, deposit.id),
       ];
       if (deposit.layaway_id) {
         extraStatements.push(
           env.DB.prepare(
             `UPDATE layaway_plans
              SET status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ? AND status = 'ACTIVE'`
-          ).bind(forfeitFeeMinor > 0 ? 'FORFEITED' : 'CANCELLED', nowIso, businessId, deposit.layaway_id)
+             WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'ACTIVE'`
+          ).bind(forfeitFeeMinor > 0 ? 'FORFEITED' : 'CANCELLED', nowIso, businessId, deposit.branch_id, deposit.layaway_id)
         );
       }
 
@@ -4490,7 +4770,9 @@ export const crmSalesModule: WorkerModule = {
     // 8. Support Tickets & Effective-Dated SLAs
     router.get('/api/v2/crm/tickets/sla-policies', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const policies = await ensureSlaPoliciesSeeded(env.DB, businessId);
       return jsonResponse({ ok: true, business_id: businessId, policies });
@@ -4500,7 +4782,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -4513,7 +4796,18 @@ export const crmSalesModule: WorkerModule = {
       const firstResp = Math.max(1, cleanIntMinor(body.first_response_minutes ?? 60));
       const resMin = Math.max(firstResp, cleanIntMinor(body.resolution_minutes ?? 480));
       const nowIso = new Date().toISOString();
-      const policyId = cleanText(body.id, 64) || nextId('sla');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existingPolicy = await env.DB.prepare(
+          'SELECT business_id FROM support_sla_policies WHERE id = ? LIMIT 1'
+        )
+          .bind(requestedId)
+          .first<{ business_id: string }>();
+        if (existingPolicy && existingPolicy.business_id !== businessId) {
+          throw new GuardError(403, 'FORBIDDEN', 'SLA policy belongs to another business.');
+        }
+      }
+      const policyId = requestedId || nextId('sla');
 
       const policy: SupportSlaPolicyRow = {
         id: policyId,
@@ -4547,7 +4841,8 @@ export const crmSalesModule: WorkerModule = {
             verification_status = excluded.verification_status,
             active = excluded.active,
             note = excluded.note,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE support_sla_policies.business_id = excluded.business_id`
         ).bind(
           policy.id,
           businessId,
@@ -4568,31 +4863,33 @@ export const crmSalesModule: WorkerModule = {
 
     router.get('/api/v2/crm/tickets', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
 
-      const res = customerId
-        ? await env.DB.prepare(
-            `SELECT t.*, c.name AS customer_name
-             FROM support_tickets t
-             LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id
-             WHERE t.business_id = ? AND t.customer_id = ?
-             ORDER BY t.updated_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, customerId)
-            .all<SupportTicketRecord>()
-        : await env.DB.prepare(
-            `SELECT t.*, c.name AS customer_name
-             FROM support_tickets t
-             LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id
-             WHERE t.business_id = ?
-             ORDER BY t.updated_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<SupportTicketRecord>();
+      const conditions = ['t.business_id = ?'];
+      const bindings: unknown[] = [businessId];
+      if (isBranchScoped) {
+        conditions.push('t.branch_id = ?');
+        bindings.push(branchScope);
+      }
+      if (customerId) {
+        conditions.push('t.customer_id = ?');
+        bindings.push(customerId);
+      }
+
+      const res = await env.DB.prepare(
+        `SELECT t.*, c.name AS customer_name
+         FROM support_tickets t
+         LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY t.updated_at DESC
+         LIMIT 100`
+      )
+        .bind(...bindings)
+        .all<SupportTicketRecord>();
 
       const nowIso = new Date().toISOString();
       const tickets = (res.results || []).map((t) => ({
@@ -4604,27 +4901,29 @@ export const crmSalesModule: WorkerModule = {
 
     router.get('/api/v2/crm/tickets/:id', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
-      const [ticket, commentsRes] = await Promise.all([
-        env.DB.prepare(
-          `SELECT t.*, c.name AS customer_name
-           FROM support_tickets t
-           LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id
-           WHERE t.business_id = ? AND t.id = ? LIMIT 1`
-        )
-          .bind(businessId, params.id)
-          .first<SupportTicketRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM support_ticket_comments
-           WHERE business_id = ? AND ticket_id = ?
-           ORDER BY created_at ASC LIMIT 100`
-        )
-          .bind(businessId, params.id)
-          .all<SupportTicketCommentRecord>(),
-      ]);
+      const ticket = await env.DB.prepare(
+        `SELECT t.*, c.name AS customer_name
+         FROM support_tickets t
+         LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id
+         WHERE t.business_id = ? AND t.id = ? LIMIT 1`
+      )
+        .bind(businessId, params.id)
+        .first<SupportTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', `Ticket '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, ticket.branch_id, 'Ticket');
+      requirePermission(ctx, 'sales.read', ticket.branch_id);
+
+      const commentsRes = await env.DB.prepare(
+        `SELECT * FROM support_ticket_comments
+         WHERE business_id = ? AND ticket_id = ?
+         ORDER BY created_at ASC LIMIT 100`
+      )
+        .bind(businessId, ticket.id)
+        .all<SupportTicketCommentRecord>();
 
       return jsonResponse({
         ok: true,
@@ -4743,7 +5042,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -4755,6 +5055,8 @@ export const crmSalesModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<SupportTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', `Ticket '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, ticket.branch_id, 'Ticket');
+      requirePermission(ctx, 'sales.create', ticket.branch_id);
 
       const assignedUid = cleanText(body.assigned_to_uid, 64) || ctx.staff_id || ctx.uid;
       const assignedName = cleanText(body.assigned_to_name, 100) || ctx.username;
@@ -4773,8 +5075,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE support_tickets
            SET assigned_to_uid = ?, assigned_to_name = ?, status = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(assignedUid, assignedName, nextStatus, nowIso, businessId, ticket.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(assignedUid, assignedName, nextStatus, nowIso, businessId, ticket.branch_id, ticket.id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'support_tickets', ticket.id, payload, nowIso),
       ]);
       return jsonResponse(payload);
@@ -4784,7 +5086,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -4796,6 +5099,8 @@ export const crmSalesModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<SupportTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', `Ticket '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, ticket.branch_id, 'Ticket');
+      requirePermission(ctx, 'sales.create', ticket.branch_id);
 
       const commentBody = cleanText(body.body, 1500);
       if (!commentBody) throw new GuardError(400, 'MISSING_BODY', 'Response body is required.');
@@ -4852,8 +5157,8 @@ export const crmSalesModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE support_tickets
            SET status = ?, first_responded_at = ?, sla_response_breached = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nextStatus, firstRespondedAt, respBreached ? 1 : 0, nowIso, businessId, ticket.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nextStatus, firstRespondedAt, respBreached ? 1 : 0, nowIso, businessId, ticket.branch_id, ticket.id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'support_ticket_comments', comment.id, payload, nowIso),
       ]);
       return jsonResponse(payload, 201);
@@ -4863,7 +5168,8 @@ export const crmSalesModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -4875,6 +5181,8 @@ export const crmSalesModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<SupportTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', `Ticket '${params.id}' not found.`);
+      assertRecordBranchScope(branchScope, ticket.branch_id, 'Ticket');
+      requirePermission(ctx, 'sales.create', ticket.branch_id);
 
       const nowIso = cleanText(body.resolved_at, 40) || new Date().toISOString();
       const targetStatus: SupportTicketStatus =
@@ -4907,7 +5215,7 @@ export const crmSalesModule: WorkerModule = {
            SET status = ?, first_responded_at = ?, resolved_at = ?,
                sla_response_breached = ?, sla_resolution_breached = ?,
                resolution_summary = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           updated.status,
           updated.first_responded_at,
@@ -4917,6 +5225,7 @@ export const crmSalesModule: WorkerModule = {
           updated.resolution_summary,
           nowIso,
           businessId,
+          ticket.branch_id,
           ticket.id
         ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'support_tickets', ticket.id, payload, nowIso),
@@ -4927,9 +5236,16 @@ export const crmSalesModule: WorkerModule = {
     // 9. Customer 360 Profile (Full History)
     router.get('/api/v2/crm/customers/:id/profile', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
+      requirePermission(ctx, 'sales.read', isBranchScoped ? branchScope : undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const customer = await requireCustomer(env.DB, businessId, params.id);
+
+      const scopedQuery = <T>(sqlAll: string, sqlBranch: string) =>
+        isBranchScoped
+          ? env.DB.prepare(sqlBranch).bind(businessId, branchScope, customer.id).all<T>()
+          : env.DB.prepare(sqlAll).bind(businessId, customer.id).all<T>();
 
       const [
         loyaltyAccount,
@@ -4949,61 +5265,50 @@ export const crmSalesModule: WorkerModule = {
           .bind(businessId, customer.id)
           .first<LoyaltyAccountRecord>()
           .catch(() => null),
-        env.DB.prepare(
-          'SELECT * FROM ar_invoices WHERE business_id = ? AND customer_id = ? ORDER BY invoice_date DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<ArInvoiceRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM ar_receipts WHERE business_id = ? AND customer_id = ? ORDER BY receipt_date DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<ArReceiptRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM sales_quotations WHERE business_id = ? AND customer_id = ? ORDER BY quote_date DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<SalesQuotationRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM sales_orders WHERE business_id = ? AND customer_id = ? ORDER BY order_date DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<SalesOrderRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM crm_opportunities WHERE business_id = ? AND customer_id = ? ORDER BY updated_at DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<CrmOpportunityRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM customer_contracts WHERE business_id = ? AND customer_id = ? ORDER BY renewal_date ASC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<CustomerContractRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM loyalty_transactions WHERE business_id = ? AND customer_id = ? ORDER BY created_at DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<LoyaltyTransactionRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM gift_cards WHERE business_id = ? AND customer_id = ? ORDER BY created_at DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<GiftCardRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM layaway_plans WHERE business_id = ? AND customer_id = ? ORDER BY due_date ASC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<LayawayPlanRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM customer_deposits WHERE business_id = ? AND customer_id = ? ORDER BY deposit_date DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<CustomerDepositRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM support_tickets WHERE business_id = ? AND customer_id = ? ORDER BY updated_at DESC LIMIT 50'
-        )
-          .bind(businessId, customer.id)
-          .all<SupportTicketRecord>(),
+        scopedQuery<ArInvoiceRecord>(
+          'SELECT * FROM ar_invoices WHERE business_id = ? AND customer_id = ? ORDER BY invoice_date DESC LIMIT 50',
+          'SELECT * FROM ar_invoices WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY invoice_date DESC LIMIT 50'
+        ),
+        scopedQuery<ArReceiptRecord>(
+          'SELECT * FROM ar_receipts WHERE business_id = ? AND customer_id = ? ORDER BY receipt_date DESC LIMIT 50',
+          'SELECT * FROM ar_receipts WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY receipt_date DESC LIMIT 50'
+        ),
+        scopedQuery<SalesQuotationRecord>(
+          'SELECT * FROM sales_quotations WHERE business_id = ? AND customer_id = ? ORDER BY quote_date DESC LIMIT 50',
+          'SELECT * FROM sales_quotations WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY quote_date DESC LIMIT 50'
+        ),
+        scopedQuery<SalesOrderRecord>(
+          'SELECT * FROM sales_orders WHERE business_id = ? AND customer_id = ? ORDER BY order_date DESC LIMIT 50',
+          'SELECT * FROM sales_orders WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY order_date DESC LIMIT 50'
+        ),
+        scopedQuery<CrmOpportunityRecord>(
+          'SELECT * FROM crm_opportunities WHERE business_id = ? AND customer_id = ? ORDER BY updated_at DESC LIMIT 50',
+          'SELECT * FROM crm_opportunities WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY updated_at DESC LIMIT 50'
+        ),
+        scopedQuery<CustomerContractRecord>(
+          'SELECT * FROM customer_contracts WHERE business_id = ? AND customer_id = ? ORDER BY renewal_date ASC LIMIT 50',
+          'SELECT * FROM customer_contracts WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY renewal_date ASC LIMIT 50'
+        ),
+        scopedQuery<LoyaltyTransactionRecord>(
+          'SELECT * FROM loyalty_transactions WHERE business_id = ? AND customer_id = ? ORDER BY created_at DESC LIMIT 50',
+          'SELECT * FROM loyalty_transactions WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY created_at DESC LIMIT 50'
+        ),
+        scopedQuery<GiftCardRecord>(
+          'SELECT * FROM gift_cards WHERE business_id = ? AND customer_id = ? ORDER BY created_at DESC LIMIT 50',
+          'SELECT * FROM gift_cards WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY created_at DESC LIMIT 50'
+        ),
+        scopedQuery<LayawayPlanRecord>(
+          'SELECT * FROM layaway_plans WHERE business_id = ? AND customer_id = ? ORDER BY due_date ASC LIMIT 50',
+          'SELECT * FROM layaway_plans WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY due_date ASC LIMIT 50'
+        ),
+        scopedQuery<CustomerDepositRecord>(
+          'SELECT * FROM customer_deposits WHERE business_id = ? AND customer_id = ? ORDER BY deposit_date DESC LIMIT 50',
+          'SELECT * FROM customer_deposits WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY deposit_date DESC LIMIT 50'
+        ),
+        scopedQuery<SupportTicketRecord>(
+          'SELECT * FROM support_tickets WHERE business_id = ? AND customer_id = ? ORDER BY updated_at DESC LIMIT 50',
+          'SELECT * FROM support_tickets WHERE business_id = ? AND branch_id = ? AND customer_id = ? ORDER BY updated_at DESC LIMIT 50'
+        ),
       ]);
 
       const profile = buildCustomerFullProfileTimeline({

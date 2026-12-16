@@ -27,6 +27,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
@@ -48,70 +49,144 @@ export const crmSalesBootstrapModule: WorkerModule = {
   register(router) {
     router.get('/api/v2/crm-sales/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const branchScope = resolveConsolidatedOrBranchScope(
+        ctx,
+        url.searchParams.get('branch_id')
+      );
+      requirePermission(
+        ctx,
+        'sales.read',
+        branchScope === '__consolidated__' ? undefined : branchScope
+      );
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const isBranchScoped = branchScope !== '__consolidated__';
       const nowIso = new Date().toISOString();
 
       const stmts = [
         env.DB.prepare(
           'SELECT * FROM ar_customers WHERE business_id = ? ORDER BY name ASC LIMIT 200'
         ).bind(businessId),
-        env.DB.prepare(
-          `SELECT customer_id, COALESCE(SUM(balance_minor), 0) AS open_minor
-           FROM ar_invoices
-           WHERE business_id = ? AND status IN ('OPEN', 'PARTIAL')
-           GROUP BY customer_id
-           LIMIT 200`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT i.*, c.name AS customer_name
-           FROM ar_invoices i
-           LEFT JOIN ar_customers c ON c.business_id = i.business_id AND c.id = i.customer_id
-           WHERE i.business_id = ?
-           ORDER BY i.invoice_date DESC, i.created_at DESC
-           LIMIT 150`
-        ).bind(businessId),
-        env.DB.prepare(
-          'SELECT * FROM crm_leads WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100'
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT o.*, c.name AS customer_name
-           FROM crm_opportunities o
-           LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
-           WHERE o.business_id = ?
-           ORDER BY o.updated_at DESC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT q.*, c.name AS customer_name
-           FROM sales_quotations q
-           LEFT JOIN ar_customers c ON c.business_id = q.business_id AND c.id = q.customer_id
-           WHERE q.business_id = ?
-           ORDER BY q.quote_date DESC, q.created_at DESC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT o.*, c.name AS customer_name
-           FROM sales_orders o
-           LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
-           WHERE o.business_id = ?
-           ORDER BY o.order_date DESC, o.created_at DESC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT ct.*, c.name AS customer_name
-           FROM customer_contracts ct
-           LEFT JOIN ar_customers c ON c.business_id = ct.business_id AND c.id = ct.customer_id
-           WHERE ct.business_id = ?
-           ORDER BY ct.renewal_date ASC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT * FROM contract_payment_schedules
-           WHERE business_id = ?
-           ORDER BY due_date ASC, installment_no ASC
-           LIMIT 300`
-        ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT customer_id, COALESCE(SUM(balance_minor), 0) AS open_minor
+               FROM ar_invoices
+               WHERE business_id = ? AND branch_id = ? AND status IN ('OPEN', 'PARTIAL')
+               GROUP BY customer_id
+               LIMIT 200`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT customer_id, COALESCE(SUM(balance_minor), 0) AS open_minor
+               FROM ar_invoices
+               WHERE business_id = ? AND status IN ('OPEN', 'PARTIAL')
+               GROUP BY customer_id
+               LIMIT 200`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT i.*, c.name AS customer_name
+               FROM ar_invoices i
+               LEFT JOIN ar_customers c ON c.business_id = i.business_id AND c.id = i.customer_id
+               WHERE i.business_id = ? AND i.branch_id = ?
+               ORDER BY i.invoice_date DESC, i.created_at DESC
+               LIMIT 150`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT i.*, c.name AS customer_name
+               FROM ar_invoices i
+               LEFT JOIN ar_customers c ON c.business_id = i.business_id AND c.id = i.customer_id
+               WHERE i.business_id = ?
+               ORDER BY i.invoice_date DESC, i.created_at DESC
+               LIMIT 150`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              'SELECT * FROM crm_leads WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 100'
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              'SELECT * FROM crm_leads WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100'
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT o.*, c.name AS customer_name
+               FROM crm_opportunities o
+               LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
+               WHERE o.business_id = ? AND o.branch_id = ?
+               ORDER BY o.updated_at DESC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT o.*, c.name AS customer_name
+               FROM crm_opportunities o
+               LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
+               WHERE o.business_id = ?
+               ORDER BY o.updated_at DESC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT q.*, c.name AS customer_name
+               FROM sales_quotations q
+               LEFT JOIN ar_customers c ON c.business_id = q.business_id AND c.id = q.customer_id
+               WHERE q.business_id = ? AND q.branch_id = ?
+               ORDER BY q.quote_date DESC, q.created_at DESC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT q.*, c.name AS customer_name
+               FROM sales_quotations q
+               LEFT JOIN ar_customers c ON c.business_id = q.business_id AND c.id = q.customer_id
+               WHERE q.business_id = ?
+               ORDER BY q.quote_date DESC, q.created_at DESC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT o.*, c.name AS customer_name
+               FROM sales_orders o
+               LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
+               WHERE o.business_id = ? AND o.branch_id = ?
+               ORDER BY o.order_date DESC, o.created_at DESC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT o.*, c.name AS customer_name
+               FROM sales_orders o
+               LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id
+               WHERE o.business_id = ?
+               ORDER BY o.order_date DESC, o.created_at DESC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT ct.*, c.name AS customer_name
+               FROM customer_contracts ct
+               LEFT JOIN ar_customers c ON c.business_id = ct.business_id AND c.id = ct.customer_id
+               WHERE ct.business_id = ? AND ct.branch_id = ?
+               ORDER BY ct.renewal_date ASC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT ct.*, c.name AS customer_name
+               FROM customer_contracts ct
+               LEFT JOIN ar_customers c ON c.business_id = ct.business_id AND c.id = ct.customer_id
+               WHERE ct.business_id = ?
+               ORDER BY ct.renewal_date ASC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT s.* FROM contract_payment_schedules s
+               INNER JOIN customer_contracts ct ON ct.business_id = s.business_id AND ct.id = s.contract_id
+               WHERE s.business_id = ? AND ct.branch_id = ?
+               ORDER BY s.due_date ASC, s.installment_no ASC
+               LIMIT 300`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT * FROM contract_payment_schedules
+               WHERE business_id = ?
+               ORDER BY due_date ASC, installment_no ASC
+               LIMIT 300`
+            ).bind(businessId),
         env.DB.prepare(
           `SELECT la.*, c.name AS customer_name
            FROM loyalty_accounts la
@@ -120,52 +195,104 @@ export const crmSalesBootstrapModule: WorkerModule = {
            ORDER BY la.points_balance DESC, la.updated_at DESC
            LIMIT 100`
         ).bind(businessId),
-        env.DB.prepare(
-          `SELECT lt.*, c.name AS customer_name
-           FROM loyalty_transactions lt
-           LEFT JOIN ar_customers c ON c.business_id = lt.business_id AND c.id = lt.customer_id
-           WHERE lt.business_id = ?
-           ORDER BY lt.created_at DESC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT g.*, c.name AS customer_name
-           FROM gift_cards g
-           LEFT JOIN ar_customers c ON c.business_id = g.business_id AND c.id = g.customer_id
-           WHERE g.business_id = ?
-           ORDER BY g.created_at DESC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT l.*, c.name AS customer_name
-           FROM layaway_plans l
-           LEFT JOIN ar_customers c ON c.business_id = l.business_id AND c.id = l.customer_id
-           WHERE l.business_id = ?
-           ORDER BY l.due_date ASC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT d.*, c.name AS customer_name
-           FROM customer_deposits d
-           LEFT JOIN ar_customers c ON c.business_id = d.business_id AND c.id = d.customer_id
-           WHERE d.business_id = ?
-           ORDER BY d.deposit_date DESC, d.created_at DESC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT t.*, c.name AS customer_name
-           FROM support_tickets t
-           LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id
-           WHERE t.business_id = ?
-           ORDER BY t.updated_at DESC
-           LIMIT 100`
-        ).bind(businessId),
-        env.DB.prepare(
-          `SELECT * FROM crm_policy_rules
-           WHERE business_id = ?
-           ORDER BY rule_key ASC, effective_from DESC
-           LIMIT 60`
-        ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT lt.*, c.name AS customer_name
+               FROM loyalty_transactions lt
+               LEFT JOIN ar_customers c ON c.business_id = lt.business_id AND c.id = lt.customer_id
+               WHERE lt.business_id = ? AND lt.branch_id = ?
+               ORDER BY lt.created_at DESC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT lt.*, c.name AS customer_name
+               FROM loyalty_transactions lt
+               LEFT JOIN ar_customers c ON c.business_id = lt.business_id AND c.id = lt.customer_id
+               WHERE lt.business_id = ?
+               ORDER BY lt.created_at DESC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT g.*, c.name AS customer_name
+               FROM gift_cards g
+               LEFT JOIN ar_customers c ON c.business_id = g.business_id AND c.id = g.customer_id
+               WHERE g.business_id = ? AND g.branch_id = ?
+               ORDER BY g.created_at DESC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT g.*, c.name AS customer_name
+               FROM gift_cards g
+               LEFT JOIN ar_customers c ON c.business_id = g.business_id AND c.id = g.customer_id
+               WHERE g.business_id = ?
+               ORDER BY g.created_at DESC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT l.*, c.name AS customer_name
+               FROM layaway_plans l
+               LEFT JOIN ar_customers c ON c.business_id = l.business_id AND c.id = l.customer_id
+               WHERE l.business_id = ? AND l.branch_id = ?
+               ORDER BY l.due_date ASC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT l.*, c.name AS customer_name
+               FROM layaway_plans l
+               LEFT JOIN ar_customers c ON c.business_id = l.business_id AND c.id = l.customer_id
+               WHERE l.business_id = ?
+               ORDER BY l.due_date ASC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT d.*, c.name AS customer_name
+               FROM customer_deposits d
+               LEFT JOIN ar_customers c ON c.business_id = d.business_id AND c.id = d.customer_id
+               WHERE d.business_id = ? AND d.branch_id = ?
+               ORDER BY d.deposit_date DESC, d.created_at DESC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT d.*, c.name AS customer_name
+               FROM customer_deposits d
+               LEFT JOIN ar_customers c ON c.business_id = d.business_id AND c.id = d.customer_id
+               WHERE d.business_id = ?
+               ORDER BY d.deposit_date DESC, d.created_at DESC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT t.*, c.name AS customer_name
+               FROM support_tickets t
+               LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id
+               WHERE t.business_id = ? AND t.branch_id = ?
+               ORDER BY t.updated_at DESC
+               LIMIT 100`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT t.*, c.name AS customer_name
+               FROM support_tickets t
+               LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id
+               WHERE t.business_id = ?
+               ORDER BY t.updated_at DESC
+               LIMIT 100`
+            ).bind(businessId),
+        isBranchScoped
+          ? env.DB.prepare(
+              `SELECT * FROM crm_policy_rules
+               WHERE business_id = ? AND branch_id IN (?, '*')
+               ORDER BY rule_key ASC, effective_from DESC
+               LIMIT 60`
+            ).bind(businessId, branchScope)
+          : env.DB.prepare(
+              `SELECT * FROM crm_policy_rules
+               WHERE business_id = ?
+               ORDER BY rule_key ASC, effective_from DESC
+               LIMIT 60`
+            ).bind(businessId),
         env.DB.prepare(
           `SELECT * FROM loyalty_rules
            WHERE business_id = ?
