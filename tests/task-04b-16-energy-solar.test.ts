@@ -229,10 +229,10 @@ test('branch-restricted Energy staff cannot mutate foreign-branch parent resourc
     const actions: Array<[string, Record<string, unknown>]> = [
       ['/api/v2/energy-solar/quotes/quote_b/convert-to-project', { branch_id: 'main', idempotency_key: 'foreign-quote-convert' }],
       ['/api/v2/energy-solar/projects/project_b/milestones', { branch_id: 'main', title: 'Foreign milestone', idempotency_key: 'foreign-milestone' }],
-      ['/api/v2/energy-solar/projects/project_b/labour', { branch_id: 'main', work_date: '2026-12-17', description: 'Foreign work', hours_x100: 100, rate_minor_per_hour: 1000, idempotency_key: 'foreign-labour' }],
+      ['/api/v2/energy-solar/projects/project_b/labour', { branch_id: 'main', work_date: '2026-12-17', technician_name: 'Foreign technician', task_description: 'Foreign work', hours: 1, hourly_rate_minor: 1000, idempotency_key: 'foreign-labour' }],
       ['/api/v2/energy-solar/projects/project_b/milestones/milestone_b/bill', { branch_id: 'main', amount_minor: 1000, idempotency_key: 'foreign-milestone-bill' }],
-      ['/api/v2/energy-solar/equipment/equipment_b/claims', { branch_id: 'main', claim_date: '2026-12-17', issue_description: 'Foreign claim', idempotency_key: 'foreign-claim' }],
-      ['/api/v2/energy-solar/maintenance/contract_b/visits', { branch_id: 'main', visit_date: '2026-12-17', technician_name: 'Foreign technician', idempotency_key: 'foreign-visit' }],
+      ['/api/v2/energy-solar/equipment/equipment_b/claims', { branch_id: 'main', claim_date: '2026-12-17', issue_summary: 'Foreign claim', idempotency_key: 'foreign-claim' }],
+      ['/api/v2/energy-solar/maintenance/contract_b/visits', { branch_id: 'main', visit_date: '2026-12-17', technician_name: 'Foreign technician', findings: 'Foreign visit', idempotency_key: 'foreign-visit' }],
       ['/api/v2/energy-solar/payg/payments', { branch_id: 'main', plan_id: 'plan_b', amount_minor: 1000, payment_date: '2026-12-17', idempotency_key: 'foreign-payg-payment' }],
       ['/api/v2/energy-solar/lpg/transactions', { branch_id: 'main', cylinder_id: 'cylinder_b', tx_type: 'ISSUE_DEPOSIT', qty: 1, idempotency_key: 'foreign-lpg-tx' }],
       ['/api/v2/energy-solar/fuel/reconcile', { branch_id: 'main', pump_id: 'pump_b', attendant_name: 'Foreign attendant', idempotency_key: 'foreign-fuel-reconcile' }],
