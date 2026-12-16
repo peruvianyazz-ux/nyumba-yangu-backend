@@ -1924,7 +1924,7 @@ export const inventoryValuationModule: WorkerModule = {
               cleanIntMinor(body.handling_minor ?? 0),
             referenceId: gitId,
             journalId: res.journal_input.id,
-            scopedIdempotencyKey,
+            idempotencyKey: scopedIdempotencyKey,
             createdBy: actorUid,
             createdAt: nowIso,
           }),
