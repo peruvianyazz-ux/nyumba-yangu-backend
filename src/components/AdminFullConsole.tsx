@@ -1268,7 +1268,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
               <button
                 key={department.id}
                 type="button"
-                onClick={() => setSection(department.sections[0] as AdminConsoleSection)}
+                onClick={() => { if (!active) setSection(department.sections[0] as AdminConsoleSection); }}
                 aria-current={active ? 'page' : undefined}
                 className={`shrink-0 min-h-[38px] max-w-full px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-normal break-words leading-tight ${
                   active
