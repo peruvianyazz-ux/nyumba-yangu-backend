@@ -334,3 +334,63 @@
   padding: 2px;
 }
 
+
+
+/* Responsive control safety: keep controls inside their available layout track. */
+@layer base {
+  button,
+  [role="button"] {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  button > span,
+  [role="button"] > span,
+  a {
+    overflow-wrap: anywhere;
+  }
+
+  img,
+  video,
+  canvas {
+    max-width: 100%;
+  }
+
+  :where(.flex, .grid) > * {
+    min-width: 0;
+  }
+}
+
+@layer utilities {
+  .maze-action-fit {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+    line-height: 1.25;
+  }
+
+  .maze-workspace-scroll {
+    min-height: 0;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 360px) {
+  .maze-action-fit {
+    padding-inline: 0.625rem;
+    font-size: 0.75rem;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .safe-top {
+    padding-top: max(2px, env(safe-area-inset-top, 0px));
+  }
+
+  .safe-bottom {
+    padding-bottom: max(2px, env(safe-area-inset-bottom, 0px));
+  }
+}
