@@ -293,11 +293,10 @@ test('04B-9 migration cannot target another tenant and business-wide settings re
       body: { business_id: ownerB, branch_id: 'main', max_batches: 1 },
     });
     assert.equal(foreignBackfill.status, 403);
-    assert.equal(
-      sqlite.prepare('SELECT COUNT(*) AS count FROM migration_progress WHERE business_id = ?')
-        .get(ownerB) as unknown as { count: number },
-      undefined
-    );
+    const foreignProgress = sqlite.prepare(
+      'SELECT COUNT(*) AS count FROM migration_progress WHERE business_id = ?'
+    ).get(ownerB) as { count: number };
+    assert.equal(Number(foreignProgress.count), 0);
   } finally {
     sqlite.close();
   }
@@ -307,4 +306,6 @@ test('04B-9 handler source keeps migration target resolution tenant-bound', () =
   const source = readFileSync(new URL('../worker/modules/migration/backfill.ts', import.meta.url), 'utf8');
   assert.match(source, /function resolveTargetBusinessId\([\s\S]*?return resolveTenantBusinessId\(ctx, requestedId\);/);
   assert.doesNotMatch(source, /return cleanRequested \|\| null/);
+  assert.match(source, /Migration progress is available only in consolidated business scope/);
+  assert.match(source, /State mode is a business-wide setting and requires consolidated access/);
 });
