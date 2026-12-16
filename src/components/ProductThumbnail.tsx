@@ -232,23 +232,23 @@ function renderStudioProductSvg(
         return (
           <g>
             {/* Layer 1: Ground shadow & botanical accent */}
-            <ellipse cx="60" cy="79" rx="22" ry="4.5" fill="#7E22CE" opacity="0.16" />
-            <circle cx="88" cy="34" r="6" fill="#E9D5FF" />
+            <ellipse cx="60" cy="79" rx="22" ry="4.5" fill="#BE123C" opacity="0.16" />
+            <circle cx="88" cy="34" r="6" fill="#FFE4E6" />
             <circle cx="31" cy="28" r="4.5" fill="#DDD6FE" />
             {/* Layer 2: Pump dispenser neck & nozzle */}
-            <path d="M55 20h10v8H55z" fill="#E9D5FF" stroke="#6B21A8" strokeWidth="1.8" />
-            <path d="M53 14h16c4 0 8 2 10 5l-5 2c-2-1-4-2-7-2H53v-5z" fill="#9333EA" stroke="#581C87" strokeWidth="1.8" strokeLinejoin="round" />
-            <rect x="57" y="16" width="6" height="5" fill="#6B21A8" />
+            <path d="M55 20h10v8H55z" fill="#FFE4E6" stroke="#9F1239" strokeWidth="1.8" />
+            <path d="M53 14h16c4 0 8 2 10 5l-5 2c-2-1-4-2-7-2H53v-5z" fill="#9333EA" stroke="#9F1239" strokeWidth="1.8" strokeLinejoin="round" />
+            <rect x="57" y="16" width="6" height="5" fill="#9F1239" />
             {/* Layer 3: Bottle body */}
             <path
               d="M42 32c0-4 5-7 12-7h12c7 0 12 3 12 7v37c0 5-4 8-10 8H52c-6 0-10-3-10-8V32z"
               fill="#C084FC"
-              stroke="#6B21A8"
+              stroke="#9F1239"
               strokeWidth="2.2"
             />
             <rect x="46" y="38" width="28" height="27" rx="5" fill="#FAF5FF" stroke="#9333EA" strokeWidth="1.6" />
             {/* Layer 4: Droplet emblem & specular streak */}
-            <path d="M60 44c3.5 4.2 5.5 6.8 5.5 9.2a5.5 5.5 0 01-11 0c0-2.4 2-5 5.5-9.2z" fill="#A855F7" />
+            <path d="M60 44c3.5 4.2 5.5 6.8 5.5 9.2a5.5 5.5 0 01-11 0c0-2.4 2-5 5.5-9.2z" fill="#E11D48" />
             <path d="M45 34v32" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" opacity="0.65" />
           </g>
         );
@@ -627,8 +627,8 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
     case 'onion':
       return (
         <svg {...common}>
-          <path d="M32 11l-3 7c-10 4-16 12-16 21 0 9 8 15 19 15s19-6 19-15c0-9-6-17-16-21l-3-7z" fill="#A855F7" stroke="#6B21A8" strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M32 18c-5 7-8 15-8 22 0 6 3 11 8 14M32 18c5 7 8 15 8 22 0 6-3 11-8 14" fill="none" stroke="#E9D5FF" strokeWidth="2" />
+          <path d="M32 11l-3 7c-10 4-16 12-16 21 0 9 8 15 19 15s19-6 19-15c0-9-6-17-16-21l-3-7z" fill="#E11D48" stroke="#9F1239" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M32 18c-5 7-8 15-8 22 0 6 3 11 8 14M32 18c5 7 8 15 8 22 0 6-3 11-8 14" fill="none" stroke="#FFE4E6" strokeWidth="2" />
         </svg>
       );
 
@@ -916,8 +916,8 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
     case 'shirt':
       return (
         <svg {...common}>
-          <path d="M20 12l12 5 12-5 11 9-7 9-5-3v24H21V27l-5 3-7-9z" fill="#A855F7" stroke="#581C87" strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M26 14a6 6 0 0012 0" fill="none" stroke="#F3E8FF" strokeWidth="2.5" />
+          <path d="M20 12l12 5 12-5 11 9-7 9-5-3v24H21V27l-5 3-7-9z" fill="#E11D48" stroke="#9F1239" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M26 14a6 6 0 0012 0" fill="none" stroke="#FFE4E6" strokeWidth="2.5" />
         </svg>
       );
 
@@ -957,9 +957,9 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
     case 'bag':
       return (
         <svg {...common}>
-          <path d="M24 20v-4a8 8 0 0116 0v4" fill="none" stroke="#581C87" strokeWidth="4" />
-          <rect x="14" y="20" width="36" height="32" rx="8" fill="#9333EA" stroke="#581C87" strokeWidth="2.4" />
-          <rect x="22" y="30" width="20" height="11" rx="3" fill="#F3E8FF" stroke="#6B21A8" strokeWidth="1.8" />
+          <path d="M24 20v-4a8 8 0 0116 0v4" fill="none" stroke="#9F1239" strokeWidth="4" />
+          <rect x="14" y="20" width="36" height="32" rx="8" fill="#9333EA" stroke="#9F1239" strokeWidth="2.4" />
+          <rect x="22" y="30" width="20" height="11" rx="3" fill="#FFE4E6" stroke="#9F1239" strokeWidth="1.8" />
         </svg>
       );
 
@@ -1161,9 +1161,9 @@ function renderInlineProductSvg(iconKey: ProductIconKey, px: number): React.Reac
     case 'watch_jewel':
       return (
         <svg {...common}>
-          <rect x="24" y="8" width="16" height="48" rx="4" fill="#9333EA" stroke="#581C87" strokeWidth="2.2" />
-          <circle cx="32" cy="32" r="14" fill="#FAF5FF" stroke="#6B21A8" strokeWidth="2.6" />
-          <path d="M32 24v8l5 4" fill="none" stroke="#6B21A8" strokeWidth="2.6" strokeLinecap="round" />
+          <rect x="24" y="8" width="16" height="48" rx="4" fill="#9333EA" stroke="#9F1239" strokeWidth="2.2" />
+          <circle cx="32" cy="32" r="14" fill="#FAF5FF" stroke="#9F1239" strokeWidth="2.6" />
+          <path d="M32 24v8l5 4" fill="none" stroke="#9F1239" strokeWidth="2.6" strokeLinecap="round" />
         </svg>
       );
 
