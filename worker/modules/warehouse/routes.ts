@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -501,9 +502,10 @@ export const warehouseModule: WorkerModule = {
     // 1. Multi-warehouse stock + reservations + reorder recommendations
     router.get('/api/v2/warehouse/stock', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', branchFilter ?? undefined);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
       const warehouseFilter = cleanText(url.searchParams.get('warehouse_id'), 64);
       const asOfDate = new Date().toISOString().slice(0, 10);
 
@@ -667,12 +669,12 @@ export const warehouseModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
-        branches: branchesRes.results || [],
-        warehouses: warehousesRes.results || [],
+        branches: (branchesRes.results || []).filter((row) => !branchFilter || row.id === branchFilter),
+        warehouses: (warehousesRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
         skus: skusRes.results || [],
         stock: projections,
-        reorder_rules: rules,
-        reservations: reservationsRes.results || [],
+        reorder_rules: rules.filter((row) => !branchFilter || row.branch_id === '*' || row.branch_id === branchFilter),
+        reservations: (reservationsRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
       });
     });
 
@@ -694,6 +696,17 @@ export const warehouseModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_WAREHOUSE', 'Warehouse code and name are required.');
       }
       const warehouseId = cleanText(body.id, 64) || nextId('wh');
+      const existingWarehouse = await env.DB.prepare(
+        'SELECT branch_id FROM warehouses WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, warehouseId)
+        .first<{ branch_id: string }>();
+      if (existingWarehouse) {
+        const existingBranchId = resolveBranchId(ctx, existingWarehouse.branch_id);
+        if (existingBranchId !== branchId) {
+          throw new GuardError(409, 'WAREHOUSE_BRANCH_MISMATCH', 'An existing warehouse cannot be reassigned to another branch.');
+        }
+      }
       const nowIso = new Date().toISOString();
 
       const payload = {
@@ -749,16 +762,26 @@ export const warehouseModule: WorkerModule = {
     // 3. Reorder rules (effective-dated per branch + warehouse + sku)
     router.get('/api/v2/warehouse/reorder-rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
-        `SELECT * FROM warehouse_reorder_rules
-         WHERE business_id = ?
-         ORDER BY effective_from DESC, updated_at DESC
-         LIMIT 500`
-      )
-        .bind(businessId)
-        .all<WarehouseReorderRuleRecord>();
+      const res = branchScope === '__consolidated__'
+        ? await env.DB.prepare(
+            `SELECT * FROM warehouse_reorder_rules
+             WHERE business_id = ?
+             ORDER BY effective_from DESC, updated_at DESC
+             LIMIT 500`
+          )
+            .bind(businessId)
+            .all<WarehouseReorderRuleRecord>()
+        : await env.DB.prepare(
+            `SELECT * FROM warehouse_reorder_rules
+             WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')
+             ORDER BY effective_from DESC, updated_at DESC
+             LIMIT 500`
+          )
+            .bind(businessId, branchScope)
+            .all<WarehouseReorderRuleRecord>();
       return jsonResponse({ ok: true, business_id: businessId, rules: res.results || [] });
     });
 
@@ -767,8 +790,10 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const branchId =
-          body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
+        const requestedScope = body.branch_id === '*'
+          ? resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true })
+          : resolveBranchId(ctx, body.branch_id);
+        const branchId = requestedScope === '__consolidated__' ? '*' : requestedScope;
         requirePermission(ctx, 'inventory.adjust', branchId === '*' ? undefined : branchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
@@ -781,6 +806,28 @@ export const warehouseModule: WorkerModule = {
           cleanText(body.effective_from, 10) || new Date().toISOString().slice(0, 10);
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
+        }
+
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        )
+          .bind(businessId, skuId)
+          .first<{ id: string }>();
+        if (!sku) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', `SKU ${skuId} not found.`);
+        }
+        if (branchId === '*' && warehouseId !== 'default') {
+          throw new GuardError(400, 'INVALID_WAREHOUSE_SCOPE', 'A consolidated reorder rule must use the default warehouse.');
+        }
+        if (branchId !== '*' && warehouseId !== 'default') {
+          const warehouse = await env.DB.prepare(
+            'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+          )
+            .bind(businessId, warehouseId, branchId)
+            .first<{ id: string }>();
+          if (!warehouse) {
+            throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse does not belong to the selected branch.');
+          }
         }
 
         const minQty = Math.max(0, Number(body.min_qty ?? 0));
@@ -904,7 +951,8 @@ export const warehouseModule: WorkerModule = {
           if (!existing) {
             throw new GuardError(404, 'RESERVATION_NOT_FOUND', `Reservation ${reservationId} not found.`);
           }
-          requirePermission(ctx, 'inventory.adjust', existing.branch_id);
+          const reservationBranchId = resolveBranchId(ctx, existing.branch_id);
+          requirePermission(ctx, 'inventory.adjust', reservationBranchId);
 
           const transition = applyReservationTransition(existing, {
             action: action === 'RELEASE' ? 'RELEASE' : 'FULFILL',
@@ -1065,40 +1113,58 @@ export const warehouseModule: WorkerModule = {
     // 5. Transfer Orders: list & create DRAFT
     router.get('/api/v2/warehouse/transfers', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const statusFilter = cleanText(url.searchParams.get('status'), 32);
-
-      const ordersRes = statusFilter
-        ? await env.DB.prepare(
-            `SELECT * FROM stock_transfer_orders
-             WHERE business_id = ? AND status = ?
-             ORDER BY transfer_date DESC, created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId, statusFilter)
-            .all<StockTransferOrderRecord>()
-        : await env.DB.prepare(
-            `SELECT * FROM stock_transfer_orders
-             WHERE business_id = ?
-             ORDER BY transfer_date DESC, created_at DESC
-             LIMIT 100`
-          )
-            .bind(businessId)
-            .all<StockTransferOrderRecord>();
-
-      const orders = ordersRes.results || [];
-      const linesRes =
-        orders.length > 0
+      const ordersRes = branchScope === '__consolidated__'
+        ? statusFilter
           ? await env.DB.prepare(
-              `SELECT * FROM stock_transfer_lines
+              `SELECT * FROM stock_transfer_orders
+               WHERE business_id = ? AND status = ?
+               ORDER BY transfer_date DESC, created_at DESC
+               LIMIT 100`
+            )
+              .bind(businessId, statusFilter)
+              .all<StockTransferOrderRecord>()
+          : await env.DB.prepare(
+              `SELECT * FROM stock_transfer_orders
                WHERE business_id = ?
-               ORDER BY updated_at DESC
-               LIMIT 1000`
+               ORDER BY transfer_date DESC, created_at DESC
+               LIMIT 100`
             )
               .bind(businessId)
-              .all<StockTransferLineRecord>()
-          : { results: [] as StockTransferLineRecord[] };
+              .all<StockTransferOrderRecord>()
+        : statusFilter
+          ? await env.DB.prepare(
+              `SELECT * FROM stock_transfer_orders
+               WHERE business_id = ? AND status = ? AND (from_branch_id = ? OR to_branch_id = ?)
+               ORDER BY transfer_date DESC, created_at DESC
+               LIMIT 100`
+            )
+              .bind(businessId, statusFilter, branchScope, branchScope)
+              .all<StockTransferOrderRecord>()
+          : await env.DB.prepare(
+              `SELECT * FROM stock_transfer_orders
+               WHERE business_id = ? AND (from_branch_id = ? OR to_branch_id = ?)
+               ORDER BY transfer_date DESC, created_at DESC
+               LIMIT 100`
+            )
+              .bind(businessId, branchScope, branchScope)
+              .all<StockTransferOrderRecord>();
+
+      const orders = ordersRes.results || [];
+      const transferIds = orders.map((order) => order.id);
+      const linesRes = transferIds.length > 0
+        ? await env.DB.prepare(
+            `SELECT * FROM stock_transfer_lines
+             WHERE business_id = ? AND transfer_id IN (${transferIds.map(() => '?').join(',')})
+             ORDER BY updated_at DESC
+             LIMIT 1000`
+          )
+            .bind(businessId, ...transferIds)
+            .all<StockTransferLineRecord>()
+        : { results: [] as StockTransferLineRecord[] };
 
       const linesByTransfer = new Map<string, StockTransferLineRecord[]>();
       for (const ln of linesRes.results || []) {
@@ -1374,7 +1440,9 @@ export const warehouseModule: WorkerModule = {
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', order.from_branch_id);
+        const fromBranchId = resolveBranchId(ctx, order.from_branch_id);
+        resolveBranchId(ctx, order.to_branch_id);
+        requirePermission(ctx, 'inventory.adjust', fromBranchId);
 
         const nowIso = new Date().toISOString();
         const dispatchDate = cleanText(body.dispatch_date, 10) || nowIso.slice(0, 10);
@@ -1384,7 +1452,7 @@ export const warehouseModule: WorkerModule = {
           lines.map((ln) =>
             loadWarehouseSkuState(env.DB, {
               businessId,
-              branchId: order.from_branch_id,
+              branchId: fromBranchId,
               warehouseId: order.from_warehouse_id,
               skuId: ln.sku_id,
               asOfDate: dispatchDate,
@@ -1399,7 +1467,7 @@ export const warehouseModule: WorkerModule = {
             source_state: loadedStates[idx].state,
           })),
           dispatch_date: dispatchDate,
-          legal_entity_id: resolveLegalEntityId(ctx, order.from_branch_id),
+          legal_entity_id: resolveLegalEntityId(ctx, fromBranchId),
           created_by: effectiveActorUid(ctx),
           now_iso: nowIso,
         });
@@ -1588,7 +1656,9 @@ export const warehouseModule: WorkerModule = {
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', order.to_branch_id);
+        resolveBranchId(ctx, order.from_branch_id);
+        const toBranchId = resolveBranchId(ctx, order.to_branch_id);
+        requirePermission(ctx, 'inventory.adjust', toBranchId);
 
         const allLines = linesRes.results || [];
         const lineById = new Map(allLines.map((l) => [l.id, l]));
@@ -1623,7 +1693,7 @@ export const warehouseModule: WorkerModule = {
           }
           const loaded = await loadWarehouseSkuState(env.DB, {
             businessId,
-            branchId: order.to_branch_id,
+            branchId: toBranchId,
             warehouseId: order.to_warehouse_id,
             skuId: line.sku_id,
             asOfDate: receiveDate,
@@ -1646,8 +1716,8 @@ export const warehouseModule: WorkerModule = {
             qty_short: r.qty_short,
           })),
           receive_date: receiveDate,
-          from_legal_entity_id: resolveLegalEntityId(ctx, order.from_branch_id),
-          to_legal_entity_id: resolveLegalEntityId(ctx, order.to_branch_id),
+          from_legal_entity_id: resolveLegalEntityId(ctx, resolveBranchId(ctx, order.from_branch_id)),
+          to_legal_entity_id: resolveLegalEntityId(ctx, toBranchId),
           created_by: effectiveActorUid(ctx),
           now_iso: nowIso,
         });
@@ -1827,27 +1897,38 @@ export const warehouseModule: WorkerModule = {
     // 8. Stocktake & Cycle-Count Sessions: list (with blind redaction!)
     router.get('/api/v2/warehouse/stocktakes', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-
-      const [sessionsRes, linesRes] = await Promise.all([
-        env.DB.prepare(
-          `SELECT * FROM stocktake_sessions
-           WHERE business_id = ?
-           ORDER BY count_date DESC, created_at DESC
-           LIMIT 50`
-        )
-          .bind(businessId)
-          .all<StocktakeSessionRecord>(),
-        env.DB.prepare(
-          `SELECT * FROM stocktake_lines
-           WHERE business_id = ?
-           ORDER BY sku_name ASC
-           LIMIT 1000`
-        )
-          .bind(businessId)
-          .all<StocktakeLineRecord>(),
-      ]);
+      const sessionsRes = branchScope === '__consolidated__'
+        ? await env.DB.prepare(
+            `SELECT * FROM stocktake_sessions
+             WHERE business_id = ?
+             ORDER BY count_date DESC, created_at DESC
+             LIMIT 50`
+          )
+            .bind(businessId)
+            .all<StocktakeSessionRecord>()
+        : await env.DB.prepare(
+            `SELECT * FROM stocktake_sessions
+             WHERE business_id = ? AND branch_id = ?
+             ORDER BY count_date DESC, created_at DESC
+             LIMIT 50`
+          )
+            .bind(businessId, branchScope)
+            .all<StocktakeSessionRecord>();
+      const sessions = sessionsRes.results || [];
+      const sessionIds = sessions.map((session) => session.id);
+      const linesRes = sessionIds.length > 0
+        ? await env.DB.prepare(
+            `SELECT * FROM stocktake_lines
+             WHERE business_id = ? AND session_id IN (${sessionIds.map(() => '?').join(',')})
+             ORDER BY sku_name ASC
+             LIMIT 1000`
+          )
+            .bind(businessId, ...sessionIds)
+            .all<StocktakeLineRecord>()
+        : { results: [] as StocktakeLineRecord[] };
 
       const linesBySession = new Map<string, StocktakeLineRecord[]>();
       for (const ln of linesRes.results || []) {
@@ -2058,7 +2139,8 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const sessionBranchId = resolveBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', sessionBranchId);
         if (session.status !== 'DRAFT' && session.status !== 'COUNTING') {
           throw new GuardError(
             409,
@@ -2227,7 +2309,8 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const sessionBranchId = resolveBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', sessionBranchId);
         if (session.status !== 'COUNTING' && session.status !== 'VARIANCE_REVIEW') {
           throw new GuardError(
             409,
@@ -2352,7 +2435,8 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'purchases.approve', session.branch_id);
+        const sessionBranchId = resolveBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'purchases.approve', sessionBranchId);
         if (session.status !== 'PENDING_APPROVAL') {
           throw new GuardError(
             409,
@@ -2382,7 +2466,14 @@ export const warehouseModule: WorkerModule = {
           )
             .bind(businessId, session.approval_id)
             .first<ApprovalRecord>();
-          if (aprRow && aprRow.status === 'PENDING') {
+          if (!aprRow || (
+            aprRow.entity_type !== 'stocktake_session' ||
+            aprRow.entity_id !== session.id ||
+            aprRow.branch_id !== sessionBranchId
+          )) {
+            throw new GuardError(409, 'APPROVAL_SCOPE_MISMATCH', 'The approval does not belong to this stocktake and branch.');
+          }
+          if (aprRow.status === 'PENDING') {
             if (aprRow.requested_by_uid !== actorUid) {
               const dec = validateAndApplyApprovalDecision({
                 approval: aprRow,
@@ -2498,7 +2589,8 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const sessionBranchId = resolveBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', sessionBranchId);
 
         const lines = linesRes.results || [];
         const loadedPairs = await Promise.all(
