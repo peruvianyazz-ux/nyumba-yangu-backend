@@ -1803,13 +1803,9 @@ export const inventoryValuationModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(
-        env.DB,
-        businessId,
-        idempotencyKey
-      );
+      const scopedIdempotencyKey = requireIdempotencyKey(request, body);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
@@ -1904,7 +1900,7 @@ export const inventoryValuationModule: WorkerModule = {
             cleanIntMinor(body.handling_minor ?? 0),
             res.total_transit_minor,
             res.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             actorUid,
             nowIso,
             nowIso
@@ -1928,14 +1924,14 @@ export const inventoryValuationModule: WorkerModule = {
               cleanIntMinor(body.handling_minor ?? 0),
             referenceId: gitId,
             journalId: res.journal_input.id,
-            idempotencyKey,
+            scopedIdempotencyKey,
             createdBy: actorUid,
             createdAt: nowIso,
           }),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'inventory_goods_in_transit',
             gitId,
             resultPayload,
@@ -1943,7 +1939,7 @@ export const inventoryValuationModule: WorkerModule = {
           ),
         ];
 
-        await postJournal(env.DB, res.journal_input, idempotencyKey, {
+        await postJournal(env.DB, res.journal_input, scopedIdempotencyKey, {
           extraStatements,
         });
 
