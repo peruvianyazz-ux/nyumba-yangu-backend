@@ -1777,6 +1777,16 @@ export const fleetModule: WorkerModule = {
         );
       }
 
+      for (const stop of stops) {
+        const existingStop = await env.DB
+          .prepare('SELECT route_id FROM fleet_route_stops WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, stop.id)
+          .first<{ route_id: string }>();
+        if (existingStop && existingStop.route_id !== id) {
+          throw new GuardError(404, 'ROUTE_STOP_NOT_FOUND', 'Route stop not found.');
+        }
+      }
+
       const stmts: D1Statement[] = [
         env.DB
           .prepare(
@@ -1901,6 +1911,7 @@ export const fleetModule: WorkerModule = {
         const c = CURATED_KENYA_ROUTES.find((item) => item.id === cid);
         if (!c) continue;
         const routeId = `frt_${businessId}_${cid}`;
+        await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_routes', routeId, branchId);
         const stopOrigId = `fstp_${businessId}_${cid}_1`;
         const stopDestId = `fstp_${businessId}_${cid}_2`;
         const fareStdId = `ffr_${businessId}_${cid}_std`;
@@ -2063,6 +2074,22 @@ export const fleetModule: WorkerModule = {
 
       const routeId = cleanText(body.route_id, 64);
       if (!routeId) throw new GuardError(400, 'INVALID_FARE', 'route_id is required.');
+      const parentRoute = await env.DB
+        .prepare("SELECT id, branch_id FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
+        .bind(businessId, routeId, branchId)
+        .first<{ id: string; branch_id: string }>();
+      if (!parentRoute) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Route not found.');
+      assertFleetParentBranch(ctx, branchId, parentRoute.branch_id, 'Route', true);
+      const originStopId = cleanText(body.origin_stop_id, 64) || '*';
+      const destinationStopId = cleanText(body.destination_stop_id, 64) || '*';
+      for (const stopId of [originStopId, destinationStopId]) {
+        if (stopId === '*') continue;
+        const stop = await env.DB
+          .prepare('SELECT id FROM fleet_route_stops WHERE business_id = ? AND route_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, routeId, stopId)
+          .first<{ id: string }>();
+        if (!stop) throw new GuardError(404, 'ROUTE_STOP_NOT_FOUND', 'Route stop not found.');
+      }
 
       const bandRaw = (cleanText(body.fare_band, 16) || 'STANDARD') as FleetFareBand;
       const fareBand = VALID_FARE_BANDS.has(bandRaw) ? bandRaw : 'STANDARD';
@@ -2083,8 +2110,8 @@ export const fleetModule: WorkerModule = {
         business_id: businessId,
         branch_id: branchId,
         route_id: routeId,
-        origin_stop_id: cleanText(body.origin_stop_id, 64) || '*',
-        destination_stop_id: cleanText(body.destination_stop_id, 64) || '*',
+        origin_stop_id: originStopId,
+        destination_stop_id: destinationStopId,
         vehicle_class: cleanText(body.vehicle_class, 24) || '*',
         fare_band: fareBand,
         fare_minor: fareMinor,
@@ -2188,7 +2215,16 @@ export const fleetModule: WorkerModule = {
           .first<FleetVehicleRecord>(),
       ]);
       if (!route) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Route not found.');
+      assertFleetParentBranch(ctx, branchId, route.branch_id, 'Route', true);
       if (!vehicle) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
+      const driverId = cleanText(body.driver_id, 64);
+      if (driverId) {
+        const driver = await env.DB
+          .prepare('SELECT id FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, driverId, branchId)
+          .first<{ id: string }>();
+        if (!driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Driver not found.');
+      }
 
       const tripDate = cleanIsoDate(body.trip_date, todayIsoDate());
       const departureTime = cleanText(body.departure_time, 16) || '08:00';
@@ -2216,7 +2252,7 @@ export const fleetModule: WorkerModule = {
         trip_no: tripNo,
         route_id: routeId,
         vehicle_id: vehicleId,
-        driver_id: cleanText(body.driver_id, 64),
+        driver_id: driverId,
         trip_date: tripDate,
         departure_time: departureTime,
         eta_time: etaTime,
