@@ -2523,13 +2523,15 @@ export const energySolarModule: WorkerModule = {
         const auth = await requireBusiness(ctx.request, ctx.env);
         requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `consolidated:payg-arrears:${requestIdempotencyKey}`;
         const businessId = resolveBusinessId(auth, body.business_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const asOfDate = cleanText(body.as_of_date, 20) || todayIsoDate();
+
+        const replay = await checkEnergySolarConsolidatedReplay(
+          ctx.env.DB, businessId, requestIdempotencyKey, 'energy_payg_plans', `eval_${asOfDate}`
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
         const [plansRes, instRes] = await Promise.all([
           ctx.env.DB.prepare(
             `SELECT * FROM energy_payg_plans
