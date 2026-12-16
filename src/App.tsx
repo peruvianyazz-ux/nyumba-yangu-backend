@@ -1410,8 +1410,8 @@ export default function App() {
                 className="group inline-flex items-center gap-2 rounded-xl border border-slate-300/80 bg-white/65 px-2.5 py-2 text-slate-600 shadow-sm backdrop-blur-md transition-all hover:border-slate-400 hover:bg-white hover:text-slate-900 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
               >
                 <Search className="h-4 w-4 shrink-0" />
-                <span className="hidden xl:inline text-xs font-semibold">Search</span>
-                <kbd className="hidden xl:inline rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">Ctrl F</kbd>
+                <span className="hidden md:inline text-xs font-semibold">Search</span>
+                <kbd className="hidden md:inline rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">Ctrl F</kbd>
               </button>
 
               {/* Desktop Primary Nav (>= 768px) */}

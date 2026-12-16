@@ -250,6 +250,68 @@
   border-bottom-color: rgba(224, 231, 236, 0.08);
 }
 
+/* Shared surfaces across the existing consumer and business workspaces. */
+:root[data-maze-theme="dark"] #root .bg-white,
+:root[data-maze-theme="dark"] #root [class*="bg-[#FFFFFF]"],
+:root[data-maze-theme="dark"] #root .bg-slate-50,
+:root[data-maze-theme="dark"] #root .bg-gray-50,
+:root[data-maze-theme="dark"] #root .bg-slate-100,
+:root[data-maze-theme="dark"] #root .bg-gray-100 {
+  background-color: rgba(31, 37, 44, 0.94) !important;
+  border-color: var(--maze-line) !important;
+}
+
+:root[data-maze-theme="dark"] #root .text-slate-900,
+:root[data-maze-theme="dark"] #root .text-gray-900,
+:root[data-maze-theme="dark"] #root [class*="text-[#0F172A]"],
+:root[data-maze-theme="dark"] #root [class*="text-[#111827]"] {
+  color: #F1F3F5 !important;
+}
+
+:root[data-maze-theme="dark"] #root .text-slate-700,
+:root[data-maze-theme="dark"] #root .text-gray-700,
+:root[data-maze-theme="dark"] #root .text-slate-600,
+:root[data-maze-theme="dark"] #root .text-gray-600,
+:root[data-maze-theme="dark"] #root .text-slate-500,
+:root[data-maze-theme="dark"] #root .text-gray-500 {
+  color: #A6AFB8 !important;
+}
+
+:root[data-maze-theme="dark"] #root input:not([type="checkbox"]):not([type="radio"]),
+:root[data-maze-theme="dark"] #root select,
+:root[data-maze-theme="dark"] #root textarea {
+  color: #F1F3F5;
+  background-color: rgba(17, 21, 26, 0.72);
+  border-color: rgba(224, 231, 236, 0.16);
+}
+
+:root[data-maze-theme="dark"] #root input::placeholder,
+:root[data-maze-theme="dark"] #root textarea::placeholder {
+  color: #8D98A3;
+}
+
+@keyframes mazeChatResultEnter {
+  0% {
+    opacity: 0;
+    transform: perspective(700px) translateY(12px) scale(0.94);
+    filter: blur(5px);
+  }
+  72% {
+    opacity: 1;
+    transform: perspective(700px) translateY(-1px) scale(1.012);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(700px) translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.maze-chat-result-enter {
+  animation: mazeChatResultEnter 420ms cubic-bezier(0.18, 0.78, 0.24, 1) both;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .bento-glass,
   .maze-glass-panel,
@@ -398,7 +460,7 @@
 }
 
 .maze-chat-doodle {
-  background-image: url("data:image/svg+xml,%3Csvg width='96' height='96' viewBox='0 0 96 96' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.032)' stroke-width='1.2'%3E%3Ccircle cx='18' cy='18' r='5'/%3E%3Cpath d='M52 14l8 4-3 8-8-4z'/%3E%3Cpath d='M76 22c4-4 10-4 12 2'/%3E%3Cpath d='M16 58h14m-7-7v14'/%3E%3Crect x='48' y='48' width='12' height='9' rx='2'/%3E%3Ccircle cx='78' cy='68' r='6'/%3E%3Cpath d='M22 82l6-7 6 7'/%3E%3C/g%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg width='96' height='96' viewBox='0 0 96 96' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.055)' stroke-width='1.2'%3E%3Ccircle cx='18' cy='18' r='5'/%3E%3Cpath d='M52 14l8 4-3 8-8-4z'/%3E%3Cpath d='M76 22c4-4 10-4 12 2'/%3E%3Cpath d='M16 58h14m-7-7v14'/%3E%3Crect x='48' y='48' width='12' height='9' rx='2'/%3E%3Ccircle cx='78' cy='68' r='6'/%3E%3Cpath d='M22 82l6-7 6 7'/%3E%3C/g%3E%3C/svg%3E");
   background-size: 96px 96px;
 }
 
