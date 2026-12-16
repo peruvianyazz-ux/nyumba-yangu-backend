@@ -81,5 +81,5 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Job listing supports branch filters in D1JobBus; enqueue and retry permissions are evaluated against the branch; retries load and authorize the stored job branch and use tenant/branch-qualified updates. Idempotency keys are branch-scoped for enqueue/retry and device registration.
 - Added `tests/task-04b-9-migration-device-jobs.test.ts` for tenant-target rejection, branch-isolated device listing/registration/heartbeat, branch-isolated job listing/enqueue/retry, and migration scope source guards.
 - Updated route policies for consolidated migration status/state-mode and devices/jobs lists, and branch-scoped device heartbeat and job retry.
-- Resource-level tracker updated from 385/891 verified to 394/891; 497 TODO routes remain outside this first phase. No schema or migration changes.
+- Resource-level tracker now records 385/891 previously verified, these nine routes pending CI, and 497 additional TODO routes outside this first phase. No schema or migration changes.
 - Validation status: pending CI on the branch head; do not merge until the workflow completes and the owner reviews the PR.
