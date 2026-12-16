@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
@@ -108,12 +109,12 @@ function seedQuote(sqlite: DatabaseSync, businessId: string, id: string, branchI
     .run(id, businessId, branchId, `Q-${id}`, `seed-${id}`, now, now);
 }
 
-function seedBomLine(sqlite: DatabaseSync, businessId: string, id: string, branchId: string, quoteId: string) {
+function seedBomLine(sqlite: DatabaseSync, businessId: string, id: string, branchId: string, quoteId: string, lineSeq = 1) {
   sqlite.prepare(`INSERT INTO energy_solar_quote_bom_lines (
     id, business_id, branch_id, quote_id, line_seq, component_type, item_name, qty,
     unit_cost_minor, unit_price_minor, line_cost_minor, line_total_minor
-  ) VALUES (?, ?, ?, ?, 1, 'PANEL', 'Test panel', 1, 100, 200, 100, 200)`)
-    .run(id, businessId, branchId, quoteId);
+  ) VALUES (?, ?, ?, ?, ?, 'PANEL', 'Test panel', 1, 100, 200, 100, 200)`)
+    .run(id, businessId, branchId, quoteId, lineSeq);
 }
 
 function seedProject(sqlite: DatabaseSync, businessId: string, id: string, branchId: string) {
@@ -187,7 +188,7 @@ test('Energy Solar bootstrap returns only the selected branch and its own nested
     seedQuote(sqlite, 'biz_energy_bootstrap', 'quote_b', 'branch_b');
     seedBomLine(sqlite, 'biz_energy_bootstrap', 'line_main', 'main', 'quote_main');
     seedBomLine(sqlite, 'biz_energy_bootstrap', 'line_b', 'branch_b', 'quote_b');
-    seedBomLine(sqlite, 'biz_energy_bootstrap', 'line_wrong_parent', 'main', 'quote_b');
+    seedBomLine(sqlite, 'biz_energy_bootstrap', 'line_wrong_parent', 'main', 'quote_b', 2);
 
     const now = new Date().toISOString();
     sqlite.prepare(`INSERT INTO energy_policy_rules (
@@ -312,10 +313,10 @@ test('PAYG arrears evaluation is consolidated-only and keeps every update branch
     seedPaygPlan(sqlite, 'biz_energy_arrears', 'plan_branch_b', 'branch_b');
     const now = new Date().toISOString();
     sqlite.prepare(`INSERT INTO energy_payg_installments (
-      id, business_id, branch_id, plan_id, installment_seq, due_date, amount_minor,
-      paid_minor, late_fee_minor, status, created_at, updated_at
+      id, business_id, branch_id, plan_id, installment_seq, due_date, principal_due_minor,
+      paid_minor, late_fee_minor, status
     ) VALUES ('inst_branch_b', 'biz_energy_arrears', 'branch_b', 'plan_branch_b',
-      1, '2026-11-01', 10000, 0, 0, 'DUE', ?, ?)`).run(now, now);
+      1, '2026-11-01', 10000, 0, 0, 'DUE')`).run();
 
     const before = sqlite.prepare('SELECT arrears_days, lock_status FROM energy_payg_plans WHERE id = ?')
       .get('plan_branch_b') as Record<string, unknown>;
