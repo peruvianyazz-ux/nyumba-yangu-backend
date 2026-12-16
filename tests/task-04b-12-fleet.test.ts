@@ -153,9 +153,9 @@ test('04B-12 fleet bootstrap, direct IDs and ticket actions are restricted to th
     const routeId = `frt_${businessId}_rt-nbo-thika`;
 
     const bootstrap = await requestJson(env, {
-      token, method: 'GET', path: '/api/v2/fleet/bootstrap?branch_id=branch_a', staffId,
+      token, method: 'GET', path: '/api/v2/fleet/bootstrap?branch_id=branch_a',
     });
-    assert.equal(bootstrap.status, 200);
+    assert.equal(bootstrap.status, 200, JSON.stringify(bootstrap.json));
     const vehicles = bootstrap.json.vehicles as Array<{ id: string; branch_id: string }>;
     assert.ok(vehicles.some((v) => v.id === 'fleet_vehicle_a'));
     assert.equal(vehicles.some((v) => v.id === 'fleet_vehicle_b'), false);
