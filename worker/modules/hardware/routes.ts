@@ -2607,8 +2607,8 @@ export const hardwareModule: WorkerModule = {
       }
       const invoiceId = cleanText(body.invoice_id, 64);
       const invoice = invoiceId
-        ? await env.DB.prepare('SELECT project_id, contractor_id FROM hw_project_invoices WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, branchId, invoiceId).first<{ project_id: string | null; contractor_id: string | null }>()
+        ? await env.DB.prepare('SELECT project_id, contractor_id, quotation_id FROM hw_project_invoices WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, invoiceId).first<{ project_id: string | null; contractor_id: string | null; quotation_id: string | null }>()
         : null;
       if (invoiceId && !invoice) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice not found in this branch.');
       if (invoice && projectId && invoice.project_id && invoice.project_id !== projectId) {
@@ -2622,6 +2622,9 @@ export const hardwareModule: WorkerModule = {
       }
       if (quotation && invoice && quotation.contractor_id && invoice.contractor_id && quotation.contractor_id !== invoice.contractor_id) {
         throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Quotation and invoice do not belong to the same contractor.');
+      }
+      if (quotationId && invoice && invoice.quotation_id && invoice.quotation_id !== quotationId) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice was not generated from the selected quotation.');
       }
       const requestKey = requireIdempotencyKey(request, body);
       const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'delivery-create');
