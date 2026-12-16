@@ -243,8 +243,12 @@ test('Hardware bootstrap returns only the selected branch and parent-owned BOQ/q
     assert.deepEqual(quotations.map((x) => x.id), ['quote_main']);
     assert.deepEqual(quotations[0].lines.map((x) => x.id), ['quote_line_main']);
     assert.ok((response.data.supplier_quotes as Array<{branch_id:string}>).every((x) => x.branch_id === 'main'));
-    assert.ok((response.data.policy_rules as Array<{branch_id:string}>).every((x) => x.branch_id === 'main' || x.branch_id === '*'));
-    assert.ok((response.data.tax_rules as Array<{branch_id:string}>).every((x) => x.branch_id === 'main' || x.branch_id === '*'));
+    const policyRules = response.data.policy_rules as Array<{branch_id:string}>;
+    const taxRules = response.data.tax_rules as Array<{branch_id:string}>;
+    assert.ok(policyRules.every((x) => x.branch_id === 'main' || x.branch_id === '*'));
+    assert.ok(taxRules.every((x) => x.branch_id === 'main' || x.branch_id === '*'));
+    assert.ok(policyRules.some((x) => x.branch_id === '*'), 'branch-only custom rules must not suppress global policy defaults');
+    assert.ok(taxRules.some((x) => x.branch_id === '*'), 'branch-only custom rules must not suppress global tax defaults');
   } finally {
     sqlite.close();
   }
