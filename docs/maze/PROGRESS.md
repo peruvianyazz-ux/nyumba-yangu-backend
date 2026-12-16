@@ -159,3 +159,18 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 - **Next: 04B-17 — Hardware (20 resource-level routes).**
 
+## COMPLETED 04B-17A — Hardware core resource authorization (8 of 20 routes)
+- Secured the first eight Hardware routes in `worker/modules/hardware/routes.ts`: bootstrap, policy rules, tax rules, dimensional items, stock pieces, cutting jobs, contractors and contractor payments.
+- Bootstrap now filters branch-owned collections, including contractors, supplier quotes, dimensional items and policies/tax rules; BOQ and quotation line arrays are loaded through their branch-owned parent records so orphaned/foreign-parent lines are not exposed.
+- Global Hardware policy/tax rules (`branch_id='*'`) require consolidated access. Branch-specific rule writes authorize the selected branch; cross-branch ID collisions are rejected before upsert. Rule/tax idempotency keys are branch-scoped.
+- Dimensional item upserts retain the existing row ID for a same-branch SKU and reject cross-branch ID collisions. Same idempotency keys can be used independently in different branches; cross-operation replay is rejected.
+- Stock-piece creation validates parent-piece, reserved-project and dimensional-SKU branch ownership before insert/replay. Project ownership resolves both generic projects and Hardware BOQ/quotation project references.
+- Cutting jobs validate project/quotation branch ownership, select stock only from the requested branch, use branch/global policy defaults, and apply branch-qualified stock deductions.
+- Contractor upserts validate existing IDs and linked AR customer branch. Contractor settlements load the stored contractor branch before replay, filter open invoices by branch, and branch-qualify invoice and contractor updates.
+- Regression coverage: `tests/task-04b-17-hardware-core.test.ts` covers bootstrap parent filtering, cross-branch stock/cutting parents, foreign contractor settlement denial, branch-scoped item replay, consolidated-only global rules and source/policy guards.
+- Resource-level route inventory updated: **531/891 verified; 360 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Full CI run **#458** (`49928309184`) passed on code/test commit `43327deda18c7ec2c1b783d2cb6a37663f405e03`: **630/630 JavaScript/TypeScript tests passed**, Python analytics passed, production frontend build passed and Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration and Firestore rules checks also passed.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-17a.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+- **Next: 04B-17B — Hardware BOQs, quotations, reservations, invoicing, deliveries, material issues and progress claims (12 routes).**
+
