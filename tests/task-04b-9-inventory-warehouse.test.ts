@@ -345,14 +345,14 @@ test('04B-9 inventory and warehouse mutations deny foreign-branch records withou
       stocktakeCountBefore
     );
 
-    const now = new Date().toISOString();
+    const transitNow = new Date().toISOString();
     sqlite.prepare(`INSERT INTO inventory_goods_in_transit (
       id, business_id, branch_id, warehouse_id, sku_id, category, shipment_ref, supplier_name,
       dispatch_date, qty_shipped, unit_cost_minor, total_transit_minor, status,
       dispatch_journal_id, idempotency_key, created_at, updated_at
     ) VALUES ('git_b', ?, 'branch_b', 'wh_b', 'sku_main', 'General', 'SHIP-B', 'Supplier B',
       ?, 5, 100, 500, 'IN_TRANSIT', 'journal-git-b', 'git-idem-b', ?, ?)`).run(
-      businessId, now.slice(0, 10), now, now
+      businessId, transitNow.slice(0, 10), transitNow, transitNow
     );
     const gitBefore = sqlite.prepare(
       'SELECT qty_received, qty_short, status FROM inventory_goods_in_transit WHERE business_id = ? AND id = ?'
