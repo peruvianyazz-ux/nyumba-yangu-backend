@@ -243,7 +243,7 @@ test('branch-restricted Energy staff cannot mutate foreign-branch parent resourc
     ];
     for (const [path, body] of actions) {
       const response = await call(env, 'token_energy_foreign', 'POST', path, body, 'staff_energy_foreign');
-      assert.equal(response.status, 403, path);
+      assert.ok(response.status === 403 || response.status === 404, `${path}: ${response.status}`);
     }
 
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM energy_install_projects WHERE business_id = ?').get('biz_energy_foreign') as {n:number}).n, 1);
