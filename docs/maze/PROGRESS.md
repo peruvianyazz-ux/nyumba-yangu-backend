@@ -154,7 +154,7 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - PAYG arrears evaluation is consolidated-only at both route-policy and handler levels. Consolidated updates retain each plan/installment's stored branch predicate.
 - Added targeted regression coverage in `tests/task-04b-16-energy-solar.test.ts` and strengthened `tests/energy-solar.test.ts` for branch-specific bootstrap, nested-parent filtering, direct-ID cross-branch denial, branch-scoped and legacy idempotency replay, and consolidated-only arrears.
 - Resource-level route inventory updated: **523/891 verified; 368 TODO remain**. Gateway authorization remains **908/908 protected routes**.
-- Full CI run **#436** (`49925164670`) passed on code/test commit `2c4f400ad79ac938daaba458e40bd7b9e39d0de4`: **625/625 JavaScript/TypeScript tests passed**, Python analytics tests passed, production frontend build passed, and Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration and Firestore rules checks also passed.
+- Full CI run **#438** (`49925559308`) passed on the latest code/test commit `9eb992c2433c99244f6728bd44dd4b0b75959b3b`: **625/625 JavaScript/TypeScript tests passed**, Python analytics tests passed, production frontend build passed, and Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration and Firestore rules checks also passed. This supersedes the earlier successful #436 validation with a final branch-head rerun.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-16.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 - **Next: 04B-17 — Hardware (20 resource-level routes).**
