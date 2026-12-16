@@ -205,6 +205,8 @@ test('04B-8 consumer, planner, storage, document intelligence and vault routes r
   assert.match(policies, /POST \/api\/v2\/document-intelligence\/quota-rules[^\n]*branchScope":"consolidated"/);
   assert.match(documentIntel, /Document intelligence configuration is business-wide and requires consolidated access/);
   assert.match(policies, /GET \/api\/v2\/document-intelligence\/config[^\n]*branchScope":"consolidated"/);
+  assert.match(documentIntel, /Document intelligence accuracy data is business-wide and requires consolidated access/);
+  assert.match(policies, /GET \/api\/v2\/document-intelligence\/accuracy[^\n]*branchScope":"consolidated"/);
   assert.match(policies, /GET \/api\/v2\/storage\/documents[^\n]*branchScope":"consolidated"/);
   assert.match(policies, /GET \/api\/v2\/document-intelligence\/extractions[^\n]*branchScope":"consolidated"/);
   assert.match(policies, /GET \/api\/v2\/vault-contracts[^\n]*branchScope":"consolidated"/);
