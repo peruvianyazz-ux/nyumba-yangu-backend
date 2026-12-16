@@ -673,10 +673,10 @@ export const procurementModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId =
-        typeof body.branch_id === 'string' && body.branch_id.trim() === '*'
-          ? '*'
-          : resolveBranchId(ctx, body.branch_id);
+      const requestedScope = body.branch_id === '*'
+        ? resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true })
+        : resolveBranchId(ctx, body.branch_id);
+      const branchId = requestedScope === '__consolidated__' ? '*' : requestedScope;
       requirePermission(
         ctx,
         'purchases.approve',
