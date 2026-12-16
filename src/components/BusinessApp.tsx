@@ -391,6 +391,7 @@ interface BusinessAppProps {
   isOnline: boolean;
   mediaStorageMode?: MediaStorageMode;
   onSwitchToHousehold?: () => void;
+  onOpenCommandPalette?: () => void;
   navigationRequest?: { tab: BizTab; requestId: number } | null;
   onUpdateSessionProfile: (next: Partial<SessionInfo>) => void;
   onRefreshVendorMarket: () => Promise<void>;
@@ -591,6 +592,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   isOnline,
   mediaStorageMode = 'd1_inline_webp',
   onSwitchToHousehold,
+  onOpenCommandPalette,
   navigationRequest,
   onUpdateSessionProfile,
   onRefreshVendorMarket,
@@ -7605,6 +7607,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
           {/* Zone 3: Crisp Action Buttons */}
           <div className="maze-header-right">
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              aria-label="Search business actions"
+              title="Search actions (Ctrl+F)"
+              className="maze-action-pill inline-flex items-center gap-2 rounded-lg border border-slate-300/80 bg-white/70 text-slate-600 backdrop-blur-md transition-all hover:border-slate-400 hover:bg-white hover:text-slate-900 hover:shadow-sm"
+            >
+              <Search className="h-4 w-4 shrink-0" />
+              <span className="hidden xl:inline text-xs font-semibold">Search</span>
+              <kbd className="hidden xl:inline rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-500">Ctrl F</kbd>
+            </button>
             <SyncBadge
               status={syncStatus}
               isOnline={isOnline}

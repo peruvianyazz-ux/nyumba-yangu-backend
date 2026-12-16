@@ -1216,7 +1216,7 @@ export default function App() {
     ...(IS_UNIFIED_FLAVOR && portal !== 'vendor' ? [{ scope: 'all', label: 'Switch to Business', detail: 'Open the business workspace', run: () => navigateBusinessTab('inventory') }] : []),
     ...(IS_UNIFIED_FLAVOR && portal === 'vendor' ? [{ scope: 'all', label: 'Switch to Household', detail: 'Return to the household app', run: () => navigatePortal('consumer') }] : []),
   ];
-  const visibleCommandActions = commandActions.filter((item) => item.scope === 'all' || item.scope === (portal === 'vendor' ? 'business' : 'consumer'));
+  const visibleCommandActions = visibleCommandActions.filter((item) => item.scope === 'all' || item.scope === (portal === 'vendor' ? 'business' : 'consumer'));
 
   if (showDownloads) {
     return (
@@ -1373,6 +1373,7 @@ export default function App() {
               mediaStorageMode={policies.storage_mode || 'd1_inline_webp'}
               onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
               navigationRequest={businessNavRequest}
+              onOpenCommandPalette={() => setCommandOpen(true)}
               onUpdateSessionProfile={(next) =>
                 setSession((cur) => (cur ? { ...cur, ...next } : cur))
               }
@@ -2407,7 +2408,7 @@ export default function App() {
                   <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5" />
                 </button>
               ))}
-              {commandActions.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).length === 0 && (
+              {visibleCommandActions.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(commandQuery.trim().toLowerCase())).length === 0 && (
                 <p className="px-3 py-8 text-center text-xs text-slate-500">No matching actions. Try another search.</p>
               )}
             </div>
