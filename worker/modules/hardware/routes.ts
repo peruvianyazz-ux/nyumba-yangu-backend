@@ -311,6 +311,28 @@ function resolveHardwareResourceBranch(
   return resourceBranchId;
 }
 
+async function assertHardwareProjectBranch(
+  db: Env['DB'],
+  businessId: string,
+  projectId: string,
+  branchId: string,
+  requireFound = false
+): Promise<void> {
+  const [project, boqProjects] = await Promise.all([
+    db.prepare('SELECT branch_id FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
+      .bind(businessId, projectId).first<{ branch_id: string }>().catch(() => null),
+    db.prepare('SELECT branch_id FROM hw_boqs WHERE business_id = ? AND project_id = ? LIMIT 20')
+      .bind(businessId, projectId).all<{ branch_id: string }>().catch(() => ({ results: [] as Array<{ branch_id: string }> })),
+  ]);
+  const branches = [project?.branch_id, ...(boqProjects.results || []).map((row) => row.branch_id)].filter(Boolean);
+  if (branches.some((storedBranchId) => storedBranchId !== branchId)) {
+    throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found in this branch.');
+  }
+  if (requireFound && branches.length === 0) {
+    throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found in this branch.');
+  }
+}
+
 async function checkHardwareBranchReplay(
   db: Env['DB'],
   businessId: string,
@@ -840,9 +862,7 @@ export const hardwareModule: WorkerModule = {
       }
       const reservedProjectId = cleanText(body.reserved_project_id, 64);
       if (reservedProjectId) {
-        const project = await env.DB.prepare('SELECT branch_id FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, reservedProjectId).first<{ branch_id: string }>();
-        if (!project || project.branch_id !== branchId) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Reserved project not found in this branch.');
+        await assertHardwareProjectBranch(env.DB, businessId, reservedProjectId, branchId, true);
       }
       const skuRows = await env.DB.prepare('SELECT branch_id FROM hw_dimensional_items WHERE business_id = ? AND sku_id = ?')
         .bind(businessId, cleanText(body.sku_id, 64)).all<{ branch_id: string }>();
@@ -942,9 +962,7 @@ export const hardwareModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const projectId = cleanText(body.project_id, 64);
       if (projectId) {
-        const project = await env.DB.prepare('SELECT branch_id FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, projectId).first<{ branch_id: string }>();
-        if (!project || project.branch_id !== branchId) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found in this branch.');
+        await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, true);
       }
       const quotationId = cleanText(body.quotation_id, 64);
       if (quotationId) {
