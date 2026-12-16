@@ -820,6 +820,11 @@ export const fixedAssetsModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const nowIso = new Date().toISOString();
       const id = String(body.id || makeEntityId('facat')).slice(0, 64);
+      const existingId = await env.DB.prepare('SELECT business_id FROM fixed_asset_categories WHERE id = ? LIMIT 1')
+        .bind(id).first<{ business_id: string }>();
+      if (existingId && existingId.business_id !== businessId) {
+        throw new GuardError(409, 'ID_CONFLICT', 'Category ID is already used by another business.');
+      }
 
       await execBatches(env.DB, [
         env.DB.prepare(
@@ -893,6 +898,18 @@ export const fixedAssetsModule: WorkerModule = {
           : null;
       const nowIso = new Date().toISOString();
       const id = String(body.id || makeEntityId('faloc')).slice(0, 64);
+      const [existingId, existingCode] = await Promise.all([
+        env.DB.prepare('SELECT business_id FROM fixed_asset_locations WHERE id = ? LIMIT 1')
+          .bind(id).first<{ business_id: string }>(),
+        env.DB.prepare('SELECT branch_id FROM fixed_asset_locations WHERE business_id = ? AND code = ? LIMIT 1')
+          .bind(businessId, code).first<{ branch_id: string }>(),
+      ]);
+      if (existingId && existingId.business_id !== businessId) {
+        throw new GuardError(409, 'ID_CONFLICT', 'Location ID is already used by another business.');
+      }
+      if (existingCode && existingCode.branch_id !== branchId) {
+        throw new GuardError(409, 'LOCATION_BRANCH_CONFLICT', 'An existing location cannot be reassigned to another branch.');
+      }
 
       await execBatches(env.DB, [
         env.DB.prepare(
@@ -1014,6 +1031,11 @@ export const fixedAssetsModule: WorkerModule = {
       }
 
       const id = String(body.id || makeEntityId('farule')).slice(0, 64);
+      const existingId = await env.DB.prepare('SELECT business_id FROM fixed_asset_rules WHERE id = ? LIMIT 1')
+        .bind(id).first<{ business_id: string }>();
+      if (existingId && existingId.business_id !== businessId) {
+        throw new GuardError(409, 'ID_CONFLICT', 'Rule ID is already used by another business.');
+      }
       const numericVal = Math.max(0, Math.trunc(Number(body.numeric_value ?? 0)));
       const effectiveTo =
         typeof body.effective_to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.effective_to)
@@ -1036,7 +1058,8 @@ export const fixedAssetsModule: WorkerModule = {
             effective_to = excluded.effective_to,
             verification_status = excluded.verification_status,
             note = excluded.note,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE fixed_asset_rules.business_id = excluded.business_id`
         ).bind(
           id,
           businessId,
@@ -1119,6 +1142,16 @@ export const fixedAssetsModule: WorkerModule = {
         typeof body.location_id === 'string' && body.location_id.trim()
           ? body.location_id.trim().slice(0, 64)
           : null;
+      if (categoryId) {
+        const category = await env.DB.prepare('SELECT id FROM fixed_asset_categories WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, categoryId).first<{ id: string }>();
+        if (!category) throw new GuardError(404, 'CATEGORY_NOT_FOUND', 'Fixed asset category not found for this business.');
+      }
+      if (locationId) {
+        const location = await env.DB.prepare('SELECT id FROM fixed_asset_locations WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, locationId, branchId).first<{ id: string }>();
+        if (!location) throw new GuardError(404, 'LOCATION_NOT_FOUND', 'Fixed asset location not found in this branch.');
+      }
       const assetCategory = String(body.asset_category || 'General PPE').trim().slice(0, 64);
       const assetAcct = String(body.asset_account_code || '1500').trim().slice(0, 16);
       const accumAcct = String(body.accum_dep_account_code || '1510').trim().slice(0, 16);
@@ -1685,6 +1718,14 @@ export const fixedAssetsModule: WorkerModule = {
         typeof body.lease_code === 'string' && body.lease_code.trim()
           ? body.lease_code.trim().toUpperCase().slice(0, 24)
           : `LSE-${leaseId.slice(-6).toUpperCase()}`;
+      const locationId = typeof body.location_id === 'string' && body.location_id.trim()
+        ? body.location_id.trim().slice(0, 64)
+        : null;
+      if (locationId) {
+        const location = await env.DB.prepare('SELECT id FROM fixed_asset_locations WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, locationId, branchId).first<{ id: string }>();
+        if (!location) throw new GuardError(404, 'LOCATION_NOT_FOUND', 'Lease location not found in this branch.');
+      }
       const actor = ctx.staff_id || ctx.uid;
       const verification =
         body.discount_rate_bps !== undefined || ibrRule?.verification_status === 'VERIFIED'
@@ -1728,9 +1769,7 @@ export const fixedAssetsModule: WorkerModule = {
           leaseId,
           businessId,
           branchId,
-          typeof body.location_id === 'string' && body.location_id.trim()
-            ? body.location_id.trim()
-            : null,
+          locationId,
           leaseCode,
           lessorName,
           assetDesc,
