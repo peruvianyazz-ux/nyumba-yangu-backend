@@ -123,7 +123,8 @@ test('encrypted vault file IDs cannot be overwritten, read, or deleted by anothe
   const stored = sqlite.prepare('SELECT user_id, size_bytes FROM encrypted_files WHERE file_id = ?').get(fileId) as
     | { user_id: string; size_bytes: number }
     | undefined;
-  assert.deepEqual(stored, { user_id: 'consumer_alice', size_bytes: 96 });
+  assert.equal(stored?.user_id, 'consumer_alice');
+  assert.equal(stored?.size_bytes, 96);
 
   const bobGet = await requestBinary(env, 'token_bob', 'GET', `/api/vault/files/${fileId}`);
   assert.equal(bobGet.status, 404);
