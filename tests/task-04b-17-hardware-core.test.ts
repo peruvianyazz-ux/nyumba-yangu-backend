@@ -439,6 +439,18 @@ test('Hardware core routes keep branch-scoped policies, queries, and idempotency
     '/api/v2/hardware/cutting-jobs',
     '/api/v2/hardware/contractors',
     '/api/v2/hardware/contractors/:id/payments',
+    '/api/v2/hardware/boqs',
+    '/api/v2/hardware/boqs/:id/create-quotation',
+    '/api/v2/hardware/quotations',
+    '/api/v2/hardware/quotations/:id/reserve',
+    '/api/v2/hardware/quotations/:id/release',
+    '/api/v2/hardware/quotations/:id/convert-to-invoice',
+    '/api/v2/hardware/deliveries',
+    '/api/v2/hardware/deliveries/:id/status',
+    '/api/v2/hardware/supplier-quotes',
+    '/api/v2/hardware/projects/:id/issue-materials',
+    '/api/v2/hardware/progress-claims',
+    '/api/v2/hardware/invoices/:id/record-payment',
   ];
   for (const path of routePaths) {
     assert.ok(policies.includes(`"${path.startsWith('/api') ? (path.includes(':id') ? 'POST' : path.endsWith('bootstrap') ? 'GET' : 'POST') : 'POST'} ${path}"`), path);
@@ -454,4 +466,10 @@ test('Hardware core routes keep branch-scoped policies, queries, and idempotency
   assert.match(source, /resolveConsolidatedOrBranchScope\(ctx, null\)/);
   assert.match(source, /parentPieceId/);
   assert.match(source, /reservedProjectId/);
+  assert.match(source, /branch_id = \? AND quotation_id = \?/);
+  assert.match(source, /branch_id IN \(\?, '\*', 'main'\)/);
+  assert.match(source, /assertHardwareResourceBranch/);
+  assert.match(source, /assertHardwareProjectBranch/);
+  assert.match(source, /scopedHardwareIdempotencyKey\(branchId, requestKey, 'quotation-reserve'\)/);
+  assert.match(source, /scopedHardwareIdempotencyKey\(branchId, requestKey, 'invoice-record-payment'\)/);
 });
