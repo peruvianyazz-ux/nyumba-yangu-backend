@@ -177,6 +177,9 @@ export default function App() {
   const [policies, setPolicies] = useState<Policies>(defaultPolicies);
   const [activeTab, setActiveTab] = useState<MainTab>('calendar');
   const [calendarResetSeq, setCalendarResetSeq] = useState(0);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState('');
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     applyUiThemePreference(getUiThemePreference());
@@ -247,9 +250,6 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [commandOpen, setCommandOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState('');
-  const commandInputRef = useRef<HTMLInputElement | null>(null);
   const [activeThreadId, setActiveThreadId] = useState('');
   const [chatInitialTopic, setChatInitialTopic] = useState('');
   const [pendingPeerThreads, setPendingPeerThreads] = useState<Record<string, ChatThreadSummary>>({});
