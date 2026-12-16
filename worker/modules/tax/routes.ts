@@ -941,6 +941,9 @@ export const taxModule: WorkerModule = {
       if (!skuRow) {
         throw new GuardError(404, 'SKU_NOT_FOUND', `Product '${skuId}' not found for this business.`);
       }
+      if (skuRow.branch_id !== branchId) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'Product does not belong to this business and branch.');
+      }
       requirePermission(ctx, 'ledger.post', skuRow.branch_id);
       if (!catRow || catRow.jurisdiction_id !== jurisdictionId) {
         throw new GuardError(404, 'TAX_CATEGORY_NOT_FOUND', 'Tax category not found under selected jurisdiction.');
@@ -1080,7 +1083,9 @@ export const taxModule: WorkerModule = {
         )
           .bind(businessId, subjectId)
           .first<{ id: string; branch_id: string }>();
-        if (!customer) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'Customer does not belong to this business.');
+        if (!customer || customer.branch_id !== branchId) {
+          throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'Customer does not belong to this business and branch.');
+        }
         requirePermission(ctx, 'ledger.post', customer.branch_id);
       } else if (exemptionType === 'PRODUCT' || exemptionType === 'TRANSACTION') {
         if (!(exemptionType === 'TRANSACTION' && subjectId === '*')) {
@@ -1089,7 +1094,9 @@ export const taxModule: WorkerModule = {
           )
             .bind(businessId, subjectId)
             .first<{ id: string; branch_id: string }>();
-          if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Exemption product does not belong to this business.');
+          if (!sku || sku.branch_id !== branchId) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', 'Exemption product does not belong to this business and branch.');
+          }
           requirePermission(ctx, 'ledger.post', sku.branch_id);
         }
       }
