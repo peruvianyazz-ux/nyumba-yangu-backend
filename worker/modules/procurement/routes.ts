@@ -893,12 +893,9 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const requestIdempotencyKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
-      const prior =
-        await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'supplier_price_history', branchId) ??
-        await checkBranchScopedProcurementReplay(env.DB, businessId, requestIdempotencyKey, 'supplier_price_history', branchId);
+      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -3088,9 +3085,12 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior =
+        await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'supplier_price_history', branchId) ??
+        await checkBranchScopedProcurementReplay(env.DB, businessId, requestIdempotencyKey, 'supplier_price_history', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
