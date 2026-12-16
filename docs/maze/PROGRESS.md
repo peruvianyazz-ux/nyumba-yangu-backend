@@ -134,16 +134,15 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Files changed for these batches: `worker/modules/fixedAssets/routes.ts`, `worker/modules/reporting/routes.ts`, `worker/modules/_shared/routePolicies.ts`, `tests/task-04b-13-fixed-assets.test.ts`, `tests/task-04b-14-reporting.test.ts`, `docs/maze/authz-routes.md`, `docs/maze/PROGRESS.md`.
 - No migrations or schema changes. PR #21 remains draft and unmerged; no production deployment.
 
-## TASK 04B-15 — Procurement resource authorization (implementation in progress; not yet validated)
-- Scope: 22 resource-level routes in `worker/modules/procurement/routes.ts`.
-- Existing coverage retained: branch-filtered rules, price history and reorder plans; supplier/SKU/warehouse ownership checks; branch-qualified resource-ID checks; cross-branch reorder/price idempotency tests; foreign-tenant SKU conversion rejection; three-way match PO branch and AP bill tenant/branch/entity checks.
-- Additional hardening implemented in commit `75ee9840a8226df830086a2e65c990895683640a`:
-  - Idempotency replay now checks the expected operation/table and the stored row's tenant/branch for requisitions, purchase orders, GRNs, three-way matches, supplier prices and rules; consolidated supplier-score replay validates the business-level row key.
-  - Wildcard/global procurement rule writes explicitly require consolidated scope.
-  - Branch-level three-way matches no longer recompute business-wide supplier scores; both blocked and posted match paths only refresh consolidated supplier scores for consolidated actors.
-  - Three-way-match updates to GRN lines, PO lines, purchase orders and GRNs now include parent/branch predicates.
-- Additional regression coverage committed in `4d89efb21932b56c7f60bd1050da448467a7608b`: cross-branch direct-ID denial for requisition/PO/GRN/three-way actions; denial of global rule writes by branch staff; cross-operation and cross-branch idempotency replay rejection; consolidated-only supplier-score recomputation and branch-qualified three-way updates.
-- Previous CI runs #385 and #386 failed on a static source-guard assertion that expected the wrong helper name for requisition-to-PO supplier validation. The current test checks the actual `resolveSupplierInfo(..., branchId)` ownership guard; a fresh full CI run on the latest head is pending.
-- Resource-level coverage remains **480/891 verified; 411 TODO remain** until all 22 procurement routes pass targeted regression tests and full CI.
-- No migrations/schema changes, production data changes, merge or deployment.
+## COMPLETED 04B-15 — Procurement resource authorization
+- Reviewed and hardened all **22 procurement resource-level routes** in `worker/modules/procurement/routes.ts`.
+- Added/retained resource guards for branch-filtered rules, requisitions, purchase orders, GRNs, three-way matches, supplier prices and reorder drafts; supplier, warehouse and SKU ownership; foreign-branch direct-ID mutations; AP bill tenant/branch/legal-entity checks; and consolidated-only supplier score access/recomputation.
+- Strengthened idempotency replay to validate the expected table and stored tenant/branch ownership for requisitions, purchase orders, GRNs, three-way matches, supplier prices, rules and consolidated supplier-score snapshots.
+- Branch-only three-way-match operations no longer recompute business-wide supplier scores. Match updates now constrain GRN lines, PO lines, purchase orders and GRNs by their authorized parent/branch.
+- Added regression coverage in `tests/task-04b-15-procurement.test.ts` for branch-specific rules, supplier price/reorder isolation, supplier/SKU ownership, foreign-branch direct-ID denial, global-rule denial, idempotency replay boundaries, AP bill branch/entity/tenant checks and consolidated-only score refresh.
+- Resource-level route inventory updated: **502/891 verified; 389 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Full CI run **#394** (`49921730157`) passed on commit `f63846a2fb3c2d2879b53e31f1a2f296bbb53060`: **618/618 JavaScript/TypeScript tests passed**, Python analytics tests passed, production frontend build passed, Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration and Firestore rules checks also passed.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-15.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+- **Next: 04B-16 — Energy Solar (21 resource-level routes).**
 
