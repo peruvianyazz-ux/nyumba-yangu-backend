@@ -362,7 +362,8 @@ type HardwareBranchResourceTable =
   | 'hw_dimensional_items'
   | 'hw_stock_pieces'
   | 'hw_policy_rules'
-  | 'hw_tax_rules';
+  | 'hw_tax_rules'
+  | 'ap_suppliers';
 
 async function assertHardwareResourceBranch(
   db: Env['DB'],
@@ -2736,6 +2737,8 @@ export const hardwareModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const skuId = cleanText(body.sku_id, 64);
       if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      const supplierId = cleanText(body.supplier_id, 64);
+      if (supplierId) await assertHardwareResourceBranch(env.DB, businessId, 'ap_suppliers', supplierId, branchId);
       const requestKey = requireIdempotencyKey(request, body);
       const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey);
       const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_supplier_quotes', branchId);
@@ -2787,7 +2790,7 @@ export const hardwareModule: WorkerModule = {
             itemName,
             dimType,
             cleanText(body.base_unit, 24) || 'piece',
-            cleanText(body.supplier_id, 64),
+            supplierId,
             supplierName,
             cleanText(body.supplier_phone, 40),
             cleanText(body.quoted_unit, 24) || 'piece',
