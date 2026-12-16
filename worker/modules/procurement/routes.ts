@@ -2563,6 +2563,16 @@ export const procurementModule: WorkerModule = {
 
         const grnIdsJson = JSON.stringify(grns.map((g) => g.id));
         let linkedBillId = cleanText(body.bill_id, 64);
+        if (linkedBillId) {
+          const linkedBill = await env.DB.prepare(
+            'SELECT id FROM ap_bills WHERE business_id = ? AND id = ? AND branch_id = ? AND supplier_id = ? LIMIT 1'
+          )
+            .bind(businessId, linkedBillId, poBranchId, poRow.supplier_id)
+            .first<{ id: string }>();
+          if (!linkedBill) {
+            throw new GuardError(404, 'AP_BILL_NOT_FOUND', 'The linked supplier bill does not belong to this purchase order, supplier and branch.');
+          }
+        }
 
         const baseStatements: D1Statement[] = [];
         for (const ln of evalResult.lines) {
