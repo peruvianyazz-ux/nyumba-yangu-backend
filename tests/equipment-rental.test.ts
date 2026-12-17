@@ -293,7 +293,7 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
       status: 'RESERVED',
     }, { idemKey: 'branch-b-contract' });
     assert.equal(contractB.status, 201);
-    const contractBId = contractB.json.contract.id as string;
+    const contractBId = (contractB.json.contract as { id: string }).id;
 
     const mainBootstrap = await apiCall(env, token, 'GET', '/api/v2/equipment-rental/bootstrap?branch_id=main');
     assert.equal(mainBootstrap.status, 200);
