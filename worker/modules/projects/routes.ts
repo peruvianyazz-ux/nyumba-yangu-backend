@@ -716,8 +716,6 @@ export const projectsModule: WorkerModule = {
       const projectBranchId = resolveBranchId(ctx, project.branch_id);
       requirePermission(ctx, 'ledger.post', projectBranchId);
       const idempotencyKey = `${project.branch_id}:projects:${project.id}:costs:${clientIdempotencyKey}`;
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
       const milestoneId = cleanText(body.milestone_id, 64);
       if (milestoneId) {
         const milestone = await env.DB
@@ -726,6 +724,8 @@ export const projectsModule: WorkerModule = {
           .first<{ id: string }>();
         if (!milestone) throw new GuardError(404, 'MILESTONE_NOT_FOUND', 'Milestone not found.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (project.status === 'CLOSED' || project.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_PROJECT_STATUS', `Cannot post costs to ${project.status} project.`);
       }
