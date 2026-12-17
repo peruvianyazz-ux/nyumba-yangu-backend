@@ -48,6 +48,10 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   const impressedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    if (slot === 'hero_banner') {
+      setItems([]);
+      return;
+    }
     let cancelled = false;
     fetchSponsoredPlacements({
       slot,
@@ -73,6 +77,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   }, [slot, county, town, vertical, query, lat, lng, limit]);
 
   useEffect(() => {
+    if (slot === 'hero_banner') return;
     for (const item of items) {
       if (impressedIdsRef.current.has(item.campaign_id)) continue;
       impressedIdsRef.current.add(item.campaign_id);
@@ -84,7 +89,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     }
   }, [items, surface]);
 
-  if (items.length === 0) {
+  if (slot === 'hero_banner' || items.length === 0) {
     return null;
   }
 
