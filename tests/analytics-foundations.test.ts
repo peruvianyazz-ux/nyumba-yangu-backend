@@ -1060,6 +1060,11 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
      ) VALUES ('ra_analytics_branch_owner', ?, ?, 'user', NULL, 'owner', 'branch', 'branch_b', 1, ?, ?, ?)`
   ).run(bizId, bizId, bizId, nowIso, nowIso);
 
+  sqlite.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at)
+     VALUES ( 'owner', ?, ?), ( 'owner', ?, ?)`
+  ).run('reports.view', nowIso, 'branches.manage', nowIso);
+
   for (const path of [
     '/api/v2/analytics/aggregates?branch_id=main',
     '/api/v2/analytics/forecasts?branch_id=main',
