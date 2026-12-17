@@ -539,7 +539,7 @@ test('Agrovet resource authorization isolates branch-owned records, references, 
   const staff = { staffId, staffRole: 'manager' };
 
   try {
-    seedAgrovetTenant(sqlite, { uid: businessId, email: 'branch-owner@agrovet.test', businessType: 'Agrovet & Farm Inputs' });
+    seedAgrovetTenant(sqlite, { uid: businessId, username: 'agro_branch_owner', token });
 
     const nowIso = new Date().toISOString();
     sqlite.prepare(
