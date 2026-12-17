@@ -644,6 +644,35 @@ test('health-index snapshots and challenges isolate branch reads, parent links a
       VALUES (?, 'branch_b', ?, 'BR-B', 'Branch B', 'Nairobi', 0, 1, ?, ?)
     `).run('biz_health_branch', 'le_biz_health_branch', now, now);
 
+    const mainRule = await apiReq(env, 'POST', '/api/v2/health-index/rules', 'tok_health_branch', {
+      branch_id: 'main', rule_key: 'TARGET_GROSS_MARGIN_BPS', value_int: 3000, effective_from: '2026-12-01',
+    }, 'shared-health-rule-key');
+    const branchBRule = await apiReq(env, 'POST', '/api/v2/health-index/rules', 'tok_health_branch', {
+      branch_id: 'branch_b', rule_key: 'TARGET_GROSS_MARGIN_BPS', value_int: 4200, effective_from: '2026-12-01',
+    }, 'shared-health-rule-key');
+    assert.equal(mainRule.status, 200, JSON.stringify(mainRule.json));
+    assert.equal(branchBRule.status, 200, JSON.stringify(branchBRule.json));
+    const mainRules = await apiReq(env, 'GET', '/api/v2/health-index/rules?branch_id=main', 'tok_health_branch');
+    const branchBRules = await apiReq(env, 'GET', '/api/v2/health-index/rules?branch_id=branch_b', 'tok_health_branch');
+    const mainRuleRows = mainRules.json.rules as Array<{ branch_id: string; value_int: number; rule_key: string }>;
+    const branchBRuleRows = branchBRules.json.rules as Array<{ branch_id: string; value_int: number; rule_key: string }>;
+    assert.ok(mainRuleRows.some((row) => row.branch_id === 'main' && row.value_int === 3000));
+    assert.ok(!mainRuleRows.some((row) => row.branch_id === 'branch_b'));
+    assert.ok(branchBRuleRows.some((row) => row.branch_id === 'branch_b' && row.value_int === 4200));
+    assert.ok(!branchBRuleRows.some((row) => row.branch_id === 'main'));
+    const branchManagerRules = await apiReq(
+      env, 'GET', '/api/v2/health-index/rules?branch_id=main', 'tok_health_branch',
+      undefined, undefined, { 'x-staff-id': branchManagerId }
+    );
+    assert.equal(branchManagerRules.status, 200);
+    assert.ok(!(branchManagerRules.json.rules as Array<{ branch_id: string }>).some((row) => row.branch_id === 'branch_b'));
+    const branchManagerInputs = await apiReq(
+      env, 'GET', '/api/v2/health-index/inputs?branch_id=main&period_ym=2026-12&as_of_date=2026-12-17',
+      'tok_health_branch', undefined, undefined, { 'x-staff-id': branchManagerId }
+    );
+    assert.equal(branchManagerInputs.status, 200, JSON.stringify(branchManagerInputs.json));
+    assert.ok(!(branchManagerInputs.json.rules as Array<{ branch_id: string }>).some((row) => row.branch_id === 'branch_b'));
+
     const branchConsentRead = await apiReq(
       env, 'GET', '/api/v2/health-index/benchmark/consent', 'tok_health_branch',
       undefined, undefined, { 'x-staff-id': branchManagerId }
@@ -668,6 +697,10 @@ test('health-index snapshots and challenges isolate branch reads, parent links a
     assert.notEqual(mainSnapshotId, branchBSnapshotId);
     assert.equal((mainSnap.json.snapshot as { branch_id: string }).branch_id, 'main');
     assert.equal((branchBSnap.json.snapshot as { branch_id: string }).branch_id, 'branch_b');
+    const mainSnapshotList = await apiReq(env, 'GET', '/api/v2/health-index/snapshots?branch_id=main', 'tok_health_branch');
+    const branchBSnapshotList = await apiReq(env, 'GET', '/api/v2/health-index/snapshots?branch_id=branch_b', 'tok_health_branch');
+    assert.deepEqual((mainSnapshotList.json.snapshots as Array<{ id: string }>).map((x) => x.id), [mainSnapshotId]);
+    assert.deepEqual((branchBSnapshotList.json.snapshots as Array<{ id: string }>).map((x) => x.id), [branchBSnapshotId]);
 
     const mainChallenge = await apiReq(env, 'POST', '/api/v2/health-index/challenges', 'tok_health_branch', {
       branch_id: 'main',
