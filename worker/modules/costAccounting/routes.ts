@@ -533,6 +533,17 @@ export const costAccountingModule: WorkerModule = {
         ctx.branch_legal_entity_map[branchId] ||
         ctx.legal_entity_id;
       const departmentId = cleanText(body.department_id, 64);
+      if (departmentId) {
+        const department = await env.DB.prepare('SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, departmentId).first<{ branch_id: string | null }>();
+        if (!department) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'Department not found.');
+        if (department.branch_id) assertResourceBranch(branchId, department.branch_id, 'Department');
+      }
+      const existingCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND code = ? LIMIT 1')
+        .bind(businessId, code.toUpperCase()).first<{ branch_id: string }>();
+      if (existingCentre) assertResourceBranch(branchId, existingCentre.branch_id, 'Existing cost centre');
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const managerStaffId = cleanText(body.manager_staff_id, 64);
       const overheadAccount = cleanText(body.overhead_account_code, 16) || '5238';
       const active = body.active === false || body.active === 0 ? 0 : 1;
@@ -2166,7 +2177,7 @@ export const costAccountingModule: WorkerModule = {
             branchId,
             cardId,
             String(cardRow.sku_id),
-            cleanText(body.job_id, 64),
+            jobId,
             periodYm,
             Math.max(0, toInt(body.actual_units_milli)),
             breakdown.material_price_var_minor,
