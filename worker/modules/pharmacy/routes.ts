@@ -416,10 +416,10 @@ async function resolveOrUploadAttachment(opts: {
     const existing = await opts.env.DB.prepare(
       `SELECT id, r2_key, filename, mime_type
        FROM documents
-       WHERE id = ? AND business_id = ?
+       WHERE id = ? AND business_id = ? AND branch_id = ?
        LIMIT 1`
     )
-      .bind(opts.docId, opts.businessId)
+      .bind(opts.docId, opts.businessId, opts.branchId)
       .first<{ id: string; r2_key: string; filename: string | null; mime_type: string }>();
     if (!existing) {
       throw new GuardError(
@@ -700,9 +700,6 @@ export const pharmacyModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
       const scopedIdem = scopePharmacyIdempotencyKey('policy', branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
       const ruleKey = String(body.rule_key || '') as PharmacyPolicyRuleKey;
       if (!VALID_POLICY_KEYS.has(ruleKey)) {
         throw new GuardError(400, 'INVALID_POLICY_KEY', 'Unsupported pharmacy policy rule key.');
@@ -710,6 +707,17 @@ export const pharmacyModule: WorkerModule = {
 
       const nowIso = new Date().toISOString();
       const ruleId = cleanText(body.id, 64) || nextId('phmpol');
+      const existingRule = body.id
+        ? await ctx.env.DB.prepare(
+            'SELECT id, branch_id FROM pharmacy_policy_rules WHERE id = ? AND business_id = ? LIMIT 1'
+          ).bind(ruleId, businessId).first<{ id: string; branch_id: string }>()
+        : null;
+      if (existingRule && existingRule.branch_id !== branchId) {
+        throw new GuardError(404, 'POLICY_NOT_FOUND', 'Policy rule not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
       const effectiveFrom = cleanText(body.effective_from, 20) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 20) || null;
       const valueInt = Math.trunc(Number(body.value_int ?? 0));
@@ -1438,17 +1446,26 @@ export const pharmacyModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
       const scopedIdem = scopePharmacyIdempotencyKey('patient', branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
       const fullName = cleanText(body.full_name, 140);
       if (!fullName) {
         throw new GuardError(400, 'PATIENT_NAME_REQUIRED', 'Patient full_name is required.');
       }
 
+      const patientId = cleanText(body.id, 64);
+      if (patientId) {
+        const existingPatient = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM pharmacy_patients WHERE id = ? AND business_id = ? LIMIT 1'
+        ).bind(patientId, businessId).first<{ id: string; branch_id: string }>();
+        if (existingPatient && existingPatient.branch_id !== branchId) {
+          throw new GuardError(404, 'PATIENT_NOT_FOUND', 'Patient record not found in this branch.');
+        }
+      }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
       const nowIso = new Date().toISOString();
       const patient: PharmacyPatientRecord = {
-        id: cleanText(body.id, 64) || nextId('phmpat'),
+        id: patientId || nextId('phmpat'),
         business_id: businessId,
         branch_id: branchId,
         patient_no: cleanText(body.patient_no, 40) || genCode('PAT'),
@@ -1635,11 +1652,19 @@ export const pharmacyModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
       const scopedIdem = scopePharmacyIdempotencyKey('licence', branchId, idempotencyKey);
 
+      const licId = cleanText(body.id, 64) || nextId('phmlic');
+      if (body.id) {
+        const existingLicence = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM pharmacy_licences WHERE id = ? AND business_id = ? LIMIT 1'
+        ).bind(licId, businessId).first<{ id: string; branch_id: string }>();
+        if (existingLicence && existingLicence.branch_id !== branchId) {
+          throw new GuardError(404, 'LICENCE_NOT_FOUND', 'Licence not found in this branch.');
+        }
+      }
       const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
-      const licId = cleanText(body.id, 64) || nextId('phmlic');
       const licenceNo = cleanText(body.licence_no, 80) ?? '';
       const verifStatus: PharmacyVerificationStatus =
         licenceNo && body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -2602,7 +2627,8 @@ export const pharmacyModule: WorkerModule = {
             nextStatus,
             nowIso,
             rxRow.id,
-            businessId
+            businessId,
+            branchId
           )
         );
       }
