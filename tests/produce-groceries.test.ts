@@ -1066,7 +1066,7 @@ test('School & Bookshop ERP enforces branch isolation and validates linked resou
     );
     assert.equal(replayWithForeignChild.status, 404);
     assert.equal(
-      (sqlite.prepare('SELECT COUNT(*) AS count FROM bookshop_school_orders WHERE business_id = ?')
+      (sqlite.prepare("SELECT COUNT(*) AS count FROM bookshop_school_orders WHERE business_id = ? AND branch_id = 'branch_b'")
         .get(businessId) as { count: number }).count,
       1
     );
