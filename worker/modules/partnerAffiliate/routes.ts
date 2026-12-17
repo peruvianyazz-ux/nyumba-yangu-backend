@@ -231,10 +231,6 @@ export const partnerAffiliateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'branches.manage', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('partner:create', branchId, rawIdemKey);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const partnerCode = String(body.partner_code || '')
         .trim()
@@ -245,6 +241,9 @@ export const partnerAffiliateModule: WorkerModule = {
       if (!partnerCode || !name) {
         throw new GuardError(400, 'INVALID_PARTNER', 'partner_code and name are required.');
       }
+      const idemKey = scopePartnerIdempotencyKey(`partner:create:${partnerCode}`, branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay, 200);
 
       const listingType = String(body.listing_type || 'partner').trim() as PartnerListingType;
       if (!VALID_LISTING_TYPES.has(listingType)) {
