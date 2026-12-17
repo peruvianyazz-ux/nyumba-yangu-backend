@@ -121,11 +121,6 @@ import {
   exportErpExcelWorkbook,
   exportErpPdfStatement,
 } from '../lib/erpExports.ts';
-import {
-  compressMediaForStorageMode,
-  compressProductPhotoHd,
-  MAX_PRODUCT_PHOTO_DATA_URL_CHARS,
-} from '../lib/imageCompression.ts';
 import { CameraPhotoModal } from './CameraPhotoModal.tsx';
 import { resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import { loadClosedErpPeriodCache, saveClosedErpPeriodCache } from '../lib/localCache.ts';
@@ -720,7 +715,6 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   isReadOnlyRole = false,
   actorRole = 'owner',
   staffHeaders,
-  mediaStorageMode = 'd1_inline_webp',
   requestedHardwareLink = null,
   requestedVerticalLink = null,
   requestedComplianceLink = null,
@@ -1075,7 +1069,6 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   );
   const [localDelivery, setLocalDelivery] = useState(Boolean(profile.local_delivery_enabled));
   const [deliveryFee, setDeliveryFee] = useState(String(profile.local_delivery_fee_kes ?? 150));
-  const [bannerUrl, setBannerUrl] = useState(profile.banner_image_url || '');
   const [affSaving, setAffSaving] = useState(false);
   const [copiedSlug, setCopiedSlug] = useState(false);
 
@@ -1087,7 +1080,6 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     );
     setLocalDelivery(Boolean(profile.local_delivery_enabled));
     setDeliveryFee(String(profile.local_delivery_fee_kes ?? 150));
-    setBannerUrl(profile.banner_image_url || '');
   }, [profile, shopName, businessUid]);
 
   const loadErp = useCallback(
@@ -1255,48 +1247,6 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     }
   };
 
-  const [bannerCameraOpen, setBannerCameraOpen] = useState(false);
-
-  const uploadStoreBannerFile = async (file: File) => {
-    try {
-      const compressed = await compressMediaForStorageMode(file, 'banner', mediaStorageMode);
-      const shortHash = (compressed.sha256 || '').slice(0, 12);
-      const canonId = shortHash
-        ? `store_banner_${businessUid}_${shortHash}`.slice(0, 80)
-        : `store_banner_${businessUid}_${Date.now().toString(36)}`.slice(0, 80);
-      let finalUrl = compressed.dataUrl;
-      try {
-        const uploaded = await api.uploadMedia(sessionToken, {
-          kind: 'banner',
-          data_url: compressed.dataUrl,
-          canonical_id: canonId,
-          width: compressed.width,
-          height: compressed.height,
-        });
-        if (uploaded?.url) finalUrl = uploaded.url;
-      } catch {
-        if (finalUrl.length > MAX_PRODUCT_PHOTO_DATA_URL_CHARS) {
-          const compact = await compressProductPhotoHd(file, { maxEdge: 600 });
-          finalUrl = compact.dataUrl;
-        }
-      }
-      setBannerUrl(finalUrl);
-      onNotify(
-        `Store banner compressed (${Math.max(1, Math.round(compressed.bytes / 1024))} KB) — click Save Settings`,
-        'ok'
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Banner upload failed', 'err');
-    }
-  };
-
-  const handleUploadStoreBanner = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    await uploadStoreBannerFile(file);
-  };
-
   const handleSaveAffiliateStorefront = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isReadOnlyRole) return;
@@ -1309,7 +1259,6 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         store_slug: cleanSlug,
         local_delivery_enabled: localDelivery,
         local_delivery_fee_kes: Math.max(0, Number(deliveryFee || 0)),
-        banner_image_url: bannerUrl.trim(),
       });
       setStoreSlug(cleanSlug);
       onNotify('Storefront & Affiliate settings saved', 'ok');
@@ -3502,30 +3451,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                 <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
                   Public Maze store pages use your store name and icon in a compact header. Existing cover-image data is preserved, but page-banner uploads and display are disabled.
                 </p>
-                <div className="hidden" aria-hidden="true">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    disabled
-                    onChange={handleUploadStoreBanner}
-                  />
-                  <button type="button" disabled onClick={() => setBannerCameraOpen(true)}>
-                    <Camera />
-                  </button>
-                  <button type="button" disabled onClick={() => setBannerUrl('')}>
-                    <Trash2 />
-                  </button>
-                </div>
               </div>
             </form>
-            <CameraPhotoModal
-              open={bannerCameraOpen}
-              title="Take Storefront Banner Photo"
-              subtitle="Capture a wide storefront photo for Maze Mall"
-              onClose={() => setBannerCameraOpen(false)}
-              onCapture={uploadStoreBannerFile}
-            />
-
             {roi && (
               <div className="space-y-3 pt-3 border-t border-slate-100">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums">
