@@ -357,15 +357,6 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Resource-level inventory: **757/891 verified; 134 TODO remain**. Gateway authorization remains **908/908 protected routes**.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
 
-## IN PROGRESS 04B-32 — School & Bookshop ERP (14 routes)
-- Initial inventory: bootstrap, policies, ISBN import/entry/obsolescence write-down, course catalogue, stationery, stationery adjustment, consignment batches/sale-return/settlement, school orders, deposits and fulfilment.
-- Audit branch-owned bookshop policies, ISBN/edition and stationery records, course/catalogue references, consignment batches/lines, school-order lines/deposits, publisher payables, reports and nested resources. Preserve shared textbook/ISBN catalogue semantics where the schema defines them.
-- Verify direct-ID upserts and parent relationships before idempotency replay; scope idempotency by branch and operation; ensure stock, payable and journal effects use the selected branch.
-- Inspect existing E2E coverage and add second-branch regression tests for bootstrap/report isolation, catalogue vs. operational records, cross-branch ISBN/stationery/order references, consignment sale/return/settlement and deposit/fulfilment actions.
-- Validation has not yet been run for School & Bookshop. Do not change matrix counts until branch-isolation tests and full CI pass.
-- Current resource-level inventory: **757/891 verified; 134 TODO remain**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
-
-
 ## COMPLETED 04B-32 — School & Bookshop ERP (14 routes)
 - Secured all 14 routes across bootstrap, policies, shared ISBN catalogue operations, course catalogues, stationery, consignment and school orders. Bootstrap now filters branch-owned records and policies by the selected branch with the existing main/global fallback; shared ISBN and vendor SKU catalogue semantics remain explicit.
 - Restricted ISBN import, metadata/stock edits and obsolescence write-downs to consolidated access. Branch users retain branch-owned stationery, course, consignment and order workflows.
@@ -377,11 +368,15 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-32-school-bookshop.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
 
-## IN PROGRESS 04B-33 — Equipment Rental ERP (12 routes)
-- Audited all 12 registered handlers in `worker/modules/equipmentRental/routes.ts`: bootstrap, policies, equipment upsert, fixed-asset link, contracts, dispatch, extension, consumables, return, cancellation, meter logs and maintenance.
-- Branch-aware implementation and a second-branch regression suite are present. Tests cover branch-filtered bootstrap/policies, shared idempotency keys across branches, policy ID collision, branch-scoped staff permissions, foreign-branch fixed-asset/contract/meter/maintenance actions, and no mutation of foreign-branch records.
-- Added validation checkpoint `docs/maze/checkpoints/2026-12-17-04b-33-equipment-rental-validation.md`.
-- Full CI has not yet been observed for the checkpoint commit; route matrix remains TODO and verified count remains **771/891** until the current code and regression suite pass.
+## COMPLETED 04B-33 — Equipment Rental ERP (12 routes)
+- Secured all 12 registered routes: branch-filtered bootstrap, policy upserts, equipment upserts, fixed-asset linking, contract creation, dispatch, extension, consumables, return, cancellation, meter logs and maintenance.
+- Bootstrap filters equipment, contracts, consumables, inspections, meter logs, maintenance, fixed assets, stock levels and branch lists to the selected branch. Policy reads include only the selected branch plus the existing main/global fallback; branch-only paths do not seed shared defaults.
+- Validated resource ownership before replay/mutation for equipment, policies, contracts, fixed assets, meter logs and maintenance. Prevented cross-branch equipment moves, policy ID reuse, fixed-asset cross-branch/multi-equipment links, contract/equipment mismatches, foreign SKU references and maintenance ID/equipment reassignment.
+- Added branch-qualified updates and branch/operation/resource-scoped idempotency. Added ledger/inventory permission checks before replay for fixed-asset links, deposit/refund/settlement journals, consumables stock/journals and completed maintenance costs.
+- Regression coverage: `tests/equipment-rental.test.ts` exercises branch-filtered bootstrap and policies, same raw idempotency keys across branches, cross-branch equipment/policy/maintenance ID collisions, branch-local staff permissions, foreign-branch fixed-asset and contract actions, meter/maintenance writes and no mutation of foreign-branch records.
+- Full GitHub Actions run **#940** (`50028406867`) passed on validated code head `e8fe155b05a1edb727a730f604ab624cd5a0904f`: dependency install, environment isolation, secret/dependency checks, migration check, Firestore rules lint, TypeScript, **698/698 JavaScript/TypeScript tests**, Python analytics tests, production frontend build and Cloudflare Worker dry run.
+- Resource-level inventory: **783/891 verified; 108 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-33-equipment-rental-validation.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains a draft; `main` is untouched.
 
-**Next after validation: 04B-34 — continue with the next unverified ERP route family.**
+**Next: 04B-34 — continue with the next unverified ERP route family.**
