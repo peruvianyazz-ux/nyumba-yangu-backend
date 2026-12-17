@@ -141,6 +141,14 @@ test('apparel-fashion catalog, markdowns, valuations, and bootstrap are branch-i
     }
 
     seedBranchManager(sqlite, 'biz_apparel_scope', 'staff_apparel_branch_a');
+    const docsBefore = (sqlite.prepare('SELECT COUNT(*) AS n FROM documents WHERE business_id = ?').get('biz_apparel_scope') as {n:number}).n;
+    const deniedDocumentUpload = await call(env, 'token_apparel_scope', 'POST', '/api/v2/apparel-fashion/documents/upload', {
+      branch_id: 'branch_b', filename: 'foreign-certificate.pdf', mime_type: 'application/pdf',
+      content_base64: 'aGVsbG8=', idempotency_key: 'foreign-document-upload',
+    }, 'staff_apparel_branch_a');
+    assert.equal(deniedDocumentUpload.status, 403);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM documents WHERE business_id = ?').get('biz_apparel_scope') as {n:number}).n, docsBefore);
+
     const bootstrap = await call(env, 'token_apparel_scope', 'GET', '/api/v2/apparel-fashion/bootstrap', undefined, 'staff_apparel_branch_a');
     assert.equal(bootstrap.status, 200);
     assert.deepEqual((bootstrap.json.collections as Array<{id:string}>).map((row) => row.id).sort(), ['fashion_collection_a', 'fashion_collection_b']);
