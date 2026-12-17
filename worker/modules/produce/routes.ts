@@ -361,6 +361,16 @@ export const produceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const policyScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
       const branchId = policyScope === '__consolidated__' ? '*' : policyScope;
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existing = await env.DB
+          .prepare('SELECT branch_id FROM produce_policy_rules WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId)
+          .first<{ branch_id: string }>();
+        if (existing && existing.branch_id !== branchId) {
+          throw new GuardError(404, 'PRODUCE_POLICY_NOT_FOUND', 'Produce policy not found in this scope.');
+        }
+      }
       const idemKey = `${branchId}:produce:policies:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -378,7 +388,7 @@ export const produceModule: WorkerModule = {
       const valueText = body.value_text ? cleanText(body.value_text, 64) : null;
       const unit = cleanText(body.unit, 24) || 'count';
       const notes = body.notes ? cleanText(body.notes, 240) : null;
-      const id = cleanText(body.id, 64) || nextId('pr');
+      const id = requestedId || nextId('pr');
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
 
