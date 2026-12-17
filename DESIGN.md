@@ -201,7 +201,7 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
 - **Purchases 5-Subtab Workflow:** Dedicated operational tabs covering Restock/Receiving, Supplier Ledger/Credit, Shifts & Z-Reports, Expenses/Supplies, and Vertical-specific Intake (e.g., Fleet Dispatch, Ingredients, Events Ops).
 
 ### D. Consumer Analytical Views (`CalendarView`, `PlannerView`, `PurchasesView`, `SummaryView`, `DownloadsView`, `PersonalFinanceConsole`)
-- **Editorial Photo Hero (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`):** `rounded-3xl bg-[#0F172A] overflow-hidden relative` with full-bleed photo and directional navy gradient overlay `from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45`, crisp white headline, `#1F5FCF` blue CTAs, and `.bento-glass` cards below.
+- **Consumer analytical views (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`):** compact functional section headings and restrained flat panels. No full-bleed hero photos, oversized promotional headers, or banner-style page introductions. Preserve the existing blue Consumer actions and `.bento-glass` data panels.
 - **`PersonalFinanceConsole.tsx`:** Clean clinical slate (`bg-white border border-slate-200 rounded-lg`), 5-column KPI strip, `#0F5132` Export Excel button, `#E03A26` Export PDF button, `tabular-nums` currency tables, and Monte Carlo budget overrun horizontal progress bars.
 
 ### E. Auth Screen (`AuthScreen.tsx`)
