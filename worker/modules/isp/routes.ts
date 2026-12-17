@@ -1719,12 +1719,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/vouchers/generate', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
+        requirePermission(auth, 'inventory.adjust', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_voucher_batch:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('voucher-batch', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -1738,9 +1738,15 @@ export const ispModule: WorkerModule = {
         const unitPriceMinor = Math.max(0, Math.round(Number(body.price_minor || 0)));
         const paymentMethod = parsePayMethod(body.payment_method, 'mpesa');
         const planId = cleanText(body.plan_id, 80);
+        if (planId) {
+          const plan = await ctx.env.DB.prepare(
+            'SELECT id FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, branchId, planId).first<{ id: string }>();
+          if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found in this branch.');
+        }
 
         const today = todayIsoDate();
-        const policies = await loadIspPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadIspPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveIspPolicy(policies, businessId, branchId, today);
 
         const unitTaxMinor = Math.round((unitPriceMinor * policy.isp_vat_rate_bps) / 10000);
@@ -1831,9 +1837,9 @@ export const ispModule: WorkerModule = {
         const webhookIdParam = cleanText(body.webhook_id, 80);
         const webhookRow = webhookIdParam
           ? await ctx.env.DB.prepare(
-              `SELECT * FROM isp_hotspot_webhooks WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1`
+              `SELECT * FROM isp_hotspot_webhooks WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1`
             )
-              .bind(businessId, webhookIdParam)
+              .bind(businessId, branchId, webhookIdParam)
               .first<{
                 id: string;
                 webhook_url: string;
@@ -1841,9 +1847,9 @@ export const ispModule: WorkerModule = {
                 signing_secret_value: string;
               }>()
           : await ctx.env.DB.prepare(
-              `SELECT * FROM isp_hotspot_webhooks WHERE business_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 1`
+              `SELECT * FROM isp_hotspot_webhooks WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 1`
             )
-              .bind(businessId)
+              .bind(businessId, branchId)
               .first<{
                 id: string;
                 webhook_url: string;
@@ -1947,9 +1953,9 @@ export const ispModule: WorkerModule = {
         await runBatches(ctx.env.DB, stmts);
 
         const vouchersRes = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? AND batch_code = ? ORDER BY created_at ASC`
+          `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? AND branch_id = ? AND batch_code = ? ORDER BY created_at ASC`
         )
-          .bind(businessId, batchCode)
+          .bind(businessId, branchId, batchCode)
           .all<IspHotspotVoucherRecord>();
 
         const respBody = {
@@ -1980,12 +1986,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/vouchers/:id/status', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
+        requirePermission(auth, 'inventory.adjust', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_voucher_status_${ctx.params.id}:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey(`voucher-status:${ctx.params.id}`, branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -1996,9 +2002,9 @@ export const ispModule: WorkerModule = {
         }
 
         const voucher = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, ctx.params.id)
+          .bind(businessId, branchId, ctx.params.id)
           .first<IspHotspotVoucherRecord>();
         if (!voucher) throw new GuardError(404, 'VOUCHER_NOT_FOUND', 'Hotspot voucher not found.');
 
@@ -2014,14 +2020,14 @@ export const ispModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE isp_hotspot_vouchers
              SET status = ?, activated_at = ?, expires_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nextStatus, activatedAt, expiresAt, businessId, voucher.id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nextStatus, activatedAt, expiresAt, businessId, branchId, voucher.id),
         ]);
 
         const updated = await ctx.env.DB.prepare(
           `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, voucher.id)
+          .bind(businessId, branchId, voucher.id)
           .first<IspHotspotVoucherRecord>();
 
         const respBody = { ok: true, voucher: updated, branch_id: branchId };
@@ -2046,12 +2052,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/webhooks/config', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage');
+        requirePermission(auth, 'branches.manage', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_webhook_config:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('webhook-config', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -2142,12 +2148,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/webhooks/dispatch', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
+        requirePermission(auth, 'inventory.adjust', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_webhook_dispatch:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('webhook-dispatch', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -2160,9 +2166,9 @@ export const ispModule: WorkerModule = {
         const webhookIdParam = cleanText(body.webhook_id, 80);
         const webhookRow = webhookIdParam
           ? await ctx.env.DB.prepare(
-              `SELECT * FROM isp_hotspot_webhooks WHERE business_id = ? AND id = ? LIMIT 1`
+              `SELECT * FROM isp_hotspot_webhooks WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
             )
-              .bind(businessId, webhookIdParam)
+              .bind(businessId, branchId, webhookIdParam)
               .first<{
                 id: string;
                 webhook_url: string;
@@ -2170,9 +2176,9 @@ export const ispModule: WorkerModule = {
                 signing_secret_value: string;
               }>()
           : await ctx.env.DB.prepare(
-              `SELECT * FROM isp_hotspot_webhooks WHERE business_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 1`
+              `SELECT * FROM isp_hotspot_webhooks WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 1`
             )
-              .bind(businessId)
+              .bind(businessId, branchId)
               .first<{
                 id: string;
                 webhook_url: string;
@@ -2260,14 +2266,14 @@ export const ispModule: WorkerModule = {
             nowIso
           ),
           ctx.env.DB.prepare(
-            `UPDATE isp_hotspot_webhooks SET last_dispatched_at = ?, last_status_code = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(nowIso, httpStatus, nowIso, businessId, webhookRow.id),
+            `UPDATE isp_hotspot_webhooks SET last_dispatched_at = ?, last_status_code = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nowIso, httpStatus, nowIso, businessId, branchId, webhookRow.id),
         ]);
 
         const delivery = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_hotspot_webhook_deliveries WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_hotspot_webhook_deliveries WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, deliveryId)
+          .bind(businessId, branchId, deliveryId)
           .first<IspHotspotWebhookDeliveryRecord>();
 
         const respBody = { ok: true, delivery };
@@ -2292,12 +2298,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/tickets', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
+        requirePermission(auth, 'inventory.adjust', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_ticket:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('ticket', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -2310,9 +2316,9 @@ export const ispModule: WorkerModule = {
 
         if (existingId) {
           const existing = await ctx.env.DB.prepare(
-            `SELECT * FROM isp_service_tickets WHERE business_id = ? AND id = ? LIMIT 1`
+            `SELECT * FROM isp_service_tickets WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
           )
-            .bind(businessId, existingId)
+            .bind(businessId, branchId, existingId)
             .first<IspServiceTicketRecord>();
           if (!existing) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Service ticket not found.');
 
@@ -2350,7 +2356,7 @@ export const ispModule: WorkerModule = {
                SET status = ?, first_response_at = ?, resolved_at = ?,
                    response_breached = ?, resolution_breached = ?,
                    assigned_to = ?, resolution_notes = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               nextStatus,
               firstResp,
@@ -2368,7 +2374,7 @@ export const ispModule: WorkerModule = {
           const updated = await ctx.env.DB.prepare(
             `SELECT * FROM isp_service_tickets WHERE business_id = ? AND id = ? LIMIT 1`
           )
-            .bind(businessId, existing.id)
+            .bind(businessId, branchId, existing.id)
             .first<IspServiceTicketRecord>();
           const respBody = { ok: true, ticket: updated };
           await runBatches(ctx.env.DB, [
@@ -2392,19 +2398,19 @@ export const ispModule: WorkerModule = {
         }
 
         const sub = await ctx.env.DB.prepare(
-          `SELECT id, plan_id FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT id, plan_id FROM isp_subscribers WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, subscriberId)
+          .bind(businessId, branchId, subscriberId)
           .first<{ id: string; plan_id: string }>();
         if (!sub) throw new GuardError(404, 'SUBSCRIBER_NOT_FOUND', 'Subscriber not found.');
 
         const plan = await ctx.env.DB.prepare(
-          `SELECT sla_response_mins, sla_resolution_hours FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT sla_response_mins, sla_resolution_hours FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, sub.plan_id)
+          .bind(businessId, branchId, sub.plan_id)
           .first<{ sla_response_mins: number; sla_resolution_hours: number }>();
 
-        const policies = await loadIspPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadIspPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveIspPolicy(policies, businessId, branchId, todayIsoDate());
 
         const category = String(body.category || 'LOS_RED_LIGHT').trim().toUpperCase() as IspTicketCategory;
@@ -2460,7 +2466,7 @@ export const ispModule: WorkerModule = {
         const created = await ctx.env.DB.prepare(
           `SELECT * FROM isp_service_tickets WHERE business_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, ticketId)
+          .bind(businessId, branchId, ticketId)
           .first<IspServiceTicketRecord>();
 
         const respBody = { ok: true, ticket: created };
@@ -2485,12 +2491,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/outages', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
+        requirePermission(auth, 'ledger.post', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_outage:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('outage', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -2516,22 +2522,22 @@ export const ispModule: WorkerModule = {
         durationMinutes = Math.max(1, Math.round(durationMinutes));
 
         const asOfDate = startedAt.slice(0, 10);
-        const policies = await loadIspPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadIspPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveIspPolicy(policies, businessId, branchId, asOfDate);
 
         const [subsRes, plansRes, openInvRes] = await Promise.all([
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_subscribers WHERE business_id = ? AND status = 'ACTIVE' LIMIT 300`
+            `SELECT * FROM isp_subscribers WHERE business_id = ? AND branch_id = ? AND status = 'ACTIVE' LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspSubscriberRecord>(),
-          ctx.env.DB.prepare(`SELECT * FROM isp_plans WHERE business_id = ? LIMIT 100`)
-            .bind(businessId)
+          ctx.env.DB.prepare(`SELECT * FROM isp_plans WHERE business_id = ? AND branch_id = ? LIMIT 100`)
+            .bind(businessId, branchId)
             .all<IspPlanRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_invoices WHERE business_id = ? AND status IN ('OPEN', 'PARTIAL') AND balance_minor > 0 ORDER BY issue_date DESC LIMIT 300`
+            `SELECT * FROM isp_invoices WHERE business_id = ? AND branch_id = ? AND status IN ('OPEN', 'PARTIAL') AND balance_minor > 0 ORDER BY issue_date DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspInvoiceRecord>(),
         ]);
 
@@ -2660,7 +2666,7 @@ export const ispModule: WorkerModule = {
                        ELSE 'PARTIAL'
                      END,
                      updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND branch_id = ? AND id = ?`
               ).bind(
                 item.credit_minor,
                 item.credit_minor,
@@ -2668,6 +2674,7 @@ export const ispModule: WorkerModule = {
                 item.credit_minor,
                 nowIso,
                 businessId,
+                branchId,
                 item.invoice_id
               )
             );
@@ -2677,15 +2684,15 @@ export const ispModule: WorkerModule = {
         await runBatches(ctx.env.DB, stmts);
 
         const outageRow = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_outages WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_outages WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, outageId)
+          .bind(businessId, branchId, outageId)
           .first<IspOutageRecord>();
 
         const creditsRes = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_outage_credits WHERE business_id = ? AND outage_id = ?`
+          `SELECT * FROM isp_outage_credits WHERE business_id = ? AND branch_id = ? AND outage_id = ?`
         )
-          .bind(businessId, outageId)
+          .bind(businessId, branchId, outageId)
           .all<IspOutageCreditRecord>();
 
         const respBody = {
@@ -2715,12 +2722,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/utilisation', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
+        requirePermission(auth, 'reports.view', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_utilisation:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('utilisation', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -2771,9 +2778,9 @@ export const ispModule: WorkerModule = {
         ]);
 
         const created = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_network_utilisation_logs WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_network_utilisation_logs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, logId)
+          .bind(businessId, branchId, logId)
           .first<IspNetworkUtilisationRecord>();
 
         const respBody = { ok: true, log: created };
@@ -2798,12 +2805,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/policies', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage');
+        requirePermission(auth, 'branches.manage', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_policy:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('policy', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -2870,7 +2877,7 @@ export const ispModule: WorkerModule = {
           payload: { value_int: valueInt, text_value: textVal, verification_status: verStatus },
         });
 
-        const policies = await loadIspPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadIspPolicyRules(ctx.env.DB, businessId, branchId);
         const resolved = resolveEffectiveIspPolicy(policies, businessId, branchId, todayIsoDate());
         const respBody = { ok: true, policies, resolved_policy: resolved };
         await runBatches(ctx.env.DB, [
