@@ -58,7 +58,7 @@ function flushFrame(frames: FrameRequestCallback[]): void {
 }
 
 test('scrollToTarget waits for conditional content, scrolls smoothly, and focuses without a second scroll', () => {
-  const target = {} as FakeTarget;
+  const target = {} as unknown as FakeTarget;
   const focusable = {
     focus: (opts?: FocusOptions) => { target.focusOptions = opts; },
   } as unknown as HTMLElement;
@@ -79,7 +79,7 @@ test('scrollToTarget waits for conditional content, scrolls smoothly, and focuse
 });
 
 test('scrollToTarget respects reduced motion and tolerates missing or throwing matchMedia', () => {
-  const target = {} as FakeTarget;
+  const target = {} as unknown as FakeTarget;
   target.scrollIntoView = (opts?: ScrollIntoViewOptions) => { target.scrollOptions = opts; };
   target.querySelector = () => null;
 
@@ -109,7 +109,7 @@ test('scrollToTarget stops retrying after the configured maximum number of looku
 });
 
 test('scrollToTarget clamps retry attempts and ignores an invalid focus selector', () => {
-  const target = {} as FakeTarget;
+  const target = {} as unknown as FakeTarget;
   target.scrollIntoView = () => { target.scrollOptions = {}; };
   target.querySelector = () => { throw new Error('Invalid selector'); };
 
