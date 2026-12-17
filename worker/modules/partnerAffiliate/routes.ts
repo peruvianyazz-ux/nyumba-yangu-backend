@@ -1315,11 +1315,6 @@ export const partnerAffiliateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('reconciliation:settle:' + params.id, branchId, rawIdemKey);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay, 200);
-
       const recon = await env.DB.prepare(
         'SELECT * FROM partner_reconciliations WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
@@ -1328,12 +1323,18 @@ export const partnerAffiliateModule: WorkerModule = {
       if (!recon) {
         throw new GuardError(404, 'RECONCILIATION_NOT_FOUND', 'Partner reconciliation not found.');
       }
+      const partner = await getPartnerByIdScoped(env.DB, businessId, recon.partner_id);
+      assertPartnerBranch(partner, branchId);
+      const idemKey = scopePartnerIdempotencyKey(
+        `reconciliation:settle:${recon.id}:${partner.id}`,
+        branchId,
+        rawIdemKey
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay, 200);
       if (recon.status === 'SETTLED') {
         return jsonResponse({ ok: true, reconciliation: recon, receipt_journal_id: recon.receipt_journal_id });
       }
-
-      const partner = await getPartnerByIdScoped(env.DB, businessId, recon.partner_id);
-      assertPartnerBranch(partner, branchId);
       const channel = (cleanText(body.settlement_channel, 16) || partner.settlement_channel || 'mpesa') as PartnerSettlementChannel;
       if (!VALID_CHANNELS.has(channel)) {
         throw new GuardError(400, 'INVALID_CHANNEL', 'settlement_channel must be cash, mpesa, or bank.');
