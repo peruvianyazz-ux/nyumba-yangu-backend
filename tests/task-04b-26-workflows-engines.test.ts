@@ -121,7 +121,7 @@ test('engine switch reads and writes stay within the assigned branch', async () 
       branch_id: 'branch_a', engine_key: 'FULFILLMENT', enabled: false,
       effective_from: '2026-02-01', idempotency_key: 'branch-engine-update',
     }, 'staff_engine_a');
-    assert.equal(allowed.status, 200);
+    assert.equal(allowed.status, 201);
     assert.equal((sqlite.prepare('SELECT enabled FROM engine_feature_switches WHERE business_id = ? AND branch_id = ? AND engine_key = ? AND effective_from = ?').get('biz_engine_scope', 'branch_a', 'FULFILLMENT', '2026-02-01') as {enabled:number}).enabled, 0);
   } finally {
     sqlite.close();
