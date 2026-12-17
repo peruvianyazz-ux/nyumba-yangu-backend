@@ -812,6 +812,11 @@ test('Worker pricing-analytics endpoints enforce tenancy, idempotent refresh, an
                'idem_branch_b_decision', ?)`
   ).run(nowIso);
 
+  sqlite.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at)
+     VALUES ( 'owner', ?, ?), ( 'owner', ?, ?), ( 'owner', ?, ?), ( 'owner', ?, ?)`
+  ).run('reports.view', nowIso, 'branches.manage', nowIso, 'inventory.adjust', nowIso, 'sales.create', nowIso);
+
   const branchHeaders = alphaAuth;
   const branchRules = await apiReq(env, 'GET', '/api/v2/pricing-analytics/rules', branchHeaders);
   assert.equal(branchRules.status, 200);
