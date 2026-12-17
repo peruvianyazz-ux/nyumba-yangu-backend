@@ -2137,7 +2137,7 @@ export const equipmentRentalModule: WorkerModule = {
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
         .first<RentalEquipmentRecord>();
-      if (!eq) {
+      if (!eq || eq.branch_id !== branchId) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
       }
       const idempotencyKey = scopeRentalIdempotencyKey(
@@ -2185,6 +2185,9 @@ export const equipmentRentalModule: WorkerModule = {
             tax_ty_cd: string | null;
           }>()
           .catch(() => null);
+        if (!skuRow) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'Selected consumable SKU was not found in this business.');
+        }
         if (skuRow) {
           if (!itemName) itemName = skuRow.name;
           if (!body.unit) unit = skuRow.unit;
@@ -2910,7 +2913,7 @@ export const equipmentRentalModule: WorkerModule = {
            SET status = CASE WHEN status = 'RESERVED' THEN ? ELSE status END,
                updated_at = ?
            WHERE business_id = ? AND branch_id = ? AND id = ?`
-        ).bind(nextEqStatus, nowIso, businessId, branchId, contract.equipment_id)
+        ).bind(nextEqStatus, nowIso, businessId, branchId, eq.id)
       );
 
       const result = {
