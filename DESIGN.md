@@ -185,7 +185,7 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
   - Container: `rounded-xl border border-[#E5E7EB] bg-white overflow-hidden flex flex-col`.
   - Media Stage: Compact `h-28 sm:h-32` studio container with optional `StoreAvatar` + verified badge, top-left `rounded-full` status pill, and bottom-right `w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#E03A26] text-white` quick-add `+` button (turns `bg-[#15803D]` check when added to Bag).
   - Details: Bold `font-mono tabular-nums` price (`KES`), muted strikethrough `line-through` original price on promos, concise 2-line product title, single-line muted store/location subtitle, and short `"Message"` button (`rounded-[6px]`).
-- **Store Mini-Page (`/store/:slug`) & Bag Drawer:** Flat white/Forest Green (`#0F5132`) store banner with `StoreAvatar`, copyable share link, QR modal (`QrSvgGraphic`), right slide-over Bag drawer with fulfillment/payment selectors (`M-Pesa`, `Cash`, `Pay on Delivery`), and Claim/Message modal (`rounded-[8px]`, `#0F5132` buttons).
+- **Store Mini-Page (`/store/:slug`) & Bag Drawer:** Compact white/Forest Green (`#0F5132`) store identity header with `StoreAvatar` (no oversized cover-image header), copyable share link, QR modal (`QrSvgGraphic`), right slide-over Bag drawer with fulfillment/payment selectors (`M-Pesa`, `Cash`, `Pay on Delivery`), and Claim/Message modal (`rounded-[8px]`, `#0F5132` buttons).
 
 ### B. Sponsored Placements (`SponsoredAdBanner.tsx`, `SponsoredSlotStrip.tsx`)
 - **`row_break` Banner Cadence:** Injected every **18 product cards** in Mall/Vendor feeds. Warm card surface (`#FFFBF7 → #FFF3EB`), top header bar cycling 4 saturated accent headers (`#E03A26`, `#0284C7`, `#15803D`, `#7E22CE`).
