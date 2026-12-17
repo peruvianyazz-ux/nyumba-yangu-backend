@@ -1052,9 +1052,8 @@ export const riskModule: WorkerModule = {
     router.get('/api/v2/risk/scenarios', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchScope = url.searchParams.get('branch_id')
-        ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
-        : (resolveScopeBranch(ctx, null), null);
+      const resolvedScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      const branchScope = resolvedScope === '__consolidated__' ? null : resolvedScope;
       requirePermission(ctx, 'reports.view', branchScope && branchScope !== '__consolidated__' ? branchScope : undefined);
       await ensureRiskSchema(env.DB, env);
 
