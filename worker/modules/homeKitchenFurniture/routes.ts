@@ -1824,7 +1824,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         throw new GuardError(400, 'EMPTY_SET', 'Kitchen set has no components.');
       }
 
-      const action = String(body.action || 'ASSEMBLE').toUpperCase() === 'DISASSEMBLE' ? 'DISASSEMBLE' : 'ASSEMBLE';
+
       const qty = Math.max(1, Math.trunc(Number(body.qty || 1)));
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
       const opDate = cleanText(body.date, 16) || todayIsoDate();
