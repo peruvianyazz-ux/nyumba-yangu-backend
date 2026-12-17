@@ -103,6 +103,8 @@ test('Cost Accounting branch-owned parent references are checked on create and u
 
   const cards = route('standard-costs/cards');
   assert.match(cards, /assertResourceBranch\(branchId, costCentre\.branch_id, 'Cost centre'\)/);
+  assert.match(route('rules'), /resolveConsolidatedOrBranchScope\(ctx, null\)/);
+  assert.match(route('transfer-pricing/policies'), /resolveConsolidatedOrBranchScope\(ctx, null\)/);
 });
 
 test('Cost Accounting route policies retain gateway authorization for all 17 routes', () => {
@@ -159,6 +161,8 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
       ['/api/v2/cost-accounting/cost-centres/allocate', { branch_id: 'branch_a', from_cost_centre_id: 'cc_branch_a', to_cost_centre_id: 'cc_branch_b', amount_minor: 500, idempotency_key: 'cost-centre-cross-allocation' }],
       ['/api/v2/cost-accounting/abc/allocate', { branch_id: 'branch_a', pool_id: 'pool_branch_b', targets: [{ target_type: 'JOB', target_id: 'job_branch_a', driver_qty_milli: 1000 }], idempotency_key: 'abc-foreign-pool' }],
       ['/api/v2/cost-accounting/standard-costs/variances', { branch_id: 'branch_a', card_id: 'card_branch_b', idempotency_key: 'variance-foreign-card' }],
+      ['/api/v2/cost-accounting/rules', { rule_code: 'CROSS-BRANCH', effective_from: '2026-12-01', idempotency_key: 'branch-rule-config' }],
+      ['/api/v2/cost-accounting/transfer-pricing/policies', { code: 'CROSS-BRANCH', name: 'Policy', idempotency_key: 'branch-policy-config' }],
     ] as const;
     for (const [path, body] of denied) {
       const response = await call(env, token, 'POST', path, body, staffId);
