@@ -1020,7 +1020,7 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
      WHERE business_id = ? AND staff_id = ?`
   ).run(bizId, ownerId);
   sqlite.prepare(
-    `UPDATE shop_staff SET role = 'owner' WHERE business_id = ? AND id = ?`
+    `UPDATE shop_staff SET role = 'owner' WHERE shop_uid = ? AND id = ?`
   ).run(bizId, ownerId);
 
   const managerHeaders = {
