@@ -243,7 +243,17 @@ async function loadBookshopState(
     skusRes,
     branchesRes,
   ] = await Promise.all([
-    ensureBookshopPolicySeeds(db, businessId, actorUid),
+    branchFilter
+      ? db.prepare(`SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+              effective_to, verification_status, notes, created_by, created_at, updated_at
+         FROM bookshop_policy_rules
+         WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+         ORDER BY effective_from DESC LIMIT 120`)
+          .bind(businessId, branchFilter)
+          .all<BookshopPolicyRuleRecord>()
+          .then((result) => result.results || [])
+          .catch(() => [] as BookshopPolicyRuleRecord[])
+      : ensureBookshopPolicySeeds(db, businessId, actorUid),
     db
       .prepare(`SELECT * FROM bookshop_import_batches WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY created_at DESC LIMIT 40`)
       .bind(...scopedParams)
@@ -476,7 +486,14 @@ export const schoolBookshopModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeBookshopIdempotencyKey('policies', branchId, requireIdempotencyKey(request, body));
-
+      const id = cleanText(body.id, 64) || nextId('schpol');
+      const existingPolicy = await env.DB.prepare(
+        'SELECT business_id, branch_id FROM bookshop_policy_rules WHERE id = ? LIMIT 1'
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingPolicy && (existingPolicy.business_id !== businessId || existingPolicy.branch_id !== branchId)) {
+        throw new GuardError(409, 'POLICY_ID_SCOPE_CONFLICT', 'Policy ID is already assigned to another business or branch.');
+      }
+      if (existingPolicy) resolveBranchId(ctx, existingPolicy.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -495,7 +512,6 @@ export const schoolBookshopModule: WorkerModule = {
           ? 'NEEDS_VERIFICATION'
           : 'VERIFIED';
       const nowIso = new Date().toISOString();
-      const id = cleanText(body.id, 64) || nextId('schpol');
       const unit = cleanText(body.unit, 20) || 'bps';
       const effectiveFrom = cleanText(body.effective_from, 16) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 16);
@@ -980,7 +996,14 @@ export const schoolBookshopModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeBookshopIdempotencyKey('courses', branchId, requireIdempotencyKey(request, body));
-
+      const id = cleanText(body.id, 64) || nextId('ccat');
+      const existingCourse = await env.DB.prepare(
+        'SELECT business_id, branch_id FROM bookshop_course_catalogues WHERE id = ? LIMIT 1'
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingCourse && (existingCourse.business_id !== businessId || existingCourse.branch_id !== branchId)) {
+        throw new GuardError(409, 'COURSE_ID_SCOPE_CONFLICT', 'Course catalogue ID is already assigned to another business or branch.');
+      }
+      if (existingCourse) resolveBranchId(ctx, existingCourse.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -990,7 +1013,6 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_COURSE_FIELDS', 'title and class_or_course_name are required.');
       }
 
-      const id = cleanText(body.id, 64) || nextId('ccat');
       const code = cleanText(body.catalogue_code, 48) || genCode('LIST');
       const academicLevel = normalizeAcademicLevel(body.academic_level || classOrCourseName);
       const schoolName = cleanText(body.school_name, 140);
@@ -1137,7 +1159,14 @@ export const schoolBookshopModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeBookshopIdempotencyKey('stationery', branchId, requireIdempotencyKey(request, body));
-
+      const id = cleanText(body.id, 64) || nextId('stat');
+      const existingItem = await env.DB.prepare(
+        'SELECT business_id, branch_id FROM bookshop_stationery_items WHERE id = ? LIMIT 1'
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingItem && (existingItem.business_id !== businessId || existingItem.branch_id !== branchId)) {
+        throw new GuardError(409, 'STATIONERY_ID_SCOPE_CONFLICT', 'Stationery item ID is already assigned to another business or branch.');
+      }
+      if (existingItem) resolveBranchId(ctx, existingItem.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -1148,7 +1177,6 @@ export const schoolBookshopModule: WorkerModule = {
 
       const rawCat = String(body.category || 'EXERCISE_BOOKS').trim().toUpperCase() as StationeryCategory;
       const category = VALID_STATIONERY_CATEGORIES.has(rawCat) ? rawCat : 'OTHER';
-      const id = cleanText(body.id, 64) || nextId('stat');
       const itemCode = cleanText(body.item_code, 48) || genCode('STN');
       const unit = cleanText(body.unit, 24) || 'piece';
       const packSize = Math.max(1, Math.round(Number(body.pack_size || 1)));
@@ -1269,8 +1297,8 @@ export const schoolBookshopModule: WorkerModule = {
       const res = { ok: true, id: existing.id, stock_qty: nextQty };
       await runBatches(env.DB, [
         env.DB
-          .prepare('UPDATE bookshop_stationery_items SET stock_qty = ?, updated_at = ? WHERE business_id = ? AND id = ?')
-          .bind(nextQty, nowIso, businessId, existing.id),
+          .prepare('UPDATE bookshop_stationery_items SET stock_qty = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?')
+          .bind(nextQty, nowIso, businessId, branchId, existing.id),
         buildIdempotencyStatement(env.DB, businessId, idemKey, 'bookshop_stationery_items', existing.id, res, nowIso),
       ]);
       return jsonResponse(res);
