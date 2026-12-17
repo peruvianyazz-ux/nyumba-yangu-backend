@@ -662,7 +662,7 @@ export const ispModule: WorkerModule = {
                SET full_name = ?, phone = ?, email = ?, kra_pin = ?, plan_id = ?, connection_type = ?,
                    pppoe_username = ?, static_ip = ?, estate_zone = ?, installation_address = ?,
                    billing_day = ?, status = ?, churn_date = ?, churn_reason = ?, notes = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             ).bind(
               cleanText(body.full_name, 120) || existing.full_name,
               cleanText(body.phone, 40) || existing.phone || null,
