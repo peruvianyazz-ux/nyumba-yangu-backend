@@ -1792,9 +1792,6 @@ export const pharmacyModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
       const scopedIdem = scopePharmacyIdempotencyKey('prescription', branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
       const patientId = cleanText(body.patient_id, 64);
       const prescriberName = cleanText(body.prescriber_name, 140);
       if (!patientId || !prescriberName) {
@@ -1834,6 +1831,9 @@ export const pharmacyModule: WorkerModule = {
           );
         }
       }
+
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
       const rxId = nextId('phmrx');
