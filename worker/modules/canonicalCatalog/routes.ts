@@ -392,6 +392,18 @@ async function loadBoundedCandidatesForResolution(
   };
 }
 
+async function scopeCanonicalCatalogIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchId: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchId}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export const canonicalCatalogModule: WorkerModule = {
   name: 'canonical_catalog',
   register(router) {
