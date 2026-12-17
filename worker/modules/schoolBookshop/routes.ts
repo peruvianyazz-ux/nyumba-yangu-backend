@@ -853,9 +853,6 @@ export const schoolBookshopModule: WorkerModule = {
       }
 
       const idemKey = scopeBookshopIdempotencyKey(`isbn-entry:${entryId}`, '__consolidated__', rawIdemKey);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
       const existing = await env.DB
         .prepare('SELECT * FROM bookshop_isbn_catalogue WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, entryId)
@@ -863,6 +860,8 @@ export const schoolBookshopModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'ISBN_NOT_FOUND', `ISBN entry '${entryId}' not found.`);
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const current = mapIsbnRow(existing);
       const obsStatus = body.obsolescence_status
@@ -1398,9 +1397,6 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idemKey = scopeBookshopIdempotencyKey('consignment-batches', branchId, requireIdempotencyKey(request, body));
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
       const isbnEntryId = cleanText(body.isbn_entry_id, 64);
       if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
       const isbnPair = normalizeIsbnPair(String(body.isbn_13 || body.isbn || ''));
@@ -1411,6 +1407,8 @@ export const schoolBookshopModule: WorkerModule = {
       if (!isbnPair || !publisherName || !bookTitle || qtyReceived <= 0) {
         throw new GuardError(400, 'INVALID_CONSIGNMENT_BATCH', 'Valid ISBN, publisher_name, book_title, and positive qty_received are required.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const actorUid = effectiveActorUid(ctx);
       const policies = await loadBookshopPolicyRules(env.DB, businessId, actorUid, branchId, resolveConsolidatedOrBranchScope(ctx, branchId) === '__consolidated__');
