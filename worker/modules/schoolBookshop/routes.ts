@@ -475,7 +475,7 @@ export const schoolBookshopModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeBookshopIdempotencyKey('policies', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -565,7 +565,7 @@ export const schoolBookshopModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeBookshopIdempotencyKey('isbn-import', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -757,7 +757,7 @@ export const schoolBookshopModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeBookshopIdempotencyKey('isbn-entry', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -874,11 +874,7 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const existing = await env.DB
         .prepare('SELECT * FROM bookshop_isbn_catalogue WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
@@ -887,6 +883,10 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(404, 'ISBN_NOT_FOUND', 'ISBN entry not found.');
       }
       const entry = mapIsbnRow(existing);
+      const branchId = resolveBranchId(ctx, entry.branch_id);
+      const idemKey = scopeBookshopIdempotencyKey('isbn-obsolescence', branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
       if (entry.is_consignment) {
         throw new GuardError(409, 'CONSIGNMENT_NOT_OWNED', 'Consignment titles belong to the publisher; return unsold copies instead of writing down owned stock.');
       }
@@ -979,7 +979,7 @@ export const schoolBookshopModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeBookshopIdempotencyKey('courses', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -1136,7 +1136,7 @@ export const schoolBookshopModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeBookshopIdempotencyKey('stationery', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -1246,11 +1246,7 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'inventory.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const existing = await env.DB
         .prepare('SELECT * FROM bookshop_stationery_items WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
@@ -1258,6 +1254,10 @@ export const schoolBookshopModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found.');
       }
+      const branchId = resolveBranchId(ctx, existing.branch_id);
+      const idemKey = scopeBookshopIdempotencyKey('stationery-adjust', branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const deltaQty = Number(body.delta_qty ?? 0);
       if (!Number.isFinite(deltaQty) || deltaQty === 0) {
@@ -1285,7 +1285,7 @@ export const schoolBookshopModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeBookshopIdempotencyKey('consignment-batches', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -1407,11 +1407,7 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const batch = await env.DB
         .prepare('SELECT * FROM bookshop_consignment_batches WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
@@ -1419,6 +1415,10 @@ export const schoolBookshopModule: WorkerModule = {
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found.');
       }
+      const branchId = resolveBranchId(ctx, batch.branch_id);
+      const idemKey = scopeBookshopIdempotencyKey('consignment-sale-return', branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const eventType = String(body.event_type || 'SALE').trim().toUpperCase() === 'RETURN' ? 'RETURN' : 'SALE';
       const qty = Math.round(Number(body.qty || 0));
@@ -1559,11 +1559,7 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const batchId = cleanText(body.batch_id, 64);
       if (!batchId) {
         throw new GuardError(400, 'MISSING_BATCH_ID', 'batch_id is required to settle a publisher.');
@@ -1576,6 +1572,10 @@ export const schoolBookshopModule: WorkerModule = {
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found.');
       }
+      const branchId = resolveBranchId(ctx, batch.branch_id);
+      const idemKey = scopeBookshopIdempotencyKey('consignment-settlement', branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const metrics = computeConsignmentBatchMetrics(batch);
       if (metrics.qty_sold_unsettled <= 0) {
@@ -1702,7 +1702,7 @@ export const schoolBookshopModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeBookshopIdempotencyKey('school-orders', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -1940,11 +1940,7 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const order = await env.DB
         .prepare('SELECT * FROM bookshop_school_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
@@ -1952,6 +1948,10 @@ export const schoolBookshopModule: WorkerModule = {
       if (!order) {
         throw new GuardError(404, 'ORDER_NOT_FOUND', 'School order not found.');
       }
+      const branchId = resolveBranchId(ctx, order.branch_id);
+      const idemKey = scopeBookshopIdempotencyKey('school-order-deposit', branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
       if (order.status === 'FULFILLED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'ORDER_CLOSED', `Cannot add deposit to order in status '${order.status}'.`);
       }
@@ -2021,25 +2021,22 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
-      const [order, linesRes] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM bookshop_school_orders WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<SchoolOrderRecord>(),
-        env.DB
-          .prepare('SELECT * FROM bookshop_school_order_lines WHERE business_id = ? AND order_id = ? ORDER BY line_no ASC LIMIT 120')
-          .bind(businessId, params.id)
-          .all<Record<string, unknown>>(),
-      ]);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const order = await env.DB
+        .prepare('SELECT * FROM bookshop_school_orders WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<SchoolOrderRecord>();
       if (!order) {
         throw new GuardError(404, 'ORDER_NOT_FOUND', 'School order not found.');
       }
+      const branchId = resolveBranchId(ctx, order.branch_id);
+      const idemKey = scopeBookshopIdempotencyKey('school-order-fulfill', branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
+      const linesRes = await env.DB
+        .prepare('SELECT * FROM bookshop_school_order_lines WHERE business_id = ? AND order_id = ? ORDER BY line_no ASC LIMIT 120')
+        .bind(businessId, params.id)
+        .all<Record<string, unknown>>();
       if (order.status === 'FULFILLED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'ALREADY_CLOSED', `Order '${order.order_no}' is already ${order.status}.`);
       }
