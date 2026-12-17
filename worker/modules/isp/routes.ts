@@ -1413,8 +1413,8 @@ export const ispModule: WorkerModule = {
           deferredScheduleId,
           journalId,
           cleanText(body.notes, 300),
-          idemKey,
-          actorUid,
+          scopedIdem,
+          actorUid,actorUid,
           nowIso,
           nowIso
         );
@@ -1679,8 +1679,8 @@ export const ispModule: WorkerModule = {
             cleanText(body.payment_reference, 80),
             journalId,
             cleanText(body.notes, 300),
-            idemKey,
-            actorUid,
+            scopedIdem,
+            actorUid,actorUid,
             nowIso
           ),
           ctx.env.DB.prepare(
@@ -1826,8 +1826,8 @@ export const ispModule: WorkerModule = {
               unitTotalMinor,
               paymentMethod,
               journalId,
-              idemKey,
-              actorUid,
+              scopedIdem,
+              actorUid,actorUid,
               nowIso
             )
           );
@@ -1925,7 +1925,7 @@ export const ispModule: WorkerModule = {
               deliveryStatus,
               httpStatus,
               responseSnippet,
-              `${idemKey}:webhook`,
+              `${scopedIdem}:webhook`,
               actorUid,
               nowIso
             )
@@ -1944,7 +1944,7 @@ export const ispModule: WorkerModule = {
             delivery_status: deliveryStatus,
             http_status: httpStatus,
             response_snippet: responseSnippet,
-            idempotency_key: `${idemKey}:webhook`,
+            idempotency_key: `${scopedIdem}:webhook`,
             created_by: actorUid,
             created_at: nowIso,
           };
@@ -2261,8 +2261,8 @@ export const ispModule: WorkerModule = {
             deliveryStatus,
             httpStatus,
             responseSnippet,
-            idemKey,
-            actorUid,
+            scopedIdem,
+            actorUid,actorUid,
             nowIso
           ),
           ctx.env.DB.prepare(
@@ -2457,8 +2457,8 @@ export const ispModule: WorkerModule = {
             slaResHours,
             nowIso,
             cleanText(body.assigned_to, 80),
-            idemKey,
-            actorUid,
+            scopedIdem,
+            actorUid,actorUid,
             nowIso,
             nowIso
           ),
@@ -2631,8 +2631,8 @@ export const ispModule: WorkerModule = {
             computed.total_credits_minor,
             outageStatus,
             cleanText(body.notes, 300),
-            idemKey,
-            actorUid,
+            scopedIdem,
+            actorUid,actorUid,
             nowIso,
             nowIso
           )
@@ -2778,8 +2778,8 @@ export const ispModule: WorkerModule = {
             bwCostMinor,
             towerCostMinor,
             cleanText(body.notes, 300),
-            idemKey,
-            actorUid,
+            scopedIdem,
+            actorUid,actorUid,
             nowIso
           ),
         ]);
