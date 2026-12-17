@@ -1047,9 +1047,7 @@ export const warrantyModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_CAPTURE_MODE', 'capture_mode must be RECEIPT or SALE.');
       }
       requirePermission(ctx, captureMode === 'SALE' ? 'sales.create' : 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const validation = validateSerialAndImeis({
         serial_no: String(body.serial_no || ''),
@@ -1065,6 +1063,9 @@ export const warrantyModule: WorkerModule = {
       if (!skuId) {
         throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      const supplierId = cleanText(body.supplier_id, 64);
+      await assertWarrantySupplierBranchIfExists(env.DB, businessId, supplierId, branchId);
 
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
@@ -1088,6 +1089,11 @@ export const warrantyModule: WorkerModule = {
         .bind(businessId, validation.serial_no, validation.imei_1, validation.imei_1)
         .first<Record<string, unknown>>()
         .catch(() => null);
+      if (existingUnit && String(existingUnit.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const stmts: D1Statement[] = [];
       let serialUnitId = existingUnit ? String(existingUnit.id) : nextId('ser');
@@ -1097,7 +1103,6 @@ export const warrantyModule: WorkerModule = {
       if (captureMode === 'RECEIPT') {
         const receiptDate = cleanIsoDate(body.receipt_date, today);
         const unitCostMinor = Math.max(0, cleanInt(body.unit_cost_minor, 0));
-        const supplierId = cleanText(body.supplier_id, 64);
         const supplierName = cleanText(body.supplier_name, 120);
         const restockId = cleanText(body.restock_id, 64);
         const notes = cleanText(body.notes, 200);
@@ -1314,7 +1319,7 @@ export const warrantyModule: WorkerModule = {
            WHERE business_id = ? AND branch_id = ? AND primary_sku_id = ? AND active = 1
            LIMIT 20`
         )
-        .bind(businessId, skuId)
+        .bind(businessId, branchId, skuId)
         .all<Record<string, unknown>>()
         .catch(() => ({ results: [] as Record<string, unknown>[] }));
 
