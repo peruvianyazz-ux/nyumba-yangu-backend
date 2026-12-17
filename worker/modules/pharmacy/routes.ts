@@ -3018,7 +3018,7 @@ export const pharmacyModule: WorkerModule = {
         ctx.env.DB.prepare(
           `UPDATE pharmacy_batches
            SET status = 'RECALLED', recall_id = ?, updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(recall.id, nowIso, batch.id, businessId, branchId),
         ...notifications.map((n) =>
           ctx.env.DB.prepare(
@@ -3167,7 +3167,8 @@ export const pharmacyModule: WorkerModule = {
           cleanText(body.notes, 300) || notif.notes,
           nowIso,
           notif.id,
-          businessId
+          businessId,
+          branchId
         )
       );
 
