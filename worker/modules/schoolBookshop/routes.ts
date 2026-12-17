@@ -1398,6 +1398,7 @@ export const schoolBookshopModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
 
       const isbnEntryId = cleanText(body.isbn_entry_id, 64);
+      if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
       const isbnPair = normalizeIsbnPair(String(body.isbn_13 || body.isbn || ''));
       const publisherName = cleanText(body.publisher_name, 140);
       const bookTitle = cleanText(body.book_title, 200);
