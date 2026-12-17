@@ -1757,9 +1757,6 @@ export const costAccountingModule: WorkerModule = {
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || poolRow.branch_id);
       assertResourceBranch(branchId, poolRow.branch_id, 'ABC activity pool');
       requirePermission(ctx, 'ledger.post', branchId);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const poolCostCentreId = cleanText(poolRow.cost_centre_id, 64);
       if (poolCostCentreId) {
         const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1797,6 +1794,9 @@ export const costAccountingModule: WorkerModule = {
           if (department.branch_id) assertResourceBranch(branchId, department.branch_id, 'ABC allocation department target');
         }
       }
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const poolCostMinor =
         body.pool_cost_minor !== undefined
@@ -2407,9 +2407,6 @@ export const costAccountingModule: WorkerModule = {
       const toEntityId = ctx.branch_legal_entity_map[toBranchId] || ctx.legal_entity_id;
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const baseCostMinor = Math.max(0, toInt(body.base_cost_minor));
       if (baseCostMinor <= 0) {
         throw new GuardError(400, 'INVALID_COST', 'base_cost_minor must be positive.');
@@ -2460,6 +2457,8 @@ export const costAccountingModule: WorkerModule = {
       if (policyId && !policyRow) {
         throw new GuardError(404, 'TRANSFER_POLICY_NOT_FOUND', 'Transfer pricing policy not found for the authorised legal entity.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (dupRow) {
         throw new GuardError(409, 'DUPLICATE_IDEMPOTENCY_KEY', 'Transfer pricing request already applied.');
       }
