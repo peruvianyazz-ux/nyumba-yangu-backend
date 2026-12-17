@@ -783,7 +783,7 @@ test('Worker Cash Flow API enforces tenancy, seeds NEEDS_VERIFICATION rules, sup
       id: mainCommitmentId,
       title: 'Attempted Main Branch Rewrite',
     },
-    branchHeaders
+    { ...branchHeaders, 'Idempotency-Key': 'cross-branch-commitment-update-denied' }
   );
   assert.equal(crossBranchCommitmentUpdate.status, 403);
 
