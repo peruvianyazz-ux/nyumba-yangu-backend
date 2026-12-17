@@ -2662,9 +2662,7 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const supplierName = cleanText(body.supplier_name, 120);
       const itemName = cleanText(body.item_name, 140);
@@ -2676,6 +2674,40 @@ export const warrantyModule: WorkerModule = {
           'supplier_name, item_name, and defect_summary are required.'
         );
       }
+
+      const serialUnitId = cleanText(body.serial_unit_id, 64);
+      const warrantyId = cleanText(body.warranty_registration_id, 64);
+      const repairOrderId = cleanText(body.repair_order_id, 64);
+      const skuId = cleanText(body.sku_id, 64);
+      const supplierId = cleanText(body.supplier_id, 64);
+      if (serialUnitId) {
+        await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', serialUnitId, branchId);
+      } else {
+        const serialNo = cleanText(body.serial_no, 80);
+        if (serialNo) {
+          const serial = await env.DB.prepare('SELECT branch_id FROM item_serial_units WHERE business_id = ? AND serial_no = ? LIMIT 1')
+            .bind(businessId, serialNo).first<{ branch_id: string | null }>();
+          if (serial && String(serial.branch_id || 'main') !== branchId) {
+            throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
+          }
+        }
+      }
+      if (warrantyId) {
+        const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', warrantyId, branchId);
+        if (serialUnitId && String(warranty.serial_unit_id) !== serialUnitId) {
+          throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the selected serial unit.');
+        }
+      }
+      if (repairOrderId) {
+        const repair = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', repairOrderId, branchId);
+        if (serialUnitId && repair.serial_unit_id && String(repair.serial_unit_id) !== serialUnitId) {
+          throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Repair order does not belong to the selected serial unit.');
+        }
+      }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      await assertWarrantySupplierBranchIfExists(env.DB, businessId, supplierId, branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const claimDate = cleanIsoDate(body.claim_date, todayIsoDate());
       const expectedMinor = Math.max(0, cleanInt(body.expected_recovery_minor, 0));
@@ -2729,14 +2761,14 @@ export const warrantyModule: WorkerModule = {
           branchId,
           legalEntityId,
           rmaNo,
-          cleanText(body.supplier_id, 64),
+          supplierId,
           supplierName,
-          cleanText(body.serial_unit_id, 64),
+          serialUnitId,
           cleanText(body.serial_no, 80),
-          cleanText(body.sku_id, 64),
+          skuId,
           itemName,
-          cleanText(body.warranty_registration_id, 64),
-          cleanText(body.repair_order_id, 64),
+          warrantyId,
+          repairOrderId,
           claimDate,
           defectSummary,
           expectedMinor,
