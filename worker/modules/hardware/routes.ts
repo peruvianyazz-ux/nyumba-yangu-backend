@@ -1503,11 +1503,6 @@ export const hardwareModule: WorkerModule = {
       }
       const contractorId = cleanText(body.contractor_id, 64);
       if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
-      const requestKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'boq-create');
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_boqs', branchId, 'boq-create');
-      if (replay) return jsonResponse(replay);
-
       const projectName = cleanText(body.project_name, 140);
       if (!projectName) {
         throw new GuardError(400, 'MISSING_PROJECT_NAME', 'project_name is required for BOQ.');
@@ -1516,6 +1511,20 @@ export const hardwareModule: WorkerModule = {
       if (rawLines.length === 0) {
         throw new GuardError(400, 'EMPTY_BOQ_LINES', 'At least one BOQ material line is required.');
       }
+      // Validate every client-supplied parent reference before an idempotent replay can return a prior result.
+      for (const rawLine of rawLines.slice(0, 100)) {
+        const line = rawLine as Record<string, unknown>;
+        const skuId = cleanText(line.sku_id, 64);
+        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+        const preferredSupplierId = cleanText(line.preferred_supplier_id, 64);
+        if (preferredSupplierId) {
+          await assertHardwareResourceBranch(env.DB, businessId, 'hw_supplier_quotes', preferredSupplierId, branchId);
+        }
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'boq-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_boqs', branchId, 'boq-create');
+      if (replay) return jsonResponse(replay);
 
       const actor = effectiveActorUid(ctx);
       await ensureHardwareDefaultsSeeded(env.DB, businessId, actor);
@@ -1542,11 +1551,7 @@ export const hardwareModule: WorkerModule = {
       for (let i = 0; i < Math.min(100, rawLines.length); i += 1) {
         const line = rawLines[i] as Record<string, unknown>;
         const skuId = cleanText(line.sku_id, 64);
-        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
         const preferredSupplierId = cleanText(line.preferred_supplier_id, 64);
-        if (preferredSupplierId) {
-          await assertHardwareResourceBranch(env.DB, businessId, 'hw_supplier_quotes', preferredSupplierId, branchId);
-        }
         const itemName = cleanText(line.item_name, 140) || `Material Line ${i + 1}`;
         const dimType = VALID_DIMENSIONS.has(
           String(line.dimension_type || 'UNIT').toUpperCase() as HardwareDimensionType
