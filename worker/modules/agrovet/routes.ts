@@ -2373,20 +2373,21 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/credits/evaluate', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'reports.view', branchId);
         const asOfDate = cleanText(body.as_of_date, 16) || todayIsoDate();
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`credits-evaluate:${asOfDate}`, branchId, rawIdempotencyKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay, 200);
 
         const creditsRes = await ctx.env.DB.prepare(
-          `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND status != 'SETTLED' LIMIT 300`
+          `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? AND status != 'SETTLED' LIMIT 300`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<AgrovetSeasonalCreditRecord>();
 
         const patches = evaluateSeasonalCredits(creditsRes.results || [], asOfDate);
@@ -2394,8 +2395,8 @@ export const agrovetModule: WorkerModule = {
 
         const stmts: D1Statement[] = patches.map((p) =>
           ctx.env.DB.prepare(
-            `UPDATE agrovet_seasonal_credits SET status = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(p.status, nowIso, businessId, p.credit_id)
+            `UPDATE agrovet_seasonal_credits SET status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(p.status, nowIso, businessId, branchId, p.credit_id)
         );
 
         const result = {
