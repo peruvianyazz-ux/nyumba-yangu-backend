@@ -349,6 +349,7 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
     payment_method: 'bank',
   });
   assert.equal(batCtrlRes.status, 201);
+  const batCtrl = batCtrlRes.json.batch as { id: string };
 
   const batOtcRes = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/batches', {
     medicine_id: medOtc.id,
