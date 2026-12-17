@@ -1626,24 +1626,17 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
       const openedDate = cleanIsoDate(body.opened_date, todayIsoDate());
 
-      await Promise.all([
-        ensureWarrantyCoaAccounts(env.DB, businessId),
-        ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid),
-      ]);
-
       const serialUnitId = cleanText(body.serial_unit_id, 64);
       const serialRow = serialUnitId
         ? await env.DB
             .prepare('SELECT * FROM item_serial_units WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, serialUnitId)
+            .bind(businessId, branchId, serialUnitId)
             .first<Record<string, unknown>>()
             .catch(() => null)
         : null;
@@ -1659,13 +1652,36 @@ export const warrantyModule: WorkerModule = {
         ? await env.DB
             .prepare(
               `SELECT * FROM warranty_registrations
-               WHERE business_id = ? AND serial_unit_id = ? AND status IN ('ACTIVE', 'CLAIMED')
+               WHERE business_id = ? AND branch_id = ? AND serial_unit_id = ? AND status IN ('ACTIVE', 'CLAIMED')
                ORDER BY warranty_expiry_date DESC LIMIT 1`
             )
             .bind(businessId, serialUnitId)
             .first<Record<string, unknown>>()
             .catch(() => null)
         : null;
+
+      if (serialUnitId && (!serialRow || String(serialRow.branch_id || 'main') !== branchId)) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
+      }
+      if (warrantyId && (!warrantyRow || String(warrantyRow.branch_id || 'main') !== branchId)) {
+        throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration not found in this branch.');
+      }
+      if (serialRow && warrantyRow && String(warrantyRow.serial_unit_id) !== String(serialRow.id)) {
+        throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the selected serial unit.');
+      }
+      const linkedSkuId = cleanText(body.sku_id, 64) || (serialRow?.sku_id ? String(serialRow.sku_id) : null);
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, linkedSkuId, branchId);
+      for (const ln of Array.isArray(body.lines) ? body.lines as Array<Record<string, unknown>> : []) {
+        await assertWarrantySkuBranchIfExists(env.DB, businessId, cleanText(ln.sku_id, 64), branchId);
+      }
+      const provisionId = cleanText(body.provision_id, 64) || (warrantyRow?.provision_id ? String(warrantyRow.provision_id) : null);
+      if (provisionId) await assertWarrantyResourceBranch(env.DB, businessId, 'provisions', provisionId, branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      await Promise.all([
+        ensureWarrantyCoaAccounts(env.DB, businessId),
+        ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid),
+      ]);
 
       let isWarrantyCovered = Boolean(body.is_warranty_covered);
       if (warrantyRow && body.is_warranty_covered === undefined) {
