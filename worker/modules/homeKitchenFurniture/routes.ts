@@ -1907,6 +1907,24 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('kitchen-breakage', branchId, idempotencyKey);
+      const setId = cleanText(body.set_id, 64);
+      if (setId) {
+        const setRow = await env.DB.prepare(
+          'SELECT id FROM kitchen_set_definitions WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+        ).bind(businessId, setId, branchId).first<{ id: string }>();
+        if (!setRow) throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
+      }
+      const logNo = cleanText(body.log_no, 48) || genCode('BRK');
+      if (body.log_no) {
+        const existingLog = await env.DB.prepare(
+          'SELECT id, branch_id FROM kitchen_breakage_logs WHERE business_id = ? AND log_no = ? LIMIT 1'
+        ).bind(businessId, logNo).first<{ id: string; branch_id: string }>();
+        if (existingLog) {
+          throw new GuardError(409, 'BREAKAGE_LOG_EXISTS', existingLog.branch_id === branchId
+            ? 'Breakage log number already exists in this branch.'
+            : 'Breakage log number is already in use by another branch.');
+        }
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
@@ -1915,13 +1933,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
       const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
-      const setId = cleanText(body.set_id, 64);
-      if (setId) {
-        const setRow = await env.DB.prepare(
-          'SELECT id FROM kitchen_set_definitions WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
-        ).bind(businessId, setId, branchId).first<{ id: string }>();
-        if (!setRow) throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
-      }
       const componentSkuId = cleanText(body.component_sku_id, 64);
       const itemName = cleanText(body.item_name, 140);
       const qtyBroken = Number(body.qty_broken || 0);
@@ -1946,7 +1957,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const nowIso = new Date().toISOString();
       const logId = nextId('kbrk');
-      const logNo = cleanText(body.log_no, 48) || genCode('BRK');
       const stmts: D1Statement[] = [];
 
       // Check if broken SKU has tracked stock in vendor_stock_levels
