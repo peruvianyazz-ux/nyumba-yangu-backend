@@ -128,3 +128,77 @@ test('salon bootstrap and catalog links remain isolated to the authorized branch
     sqlite.close();
   }
 });
+
+
+test('salon appointment history and operations enforce the appointment branch', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedBusiness(sqlite, 'biz_salon_appointments', 'token_salon_appointments');
+    for (const [branchId, suffix] of [['branch_a', 'a'], ['branch_b', 'b']] as const) {
+      assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/services', {
+        id: `appt_service_${suffix}`, branch_id: branchId, name: `Appointment service ${suffix}`, price_minor: 1000, idempotency_key: `appt-service-${suffix}`,
+      })).status, 201);
+      assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/staff', {
+        id: `appt_staff_${suffix}`, branch_id: branchId, staff_name: `Appointment staff ${suffix}`, idempotency_key: `appt-staff-${suffix}`,
+      })).status, 201);
+      assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/packages', {
+        id: `appt_package_${suffix}`, branch_id: branchId, name: `Appointment package ${suffix}`, service_id: `appt_service_${suffix}`, price_minor: 0, idempotency_key: `appt-package-${suffix}`,
+      })).status, 201);
+    }
+
+    const customerPhone = '0712345678';
+    const appointmentA = await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/appointments', {
+      branch_id: 'branch_a', customer_name: 'Shared Customer', customer_phone: customerPhone,
+      staff_id: 'appt_staff_a', service_ids: ['appt_service_a'], appointment_date: '2026-12-18',
+      start_time: '09:00', idempotency_key: 'appointment-a',
+    });
+    assert.equal(appointmentA.status, 201);
+    const appointmentB = await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/appointments', {
+      branch_id: 'branch_b', customer_name: 'Shared Customer', customer_phone: customerPhone,
+      staff_id: 'appt_staff_b', service_ids: ['appt_service_b'], appointment_date: '2026-12-18',
+      start_time: '09:00', idempotency_key: 'appointment-b',
+    });
+    assert.equal(appointmentB.status, 201);
+    const appointmentAId = (appointmentA.json.appointment as {id:string}).id;
+    const appointmentBId = (appointmentB.json.appointment as {id:string}).id;
+
+    const customerPackageB = await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/customer-packages', {
+      branch_id: 'branch_b', package_id: 'appt_package_b', customer_name: 'Shared Customer',
+      customer_phone: customerPhone, payment_method: 'cash', idempotency_key: 'customer-package-b',
+    });
+    assert.equal(customerPackageB.status, 201);
+    const customerPackageBId = (customerPackageB.json.customer_package as {id:string}).id;
+
+    seedBranchManager(sqlite, 'biz_salon_appointments', 'staff_salon_appointments_a');
+    const history = await call(env, 'token_salon_appointments', 'GET', `/api/v2/salon/customers/history?customer_phone=${customerPhone}`, undefined, 'staff_salon_appointments_a');
+    assert.equal(history.status, 200);
+    assert.deepEqual((history.json.appointments as Array<{id:string}>).map((row) => row.id), [appointmentAId]);
+    assert.equal((history.json.packages as Array<{branch_id:string}>).every((row) => row.branch_id === 'branch_a'), true);
+
+    assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/appointments/reschedule', {
+      appointment_id: appointmentBId, appointment_date: '2026-12-19', idempotency_key: 'cross-branch-reschedule',
+    }, 'staff_salon_appointments_a')).status, 403);
+    assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/appointments/deposit', {
+      appointment_id: appointmentBId, amount_minor: 100, payment_method: 'cash', idempotency_key: 'cross-branch-deposit',
+    }, 'staff_salon_appointments_a')).status, 403);
+    assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/appointments/status', {
+      appointment_id: appointmentBId, status: 'CANCELLED', idempotency_key: 'cross-branch-status',
+    }, 'staff_salon_appointments_a')).status, 403);
+    assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/appointments/complete', {
+      appointment_id: appointmentBId, payment_method: 'cash', idempotency_key: 'cross-branch-complete',
+    }, 'staff_salon_appointments_a')).status, 403);
+
+    assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/appointments', {
+      branch_id: 'branch_a', customer_name: 'Wrong staff', staff_id: 'appt_staff_b',
+      service_ids: ['appt_service_a'], appointment_date: '2026-12-18', start_time: '11:00',
+      idempotency_key: 'foreign-staff-booking',
+    }, 'staff_salon_appointments_a')).status, 404);
+
+    assert.equal((await call(env, 'token_salon_appointments', 'POST', '/api/v2/salon/appointments/complete', {
+      appointment_id: appointmentAId, customer_package_id: customerPackageBId,
+      payment_method: 'cash', idempotency_key: 'foreign-package-redemption',
+    }, 'staff_salon_appointments_a')).status, 404);
+  } finally {
+    sqlite.close();
+  }
+});
