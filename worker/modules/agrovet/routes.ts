@@ -1636,14 +1636,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/recalls', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'inventory.adjust', branchId);
 
         const batchId = cleanText(body.batch_id, 64);
         const recallReason = cleanText(body.recall_reason, 240);
@@ -1659,11 +1656,16 @@ export const agrovetModule: WorkerModule = {
         if (!batch) {
           throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
         }
+        assertAgrovetBranchMatch(auth, batch.branch_id, branchId, 'Batch');
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`recall:${batch.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         const salesRes = await ctx.env.DB.prepare(
-          `SELECT * FROM agrovet_sales WHERE business_id = ? AND batch_id = ? ORDER BY sale_date DESC LIMIT 500`
+          `SELECT * FROM agrovet_sales WHERE business_id = ? AND branch_id = ? AND batch_id = ? ORDER BY sale_date DESC LIMIT 500`
         )
-          .bind(businessId, batch.id)
+          .bind(businessId, branchId, batch.id)
           .all<AgrovetSaleRecord>();
         const batchSales = salesRes.results || [];
 
@@ -1746,8 +1748,8 @@ export const agrovetModule: WorkerModule = {
             recallRecord.updated_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE agrovet_batches SET status = 'RECALLED', recall_id = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(recallId, nowIso, businessId, batch.id),
+            `UPDATE agrovet_batches SET status = 'RECALLED', recall_id = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(recallId, nowIso, businessId, branchId, batch.id),
         ];
 
         for (const n of notifications) {
