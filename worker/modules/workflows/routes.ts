@@ -128,8 +128,8 @@ export const workflowsModule: WorkerModule = {
         throw new GuardError(409, 'WORKFLOW_ID_CONFLICT', 'Workflow ID already belongs to another business.');
       }
       const workflowCodeConflict = await env.DB.prepare(
-        'SELECT id FROM workflow_definitions WHERE business_id = ? AND workflow_code = ? AND branch_id = ? AND effective_from = ? LIMIT 1'
-      ).bind(businessId, workflowCode, branchId, effectiveFrom).first<{ id: string }>();
+        'SELECT id FROM workflow_definitions WHERE business_id = ? AND workflow_code = ? AND effective_from = ? LIMIT 1'
+      ).bind(businessId, workflowCode, effectiveFrom).first<{ id: string }>();
       if (workflowCodeConflict && workflowCodeConflict.id !== workflowId) {
         throw new GuardError(409, 'WORKFLOW_CODE_CONFLICT', 'Workflow code already exists for this branch and effective date.');
       }
