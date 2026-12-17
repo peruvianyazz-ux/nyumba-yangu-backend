@@ -11,7 +11,7 @@ Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source i
 
 - Registered policy entries: **923** (public 15, session 32, business 859, platform_admin 17)
 - Gateway-level coverage: **908 of 908** protected routes
-- Resource-level test mapping: **891 of 891** business/session routes covered; **0** unmapped. Latest-branch CI execution: **pending**.
+- Resource-level test mapping: **891 of 891** business/session routes covered; **0** unmapped. Latest-branch CI execution: **passed** in GitHub Actions run **#50055186609** on head `821a1a0ef307891418a3cc733184fa69ff0d8a6c` (full JS/TS, Python analytics, production build and Cloudflare Worker dry run; no deployment).
 
 | Route | Policy kind | Permission | Declared scope | Gateway test | Resource-level test |
 |---|---|---|---|---|---|
