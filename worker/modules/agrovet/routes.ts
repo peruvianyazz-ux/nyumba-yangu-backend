@@ -1126,17 +1126,13 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/batches/:id/writeoff', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        requirePermission(auth, 'ledger.post', branchId);
         const batchId = ctx.params.id;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const batch = await ctx.env.DB.prepare(
           `SELECT * FROM agrovet_batches WHERE business_id = ? AND id = ? LIMIT 1`
@@ -1146,6 +1142,12 @@ export const agrovetModule: WorkerModule = {
         if (!batch) {
           throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
         }
+        assertAgrovetBranchMatch(auth, batch.branch_id, branchId, 'Batch');
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`batch-writeoff:${batch.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const qty = clampNonNegInt(body.qty, batch.remaining_qty);
         if (qty <= 0 || qty > batch.remaining_qty) {
@@ -1265,8 +1267,8 @@ export const agrovetModule: WorkerModule = {
             writeoffRecord.created_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE agrovet_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(newRemaining, nextStatus, nowIso, businessId, batch.id),
+            `UPDATE agrovet_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newRemaining, nextStatus, nowIso, businessId, branchId, batch.id),
           ...journalStatements,
           buildIdempotencyStatement(
             ctx.env.DB,
