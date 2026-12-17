@@ -2097,6 +2097,10 @@ export const pharmacyModule: WorkerModule = {
             : Promise.resolve(null),
         ]);
 
+      if (body.patient_id && !patientRow) {
+        throw new GuardError(404, 'PATIENT_NOT_FOUND', 'Patient record not found.');
+      }
+
       const medMap = new Map((medsRes.results || []).map((m) => [m.id, m]));
       const allBatches = batchesRes.results || [];
       const cartMeds: PharmacyMedicineRecord[] = [];
