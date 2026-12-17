@@ -2430,9 +2430,7 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const origId = cleanText(body.original_serial_unit_id, 64);
       const repId = cleanText(body.replacement_serial_unit_id, 64);
@@ -2455,9 +2453,33 @@ export const warrantyModule: WorkerModule = {
           .first<Record<string, unknown>>(),
       ]);
 
-      if (!origRow || !repRow) {
-        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Original or replacement serial unit not found.');
+      if (
+        !origRow || !repRow ||
+        String(origRow.branch_id || 'main') !== branchId ||
+        String(repRow.branch_id || 'main') !== branchId
+      ) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Original or replacement serial unit not found in this branch.');
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, String(origRow.sku_id || ''), branchId);
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, String(repRow.sku_id || ''), branchId);
+      const warrantyId = cleanText(body.warranty_registration_id, 64);
+      const repairOrderId = cleanText(body.repair_order_id, 64);
+      let provisionId = cleanText(body.provision_id, 64);
+      if (warrantyId) {
+        const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', warrantyId, branchId);
+        if (String(warranty.serial_unit_id) !== origId) {
+          throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the original serial unit.');
+        }
+      }
+      if (repairOrderId) {
+        const repair = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', repairOrderId, branchId);
+        if (repair.serial_unit_id && String(repair.serial_unit_id) !== origId) {
+          throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Repair order does not belong to the original serial unit.');
+        }
+      }
+      if (provisionId) await assertWarrantyResourceBranch(env.DB, businessId, 'provisions', provisionId, branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
       if (String(repRow.status) !== 'IN_STOCK') {
         throw new GuardError(
           409,
@@ -2478,10 +2500,6 @@ export const warrantyModule: WorkerModule = {
         0,
         cleanInt(body.replacement_cost_minor, Number(repRow.unit_cost_minor || 0))
       );
-      const warrantyId = cleanText(body.warranty_registration_id, 64);
-      const repairOrderId = cleanText(body.repair_order_id, 64);
-      let provisionId = cleanText(body.provision_id, 64);
-
       await ensureWarrantyCoaAccounts(env.DB, businessId);
       const stmts: D1Statement[] = [];
       let provisionMovementId: string | null = null;
@@ -2586,7 +2604,7 @@ export const warrantyModule: WorkerModule = {
                customer_phone = ?,
                replacement_for_serial_id = ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           origRow.sale_id || null,
           origRow.receipt_no || null,
@@ -2597,6 +2615,7 @@ export const warrantyModule: WorkerModule = {
           origId,
           nowIso,
           businessId,
+          branchId,
           repId
         )
       );
@@ -2606,8 +2625,8 @@ export const warrantyModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE warranty_registrations
              SET status = 'REPLACED', serial_unit_id = ?, serial_no = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(repId, String(repRow.serial_no), nowIso, businessId, warrantyId)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(repId, String(repRow.serial_no), nowIso, businessId, branchId, warrantyId)
         );
       }
 
