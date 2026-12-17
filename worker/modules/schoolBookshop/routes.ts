@@ -67,7 +67,7 @@ function genCode(prefix: string): string {
 }
 
 function scopeBookshopIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
-  const op = (cleanText(operation, 80) || 'operation').toLowerCase().replace(/[^a-z0-9:_-]/g, '_');
+  const op = (cleanText(operation, 160) || 'operation').toLowerCase().replace(/[^a-z0-9:_-]/g, '_');
   const branch = (cleanText(branchId, 48) || 'main').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
   return `bookshop:${op}:${branch}:${rawKey}`;
 }
