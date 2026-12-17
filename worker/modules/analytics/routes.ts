@@ -578,7 +578,7 @@ export const analyticsModule: WorkerModule = {
       if (ctx.role === 'auditor' || ctx.role === 'cashier') {
         throw new GuardError(403, 'FORBIDDEN', 'Read-only or cashier roles cannot run aggregate refresh.');
       }
-      const analyticsScope = resolveConsolidatedOrBranchScope(ctx);
+      const analyticsScope = resolveConsolidatedOrBranchScope(ctx, undefined);
       if (analyticsScope !== '__consolidated__' && !ctx.is_platform_admin) {
         throw new GuardError(
           403,
