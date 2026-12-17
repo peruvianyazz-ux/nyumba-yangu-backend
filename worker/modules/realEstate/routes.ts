@@ -1999,7 +1999,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'meters', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.unit_id, 64), branchId, 'Unit', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2024,11 +2025,11 @@ export const realEstateModule: WorkerModule = {
         loadRealEstatePolicyRules(env.DB, businessId, branchId),
         env.DB.prepare(
           `SELECT * FROM re_leases
-           WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE'
+           WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE'
            ORDER BY start_date DESC
            LIMIT 1`
         )
-          .bind(businessId, unit.id)
+          .bind(businessId, branchId, unit.id)
           .first<RealEstateLeaseRecord>(),
       ]);
 
@@ -2203,7 +2204,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'meter-bill', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_meter_readings', params.id, branchId, 'Meter reading', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2221,8 +2223,8 @@ export const realEstateModule: WorkerModule = {
       }
 
       const activeLease = reading.lease_id
-        ? await env.DB.prepare('SELECT * FROM re_leases WHERE id = ? AND business_id = ? LIMIT 1')
-            .bind(reading.lease_id, businessId)
+        ? await env.DB.prepare('SELECT * FROM re_leases WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1')
+            .bind(reading.lease_id, businessId, branchId)
             .first<RealEstateLeaseRecord>()
         : await env.DB.prepare(
             `SELECT * FROM re_leases WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
@@ -2339,7 +2341,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'service-charges', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2547,7 +2550,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'arrears-remind', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_invoices', cleanText(body.invoice_id, 64), branchId, 'Invoice', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2656,7 +2660,11 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'maintenance', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_maintenance_requests', cleanText(body.id, 64), branchId, 'Maintenance request', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property');
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.unit_id, 64), branchId, 'Unit');
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', cleanText(body.lease_id, 64), branchId, 'Lease');
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2937,7 +2945,9 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'landlord-statements', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.landlord_id, 64), branchId, 'Landlord');
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2972,26 +2982,26 @@ export const realEstateModule: WorkerModule = {
         loadRealEstatePolicyRules(env.DB, businessId, branchId),
         env.DB.prepare(
           `SELECT * FROM re_invoices
-           WHERE business_id = ? AND property_id = ? AND period_ym = ? AND status != 'VOID'
+           WHERE business_id = ? AND branch_id = ? AND property_id = ? AND period_ym = ? AND status != 'VOID'
            LIMIT 300`
         )
-          .bind(businessId, prop.id, periodYm)
+          .bind(businessId, branchId, prop.id, periodYm)
           .all<RealEstateInvoiceRecord>(),
         env.DB.prepare(
           `SELECT p.* FROM re_payments p
            JOIN re_invoices i ON i.id = p.invoice_id AND i.business_id = p.business_id
-           WHERE p.business_id = ? AND i.property_id = ? AND SUBSTR(p.payment_date, 1, 7) = ?
+           WHERE p.business_id = ? AND p.branch_id = ? AND i.property_id = ? AND SUBSTR(p.payment_date, 1, 7) = ?
            LIMIT 300`
         )
-          .bind(businessId, prop.id, periodYm)
+          .bind(businessId, branchId, prop.id, periodYm)
           .all<RealEstatePaymentRecord>(),
         env.DB.prepare(
           `SELECT * FROM re_maintenance_requests
-           WHERE business_id = ? AND property_id = ? AND status = 'COMPLETED'
+           WHERE business_id = ? AND branch_id = ? AND property_id = ? AND status = 'COMPLETED'
              AND charge_to = 'LANDLORD' AND landlord_statement_id IS NULL
            LIMIT 100`
         )
-          .bind(businessId, prop.id)
+          .bind(businessId, branchId, prop.id)
           .all<RealEstateMaintenanceRequestRecord>(),
       ]);
 
@@ -3150,7 +3160,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'landlord-settle', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_landlord_statements', params.id, branchId, 'Landlord statement', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -3243,7 +3254,7 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'tax-assess', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -3379,7 +3390,7 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'policies', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
