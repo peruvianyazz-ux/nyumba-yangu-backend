@@ -598,27 +598,19 @@ html[data-maze-theme="dark"] textarea {
   #root :is(div, section).relative:has(> img[alt="Maze Business POS and Inventory workspace"]) > img {
     display: none !important;
   }
-}
 
-@supports selector(div:has(> img)) {
-  .warm-bento-canvas :is(div, section).relative.overflow-hidden.rounded-3xl:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]),
-  .warm-bento-canvas :is(div, section).relative.rounded-3xl.overflow-hidden:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]),
-  .warm-bento-canvas :is(div, section).relative.rounded-3xl.overflow-hidden:has(> img[alt="Shopping trips, errands and planned household purchases"]),
-  .warm-bento-canvas :is(div, section).relative.rounded-3xl.overflow-hidden:has(> img[alt="Household spending summary and A4 statement overview"]) {
-    min-height: 0 !important;
-    border-radius: 10px !important;
-    box-shadow: none !important;
-    background: #111827 !important;
-    padding: 1rem !important;
-  }
-
-  .warm-bento-canvas :is(div, section).relative:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]) > img,
-  .warm-bento-canvas :is(div, section).relative:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]) > img,
-  .warm-bento-canvas :is(div, section).relative:has(> img[alt="Shopping trips, errands and planned household purchases"]) > img,
-  .warm-bento-canvas :is(div, section).relative:has(> img[alt="Household spending summary and A4 statement overview"]) > img {
+  #root :is(div, section).relative:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]) > .absolute,
+  #root :is(div, section).relative:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]) > .absolute,
+  #root :is(div, section).relative:has(> img[alt="Shopping trips, errands and planned household purchases"]) > .absolute,
+  #root :is(div, section).relative:has(> img[alt="Household spending summary and A4 statement overview"]) > .absolute,
+  #root :is(div, section).relative:has(> img[alt="Fresh grocery aisles and organized household shelves"]) > .absolute,
+  #root :is(div, section).relative:has(> img[alt="Maze Household Pantry & Budget workspace"]) > .absolute,
+  #root :is(div, section).relative:has(> img[alt="Maze Business POS and Inventory workspace"]) > .absolute {
     display: none !important;
   }
 }
+
+
 
 
 html[data-maze-theme="dark"] .maze-ui-preferences-panel button[aria-pressed="true"] {
