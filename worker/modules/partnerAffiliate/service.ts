@@ -1191,15 +1191,26 @@ export async function createSignedPartnerClick(opts: {
   if (opts.partnerItemId) {
     const item = await env.DB.prepare(
       `SELECT id, external_url, canonical_id FROM partner_catalog_items
-       WHERE id = ? AND business_id = ? AND partner_id = ? LIMIT 1`
+       WHERE id = ? AND business_id = ? AND branch_id = ? AND partner_id = ? LIMIT 1`
     )
-      .bind(opts.partnerItemId, businessId, partner.id)
+      .bind(opts.partnerItemId, businessId, branchId, partner.id)
       .first<{ id: string; external_url: string; canonical_id: string | null }>();
     if (!item) {
       throw new GuardError(404, 'PARTNER_ITEM_NOT_FOUND', 'Partner catalogue item not found.');
     }
     resolvedTarget = resolvedTarget || item.external_url;
-    canonicalId = canonicalId || item.canonical_id;
+    if (canonicalId && item.canonical_id && canonicalId !== item.canonical_id) {
+      throw new GuardError(400, 'CANONICAL_ITEM_MISMATCH', 'canonical_id does not match the selected partner item.');
+    }
+    canonicalId = item.canonical_id || canonicalId;
+  }
+  if (canonicalId) {
+    const canonical = await env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1')
+      .bind(canonicalId)
+      .first<{ id: string }>();
+    if (!canonical) {
+      throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
+    }
   }
 
   resolvedTarget = resolvedTarget || partner.deep_link_base_url;
