@@ -390,7 +390,7 @@ export const agrovetModule: WorkerModule = {
         const branchId = resolveBranchId(auth, ctx.url.searchParams.get('branch_id'));
         const asOfDate = cleanText(ctx.url.searchParams.get('as_of_date'), 16) || todayIsoDate();
 
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const [
           policies,
@@ -405,7 +405,7 @@ export const agrovetModule: WorkerModule = {
           writeoffsRes,
           plansRes,
         ] = await Promise.all([
-          loadAgrovetPolicyRules(ctx.env.DB, businessId),
+          loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId),
           ctx.env.DB.prepare(
             `SELECT * FROM agrovet_products WHERE business_id = ? ORDER BY product_name ASC LIMIT 250`
           )
@@ -843,7 +843,7 @@ export const agrovetModule: WorkerModule = {
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay, 200);
 
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const productId = cleanText(body.product_id, 64);
         if (!productId) {
@@ -891,7 +891,7 @@ export const agrovetModule: WorkerModule = {
         const supplierName = cleanText(body.supplier_name, 100);
         const notes = cleanText(body.notes, 240);
 
-        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveAgrovetPolicy(policies, businessId, branchId, receivedDate);
         const status = evaluateBatchStatus({
           expiry_date: expiryDate,
@@ -1062,7 +1062,7 @@ export const agrovetModule: WorkerModule = {
         }
 
         const requested = String(body.status || 'QUARANTINED').trim().toUpperCase();
-        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveAgrovetPolicy(policies, businessId, branchId);
         const nextStatus: AgrovetBatchStatus =
           requested === 'QUARANTINED'
@@ -1122,7 +1122,7 @@ export const agrovetModule: WorkerModule = {
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay, 200);
 
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const batch = await ctx.env.DB.prepare(
           `SELECT * FROM agrovet_batches WHERE business_id = ? AND id = ? LIMIT 1`
@@ -1152,7 +1152,7 @@ export const agrovetModule: WorkerModule = {
         const notes = cleanText(body.notes, 240);
         const lossMinor = qty * Math.max(0, batch.unit_cost_minor);
 
-        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveAgrovetPolicy(policies, businessId, branchId, writeoffDate);
         const newRemaining = batch.remaining_qty - qty;
         const nextStatus: AgrovetBatchStatus =
@@ -1294,7 +1294,7 @@ export const agrovetModule: WorkerModule = {
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay, 200);
 
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const batchId = cleanText(body.batch_id, 64);
         if (!batchId) {
@@ -1356,7 +1356,7 @@ export const agrovetModule: WorkerModule = {
         const cropName = cleanText(body.crop_name, 80) || farmer?.primary_crops || product.seed_crop;
         const notes = cleanText(body.notes, 240);
 
-        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveAgrovetPolicy(policies, businessId, branchId, saleDate);
 
         const calc = computeBatchSaleCheckAndTotals({
@@ -2157,7 +2157,7 @@ export const agrovetModule: WorkerModule = {
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay, 200);
 
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const credit = await ctx.env.DB.prepare(
           `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND id = ? LIMIT 1`
