@@ -191,13 +191,11 @@ export default function App() {
     scrollViewportToTop(false);
   }, [activeTab, scrollViewportToTop]);
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   const selectMainTab = useCallback(
     (nextTab: MainTab) => {
-      setMobileMenuOpen(false);
       setDesktopMoreOpen(false);
       if (nextTab === 'calendar') {
         setCalendarResetSeq((n) => n + 1);
@@ -337,6 +335,7 @@ export default function App() {
 
   useEffect(() => {
     const isVendor = portal === 'vendor' && !showDownloads && !mallRoute.open;
+    document.documentElement.dataset.mazePortal = isVendor ? 'business' : mallRoute.open ? 'mall' : 'consumer';
     document.title = showDownloads
       ? 'Downloads — Maze® (Nyumba Yangu & Business)'
       : mallRoute.open
@@ -349,7 +348,7 @@ export default function App() {
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isVendor ? '#2EAB48' : '#1F5FCF');
+      metaTheme.setAttribute('content', isVendor ? '#2EAB48' : '#F8F8F8');
     }
     const faviconEl = document.querySelector('link[rel="icon"]');
     if (faviconEl) {
@@ -1718,7 +1717,7 @@ export default function App() {
                   type="button"
                   onClick={() => setAccountModal({ open: true, tab: 'account' })}
                   title={session.admin ? 'Admin & Account Settings' : 'Account Settings'}
-                  className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800 transition-colors shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141414] text-white text-xs font-semibold hover:bg-black transition-colors shrink-0"
                 >
                   {session.admin ? (
                     <Shield className="w-3.5 h-3.5 text-emerald-300 shrink-0" strokeWidth={1.75} />
@@ -1728,123 +1727,37 @@ export default function App() {
                   <span className="max-w-[78px] truncate">{session.username}</span>
                 </button>
 
-                {/* Mobile (< 1024px): Hamburger Drawer Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen((prev) => !prev)}
-                  aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-                  aria-expanded={mobileMenuOpen}
-                  className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-white text-gray-800 hover:bg-gray-50 transition-colors"
-                >
-                  {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-                </button>
               </div>
             </div>
 
-            {/* Mobile Slide-Down Navigation Drawer (< 1024px) */}
-            {mobileMenuOpen && (
-              <div className="lg:hidden border-t border-gray-200 bg-white px-3 py-3 space-y-2 shadow-lg">
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: 'prices' as MainTab, label: 'Prices', icon: <Store className="w-4 h-4" /> },
-                    { id: 'planner' as MainTab, label: `Planner (${basketTripCount})`, icon: <ShoppingCart className="w-4 h-4" /> },
-                    { id: 'purchases' as MainTab, label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
-                    { id: 'finance' as MainTab, label: 'Finance', icon: <Wallet className="w-4 h-4" /> },
-                    { id: 'calendar' as MainTab, label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
-                    { id: 'summary' as MainTab, label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
-                    { id: 'more' as MainTab, label: 'More & Tools', icon: <LayoutGrid className="w-4 h-4" /> },
-                  ].map((item) => {
-                    const active = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => selectMainTab(item.id)}
-                        className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border transition-colors ${
-                          active
-                            ? 'bg-[#E03A26] border-[#E03A26] text-white'
-                            : 'bg-gray-50 border-gray-200 text-gray-800 hover:bg-gray-100'
-                        }`}
-                      >
-                        {item.icon}
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex flex-wrap gap-2 pt-1 border-t border-gray-100">
-                  {!IS_BUSINESS_FLAVOR && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        openMarketplaceMall(null);
-                      }}
-                      className="flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-orange-200 bg-orange-50 text-xs font-bold text-[#C2410C]"
-                    >
-                      <ShoppingBag className="w-3.5 h-3.5" />
-                      <span>Mall</span>
-                    </button>
-                  )}
-
-                  {IS_UNIFIED_FLAVOR && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        navigatePortal('vendor');
-                      }}
-                      className="flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800"
-                    >
-                      <Briefcase className="w-3.5 h-3.5" />
-                      <span>Business</span>
-                    </button>
-                  )}
-
+            <nav className="lg:hidden grid grid-cols-5 gap-1 border-t border-[#E5E5E7] bg-[#F8F8F8] px-2 py-2" aria-label="Primary Consumer navigation">
+              {[
+                { id: 'calendar' as MainTab, label: 'Calendar', icon: <CalendarDays className="w-4 h-4" /> },
+                { id: 'planner' as MainTab, label: 'Planner', icon: <ShoppingCart className="w-4 h-4" /> },
+                { id: 'purchases' as MainTab, label: 'Purchases', icon: <Receipt className="w-4 h-4" /> },
+                { id: 'finance' as MainTab, label: 'Finance', icon: <Wallet className="w-4 h-4" /> },
+                { id: 'more' as MainTab, label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
+              ].map((item) => {
+                const active = activeTab === item.id;
+                return (
                   <button
+                    key={item.id}
                     type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setAccountModal({ open: true, tab: 'account' });
-                    }}
-                    className="flex-1 min-w-[110px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gray-900 text-white text-xs font-semibold"
+                    onClick={() => selectMainTab(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-[10px] font-semibold transition-colors ${
+                      active ? 'bg-[#141414] text-white' : 'text-[#52525B] hover:bg-[#F0F0F2]'
+                    }`}
                   >
-                    <User className="w-3.5 h-3.5" />
-                    <span className="truncate">{session.username}</span>
+                    {item.icon}
+                    <span className="truncate">{item.label}</span>
+                    {item.id === 'planner' && basketTripCount > 0 && (
+                      <span className="sr-only">{basketTripCount} planned trips</span>
+                    )}
                   </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-xs text-gray-600 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      syncNow(false);
-                      refreshMarket(false);
-                      setMobileMenuOpen(false);
-                    }}
-                    disabled={syncing || !isOnline}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                    <span>{syncing ? 'Syncing...' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Sync Now'}</span>
-                  </button>
-                  {!isInstalled && isInstallable && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        void install();
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold text-[#E03A26]"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Install App</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
+                );
+              })}
+            </nav>
           </header>
 
           {/* Platform-Neutral Update Notice */}

@@ -197,25 +197,25 @@ function renderStatusTicks(opts: {
 
 const CHAT_THEMES = {
   consumer: {
-    shellBg: '#000000',
-    shadow: 'shadow-black/70',
-    auraTop: 'radial-gradient(circle, rgba(255,255,255,0.08) 0%, rgba(0,0,0,0) 75%)',
-    sidebarBg: '#080808',
-    headerBg: 'rgba(12, 12, 12, 0.96)',
-    activeRowBg: 'rgba(255, 255, 255, 0.08)',
-    activeRowBorder: 'rgba(255, 255, 255, 0.24)',
-    unreadPill: 'bg-[#F0F0F2] text-[#141414]',
-    unreadTime: 'text-neutral-200',
-    accentText: 'text-neutral-100',
-    accentSub: 'text-neutral-400',
-    myBubbleBg: '#303030',
-    myBubbleBorder: '1px solid rgba(255, 255, 255, 0.14)',
-    otherBubbleBg: '#171717',
+    shellBg: '#090D16',
+    shadow: 'shadow-slate-950/75',
+    auraTop: 'radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(79,70,229,0.08) 55%, rgba(9,13,22,0) 75%)',
+    sidebarBg: '#0D1320',
+    headerBg: 'rgba(13, 19, 32, 0.92)',
+    activeRowBg: 'rgba(37, 99, 235, 0.18)',
+    activeRowBorder: 'rgba(56, 189, 248, 0.42)',
+    unreadPill: 'bg-[#38BDF8] text-slate-950',
+    unreadTime: 'text-[#38BDF8]',
+    accentText: 'text-sky-300',
+    accentSub: 'text-slate-300/75',
+    myBubbleBg: 'linear-gradient(135deg, #2563EB 0%, #4F46E5 100%)',
+    myBubbleBorder: '1px solid rgba(129, 140, 248, 0.30)',
+    otherBubbleBg: '#162033',
     otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.09)',
-    composerBg: '#111111',
-    composerBorder: '1px solid rgba(255, 255, 255, 0.14)',
-    sendBtnBg: '#F0F0F2',
-    plusFabBg: '#F0F0F2',
+    composerBg: '#11192A',
+    composerBorder: '1px solid rgba(148, 163, 184, 0.22)',
+    sendBtnBg: 'linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%)',
+    plusFabBg: 'linear-gradient(135deg, #38BDF8 0%, #2563EB 100%)',
     badgeLabel: 'Maze Direct & Stores',
   },
   business: {
@@ -722,9 +722,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const totalUnread = threads.reduce((acc, t) => acc + (t.unread || 0), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex bg-black p-0">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/72 backdrop-blur-md p-2 sm:p-4">
       <div
-        className={`relative w-full h-[100dvh] min-h-0 max-w-none rounded-none border-0 shadow-none ${theme.shadow} flex flex-col md:grid md:grid-cols-[330px_1fr] md:grid-rows-[minmax(0,1fr)] overflow-hidden text-white`}
+        className={`relative w-full max-w-4xl rounded-[26px] border border-white/15 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[330px_1fr] md:grid-rows-[minmax(0,1fr)] h-[90vh] max-h-[760px] overflow-hidden text-white`}
         style={{ background: theme.shellBg }}
         role="dialog"
         aria-modal="true"
