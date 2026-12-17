@@ -645,12 +645,12 @@ export const AD_TIERS: Record<AdTierId, AdTierSpec> = {
   },
   featured: {
     id: 'featured',
-    label: 'National Featured Hero',
+    label: 'National Featured Placement',
     badge: 'Featured',
     amount_kes: 500,
     duration_days: 30,
     priority_rank: 3,
-    description: '30 days · Top banner priority & Featured promo badge',
+    description: '30 days · National featured placement priority & Featured promo badge',
   },
 };
 
