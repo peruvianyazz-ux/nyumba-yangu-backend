@@ -870,7 +870,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/price-intelligence/history": {"kind":"public"},
   "POST /api/v2/price-intelligence/observations": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "GET /api/v2/price-intelligence/substitutes": {"kind":"public"},
-  "POST /api/v2/price-intelligence/substitutes": {"kind":"business","permission":"inventory.adjust","branchScope":"none"},
+  "POST /api/v2/price-intelligence/substitutes": {"kind":"platform_admin"},
   "GET /api/v2/price-intelligence/alerts": {"kind":"session"},
   "POST /api/v2/price-intelligence/alerts": {"kind":"session"},
   "PATCH /api/v2/price-intelligence/alerts/:id": {"kind":"session"},
