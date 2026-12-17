@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Receipt,
   RefreshCw,
+  Search,
   Shield,
   ShoppingBag,
   ShoppingCart,
@@ -26,6 +27,7 @@ import {
 import { AccountAndHelpModal } from './components/AccountAndHelpModal.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { CalendarView } from './components/CalendarView.tsx';
+import { GlobalSearchPalette } from './components/GlobalSearchPalette.tsx';
 import { DownloadsView } from './components/DownloadsView.tsx';
 import { MarketPricesView } from './components/MarketPricesView.tsx';
 import { PlannerView } from './components/PlannerView.tsx';
@@ -37,6 +39,7 @@ import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { PermissionsHardwareModal } from './components/PermissionsHardwareModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { ApiHttpError, api } from './lib/api.ts';
+import type { MazeSearchPortal } from './lib/globalSearch.ts';
 import {
   clearDecryptedFileCacheForUser,
   createClientVaultBundle,
@@ -233,6 +236,7 @@ export default function App() {
   const [purchasePrefill, setPurchasePrefill] = useState<PurchasePrefill | null>(null);
   const [events, setEvents] = useState<LocalEvent[]>([]);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 
   // Strictly in-memory Vault Data Encryption Key (never persisted in localStorage)
   const [vaultDek, setVaultDek] = useState<Uint8Array | null>(null);
@@ -275,9 +279,22 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 4000);
+    const durationMs = toast.tone === 'err' ? 6500 : 4000;
+    const t = window.setTimeout(() => setToast(null), durationMs);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    const onSearchShortcut = (event: KeyboardEvent) => {
+      if (!sessionRef.current || event.defaultPrevented) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setGlobalSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onSearchShortcut);
+    return () => window.removeEventListener('keydown', onSearchShortcut);
+  }, []);
 
   useEffect(() => {
     const onUnauthorized = (ev: Event) => {
@@ -1038,6 +1055,50 @@ export default function App() {
     [notify, refreshChat]
   );
 
+  const handleGlobalSearchSelect = useCallback(
+    (target: string) => {
+      setGlobalSearchOpen(false);
+      if (target.startsWith('consumer:')) {
+        const tab = target.slice('consumer:'.length) as MainTab;
+        if (IS_UNIFIED_FLAVOR) navigatePortal('consumer');
+        selectMainTab(tab);
+        return;
+      }
+
+      switch (target) {
+        case 'portal:consumer':
+          navigatePortal('consumer');
+          break;
+        case 'portal:business':
+          navigatePortal('vendor');
+          break;
+        case 'shared:mall':
+          openMarketplaceMall(null);
+          break;
+        case 'shared:messages':
+          setChatInitialTopic('');
+          setChatOpen(true);
+          refreshChat();
+          break;
+        case 'shared:account':
+          setAccountModal({ open: true, tab: 'account' });
+          break;
+        case 'shared:help':
+          setAccountModal({ open: true, tab: 'help' });
+          break;
+        case 'shared:downloads':
+          openDownloads();
+          break;
+        case 'shared:permissions':
+          setPermissionsModalOpen(true);
+          break;
+        default:
+          break;
+      }
+    },
+    [navigatePortal, selectMainTab, openMarketplaceMall, refreshChat, openDownloads]
+  );
+
   const mergedChatThreads = useMemo(() => {
     const existingIds = new Set(cache.chatThreads.map((t) => t.thread_id));
     const extras = Object.values(pendingPeerThreads).filter((t) => !existingIds.has(t.thread_id));
@@ -1262,6 +1323,11 @@ export default function App() {
 
   const moreDropdownActive =
     desktopMoreOpen || activeTab === 'calendar' || activeTab === 'summary' || activeTab === 'more';
+  const availableSearchPortals: readonly MazeSearchPortal[] = IS_UNIFIED_FLAVOR
+    ? ['consumer', 'shared', 'cross-portal']
+    : IS_BUSINESS_FLAVOR
+      ? ['shared']
+      : ['consumer', 'shared'];
 
   return (
     <>
@@ -1528,6 +1594,16 @@ export default function App() {
 
               {/* Right Utility Strip: Mobile (<1024px) shows Basket/Trip + Hamburger; Desktop (>=1024px) shows Sync/Messages/Account */}
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setGlobalSearchOpen(true)}
+                  aria-label="Search Maze"
+                  title="Search Maze (Ctrl+K)"
+                  data-maze-tooltip="Search Maze · Ctrl+K"
+                  className="maze-tooltip-trigger inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 transition-colors hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5FCF]"
+                >
+                  <Search className="h-4 w-4" strokeWidth={1.9} />
+                </button>
                 {!isOnline && (
                   <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#C2410C] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg">
                     <WifiOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
@@ -2530,17 +2606,26 @@ export default function App() {
         />
       )}
 
+      <GlobalSearchPalette
+        open={globalSearchOpen}
+        availablePortals={availableSearchPortals}
+        onClose={() => setGlobalSearchOpen(false)}
+        onSelect={handleGlobalSearchSelect}
+      />
+
       {/* Toast Notification (positioned cleanly above mobile bottom navigation) */}
       {toast && (
         <div
-          className={`fixed left-3 right-3 sm:left-auto sm:right-6 z-50 sm:max-w-sm ${
+          className={`fixed left-3 right-3 sm:left-auto sm:right-6 z-[90] sm:max-w-sm ${
             session
               ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-6'
               : 'bottom-4 lg:bottom-6'
           }`}
         >
           <div
-            role="status"
+            role={toast.tone === 'err' ? 'alert' : 'status'}
+            aria-live={toast.tone === 'err' ? 'assertive' : 'polite'}
+            aria-atomic="true"
             className={`rounded-[10px] border px-3.5 py-2.5 text-xs sm:text-sm font-medium bg-[#FFFFFF] shadow-lg flex items-center gap-2.5 ${
               toast.tone === 'err'
                 ? 'border-[#FECACA] text-[#DC2626]'
