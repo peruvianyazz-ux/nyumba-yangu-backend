@@ -1559,11 +1559,8 @@ export const pricingAnalyticsModule: WorkerModule = {
       }
 
       const body = await readJsonBody(request);
-      const idemKey = requireIdempotencyKey(request, body);
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse({ ...replay, replayed: true });
 
       const suggestionType = String(body.suggestion_type || '')
         .trim()
@@ -1589,6 +1586,15 @@ export const pricingAnalyticsModule: WorkerModule = {
       if (!targetId || !targetLabel) {
         throw new GuardError(400, 'INVALID_TARGET', 'target_id and target_label are required.');
       }
+      const idemKey = await scopePricingIdempotencyKey(
+        rawIdemKey,
+        businessId,
+        branchId,
+        `decision:${suggestionType}:${actionTaken}`,
+        targetId
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse({ ...replay, replayed: true });
 
       const confidenceLevel = String(body.confidence_level || '')
         .trim()
@@ -1636,10 +1642,10 @@ export const pricingAnalyticsModule: WorkerModule = {
         const skuRow = await env.DB.prepare(
           `SELECT id, sell_price_minor, cost_price_minor, branch_id
            FROM vendor_skus
-           WHERE business_id = ? AND id = ? AND deleted_at IS NULL
+           WHERE business_id = ? AND id = ? AND branch_id = ? AND deleted_at IS NULL
            LIMIT 1`
         )
-          .bind(businessId, targetId)
+          .bind(businessId, targetId, branchId)
           .first<{
             id: string;
             sell_price_minor: number;
@@ -1663,9 +1669,9 @@ export const pricingAnalyticsModule: WorkerModule = {
         await env.DB.prepare(
           `UPDATE vendor_skus
            SET sell_price_minor = ?, rev = rev + 1, updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND id = ? AND branch_id = ?`
         )
-          .bind(newPriceMinor, nowIso, businessId, targetId)
+          .bind(newPriceMinor, nowIso, businessId, targetId, branchId)
           .run();
 
         // Keep consumer listing price synchronized when published (ignore if table absent in unit DB)
@@ -1684,12 +1690,26 @@ export const pricingAnalyticsModule: WorkerModule = {
         const rawSkuIds = Array.isArray(appliedObj.sku_ids)
           ? appliedObj.sku_ids.map((s) => String(s || '').trim()).filter(Boolean)
           : [];
-        const rawSkuNames = Array.isArray(appliedObj.sku_names)
-          ? appliedObj.sku_names.map((s) => String(s || '').trim()).filter(Boolean)
-          : rawSkuIds;
-        if (rawSkuIds.length < 2) {
-          throw new GuardError(400, 'INVALID_BUNDLE', 'Bundle requires at least 2 SKUs.');
+        if (rawSkuIds.length < 2 || new Set(rawSkuIds).size !== rawSkuIds.length) {
+          throw new GuardError(400, 'INVALID_BUNDLE', 'Bundle requires at least 2 distinct SKUs.');
         }
+        const skuPlaceholders = rawSkuIds.map(() => '?').join(', ');
+        const linkedSkus = await env.DB.prepare(
+          `SELECT id, name FROM vendor_skus
+           WHERE business_id = ? AND branch_id = ? AND deleted_at IS NULL
+             AND id IN (${skuPlaceholders})`
+        )
+          .bind(businessId, branchId, ...rawSkuIds)
+          .all<{ id: string; name: string }>();
+        if ((linkedSkus.results || []).length !== rawSkuIds.length) {
+          throw new GuardError(
+            404,
+            'BUNDLE_SKU_NOT_FOUND',
+            'Every bundle SKU must belong to the selected business and branch.'
+          );
+        }
+        const linkedNames = new Map((linkedSkus.results || []).map((sku) => [sku.id, sku.name]));
+        const rawSkuNames = rawSkuIds.map((skuId) => linkedNames.get(skuId) || skuId);
 
         const bundlePriceMinor = Math.round(Number(appliedObj.bundle_price_minor));
         const regularTotalMinor = Math.round(Number(appliedObj.regular_total_minor || bundlePriceMinor));
@@ -1843,18 +1863,20 @@ export const pricingAnalyticsModule: WorkerModule = {
     router.get('/api/v2/pricing-analytics/decisions', async ({ request, env, url }) => {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchId = resolvePricingBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
+      const branchClause = branchId === '*' ? '' : ' AND branch_id = ?';
       const res = await env.DB.prepare(
         `SELECT id, business_id, branch_id, suggestion_type, target_id, target_label,
                 action_taken, previous_value_json, applied_value_json, data_used_json,
                 confidence_level, note, applied_by_uid, applied_by_name, created_at
          FROM pricing_suggestion_decisions
-         WHERE business_id = ?
+         WHERE business_id = ?${branchClause}
          ORDER BY created_at DESC
          LIMIT 100`
       )
-        .bind(businessId)
+        .bind(...(branchId === '*' ? [businessId] : [businessId, branchId]))
         .all<PricingDecisionRecord>()
         .catch(() => ({ results: [] as PricingDecisionRecord[] }));
 
@@ -1864,19 +1886,21 @@ export const pricingAnalyticsModule: WorkerModule = {
     router.get('/api/v2/pricing-analytics/bundles', async ({ request, env, url }) => {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchId = resolvePricingBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
+      const branchClause = branchId === '*' ? '' : ' AND branch_id = ?';
       const res = await env.DB.prepare(
         `SELECT id, business_id, branch_id, bundle_code, bundle_name, sku_ids_json,
                 sku_names_json, regular_total_minor, bundle_price_minor, discount_bps,
                 estimated_margin_minor, source_decision_id, active, created_by,
                 created_at, updated_at
          FROM sku_bundles
-         WHERE business_id = ?
+         WHERE business_id = ?${branchClause}
          ORDER BY created_at DESC
          LIMIT 100`
       )
-        .bind(businessId)
+        .bind(...(branchId === '*' ? [businessId] : [businessId, branchId]))
         .all<SkuBundleRecord>()
         .catch(() => ({ results: [] as SkuBundleRecord[] }));
 
