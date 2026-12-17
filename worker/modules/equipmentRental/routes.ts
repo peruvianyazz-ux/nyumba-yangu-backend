@@ -623,9 +623,9 @@ export const equipmentRentalModule: WorkerModule = {
       const idempotencyKey = scopeRentalIdempotencyKey(idemOperation, branchId, idemRaw);
 
       const existingById = requestedId
-        ? await env.DB.prepare('SELECT business_id, branch_id FROM rental_policy_rules WHERE id = ? LIMIT 1')
+        ? await env.DB.prepare('SELECT business_id, branch_id, rule_key, effective_from FROM rental_policy_rules WHERE id = ? LIMIT 1')
             .bind(requestedId)
-            .first<{ business_id: string; branch_id: string }>()
+            .first<{ business_id: string; branch_id: string; rule_key: RentalPolicyRuleKey; effective_from: string }>()
         : null;
       if (existingById && existingById.business_id !== businessId) {
         throw new GuardError(404, 'POLICY_NOT_FOUND', 'Rental policy rule not found.');
@@ -637,6 +637,9 @@ export const equipmentRentalModule: WorkerModule = {
           throw new GuardError(404, 'POLICY_NOT_FOUND', 'Rental policy rule not found.');
         }
         throw new GuardError(409, 'POLICY_ID_SCOPE_CONFLICT', 'Policy ID is already assigned to another branch.');
+      }
+      if (existingById && (existingById.rule_key !== ruleKey || existingById.effective_from !== effectiveFrom)) {
+        throw new GuardError(409, 'POLICY_ID_SCOPE_CONFLICT', 'Policy ID is already assigned to another effective rule.');
       }
 
       const existingEffective = await env.DB.prepare(
