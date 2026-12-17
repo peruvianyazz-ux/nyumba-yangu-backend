@@ -807,12 +807,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/cpe', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_cpe_create:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('cpe-create', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -824,6 +824,13 @@ export const ispModule: WorkerModule = {
         if (!serialNo || !vendorModel) {
           throw new GuardError(400, 'INVALID_CPE', 'CPE serial_no and vendor_model are required.');
         }
+        const existingSerial = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM isp_cpe_inventory WHERE business_id = ? AND serial_no = ? LIMIT 1'
+        ).bind(businessId, serialNo).first<{ id: string; branch_id: string }>();
+        if (existingSerial && existingSerial.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'CPE serial number belongs to another branch.');
+        }
+        if (existingSerial) throw new GuardError(409, 'SERIAL_NO_CONFLICT', 'CPE serial number already exists in this branch.');
 
         const deviceType = String(body.device_type || 'ONT').trim().toUpperCase() as IspCpeDeviceType;
         if (!VALID_CPE_TYPES.has(deviceType)) {
@@ -914,9 +921,9 @@ export const ispModule: WorkerModule = {
         await runBatches(ctx.env.DB, [cpeStmt, moveStmt, ...journalStmts]);
 
         const created = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
         )
-          .bind(businessId, cpeId)
+          .bind(businessId, cpeId, branchId)
           .first<IspCpeRecord>();
 
         const respBody = { ok: true, cpe: created, journal_id: journalId };
