@@ -210,11 +210,11 @@ test('workflow definition IDs cannot collide across businesses', async () => {
       id: 'workflow_new', workflow_code: 'NEW_WORKFLOW', name: 'New workflow',
       entity_type: 'invoice', action_type: 'APPROVE', branch_id: 'branch_a',
       effective_from: '2026-02-01',
-      steps: [{ id: 'step_workflow_foreign', step_no: 1, step_name: 'Manager', approver_type: 'ROLE', approver_role: 'manager' }],
+      steps: [{ id: 'step_workflow_shared', step_no: 1, step_name: 'Manager', approver_type: 'ROLE', approver_role: 'manager' }],
       idempotency_key: 'workflow-step-id-collision',
     });
     assert.equal(stepCollision.status, 409);
-    assert.equal((sqlite.prepare('SELECT workflow_id FROM workflow_steps WHERE id = ?').get('step_workflow_foreign') as {workflow_id:string}).workflow_id, 'workflow_foreign');
+    assert.equal((sqlite.prepare('SELECT workflow_id FROM workflow_steps WHERE id = ?').get('step_workflow_shared') as {workflow_id:string}).workflow_id, 'workflow_foreign');
   } finally {
     sqlite.close();
   }
