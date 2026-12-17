@@ -1998,7 +1998,7 @@ export const foodModule: WorkerModule = {
                    AND daily_menu_id IN (
                      SELECT id FROM food_daily_menus WHERE business_id = ? AND branch_id = ? AND menu_date = ?
                    )`
-              ).bind(ln.qty, nowIso, businessId, branchId, ln.recipe_id, businessId, orderDate)
+              ).bind(ln.qty, nowIso, businessId, branchId, ln.recipe_id, businessId, branchId, orderDate)
             );
           }
         }
@@ -2229,14 +2229,14 @@ export const foodModule: WorkerModule = {
 
       const [linesRes, taxRuleRes] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM food_order_lines WHERE business_id = ? AND order_id = ? LIMIT 100'
+          'SELECT * FROM food_order_lines WHERE business_id = ? AND branch_id = ? AND order_id = ? LIMIT 100'
         )
-          .bind(businessId, orderId)
+          .bind(businessId, branchId, orderId)
           .all<FoodOrderLineRecord>(),
         env.DB.prepare(
-          'SELECT * FROM food_tax_rules WHERE business_id = ? AND tax_code = ? ORDER BY effective_from DESC LIMIT 1'
+          'SELECT * FROM food_tax_rules WHERE business_id = ? AND (branch_id = ? OR branch_id = \'*\') AND tax_code = ? ORDER BY effective_from DESC LIMIT 1'
         )
-          .bind(businessId, order.tax_code)
+          .bind(businessId, branchId, order.tax_code)
           .first<FoodTaxRuleRecord>()
           .catch(() => null),
       ]);
@@ -2248,9 +2248,9 @@ export const foodModule: WorkerModule = {
 
       if (splitId) {
         const split = await env.DB.prepare(
-          'SELECT * FROM food_order_splits WHERE business_id = ? AND order_id = ? AND id = ? LIMIT 1'
+          'SELECT * FROM food_order_splits WHERE business_id = ? AND branch_id = ? AND order_id = ? AND id = ? LIMIT 1'
         )
-          .bind(businessId, orderId, splitId)
+          .bind(businessId, branchId, orderId, splitId)
           .first<FoodOrderSplitRecord>();
         if (!split) throw new GuardError(404, 'SPLIT_NOT_FOUND', 'Split bill not found.');
         if (split.status === 'PAID') throw new GuardError(409, 'SPLIT_ALREADY_PAID', 'Split bill already paid.');
@@ -2310,7 +2310,7 @@ export const foodModule: WorkerModule = {
               `UPDATE food_order_splits
                SET status = 'PAID', payment_method = ?, payment_ref = ?, paid_at = ?, journal_id = ?
                WHERE business_id = ? AND branch_id = ? AND id = ?`
-            ).bind(payMethod, payRef ?? null, nowIso, saleJournal.journal_id, businessId, splitId)
+            ).bind(payMethod, payRef ?? null, nowIso, saleJournal.journal_id, businessId, branchId, splitId)
           );
         }
 
