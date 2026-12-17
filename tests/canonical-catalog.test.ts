@@ -444,4 +444,139 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
       )
       .run(canonId);
   });
+  // Branch isolation: the same raw idempotency key must not replay a mapping
+  // or listing from Main into Branch B.
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO branches (
+       business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at
+     ) VALUES ('biz_seller_1', 'branch_b', 'ent_biz_seller_1', 'BR-B', 'Branch B', 0, 1, ?, ?)`
+  ).run(nowIso, nowIso);
+  const sellerUser = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('biz_seller_1') as { vendor_profile: string };
+  const sellerProfile = JSON.parse(sellerUser.vendor_profile) as Record<string, unknown>;
+  sellerProfile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(sellerProfile), 'biz_seller_1');
+  sqlite.prepare(
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_catalog_branch_owner', 'biz_seller_1', 'biz_seller_1', 'user', NULL,
+               'owner', 'branch', 'branch_b', 1, 'biz_seller_1', ?, ?)`
+  ).run(nowIso, nowIso);
+
+  const branchMappingRes = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/seller-mappings',
+    token: 'tok_seller_1',
+    idempotencyKey: 'idem_map_1',
+    body: {
+      branch_id: 'branch_b',
+      listing_type: 'direct_vendor',
+      seller_identifier_type: 'SKU_CODE',
+      seller_identifier: 'MWEA-RICE-BRANCH-B',
+      original_description: 'Branch B Pishori Rice',
+      original_brand: 'Mwea Millers',
+      original_unit: 'kg',
+      gtin: '6161100140011',
+      unit_price_minor: 23600,
+    },
+  });
+  assert.equal(branchMappingRes.status, 201);
+  const branchMapping = branchMappingRes.json.mapping as Record<string, unknown>;
+  assert.equal(branchMapping.branch_id, 'branch_b');
+  assert.notEqual(branchMapping.id, savedMapping.id);
+
+  const branchListingRes = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/listings',
+    token: 'tok_seller_1',
+    idempotencyKey: 'idem_lst_direct',
+    body: {
+      branch_id: 'branch_b',
+      canonical_id: canonId,
+      seller_mapping_id: branchMapping.id,
+      listing_type: 'direct_vendor',
+      seller_identifier: 'MWEA-RICE-BRANCH-B',
+      seller_description: 'Branch B Pishori Rice',
+      shop_name: 'Mwea Branch B Store',
+      price_minor: 23600,
+      reported_available_qty: 18,
+    },
+  });
+  assert.equal(branchListingRes.status, 201);
+  const branchListing = branchListingRes.json.listing as Record<string, unknown>;
+  assert.equal(branchListing.branch_id, 'branch_b');
+  assert.notEqual(branchListing.id, (directListing.json.listing as Record<string, unknown>).id);
+
+  const branchMappingsRead = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/seller-mappings',
+    token: 'tok_seller_1',
+  });
+  assert.equal(branchMappingsRead.status, 200);
+  const branchMappings = branchMappingsRead.json.mappings as Array<Record<string, unknown>>;
+  assert.equal(branchMappings.length, 1);
+  assert.equal(branchMappings[0].branch_id, 'branch_b');
+  assert.equal(branchMappings[0].seller_identifier, 'MWEA-RICE-BRANCH-B');
+
+  const branchListingsRead = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/listings',
+    token: 'tok_seller_1',
+  });
+  assert.equal(branchListingsRead.status, 200);
+  const branchListings = branchListingsRead.json.listings as Array<Record<string, unknown>>;
+  assert.equal(branchListings.length, 1);
+  assert.equal(branchListings[0].branch_id, 'branch_b');
+
+  const denyMainMappingUpdate = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/seller-mappings',
+    token: 'tok_seller_1',
+    idempotencyKey: 'cross-branch-mapping-update',
+    body: {
+      listing_type: 'direct_vendor',
+      seller_identifier_type: 'SKU_CODE',
+      seller_identifier: 'MWEA-RICE-001',
+      original_description: 'Attempt to change Main mapping',
+      gtin: '6161100140011',
+    },
+  });
+  assert.equal(denyMainMappingUpdate.status, 403);
+
+  const denyMainMappingLink = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/listings',
+    token: 'tok_seller_1',
+    idempotencyKey: 'cross-branch-mapping-link',
+    body: {
+      canonical_id: canonId,
+      seller_mapping_id: savedMapping.id,
+      listing_type: 'direct_vendor',
+      seller_identifier: 'MWEA-RICE-BRANCH-B',
+      seller_description: 'Cross-branch mapping link attempt',
+      price_minor: 23600,
+    },
+  });
+  assert.equal(denyMainMappingLink.status, 403);
+
+  const denyMainListingUpdate = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/listings',
+    token: 'tok_seller_1',
+    idempotencyKey: 'cross-branch-listing-update',
+    body: {
+      id: (directListing.json.listing as Record<string, unknown>).id,
+      canonical_id: canonId,
+      seller_mapping_id: branchMapping.id,
+      listing_type: 'direct_vendor',
+      seller_identifier: 'MWEA-RICE-BRANCH-B',
+      seller_description: 'Attempt to modify Main listing',
+      price_minor: 23600,
+    },
+  });
+  assert.equal(denyMainListingUpdate.status, 403);
+
 });
