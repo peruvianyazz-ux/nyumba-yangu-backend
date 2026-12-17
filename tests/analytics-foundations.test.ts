@@ -1013,14 +1013,11 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
      WHERE business_id = ? AND staff_id = ?`
   ).run(bizId, managerId);
 
-  seedTestStaff(sqlite, { businessId: bizId, staffId: ownerId, role: 'manager' });
+  seedTestStaff(sqlite, { businessId: bizId, staffId: ownerId, role: 'owner' });
   sqlite.prepare(
     `UPDATE role_assignments
-     SET role_id = 'owner', scope_type = 'branch', scope_id = 'branch_b'
+     SET scope_type = 'branch', scope_id = 'branch_b'
      WHERE business_id = ? AND staff_id = ?`
-  ).run(bizId, ownerId);
-  sqlite.prepare(
-    `UPDATE shop_staff SET role = 'owner' WHERE shop_uid = ? AND id = ?`
   ).run(bizId, ownerId);
 
   const managerHeaders = {
