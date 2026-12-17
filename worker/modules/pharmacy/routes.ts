@@ -451,7 +451,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.read');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const asOfDate =
         cleanText(ctx.url.searchParams.get('as_of_date'), 20) || todayIsoDate();
 
@@ -685,7 +685,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'branches.manage');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         id?: string;
@@ -794,7 +794,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as Partial<PharmacyMedicineRecord>;
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
@@ -945,7 +945,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         medicine_id?: string;
@@ -1183,7 +1183,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const batchId = cleanText(ctx.params.id, 64);
       const body = (await readJsonBody(ctx.request)) as { status?: 'QUARANTINED' | 'ACTIVE' };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
@@ -1248,7 +1248,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const batchId = cleanText(ctx.params.id, 64);
       const body = (await readJsonBody(ctx.request)) as {
@@ -1440,7 +1440,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.create');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as Partial<PharmacyPatientRecord>;
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
@@ -1540,7 +1540,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'staff.manage');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as Partial<PharmacyPractitionerRecord>;
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
@@ -1641,7 +1641,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'branches.manage');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as Partial<PharmacyLicenceRecord> & {
         attachment_data_url?: string;
@@ -1764,7 +1764,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.create');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         rx_no?: string;
@@ -1969,7 +1969,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as { csv_text?: string };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
@@ -2048,7 +2048,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.read');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const body = (await readJsonBody(ctx.request)) as {
         patient_id?: string | null;
         dispense_date?: string;
@@ -2168,7 +2168,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.create');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         patient_id?: string | null;
@@ -2704,7 +2704,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         storage_unit_name?: string;
@@ -2839,7 +2839,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const logId = cleanText(ctx.params.id, 64);
       if (!logId) {
@@ -2894,7 +2894,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         batch_id?: string;
@@ -3069,7 +3069,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const recallId = cleanText(ctx.params.id, 64);
       const notifId = cleanText(ctx.params.notifId, 64);
