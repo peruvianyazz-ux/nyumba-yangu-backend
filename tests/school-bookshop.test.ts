@@ -265,9 +265,9 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     const storedBranchBItem = sqlite.prepare(
       'SELECT branch_id, name, stock_qty FROM bookshop_stationery_items WHERE business_id = ? AND id = ?'
     ).get('biz_school_authz', branchBItemId) as { branch_id: string; name: string; stock_qty: number };
-    assert.deepEqual(storedBranchBItem, {
-      branch_id: 'branch_b', name: 'Branch B Exercise Book', stock_qty: 7,
-    });
+    assert.equal(storedBranchBItem.branch_id, 'branch_b');
+    assert.equal(storedBranchBItem.name, 'Branch B Exercise Book');
+    assert.equal(storedBranchBItem.stock_qty, 7);
 
     const mainBootstrap = await apiCall(env, 'tok_school_authz', 'GET', '/api/v2/school-bookshop/bootstrap?branch_id=main');
     assert.equal(mainBootstrap.status, 200);
