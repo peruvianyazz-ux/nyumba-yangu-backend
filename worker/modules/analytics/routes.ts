@@ -855,9 +855,11 @@ export const analyticsModule: WorkerModule = {
       if (!ctx.is_platform_admin && existing.business_id !== ctx.business_id) {
         throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation: cannot revoke another business key.');
       }
+      const revokeUrl = new URL(request.url);
+      const requestedBranchId = cleanText(body.branch_id, 48) || revokeUrl.searchParams.get('branch_id');
       const branchScope = ctx.is_platform_admin
         ? '__consolidated__'
-        : resolveConsolidatedOrBranchScope(ctx, undefined);
+        : resolveAnalyticsBranchScope(ctx, requestedBranchId || undefined);
       if (branchScope !== '__consolidated__' && existing.branch_id !== branchScope) {
         throw new GuardError(404, 'API_KEY_NOT_FOUND', 'Analytics API key not found in the active branch scope.');
       }
