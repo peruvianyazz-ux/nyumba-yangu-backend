@@ -301,3 +301,14 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Workflow and engine idempotency keys are scoped by branch or business and operation.
 - Regression coverage is being added in `tests/task-04b-26-workflows-engines.test.ts`.
 - These 7 routes remain TODO in the authorization matrix until final CI validation and matrix update; the verified count remains **675/891**, with **216 TODO**.
+
+
+## COMPLETED 04B-26 — Workflows & Engine Switches (7 routes)
+- Secured all 7 workflow/engine routes: branch-only staff cannot access consolidated workflow definitions, instances or due-escalation; engine-switch reads and writes are restricted to the assigned branch plus explicit global rows.
+- Workflow instance creation validates the requested branch before replay; workflow configuration rejects ID/code collisions and uses operation-scoped idempotency. Engine-switch idempotency is branch/operation scoped.
+- Regression coverage: `tests/task-04b-26-workflows-engines.test.ts` covers branch filtering, foreign-branch denial before replay, consolidated workflow restrictions, valid branch writes and idempotency/collision behavior.
+- Validation: GitHub Actions run **#753** (`49995742278`) passed on head `ee4399ca38a26896f51d61a0ca860c7dad9c8589` (validate job successful).
+- Resource-level inventory: **682/891 verified; 209 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+
+**Next: 04B-27 — Produce ERP (10 routes).**
