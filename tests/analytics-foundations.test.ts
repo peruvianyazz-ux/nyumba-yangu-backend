@@ -394,9 +394,12 @@ test('scoped API keys enforce tenancy, scopes, revocation, quantile invariants, 
   const tokA = 'tok_alpha';
   const bizB = 'biz_beta';
   const tokB = 'tok_beta';
+  const adminUid = 'usr_admin';
+  const tokAdmin = 'tok_admin';
 
   seedTenant(sqlite, { uid: bizA, username: 'alpha', token: tokA });
   seedTenant(sqlite, { uid: bizB, username: 'beta', token: tokB });
+  seedTenant(sqlite, { uid: adminUid, username: 'rootadmin', token: tokAdmin, isAdmin: true });
 
   // Cashier & auditor cannot create API keys or trigger refresh
   const cashierRes = await apiReq(
@@ -1173,7 +1176,7 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
     env,
     'GET',
     '/api/v2/analytics/calendar-rules',
-    managerHeaders
+    branchOwnerHeaders
   );
   assert.equal(branchRules.status, 200);
   const visibleRules = branchRules.json.calendar_rules as Array<Record<string, unknown>>;
