@@ -497,8 +497,17 @@ test('04B resource authorization: Simulation Lab isolates rules, digital twins a
   const westTwinJson = (await saveWestTwin.json()) as { twin: { branch_id: string } };
   assert.equal(westTwinJson.twin.branch_id, 'br_west');
 
+  sqlite.prepare(
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_sim_branch_owner', 'biz_mx_a', 'biz_mx_a', 'user', NULL,
+               'owner', 'branch', 'br_west', 1, 'biz_mx_a', ?, ?)`
+  ).run(nowIso, nowIso);
+  const branchOwner = owner;
+
   const westRulesRes = await workerApp.fetch(
-    new Request(`${BASE}/api/v2/simulation-lab/rules`, { headers: west }),
+    new Request(`${BASE}/api/v2/simulation-lab/rules`, { headers: branchOwner }),
     env
   );
   assert.equal(westRulesRes.status, 200);
@@ -507,7 +516,7 @@ test('04B resource authorization: Simulation Lab isolates rules, digital twins a
   assert.ok(!westRulesJson.rules.some((rule) => rule.branch_id === 'main' || rule.branch_id === 'br_cbd'));
 
   const westInputsRes = await workerApp.fetch(
-    new Request(`${BASE}/api/v2/simulation-lab/inputs`, { headers: west }),
+    new Request(`${BASE}/api/v2/simulation-lab/inputs`, { headers: branchOwner }),
     env
   );
   assert.equal(westInputsRes.status, 200);
@@ -521,7 +530,7 @@ test('04B resource authorization: Simulation Lab isolates rules, digital twins a
   assert.equal(westInputsJson.has_saved_twin, true);
 
   const westScenariosRes = await workerApp.fetch(
-    new Request(`${BASE}/api/v2/simulation-lab/scenarios`, { headers: west }),
+    new Request(`${BASE}/api/v2/simulation-lab/scenarios`, { headers: branchOwner }),
     env
   );
   assert.equal(westScenariosRes.status, 200);
@@ -534,7 +543,7 @@ test('04B resource authorization: Simulation Lab isolates rules, digital twins a
   const denyGlobalRule = await workerApp.fetch(
     new Request(`${BASE}/api/v2/simulation-lab/rules`, {
       method: 'POST',
-      headers: { ...west, 'Content-Type': 'application/json', 'Idempotency-Key': 'west-global-rule-denied' },
+      headers: { ...branchOwner, 'Content-Type': 'application/json', 'Idempotency-Key': 'west-global-rule-denied' },
       body: JSON.stringify({ branch_id: '*', rule_key: 'SIM_DEFAULT_HORIZON_DAYS', value_int: 30 }),
     }),
     env
@@ -544,7 +553,7 @@ test('04B resource authorization: Simulation Lab isolates rules, digital twins a
   const denyOtherScenario = await workerApp.fetch(
     new Request(`${BASE}/api/v2/simulation-lab/scenarios/simscen_cbd`, {
       method: 'DELETE',
-      headers: west,
+      headers: branchOwner,
     }),
     env
   );
@@ -553,7 +562,7 @@ test('04B resource authorization: Simulation Lab isolates rules, digital twins a
   const deleteOwnScenario = await workerApp.fetch(
     new Request(`${BASE}/api/v2/simulation-lab/scenarios/simscen_west`, {
       method: 'DELETE',
-      headers: west,
+      headers: branchOwner,
     }),
     env
   );
