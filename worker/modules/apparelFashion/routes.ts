@@ -978,7 +978,7 @@ export const apparelFashionModule: WorkerModule = {
           throw new GuardError(404, 'MARKDOWN_NOT_FOUND', 'Markdown schedule not found.');
         }
         const branchScope = scheduleRow.branch_id === '*'
-          ? resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true })
+          ? resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true })
           : resolveBranchId(ctx, scheduleRow.branch_id);
         const branchId = branchScope === '__consolidated__' ? null : branchScope;
         requirePermission(ctx, 'sales.discount', branchId || undefined);
