@@ -1248,7 +1248,8 @@ export const eventsErpModule: WorkerModule = {
               description = excluded.description,
               organizer_name = excluded.organizer_name,
               updated = excluded.updated,
-              expires_at = excluded.expires_at`
+              expires_at = excluded.expires_at
+            WHERE events.owner_uid = excluded.owner_uid`
           ).bind(
             consumerEventId,
             ctx.uid,
