@@ -10,6 +10,7 @@ import {
   type HealthRuleRecord,
 } from '../src/shared/businessHealth/types.ts';
 import workerApp from '../worker/index.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -171,13 +172,16 @@ async function apiReq(
   urlPath: string,
   token: string,
   body?: unknown,
-  idemKey?: string
+  idemKey?: string,
+  extraHeaders: Record<string, string> = {}
 ) {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
+    ...extraHeaders,
   };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (idemKey) headers['Idempotency-Key'] = idemKey;
+  if (extraHeaders['x-staff-id']) await signStaffHeaders(env, headers);
   const req = new Request(`https://test.maze.local${urlPath}`, {
     method,
     headers,
@@ -631,10 +635,25 @@ test('health-index snapshots and challenges isolate branch reads, parent links a
       token: 'tok_health_branch',
     });
     const now = new Date().toISOString();
+    const branchManagerId = 'stf_health_branch_manager';
+    seedTestStaff(sqlite, { businessId: 'biz_health_branch', staffId: branchManagerId, role: 'manager' });
+    sqlite.prepare(`UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main'
+      WHERE business_id = ? AND staff_id = ?`).run('biz_health_branch', branchManagerId);
     sqlite.prepare(`
       INSERT INTO branches (business_id, id, legal_entity_id, code, name, county, is_default, active, created_at, updated_at)
       VALUES (?, 'branch_b', ?, 'BR-B', 'Branch B', 'Nairobi', 0, 1, ?, ?)
     `).run('biz_health_branch', 'le_biz_health_branch', now, now);
+
+    const branchConsentRead = await apiReq(
+      env, 'GET', '/api/v2/health-index/benchmark/consent', 'tok_health_branch',
+      undefined, undefined, { 'x-staff-id': branchManagerId }
+    );
+    assert.equal(branchConsentRead.status, 403);
+    const branchConsentWrite = await apiReq(
+      env, 'POST', '/api/v2/health-index/benchmark/consent', 'tok_health_branch',
+      { opted_in: true }, 'branch-global-consent', { 'x-staff-id': branchManagerId }
+    );
+    assert.equal(branchConsentWrite.status, 403);
 
     const mainSnap = await apiReq(env, 'POST', '/api/v2/health-index/snapshots', 'tok_health_branch', {
       assessment: { branch_id: 'main', as_of_date: '2026-12-17', period_ym: '2026-12', pillars: [] },
