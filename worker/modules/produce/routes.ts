@@ -35,6 +35,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
@@ -232,11 +233,11 @@ export const produceModule: WorkerModule = {
       ] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM produce_policy_rules
-           WHERE business_id = ?
+           WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')
            ORDER BY rule_key ASC, effective_from DESC
            LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<ProducePolicyRuleRecord>(),
         env.DB.prepare(
           `SELECT * FROM produce_grades
@@ -256,51 +257,51 @@ export const produceModule: WorkerModule = {
           .all<ProduceWastageReasonRecord>(),
         env.DB.prepare(
           `SELECT * FROM produce_variable_items
-           WHERE business_id = ? AND active = 1
+           WHERE business_id = ? AND branch_id = ? AND active = 1
            ORDER BY sku_name ASC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<ProduceVariableItemRecord>(),
         env.DB.prepare(
           `SELECT * FROM produce_sourcing_batches
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY expiry_date ASC, created_at DESC
            LIMIT 120`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<ProduceSourcingBatchRecord>(),
         env.DB.prepare(
           `SELECT * FROM produce_price_changes
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY effective_date DESC, created_at DESC
            LIMIT 80`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<ProducePriceChangeRecord>(),
         env.DB.prepare(
           `SELECT * FROM produce_wastage_events
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY wastage_date DESC, created_at DESC
            LIMIT 80`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<ProduceWastageEventRecord>(),
         env.DB.prepare(
           `SELECT * FROM produce_supplier_settlements
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY settlement_date DESC, created_at DESC
            LIMIT 60`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<ProduceSupplierSettlementRecord>(),
         env.DB.prepare(
           `SELECT * FROM produce_market_comparisons
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY recorded_date DESC, created_at DESC
            LIMIT 80`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<ProduceMarketComparisonRecord>(),
       ]);
 
@@ -356,8 +357,9 @@ export const produceModule: WorkerModule = {
       requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = cleanText(body.branch_id, 48) || '*';
-      const idemKey = requireIdempotencyKey(request, body);
+      const policyScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+      const branchId = policyScope === '__consolidated__' ? '*' : policyScope;
+      const idemKey = `${branchId}:produce:policies:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -446,7 +448,10 @@ export const produceModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      if (resolveConsolidatedOrBranchScope(ctx, undefined) !== '__consolidated__') {
+        throw new GuardError(403, 'FORBIDDEN', 'Produce grade configuration requires consolidated business scope.');
+      }
+      const idemKey = `*:produce:grades:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -532,7 +537,7 @@ export const produceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = `${branchId}:produce:variable-items:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -655,13 +660,14 @@ export const produceModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
       const res = await env.DB.prepare(
         `SELECT * FROM produce_sourcing_batches
-         WHERE business_id = ?
+         WHERE business_id = ? AND branch_id = ?
          ORDER BY expiry_date ASC, created_at DESC
          LIMIT 120`
       )
-        .bind(businessId)
+        .bind(businessId, branchId)
         .all<ProduceSourcingBatchRecord>();
       return jsonResponse({ ok: true, business_id: businessId, batches: res.results || [] });
     });
@@ -673,7 +679,7 @@ export const produceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = `${branchId}:produce:batches:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -961,7 +967,7 @@ export const produceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = `${branchId}:produce:reprice:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -1137,7 +1143,7 @@ export const produceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = `${branchId}:produce:wastage:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -1164,9 +1170,9 @@ export const produceModule: WorkerModule = {
           .all<ProducePolicyRuleRecord>(),
         batchId
           ? env.DB.prepare(
-              'SELECT * FROM produce_sourcing_batches WHERE business_id = ? AND id = ? LIMIT 1'
+              'SELECT * FROM produce_sourcing_batches WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
             )
-              .bind(businessId, batchId)
+              .bind(businessId, batchId, branchId)
               .first<ProduceSourcingBatchRecord>()
           : Promise.resolve(null),
       ]);
@@ -1400,7 +1406,7 @@ export const produceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = `${branchId}:produce:settlements:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -1433,9 +1439,9 @@ export const produceModule: WorkerModule = {
 
       const placeholders = batchIds.map(() => '?').join(', ');
       const batchesRes = await env.DB.prepare(
-        `SELECT * FROM produce_sourcing_batches WHERE business_id = ? AND id IN (${placeholders}) LIMIT 50`
+        `SELECT * FROM produce_sourcing_batches WHERE business_id = ? AND branch_id = ? AND id IN (${placeholders}) LIMIT 50`
       )
-        .bind(businessId, ...batchIds)
+        .bind(businessId, branchId, ...batchIds)
         .all<ProduceSourcingBatchRecord>();
 
       const batchMap = new Map((batchesRes.results || []).map((b) => [b.id, b]));
@@ -1613,7 +1619,7 @@ export const produceModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = `${branchId}:produce:market-prices:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -1632,9 +1638,9 @@ export const produceModule: WorkerModule = {
 
       if (ourPricePerKgMinor === 0 && skuId) {
         const varItem = await env.DB.prepare(
-          'SELECT price_per_kg_minor FROM produce_variable_items WHERE business_id = ? AND sku_id = ? LIMIT 1'
+          'SELECT price_per_kg_minor FROM produce_variable_items WHERE business_id = ? AND sku_id = ? AND branch_id = ? LIMIT 1'
         )
-          .bind(businessId, skuId)
+          .bind(businessId, skuId, branchId)
           .first<{ price_per_kg_minor: number }>()
           .catch(() => null);
         ourPricePerKgMinor = Number(varItem?.price_per_kg_minor || 0);
