@@ -2401,11 +2401,7 @@ export const apparelFashionModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        requirePermission(ctx, 'purchases.approve');
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
         const existingRow = await env.DB.prepare(
           `SELECT * FROM fashion_stock_adjustments WHERE id = ? AND business_id = ? LIMIT 1`
@@ -2417,6 +2413,16 @@ export const apparelFashionModule: WorkerModule = {
         }
 
         const existing = mapAdjustmentRow(existingRow);
+        const branchId = resolveBranchId(ctx, existing.branch_id);
+        requirePermission(ctx, 'purchases.approve', branchId);
+        if (existing.variant_id) {
+          const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, existing.sku_id, existing.variant_id).first<{ id: string }>();
+          if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Adjustment variant no longer belongs to this branch.');
+        }
+        const idempotencyKey = scopeFashionIdempotencyKey('stock-adjustment-decide', branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
         const actorUid = effectiveActorUid(ctx);
         assertCanDecideStockAdjustment({ adjustment: existing, approver_uid: actorUid });
 
@@ -2436,8 +2442,8 @@ export const apparelFashionModule: WorkerModule = {
           if (existing.variant_id) {
             stmts.push(
               env.DB.prepare(
-                `UPDATE item_variants SET stock_qty = MAX(0, stock_qty + ?), updated_at = ? WHERE id = ? AND business_id = ?`
-              ).bind(existing.qty_delta, nowIso, existing.variant_id, businessId)
+                `UPDATE item_variants SET stock_qty = MAX(0, stock_qty + ?), updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ? AND sku_id = ?`
+              ).bind(existing.qty_delta, nowIso, existing.variant_id, businessId, branchId, existing.sku_id)
             );
           }
           stmts.push(
@@ -2472,7 +2478,7 @@ export const apparelFashionModule: WorkerModule = {
             `UPDATE fashion_stock_adjustments
              SET status = ?, approved_by = ?, decided_at = ?, rejection_reason = ?,
                  journal_id = COALESCE(?, journal_id), updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             finalStatus,
             actorUid,
@@ -2481,7 +2487,8 @@ export const apparelFashionModule: WorkerModule = {
             journalId,
             nowIso,
             existing.id,
-            businessId
+            businessId,
+            branchId
           )
         );
 
