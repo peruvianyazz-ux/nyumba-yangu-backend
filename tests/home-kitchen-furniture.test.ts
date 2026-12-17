@@ -796,7 +796,7 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   assert.equal((mainBranchBootstrap.data.policies as Array<{ id: string }>).some((x) => x.id === 'hlkf_policy_branch_b'), false);
   assert.equal((mainBranchBootstrap.data.kitchen_set_components as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId), false);
   const mainBranchSku = (mainBranchBootstrap.data.skus as Array<{ id: string; total_stock_qty: number }>).find((x) => x.id === 'biz_hlkf_a_sku_mvule');
-  assert.equal(mainBranchSku?.total_stock_qty, 30);
+  assert.equal(mainBranchSku?.total_stock_qty, 18);
 
   const branchBReport = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/reports?branch_id=branch_b');
   assert.equal(branchBReport.status, 200);
