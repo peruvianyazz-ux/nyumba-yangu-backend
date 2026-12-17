@@ -458,8 +458,11 @@ export const inventoryScienceModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
-      requirePermission(ctx, 'reports.view', branchId);
+      const branchScope = resolveConsolidatedOrBranchScope(
+        ctx, url.searchParams.get('branch_id'), { allowStar: true }
+      );
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
       try {
