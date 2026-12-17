@@ -618,3 +618,99 @@ test('Food & Cafe bootstrap and linked recipe/table writes remain isolated by br
     sqlite.close();
   }
 });
+
+test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions reject foreign-branch parents', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  try {
+    seedGroceriesTenant(sqlite, { uid: 'biz_food_actions', username: 'foodactions', token: 'tok_food_actions' });
+    const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get('biz_food_actions') as { vendor_profile: string };
+    const profile = JSON.parse(user.vendor_profile) as Record<string, unknown>;
+    profile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(profile), 'biz_food_actions');
+    const now = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+      VALUES (?, 'branch_b', ?, 'B', 'Branch B', 0, 1, ?, ?)`)
+      .run('biz_food_actions', 'ent_biz_food_actions', now, now);
+
+    sqlite.prepare(`INSERT INTO food_orders (
+      id, business_id, branch_id, order_no, order_date, idempotency_key, created_at, updated_at
+    ) VALUES ('order_branch_b', ?, 'branch_b', 'ORD-B-001', '2026-12-17', 'order-b', ?, ?)`)
+      .run('biz_food_actions', now, now);
+    sqlite.prepare(`INSERT INTO food_order_splits (
+      id, business_id, branch_id, order_id, split_label, amount_minor, idempotency_key, created_at
+    ) VALUES ('split_branch_b', ?, 'branch_b', 'order_branch_b', 'Guest 1', 100, 'split-b', ?)`)
+      .run('biz_food_actions', now);
+    sqlite.prepare(`INSERT INTO food_kitchen_tickets (
+      id, business_id, branch_id, order_id, order_no, items_json, created_at, updated_at
+    ) VALUES ('ticket_branch_b', ?, 'branch_b', 'order_branch_b', 'ORD-B-001', '[]', ?, ?)`)
+      .run('biz_food_actions', now, now);
+    sqlite.prepare(`INSERT INTO food_reservations (
+      id, business_id, branch_id, guest_name, reservation_date, slot_time, idempotency_key, created_by, created_at, updated_at
+    ) VALUES ('reservation_branch_b', ?, 'branch_b', 'Branch B Guest', '2026-12-17', '19:00', 'reservation-b', 'biz_food_actions', ?, ?)`)
+      .run('biz_food_actions', now, now);
+    sqlite.prepare(`INSERT INTO food_staff_shifts (
+      id, business_id, branch_id, staff_name, shift_date, scheduled_start, scheduled_end,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('shift_branch_b', ?, 'branch_b', 'Branch B Chef', '2026-12-17', '08:00', '17:00', 'shift-b', ?, ?)`)
+      .run('biz_food_actions', now, now);
+    sqlite.prepare(`INSERT INTO food_daily_menus (
+      id, business_id, branch_id, menu_date, day_part, title, idempotency_key, created_at, updated_at
+    ) VALUES ('menu_branch_b', ?, 'branch_b', '2026-12-17', 'LUNCH', 'Branch B Lunch', 'menu-b', ?, ?)`)
+      .run('biz_food_actions', now, now);
+    sqlite.prepare(`INSERT INTO food_daily_menu_items (
+      id, business_id, branch_id, daily_menu_id, item_name, created_at, updated_at
+    ) VALUES ('menu_item_branch_b', ?, 'branch_b', 'menu_branch_b', 'Branch B Pilau', ?, ?)`)
+      .run('biz_food_actions', now, now);
+    sqlite.prepare(`INSERT INTO vendor_skus (
+      business_id, id, branch_id, sku_code, name, category, unit, cost_price_minor, sell_price_minor, rev, updated_at
+    ) VALUES (?, 'ingredient_branch_b', 'branch_b', 'ING-B', 'Branch B Rice', 'Ingredients', 'kg', 10000, 12000, 1, ?)`)
+      .run('biz_food_actions', now);
+
+    const foreignReservationStatus = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/reservations/status', {
+      branch_id: 'main', reservation_id: 'reservation_branch_b', status: 'SEATED',
+    }, 'food-foreign-reservation-status');
+    assert.equal(foreignReservationStatus.status, 404);
+
+    const foreignSplit = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/orders/split', {
+      branch_id: 'main', order_id: 'order_branch_b', split_count: 2,
+    }, 'food-foreign-split');
+    assert.equal(foreignSplit.status, 404);
+
+    const foreignSettlement = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/orders/settle', {
+      branch_id: 'main', order_id: 'order_branch_b', amount_minor: 100,
+    }, 'food-foreign-settlement');
+    assert.equal(foreignSettlement.status, 404);
+
+    const foreignKds = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/kds/status', {
+      branch_id: 'main', ticket_id: 'ticket_branch_b', status: 'IN_PREP',
+    }, 'food-foreign-kds');
+    assert.equal(foreignKds.status, 404);
+
+    const foreignShift = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/shifts', {
+      branch_id: 'main', id: 'shift_branch_b', action: 'CLOCK_IN',
+    }, 'food-foreign-shift');
+    assert.equal(foreignShift.status, 404);
+
+    const foreignDailyMenu = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/daily-menus', {
+      branch_id: 'main', menu_date: '2026-12-18', day_part: 'LUNCH',
+      items: [{ recipe_id: 'recipe_branch_b', item_name: 'Foreign Pilau' }],
+    }, 'food-foreign-daily-menu');
+    assert.equal(foreignDailyMenu.status, 404);
+
+    const foreignWastage = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/wastage', {
+      branch_id: 'main', material_sku_id: 'ingredient_branch_b', item_name: 'Branch B Rice',
+      qty_milli: 1000, unit_cost_minor: 10000,
+    }, 'food-foreign-wastage');
+    assert.equal(foreignWastage.status, 404);
+
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM food_wastage_events WHERE business_id = ?')
+      .get('biz_food_actions') as { count: number }).count, 0);
+    assert.equal((sqlite.prepare('SELECT status FROM food_reservations WHERE business_id = ? AND id = ?')
+      .get('biz_food_actions', 'reservation_branch_b') as { status: string }).status, 'BOOKED');
+    assert.equal((sqlite.prepare('SELECT status FROM food_kitchen_tickets WHERE business_id = ? AND id = ?')
+      .get('biz_food_actions', 'ticket_branch_b') as { status: string }).status, 'NEW');
+  } finally {
+    sqlite.close();
+  }
+});
