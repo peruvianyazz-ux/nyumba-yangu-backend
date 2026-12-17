@@ -172,6 +172,33 @@ async function ensureFoodCoaAccounts(db: Env['DB'], businessId: string): Promise
   ).catch(() => undefined);
 }
 
+
+type FoodBranchOwnedTable =
+  | 'food_policy_rules'
+  | 'food_tax_rules'
+  | 'food_recipes'
+  | 'food_modifiers'
+  | 'food_combos'
+  | 'food_tables'
+  | 'bill_of_materials';
+
+async function assertFoodBranchOwnership(
+  db: Env['DB'],
+  businessId: string,
+  table: FoodBranchOwnedTable,
+  id: string | null,
+  branchId: string
+): Promise<void> {
+  if (!id) return;
+  const existing = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<{ branch_id: string }>();
+  if (existing && existing.branch_id !== branchId) {
+    throw new GuardError(404, 'FOOD_RESOURCE_NOT_FOUND', 'Food resource not found in this branch.');
+  }
+}
+
 async function ensureFoodDefaultsSeeded(
   db: Env['DB'],
   businessId: string,
@@ -878,6 +905,7 @@ export const foodModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const policyScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
       const branchId = policyScope === '__consolidated__' ? '*' : policyScope;
+      await assertFoodBranchOwnership(env.DB, businessId, 'food_policy_rules', cleanText(body.id, 64), branchId);
       const idempotencyKey = `${branchId}:food:policies:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -955,6 +983,7 @@ export const foodModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const policyScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
       const branchId = policyScope === '__consolidated__' ? '*' : policyScope;
+      await assertFoodBranchOwnership(env.DB, businessId, 'food_tax_rules', cleanText(body.id, 64), branchId);
       const idempotencyKey = `${branchId}:food:tax-rules:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1035,6 +1064,8 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      await assertFoodBranchOwnership(env.DB, businessId, 'food_recipes', cleanText(body.id, 64), branchId);
+      await assertFoodBranchOwnership(env.DB, businessId, 'bill_of_materials', cleanText(body.bom_id, 64), branchId);
       const idempotencyKey = `${branchId}:food:recipes:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1321,6 +1352,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      await assertFoodBranchOwnership(env.DB, businessId, 'food_modifiers', cleanText(body.id, 64), branchId);
       const idempotencyKey = `${branchId}:food:modifiers:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1406,6 +1438,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      await assertFoodBranchOwnership(env.DB, businessId, 'food_combos', cleanText(body.id, 64), branchId);
       const idempotencyKey = `${branchId}:food:combos:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1528,6 +1561,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      await assertFoodBranchOwnership(env.DB, businessId, 'food_tables', cleanText(body.id, 64), branchId);
       const idempotencyKey = `${branchId}:food:tables:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
