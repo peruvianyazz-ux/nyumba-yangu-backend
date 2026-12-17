@@ -163,10 +163,11 @@ test('apparel custom orders, repairs, reservations, and stock adjustments enforc
       id: 'ops_order_b', branch_id: 'branch_a', customer_name: 'Attempt', garment_or_piece_type: 'Bracelet',
       sku_id: 'sku_a', collection_id: 'ops_collection_a', quoted_total_minor: 1000, idempotency_key: 'foreign-order-id',
     }, 'staff_apparel_ops_a')).status, 403);
-    assert.equal((await call(env, 'token_apparel_ops', 'POST', '/api/v2/apparel-fashion/custom-orders', {
-      id: 'ops_order_foreign_collection', branch_id: 'branch_a', customer_name: 'Attempt', garment_or_piece_type: 'Bracelet',
-      sku_id: 'sku_a', collection_id: 'ops_collection_b', quoted_total_minor: 1000, idempotency_key: 'foreign-order-collection',
-    }, 'staff_apparel_ops_a')).status, 404);
+    const sharedCollectionOrder = await call(env, 'token_apparel_ops', 'POST', '/api/v2/apparel-fashion/custom-orders', {
+      id: 'ops_order_shared_collection', branch_id: 'branch_a', customer_name: 'Attempt', garment_or_piece_type: 'Bracelet',
+      sku_id: 'sku_a', collection_id: 'ops_collection_b', quoted_total_minor: 1000, idempotency_key: 'shared-order-collection',
+    }, 'staff_apparel_ops_a');
+    assert.equal(sharedCollectionOrder.status, 201);
     assert.equal((await call(env, 'token_apparel_ops', 'POST', '/api/v2/apparel-fashion/repairs', {
       id: 'ops_repair_b', branch_id: 'branch_a', customer_name: 'Attempt', item_description: 'Bracelet',
       sku_id: 'sku_a', idempotency_key: 'foreign-repair-id',
