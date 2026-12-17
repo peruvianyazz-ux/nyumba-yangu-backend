@@ -446,10 +446,41 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Added regression coverage for branch-local rules, input metadata, twin persistence with shared raw keys across scopes, scenario filtering and cross-branch deletion denial.
 - Validation passed in full CI workflow run ID `50057256572` on the current PR head.
 
-Resource-level inventory after 04B-36 through 04B-41: **857/891 verified; 34 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+Resource-level inventory after 04B-36 through 04B-44: **891/891 verified; 0 TODO remain**. Gateway authorization remains **908/908 protected routes**.
 
 No migrations/schema changes or production data changes. PR #21 remains open as a draft; do not merge or deploy.
 
 
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-36-through-41-analytics-validation.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains a draft; `main` is untouched.
+
+## COMPLETED 04B-42 — Health Index rules, inputs & benchmark (4 routes)
+
+- Completed the remaining four Health Index resource-level routes: rules read/write, bounded inputs, and anonymised benchmark read.
+- Verified branch-specific rule writes and reads, operation/branch-scoped idempotency, branch-filtered input aggregation, consolidated benchmark-consent controls, and the minimum-cohort privacy threshold.
+- Regression coverage: `tests/business-health.test.ts` covers tenant rejection, branch-specific rules and inputs, consent denial for branch staff, opt-in/opt-out behavior and k-anonymity benchmark suppression.
+- Full CI run **#1168** (`50058879945`) passed on the validated head; these 4 routes are now verified.
+
+## COMPLETED 04B-43 — Price Intelligence (7 business/session routes)
+
+- Audited all seven protected business/session routes: rule writes, observation ingestion, consumer alert list/create/update, delivery-read ownership, and owner-scoped evaluation. Public read/optimization routes and the platform-admin substitution write remain outside the business/session inventory.
+- Confirmed tenant-bound business rule writes, explicit branch resolution, SKU/listing ownership checks before observation writes, branch/operation/resource-scoped idempotency, and consumer alert/delivery ownership predicates.
+- Added focused regression coverage for the previously under-tested `POST /api/v2/price-intelligence/rules` path: same raw idempotency key across two branches creates independent records; same-branch replay returns the original payload; cross-tenant business override is rejected.
+- Regression coverage: `tests/price-intelligence-v2.test.ts` and `tests/canonical-catalog.test.ts`.
+- Full CI run **#1168** (`50058879945`) passed on the validated head; these 7 routes are now verified.
+
+## COMPLETED 04B-44 — Partner & Affiliate (23 business/session routes)
+
+- Audited all 23 protected partner/affiliate routes: partner and schedule CRUD, feeds and feed-run reads, image sync, catalog, signed-click creation, authenticated postback, conversion import/reversal, reconciliation import/read/settlement, and performance reporting. The signed public click-redirect route remains public and is not counted in the resource-level inventory.
+- Confirmed tenant repository scoping for list/direct-ID reads; parent-partner and child-row branch consistency; branch-qualified updates and idempotency; partner-to-schedule, feed, conversion and reconciliation ownership checks; and branch-filtered aggregate reports.
+- Regression coverage: `tests/partner-affiliate.test.ts` and `tests/wp04-auth-tenancy.test.ts` exercise branch isolation, foreign direct IDs, linked child ownership, cross-branch idempotency, feed-run parent checks, conversion/reconciliation isolation and aggregate report filtering.
+- Full CI run **#1168** (`50058879945`) passed on the validated head; these 23 routes are now verified.
+
+## Final authorization checkpoint
+
+- **908/908** protected gateway routes covered.
+- **891/891** business/session routes verified at handler/resource level.
+- **0 TODO remain; 0 unmapped routes.**
+- GitHub Actions run **#1168** (`50058879945`) passed: 715 JavaScript/TypeScript tests, zero failures; TypeScript; Python analytics; secret/dependency/migration/Firestore checks; production frontend build; Cloudflare Worker dry run.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-42-through-44-final-authorization.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains an open draft; `main` is untouched.
