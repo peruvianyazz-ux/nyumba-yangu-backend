@@ -1396,11 +1396,14 @@ export const cashFlowModule: WorkerModule = {
       const commitmentId = requestedCommitmentId || nextId('cfc');
       if (requestedCommitmentId) {
         const existing = await env.DB.prepare(
-          `SELECT branch_id FROM cash_flow_commitments
-           WHERE id = ? AND business_id = ? LIMIT 1`
+          `SELECT business_id, branch_id FROM cash_flow_commitments
+           WHERE id = ? LIMIT 1`
         )
-          .bind(requestedCommitmentId, businessId)
-          .first<{ branch_id: string }>();
+          .bind(requestedCommitmentId)
+          .first<{ business_id: string; branch_id: string }>();
+        if (existing && existing.business_id !== businessId) {
+          throw new GuardError(404, 'NOT_FOUND', 'Cash-flow commitment not found.');
+        }
         if (existing && branchId !== '*' && existing.branch_id !== branchId) {
           throw new GuardError(
             403,
