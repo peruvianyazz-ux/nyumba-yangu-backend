@@ -1782,10 +1782,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -1793,7 +1789,15 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-dispatch:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status !== 'RESERVED') {
         throw new GuardError(
           409,
@@ -1961,10 +1965,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -1972,7 +1972,15 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-extend:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status !== 'RESERVED' && contract.status !== 'ACTIVE_OUT') {
         throw new GuardError(409, 'INVALID_STATUS', 'Cannot extend a closed or cancelled contract.');
       }
@@ -2112,10 +2120,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -2123,7 +2127,15 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-consumables:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_STATUS', 'Cannot add consumables to a cancelled contract.');
       }
@@ -2338,10 +2350,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -2349,7 +2357,15 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-return:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status !== 'ACTIVE_OUT' && contract.status !== 'RESERVED') {
         throw new GuardError(
           409,
@@ -2769,10 +2785,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -2780,7 +2792,15 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-cancel:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status !== 'RESERVED') {
         throw new GuardError(
           409,
