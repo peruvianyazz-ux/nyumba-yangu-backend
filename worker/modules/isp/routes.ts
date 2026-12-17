@@ -606,27 +606,32 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/subscribers', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_subscriber:${idemKey}`;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
+        const scopedIdem = scopeIspIdempotencyKey('subscriber', branchId, idemKey);
         const existingId = cleanText(body.id, 80);
-        const nowIso = new Date().toISOString();
-        const actorUid = effectiveActorUid(auth);
-
+        let existing: IspSubscriberRecord | null = null;
         if (existingId) {
-          const existing = await ctx.env.DB.prepare(
-            `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
+          existing = await ctx.env.DB.prepare(
+            `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
           )
             .bind(businessId, existingId)
             .first<IspSubscriberRecord>();
           if (!existing) throw new GuardError(404, 'SUBSCRIBER_NOT_FOUND', 'Subscriber not found.');
+          const resourceBranchId = resolveBranchId(auth, existing.branch_id);
+          if (resourceBranchId !== branchId) {
+            throw new GuardError(403, 'FORBIDDEN', 'Subscriber belongs to another branch.');
+          }
+        }
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
+        const nowIso = new Date().toISOString();
+        const actorUid = effectiveActorUid(auth);
+
+        if (existingId && existing) {
 
           const nextStatus = body.status
             ? (String(body.status).trim().toUpperCase() as IspSubscriberStatus)
@@ -676,13 +681,14 @@ export const ispModule: WorkerModule = {
               cleanText(body.notes, 400) || existing.notes || null,
               nowIso,
               businessId,
-              existing.id
+              existing.id,
+              branchId
             ),
           ]);
           const updated = await ctx.env.DB.prepare(
-            `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
+            `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
           )
-            .bind(businessId, existing.id)
+            .bind(businessId, existing.id, branchId)
             .first<IspSubscriberRecord>();
           const respBody = { ok: true, subscriber: updated };
           await runBatches(ctx.env.DB, [
@@ -726,6 +732,15 @@ export const ispModule: WorkerModule = {
 
         const subId = nextId('ispsub');
         const accountNo = (cleanText(body.account_no, 40) || '').toUpperCase() || genCode('SUB');
+        const existingAccount = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM isp_subscribers WHERE business_id = ? AND account_no = ? LIMIT 1'
+        ).bind(businessId, accountNo).first<{ id: string; branch_id: string }>();
+        if (existingAccount && existingAccount.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Subscriber account number belongs to another branch.');
+        }
+        if (existingAccount) {
+          throw new GuardError(409, 'ACCOUNT_NO_CONFLICT', 'Subscriber account number already exists in this branch.');
+        }
         const activationDate = cleanText(body.activation_date, 20) || todayIsoDate();
         const billingDay = Math.max(1, Math.min(28, Math.round(Number(body.billing_day || 1))));
 
@@ -768,7 +783,7 @@ export const ispModule: WorkerModule = {
         const created = await ctx.env.DB.prepare(
           `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, subId)
+          .bind(businessId, subId, branchId)
           .first<IspSubscriberRecord>();
         const respBody = { ok: true, subscriber: created };
         await runBatches(ctx.env.DB, [
