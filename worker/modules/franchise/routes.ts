@@ -902,17 +902,11 @@ export const franchiseModule: WorkerModule = {
 
     router.post('/api/v2/franchise/invoices/:id/issue', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const invoiceId = cleanText(params.id, 64);
       if (!invoiceId) throw new GuardError(400, 'MISSING_INVOICE_ID', 'Invoice id is required.');
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
-      await ensureFranchiseCoaAndSeed(env.DB, businessId, effectiveActorUid(ctx));
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
 
       const invoice = await env.DB.prepare(
         'SELECT * FROM franchise_royalty_invoices WHERE business_id = ? AND id = ? LIMIT 1'
@@ -920,6 +914,22 @@ export const franchiseModule: WorkerModule = {
         .bind(businessId, invoiceId)
         .first<FranchiseRoyaltyInvoiceRecord>();
       if (!invoice) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Franchise invoice not found.');
+      const branchId = resolveBranchId(ctx, invoice.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const franchisee = await env.DB.prepare(
+        'SELECT * FROM franchisees WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, invoice.franchisee_id)
+        .first<FranchiseeRecord>();
+      if (!franchisee) throw new GuardError(404, 'FRANCHISEE_NOT_FOUND', 'Invoice franchisee not found.');
+      if (franchisee.branch_id !== invoice.branch_id || franchisee.network_id !== invoice.network_id) {
+        throw new GuardError(409, 'INVOICE_PARENT_MISMATCH', 'Invoice franchisee does not match its stored branch and network.');
+      }
+      const idempotencyKey = `${branchId}:franchise:invoice:${invoice.id}:issue:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+
+      await ensureFranchiseCoaAndSeed(env.DB, businessId, effectiveActorUid(ctx), false);
       if (invoice.status === 'PENDING_APPROVAL') {
         throw new GuardError(
           409,
@@ -934,16 +944,11 @@ export const franchiseModule: WorkerModule = {
         return jsonResponse({ ok: true, business_id: businessId, invoice, journal_id: invoice.issue_journal_id });
       }
 
-      const [franchisee, linesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM franchisees WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, invoice.franchisee_id)
-          .first<FranchiseeRecord>(),
-        env.DB.prepare(
-          'SELECT * FROM franchise_royalty_invoice_lines WHERE business_id = ? AND invoice_id = ? LIMIT 50'
-        )
-          .bind(businessId, invoice.id)
-          .all<FranchiseRoyaltyInvoiceLineRecord>(),
-      ]);
+      const linesRes = await env.DB.prepare(
+        'SELECT * FROM franchise_royalty_invoice_lines WHERE business_id = ? AND invoice_id = ? LIMIT 50'
+      )
+        .bind(businessId, invoice.id)
+        .all<FranchiseRoyaltyInvoiceLineRecord>();
 
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
@@ -1015,17 +1020,11 @@ export const franchiseModule: WorkerModule = {
 
     router.post('/api/v2/franchise/invoices/:id/pay', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const invoiceId = cleanText(params.id, 64);
       if (!invoiceId) throw new GuardError(400, 'MISSING_INVOICE_ID', 'Invoice id is required.');
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
-      await ensureFranchiseCoaAndSeed(env.DB, businessId, effectiveActorUid(ctx));
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
 
       const invoice = await env.DB.prepare(
         'SELECT * FROM franchise_royalty_invoices WHERE business_id = ? AND id = ? LIMIT 1'
@@ -1033,6 +1032,22 @@ export const franchiseModule: WorkerModule = {
         .bind(businessId, invoiceId)
         .first<FranchiseRoyaltyInvoiceRecord>();
       if (!invoice) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Franchise invoice not found.');
+      const branchId = resolveBranchId(ctx, invoice.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const franchisee = await env.DB.prepare(
+        'SELECT * FROM franchisees WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, invoice.franchisee_id)
+        .first<FranchiseeRecord>();
+      if (!franchisee) throw new GuardError(404, 'FRANCHISEE_NOT_FOUND', 'Invoice franchisee not found.');
+      if (franchisee.branch_id !== invoice.branch_id || franchisee.network_id !== invoice.network_id) {
+        throw new GuardError(409, 'INVOICE_PARENT_MISMATCH', 'Invoice franchisee does not match its stored branch and network.');
+      }
+      const idempotencyKey = `${branchId}:franchise:invoice:${invoice.id}:pay:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+
+      await ensureFranchiseCoaAndSeed(env.DB, businessId, effectiveActorUid(ctx), false);
       if (invoice.status !== 'ISSUED' && invoice.status !== 'PARTIAL') {
         throw new GuardError(
           409,
@@ -1062,12 +1077,6 @@ export const franchiseModule: WorkerModule = {
       const entryDate = cleanText(body.paid_date, 10) || todayIsoDate();
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
-
-      const franchisee = await env.DB.prepare(
-        'SELECT franchisee_name FROM franchisees WHERE business_id = ? AND id = ? LIMIT 1'
-      )
-        .bind(businessId, invoice.franchisee_id)
-        .first<{ franchisee_name: string }>();
 
       const newPaidMinor = invoice.paid_minor + requestedMinor;
       const nextStatus: FranchiseRoyaltyInvoiceRecord['status'] =
