@@ -137,6 +137,32 @@ function genDocNo(prefix: string): string {
   return `${prefix}-${stamp}-${rand}`;
 }
 
+function scopeFashionIdempotencyKey(operation: string, branchId: string, key: string): string {
+  return `fashion:${operation}:${branchId}:${key}`;
+}
+
+async function assertFashionResourceBranch(
+  db: Env['DB'],
+  table:
+    | 'fashion_collections'
+    | 'fashion_markdown_schedules'
+    | 'fashion_jewellery_specs'
+    | 'fashion_item_valuations'
+    | 'fashion_policy_rules',
+  businessId: string,
+  resourceId: string,
+  branchId: string
+): Promise<void> {
+  if (!resourceId) return;
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<{ branch_id: string }>();
+  if (row && row.branch_id !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Apparel resource is outside the selected branch.');
+  }
+}
+
 async function ensureApparelCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
   const coa = await ensureBusinessCoa(db, businessId);
   const existing = new Set(coa.map((c) => c.account_code));
