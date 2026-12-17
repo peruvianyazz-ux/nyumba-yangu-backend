@@ -993,7 +993,6 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
   const bizId = 'biz_analytics_branch_scope';
   const token = 'tok_analytics_branch_scope';
   const managerId = 'staff_analytics_branch_manager';
-  const ownerId = 'staff_analytics_branch_owner';
   seedTenant(sqlite, { uid: bizId, username: 'analytics_branch_owner', token });
 
   const nowIso = new Date().toISOString();
@@ -1013,21 +1012,11 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
      WHERE business_id = ? AND staff_id = ?`
   ).run(bizId, managerId);
 
-  seedTestStaff(sqlite, { businessId: bizId, staffId: ownerId, role: 'owner' });
-  sqlite.prepare(
-    `UPDATE role_assignments
-     SET scope_type = 'branch', scope_id = 'branch_b'
-     WHERE business_id = ? AND staff_id = ?`
-  ).run(bizId, ownerId);
-
   const managerHeaders = {
     Authorization: `Bearer ${token}`,
     'x-staff-id': managerId,
   };
-  const branchOwnerHeaders = {
-    Authorization: `Bearer ${token}`,
-    'x-staff-id': ownerId,
-  };
+  const branchOwnerHeaders = { Authorization: `Bearer ${token}` };
   const ownerHeaders = { Authorization: `Bearer ${token}` };
 
   for (const path of [
@@ -1094,6 +1083,14 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
     (sameKeyCalendarRule.json.rule as Record<string, unknown>).name,
     'Independent calendar operation'
   );
+
+  // Narrow the owner session to branch B only after creating the consolidated key/rule.
+  sqlite.prepare(
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_analytics_branch_owner', ?, ?, 'user', NULL, 'owner', 'branch', 'branch_b', 1, ?, ?, ?)`
+  ).run(bizId, bizId, bizId, nowIso, nowIso);
 
   const branchKeyRes = await apiReq(
     env,
