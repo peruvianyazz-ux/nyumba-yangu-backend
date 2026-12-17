@@ -311,6 +311,20 @@ test('Hardware contractor settlement rejects a foreign contractor before posting
     assert.ok(response.status === 403 || response.status === 404);
     assert.equal((sqlite.prepare('SELECT credit_used_minor FROM hw_contractors WHERE id = ?').get('contractor_b') as {credit_used_minor:number}).credit_used_minor, 5000);
     assert.equal((sqlite.prepare('SELECT paid_minor FROM hw_project_invoices WHERE id = ?').get('invoice_b') as {paid_minor:number}).paid_minor, 0);
+
+    const validBoq = await call(env, 'token_hw_commercial', 'POST', '/api/v2/hardware/boqs', {
+      branch_id:'main', project_name:'Main project',
+      lines:[{item_name:'Panel', sku_id:'SKU-MAIN', qty:1}],
+      idempotency_key:'boq-replay-parent-check',
+    }, 'staff_hw_commercial');
+    assert.equal(validBoq.status, 201);
+    const foreignReplay = await call(env, 'token_hw_commercial', 'POST', '/api/v2/hardware/boqs', {
+      branch_id:'main', project_name:'Main project',
+      lines:[{item_name:'Panel', sku_id:'SKU-B', qty:1}],
+      idempotency_key:'boq-replay-parent-check',
+    }, 'staff_hw_commercial');
+    assert.ok(foreignReplay.status === 403 || foreignReplay.status === 404, `BOQ replay with foreign SKU: ${foreignReplay.status}`);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_boqs WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 2);
   } finally {
     sqlite.close();
   }
@@ -389,14 +403,14 @@ test('remaining Hardware routes reject foreign-branch BOQ, quotation, delivery, 
     seedDelivery(sqlite, 'biz_hw_commercial', 'delivery_b', 'branch_b', 'project_b');
 
     const denied: Array<{path:string;body:Record<string,unknown>}> = [
-      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', project_id:'project_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'boq-foreign-project' } },
-      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', contractor_id:'contractor_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'boq-foreign-contractor' } },
-      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', lines:[{item_name:'Panel',sku_id:'SKU-B',qty:1}], idempotency_key:'boq-foreign-sku' } },
-      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', lines:[{item_name:'Panel',preferred_supplier_id:'supplier_quote_b',qty:1}], idempotency_key:'boq-foreign-supplier-quote' } },
+      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', project_name:'Main project', project_id:'project_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'boq-foreign-project' } },
+      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', project_name:'Main project', contractor_id:'contractor_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'boq-foreign-contractor' } },
+      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', project_name:'Main project', lines:[{item_name:'Panel',sku_id:'SKU-B',qty:1}], idempotency_key:'boq-foreign-sku' } },
+      { path: '/api/v2/hardware/boqs', body: { branch_id:'main', project_name:'Main project', lines:[{item_name:'Panel',preferred_supplier_id:'supplier_quote_b',qty:1}], idempotency_key:'boq-foreign-supplier-quote' } },
       { path: '/api/v2/hardware/boqs/boq_b/create-quotation', body: { branch_id:'main', idempotency_key:'boq-b-create-quote' } },
-      { path: '/api/v2/hardware/quotations', body: { branch_id:'main', project_id:'project_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'quote-foreign-project' } },
+      { path: '/api/v2/hardware/quotations', body: { branch_id:'main', project_name:'Main project', project_id:'project_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'quote-foreign-project' } },
       { path: '/api/v2/hardware/quotations', body: { branch_id:'main', boq_id:'boq_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'quote-foreign-boq' } },
-      { path: '/api/v2/hardware/quotations', body: { branch_id:'main', contractor_id:'contractor_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'quote-foreign-contractor' } },
+      { path: '/api/v2/hardware/quotations', body: { branch_id:'main', project_name:'Main project', contractor_id:'contractor_b', lines:[{item_name:'Panel',qty:1}], idempotency_key:'quote-foreign-contractor' } },
       { path: '/api/v2/hardware/quotations', body: { branch_id:'main', lines:[{item_name:'Panel',sku_id:'SKU-B',qty:1}], idempotency_key:'quote-foreign-sku' } },
       { path: '/api/v2/hardware/quotations/quote_b/reserve', body: { branch_id:'main', idempotency_key:'reserve-foreign-quote' } },
       { path: '/api/v2/hardware/quotations/quote_b/release', body: { branch_id:'main', idempotency_key:'release-foreign-quote' } },
