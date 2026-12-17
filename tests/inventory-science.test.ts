@@ -382,10 +382,6 @@ test('inventory science Worker routes, Web Worker compute, snapshot idempotency,
                'VERIFIED', 1, 'biz_sci_a', ?, ?)`
   ).run(nowIso, nowIso);
 
-  const branchHeaders = {
-    Authorization: 'Bearer tok_sci_a',
-    'x-staff-id': 'stf_sci_branch_b',
-  };
   const branchRules = await apiJson(env, 'tok_sci_a', '/api/v2/inventory-science/rules', {
     headers: { 'x-staff-id': 'stf_sci_branch_b' },
   });
