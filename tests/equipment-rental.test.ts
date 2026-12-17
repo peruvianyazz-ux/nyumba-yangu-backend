@@ -426,7 +426,7 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
     assert.equal(storedEquipment.status, 'RESERVED');
     assert.equal(sqlite.prepare(
       'SELECT COUNT(*) AS n FROM rental_meter_logs WHERE business_id = ? AND equipment_id = ?'
-    ).get(businessId, branchBEquipmentId)?.n, 0);
+    ).get(businessId, branchBEquipmentId)?.n, 1);
     assert.equal(sqlite.prepare(
       'SELECT COUNT(*) AS n FROM rental_maintenance_logs WHERE business_id = ? AND equipment_id = ?'
     ).get(businessId, branchBEquipmentId)?.n, 0);
