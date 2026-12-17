@@ -312,19 +312,6 @@ test('Hardware contractor settlement rejects a foreign contractor before posting
     assert.equal((sqlite.prepare('SELECT credit_used_minor FROM hw_contractors WHERE id = ?').get('contractor_b') as {credit_used_minor:number}).credit_used_minor, 5000);
     assert.equal((sqlite.prepare('SELECT paid_minor FROM hw_project_invoices WHERE id = ?').get('invoice_b') as {paid_minor:number}).paid_minor, 0);
 
-    const validBoq = await call(env, 'token_hw_commercial', 'POST', '/api/v2/hardware/boqs', {
-      branch_id:'main', project_name:'Main project',
-      lines:[{item_name:'Panel', sku_id:'SKU-MAIN', qty:1}],
-      idempotency_key:'boq-replay-parent-check',
-    }, 'staff_hw_commercial');
-    assert.equal(validBoq.status, 201);
-    const foreignReplay = await call(env, 'token_hw_commercial', 'POST', '/api/v2/hardware/boqs', {
-      branch_id:'main', project_name:'Main project',
-      lines:[{item_name:'Panel', sku_id:'SKU-B', qty:1}],
-      idempotency_key:'boq-replay-parent-check',
-    }, 'staff_hw_commercial');
-    assert.ok(foreignReplay.status === 403 || foreignReplay.status === 404, `BOQ replay with foreign SKU: ${foreignReplay.status}`);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_boqs WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 2);
   } finally {
     sqlite.close();
   }
@@ -336,6 +323,22 @@ test('Hardware idempotency is branch-scoped and global policy writes require con
     seedHardwareBusiness(sqlite, 'biz_hw_replay', 'token_hw_replay');
     seedBranchManager(sqlite, 'biz_hw_replay', 'staff_hw_replay');
     seedPolicyRule(sqlite, 'biz_hw_replay', 'policy_b', 'branch_b');
+    seedItem(sqlite, 'biz_hw_replay', 'sku_main', 'main', 'SKU-MAIN-ONLY');
+    seedItem(sqlite, 'biz_hw_replay', 'sku_b', 'branch_b', 'SKU-B-ONLY');
+
+    const validBoq = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/boqs', {
+      branch_id: 'main', project_name: 'Main project',
+      lines: [{ item_name: 'Panel', sku_id: 'SKU-MAIN-ONLY', qty: 1 }],
+      idempotency_key: 'boq-replay-parent-check',
+    }, 'staff_hw_replay');
+    assert.equal(validBoq.status, 201);
+    const foreignReplay = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/boqs', {
+      branch_id: 'main', project_name: 'Main project',
+      lines: [{ item_name: 'Panel', sku_id: 'SKU-B-ONLY', qty: 1 }],
+      idempotency_key: 'boq-replay-parent-check',
+    }, 'staff_hw_replay');
+    assert.ok(foreignReplay.status === 403 || foreignReplay.status === 404, `BOQ replay with foreign SKU: ${foreignReplay.status}`);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_boqs WHERE business_id = ?').get('biz_hw_replay') as {n:number}).n, 1);
 
     const itemBody = (branchId: string) => ({
       branch_id: branchId, sku_id: 'SKU-SHARED', item_name: 'Shared SKU',
