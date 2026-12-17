@@ -1012,7 +1012,8 @@ export const warrantyModule: WorkerModule = {
             effective_to = excluded.effective_to,
             verification_status = excluded.verification_status,
             notes = excluded.notes,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE warranty_policy_rules.branch_id = excluded.branch_id`
         ).bind(
           ruleId,
           businessId,
@@ -1078,18 +1079,21 @@ export const warrantyModule: WorkerModule = {
       const today = todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
 
-      const existingUnit = await env.DB
+      const existingUnitsRes = await env.DB
         .prepare(
           `SELECT * FROM item_serial_units
            WHERE business_id = ? AND (serial_no = ? OR (? IS NOT NULL AND imei_1 = ?))
-           LIMIT 1`
+           ORDER BY updated_at DESC
+           LIMIT 20`
         )
         .bind(businessId, validation.serial_no, validation.imei_1, validation.imei_1)
-        .first<Record<string, unknown>>()
-        .catch(() => null);
-      if (existingUnit && String(existingUnit.branch_id || 'main') !== branchId) {
+        .all<Record<string, unknown>>()
+        .catch(() => ({ results: [] as Record<string, unknown>[] }));
+      const existingUnits = existingUnitsRes.results || [];
+      if (existingUnits.some((row) => String(row.branch_id || 'main') !== branchId)) {
         throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
       }
+      const existingUnit = existingUnits[0] || null;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
@@ -1564,7 +1568,8 @@ export const warrantyModule: WorkerModule = {
             compatibility_type = excluded.compatibility_type,
             notes = excluded.notes,
             active = 1,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE accessory_compatibility_links.branch_id = excluded.branch_id`
         ).bind(
           linkId,
           businessId,
