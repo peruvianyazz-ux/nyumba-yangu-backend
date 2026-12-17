@@ -1414,6 +1414,7 @@ export const equipmentRentalModule: WorkerModule = {
       const rawConsumables = Array.isArray(body.consumables)
         ? (body.consumables as Array<Record<string, unknown>>)
         : [];
+      if (rawConsumables.length > 0) requirePermission(ctx, 'inventory.adjust', branchId);
       const createdConsumables: RentalContractConsumableRecord[] = [];
       let consumablesTotalMinor = 0;
 
