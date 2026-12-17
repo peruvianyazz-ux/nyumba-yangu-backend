@@ -453,11 +453,10 @@ test('04B-3 AR: dunning rules are isolated by verified business context', async 
     },
   });
   assert.equal(spoofedWrite.status, 403);
-  assert.equal(
-    sqlite.prepare('SELECT COUNT(*) AS c FROM ar_dunning_rules WHERE business_id = ? AND stage_code = ?')
-      .get('biz_b', 'FOREIGN_STAGE')?.c,
-    0
-  );
+  const foreignRuleCount = sqlite.prepare(
+    'SELECT COUNT(*) AS c FROM ar_dunning_rules WHERE business_id = ? AND stage_code = ?'
+  ).get('biz_b', 'FOREIGN_STAGE') as { c: number };
+  assert.equal(foreignRuleCount.c, 0);
 
   for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
     const write = await apiJson(env, token, '/api/v2/ar/dunning/rules', {
