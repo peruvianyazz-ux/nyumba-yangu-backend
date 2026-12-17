@@ -279,6 +279,13 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
     }, { idemKey: 'policy-cross-branch-id' });
     assert.equal(policyIdCollision.status, 409);
 
+    const storedBranchBEquipmentBeforeContract = sqlite.prepare(
+      'SELECT id, business_id, branch_id, status FROM rental_equipment WHERE id = ?'
+    ).get('eq_branch_b') as { id: string; business_id: string; branch_id: string; status: string } | undefined;
+    assert.ok(storedBranchBEquipmentBeforeContract, 'Branch B equipment must exist before contract creation');
+    assert.equal(storedBranchBEquipmentBeforeContract.business_id, businessId);
+    assert.equal(storedBranchBEquipmentBeforeContract.branch_id, 'branch_b');
+
     const contractB = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/contracts', {
       equipment_id: 'eq_branch_b',
       customer_name: 'Branch B Customer',
@@ -291,7 +298,7 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
       deposit_held_minor: 0,
       status: 'RESERVED',
     }, { idemKey: 'branch-b-contract' });
-    assert.equal(contractB.status, 201);
+    assert.equal(contractB.status, 201, JSON.stringify(contractB.json));
     const contractBId = (contractB.json.contract as { id: string }).id;
 
     const mainBootstrap = await apiCall(env, token, 'GET', '/api/v2/equipment-rental/bootstrap?branch_id=main');
