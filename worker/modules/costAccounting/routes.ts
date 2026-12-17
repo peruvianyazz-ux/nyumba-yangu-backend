@@ -1300,9 +1300,9 @@ export const costAccountingModule: WorkerModule = {
     // 6. Job & Project Costing
     router.get('/api/v2/cost-accounting/jobs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const jobIdFilter = cleanText(url.searchParams.get('job_id'), 64);
 
       const [jobsRes, entriesRes] = await Promise.all([
@@ -1603,10 +1603,10 @@ export const costAccountingModule: WorkerModule = {
     // 7. Activity-Based Costing (ABC)
     router.get('/api/v2/cost-accounting/abc', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const [poolsRes, allocsRes] = await Promise.all([
         env.DB.prepare(
@@ -1895,10 +1895,10 @@ export const costAccountingModule: WorkerModule = {
     // 8. Standard Cost Cards & 8-Way Variance Analysis
     router.get('/api/v2/cost-accounting/standard-costs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const [cardsRes, varsRes] = await Promise.all([
         env.DB.prepare(
@@ -2251,10 +2251,10 @@ export const costAccountingModule: WorkerModule = {
     // 9. Transfer Pricing Policies & Inter-Branch Transfer Posting
     router.get('/api/v2/cost-accounting/transfer-pricing', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const [policiesRes, transfersRes] = await Promise.all([
         env.DB.prepare(
