@@ -1017,6 +1017,22 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
   assert.equal(mainKeyRes.status, 201);
   const mainKey = mainKeyRes.json.api_key as Record<string, unknown>;
 
+  const consolidatedKeyRes = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/api-keys',
+    { ...ownerHeaders, 'Idempotency-Key': 'analytics-consolidated-key' },
+    { name: 'Consolidated analytics key', scopes: ['analytics:read'] }
+  );
+  assert.equal(consolidatedKeyRes.status, 201);
+  const invalidKeyBranchRead = await apiReq(
+    env,
+    'GET',
+    '/api/v2/analytics/aggregates?branch_id=not-a-business-branch',
+    { Authorization: `Bearer ${String(consolidatedKeyRes.json.plaintext_token)}` }
+  );
+  assert.equal(invalidKeyBranchRead.status, 404);
+
   // A shared raw idempotency key must not replay an API-key result into another operation.
   const sameKeyCalendarRule = await apiReq(
     env,
