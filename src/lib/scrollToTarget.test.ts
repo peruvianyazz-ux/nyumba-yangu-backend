@@ -96,8 +96,9 @@ test('scrollToTarget respects reduced motion and tolerates missing or throwing m
 test('scrollToTarget stops retrying after the configured maximum number of lookups', () => {
   withFakeDom({}, (frames, lookupCount) => {
     scrollToTarget('not-mounted-yet', undefined, { maxAttempts: 3 });
+    // The first frame schedules the lookup; the second performs lookup one.
     flushFrame(frames);
-    flushFrame(frames);
+    assert.equal(lookupCount(), 0);
     flushFrame(frames);
     assert.equal(lookupCount(), 1);
     flushFrame(frames);
