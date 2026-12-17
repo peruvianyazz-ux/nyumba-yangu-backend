@@ -1822,15 +1822,12 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/recalls/:recallId/notifications/:notifId', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const { recallId, notifId } = ctx.params;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const [recall, notif] = await Promise.all([
           ctx.env.DB.prepare(
@@ -1848,12 +1845,18 @@ export const agrovetModule: WorkerModule = {
         if (!recall || !notif) {
           throw new GuardError(404, 'RECALL_NOTIF_NOT_FOUND', 'Recall or customer notification not found.');
         }
+        assertAgrovetBranchMatch(auth, recall.branch_id, branchId, 'Recall');
+        assertAgrovetBranchMatch(auth, notif.branch_id, branchId, 'Recall notification');
 
         const sale = await ctx.env.DB.prepare(
-          `SELECT * FROM agrovet_sales WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM agrovet_sales WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, notif.sale_id)
+          .bind(businessId, branchId, notif.sale_id)
           .first<AgrovetSaleRecord>();
+        if (!sale) {
+          throw new GuardError(404, 'SALE_NOT_FOUND', 'Recall sale not found.');
+        }
+        assertAgrovetBranchMatch(auth, sale.branch_id, branchId, 'Sale');
 
         const statusRaw = String(body.status || 'CONTACTED').trim().toUpperCase() as AgrovetRecallNotifStatus;
         if (!VALID_NOTIF_STATUS.has(statusRaw)) {
@@ -1864,6 +1867,17 @@ export const agrovetModule: WorkerModule = {
           clampNonNegInt(body.returned_qty, statusRaw === 'RETURNED_REPLACED' ? notif.qty_bought : notif.returned_qty)
         );
         const refundMinor = clampNonNegInt(body.refund_minor, notif.refund_minor);
+        if (statusRaw === 'RETURNED_REPLACED' && refundMinor > 0) {
+          requirePermission(auth, 'ledger.post', branchId);
+        }
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          `recall-notification:${recall.id}:${notif.id}`,
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
         const refundDate = cleanText(body.refund_date, 16) || todayIsoDate();
         const refundMethod = parseSaleMethod(
           body.refund_method,
@@ -1915,9 +1929,9 @@ export const agrovetModule: WorkerModule = {
 
           if (refundMethod === 'seasonal_credit' && sale?.credit_id) {
             const cred = await ctx.env.DB.prepare(
-              `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND id = ? LIMIT 1`
+              `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
             )
-              .bind(businessId, sale.credit_id)
+              .bind(businessId, branchId, sale.credit_id)
               .first<AgrovetSeasonalCreditRecord>();
             if (cred && cred.balance_minor > 0) {
               const applyCredit = Math.min(cred.balance_minor, refundMinor);
@@ -1928,13 +1942,13 @@ export const agrovetModule: WorkerModule = {
                 ctx.env.DB.prepare(
                   `UPDATE agrovet_seasonal_credits
                    SET paid_minor = ?, balance_minor = ?, status = ?, last_payment_date = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
-                ).bind(nextPaid, nextBalance, nextCredStatus, refundDate, nowIso, businessId, cred.id),
+                   WHERE business_id = ? AND branch_id = ? AND id = ?`
+                ).bind(nextPaid, nextBalance, nextCredStatus, refundDate, nowIso, businessId, branchId, cred.id),
                 ctx.env.DB.prepare(
                   `UPDATE agrovet_farmers
                    SET outstanding_credit_minor = MAX(0, outstanding_credit_minor - ?), updated_at = ?
                    WHERE business_id = ? AND id = ?`
-                ).bind(applyCredit, nowIso, businessId, cred.farmer_id)
+                ).bind(applyCredit, nowIso, businessId, branchId, cred.farmer_id)
               );
             }
           }
@@ -1944,7 +1958,7 @@ export const agrovetModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE agrovet_recall_notifications
              SET status = ?, returned_qty = ?, refund_minor = ?, return_journal_id = ?, notes = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           ).bind(
             statusRaw,
             returnedQty,
@@ -1953,6 +1967,7 @@ export const agrovetModule: WorkerModule = {
             notes,
             nowIso,
             businessId,
+            branchId,
             notif.id
           ),
           ...creditAdjustStatements,
@@ -1962,8 +1977,8 @@ export const agrovetModule: WorkerModule = {
         if (body.resolve_recall === true) {
           stmts.push(
             ctx.env.DB.prepare(
-              `UPDATE agrovet_recalls SET status = 'RESOLVED', updated_at = ? WHERE business_id = ? AND id = ?`
-            ).bind(nowIso, businessId, recall.id)
+              `UPDATE agrovet_recalls SET status = 'RESOLVED', updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(nowIso, businessId, branchId, recall.id)
           );
         }
 
