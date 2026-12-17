@@ -377,6 +377,39 @@ function resolveScopeBranch(ctx: BusinessContext, requestedBranch: unknown): str
   return resolveConsolidatedOrBranchScope(ctx, requestedBranch);
 }
 
+async function scopeCashFlowIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchScope: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchScope}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function loadCashFlowRulesForScope(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchScope: string
+): Promise<CashFlowRuleRecord[]> {
+  if (branchScope === '__consolidated__') {
+    return ensureDefaultCashFlowRulesSeeded(db, businessId, actorUid);
+  }
+  const res = await db.prepare(
+    `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+            effective_from, effective_to, verification_status, active, note,
+            created_by, created_at, updated_at
+     FROM cash_flow_rules
+     WHERE business_id = ? AND branch_id IN ('*', ?)
+     ORDER BY effective_from DESC, rule_key ASC
+     LIMIT 100`
+  ).bind(businessId, branchScope).all<CashFlowRuleRecord>();
+  return res.results || [];
+}
+
 export const cashFlowModule: WorkerModule = {
   name: 'cashFlow',
   register(router) {
