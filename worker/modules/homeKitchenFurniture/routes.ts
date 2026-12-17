@@ -1208,12 +1208,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('linen-custom-order', branchId, idempotencyKey);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
-      const policies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
       const customerName = cleanText(body.customer_name, 120);
       const quotedTotalMinor = Math.max(0, Math.trunc(Number(body.quoted_total_minor || 0)));
@@ -1237,10 +1235,13 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       let roll: LinenFabricRollRecord | null = null;
       if (rollId) {
         roll = await env.DB
-          .prepare('SELECT * FROM linen_fabric_rolls WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, rollId)
+          .prepare('SELECT * FROM linen_fabric_rolls WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, rollId, branchId)
           .first<LinenFabricRollRecord>();
+        if (!roll) throw new GuardError(404, 'ROLL_NOT_FOUND', 'Fabric roll not found in this branch.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
 
       const widthCm = Math.max(0, Number(body.width_cm || 0));
       const dropCm = Math.max(0, Number(body.drop_cm || 0));
