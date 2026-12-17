@@ -807,18 +807,22 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   });
   assert.equal(foreignAlertUpdate.status, 404);
 
-  const observedAt = new Date().toISOString();
-  sqlite.prepare(
-    `INSERT INTO canonical_price_history (
-       id, canonical_id, business_id, branch_id, listing_id, listing_type,
-       shop_name, county, town, currency, price_minor, promo_price_minor,
-       effective_price_minor, availability_status, reported_available_qty,
-       is_sponsored, source_kind, observed_at, idempotency_key, created_by, created_at
-     ) VALUES ('alert_eval_price', ?, 'biz_seller_1', 'main', NULL, 'direct_vendor',
-               'Mwea Alert Store', 'Nairobi', 'Westlands', 'KES', 18000, NULL,
-               18000, 'IN_STOCK', 12, 0, 'LISTING_UPDATE', ?, 'alert-eval-price-key',
-               'biz_seller_1', ?)`
-  ).run(canonId, observedAt, observedAt);
+  const alertTriggerObservation = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/observations',
+    token: 'tok_seller_1',
+    idempotencyKey: 'alert-eval-trigger-price',
+    body: {
+      branch_id: 'branch_b',
+      canonical_id: canonId,
+      listing_id: branchListing.id,
+      listing_type: 'direct_vendor',
+      price_minor: 18000,
+      availability_status: 'IN_STOCK',
+      source_kind: 'LISTING_UPDATE',
+    },
+  });
+  assert.equal(alertTriggerObservation.status, 201);
 
   const partnerEvaluation = await callApi(env, {
     method: 'POST',
