@@ -249,8 +249,8 @@ test('All 20 Real Estate routes retain explicit gateway policies and branch-awar
     assert.ok(policies.includes(`"${route}"`), `missing gateway policy: ${route}`);
     assert.ok(source.includes(route.slice(route.indexOf('/api/v2/'))), `missing handler path: ${route}`);
   }
-  assert.match(source, /function scopeRealEstateIdempotencyKey\\(branchId: string, operation: string, key: string\\)/);
-  assert.equal((source.match(/scopeRealEstateIdempotencyKey\\(branchId,/g) || []).length, 19);
+  assert.ok(source.includes('function scopeRealEstateIdempotencyKey(branchId: string, operation: string, key: string)'));
+  assert.equal(source.split('scopeRealEstateIdempotencyKey(branchId,').length - 1, 19);
   assert.match(policies, /POST \/api\/v2\/real-estate\/leases\/:id\/terminate.*branchScope":"branch"/);
   assert.match(source, /function scopeRealEstateIdempotencyKey\(branchId: string, operation: string, key: string\)/);
   assert.match(source, /scopeRealEstateIdempotencyKey\(branchId, 'landlords'/);
