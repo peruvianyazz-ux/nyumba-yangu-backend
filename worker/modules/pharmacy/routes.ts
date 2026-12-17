@@ -2823,11 +2823,17 @@ export const pharmacyModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
       const scopedIdem = scopePharmacyIdempotencyKey(`cold-chain-ack:${logId}`, branchId, idempotencyKey);
 
+      const nowIso = new Date().toISOString();
+      const action = cleanText(body.corrective_action, 300) || 'Verified cold chain and checked stock.';
+      const log = await ctx.env.DB.prepare(
+        'SELECT id FROM pharmacy_cold_chain_logs WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
+      ).bind(logId, businessId, branchId).first<{ id: string }>();
+      if (!log) {
+        throw new GuardError(404, 'COLD_CHAIN_LOG_NOT_FOUND', 'Cold-chain log not found.');
+      }
       const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
-      const nowIso = new Date().toISOString();
-      const action = cleanText(body.corrective_action, 300) || 'Verified cold chain and checked stock.';
       const ackBy = biz.username || actorUid;
 
       const resp = {
@@ -2842,8 +2848,8 @@ export const pharmacyModule: WorkerModule = {
         ctx.env.DB.prepare(
           `UPDATE pharmacy_cold_chain_logs
            SET alert_acknowledged = 1, acknowledged_by = ?, acknowledged_at = ?, corrective_action = ?
-           WHERE id = ? AND business_id = ?`
-        ).bind(ackBy, nowIso, action, logId, businessId),
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
+        ).bind(ackBy, nowIso, action, logId, businessId, branchId),
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
@@ -2872,12 +2878,9 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-      const scopedIdem = scopePharmacyIdempotencyKey('recall-create', branchId, idempotencyKey);
-
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
+      
       const batchId = cleanText(body.batch_id, 64);
+      const scopedIdem = scopePharmacyIdempotencyKey(`recall-create:${batchId || 'missing'}`, branchId, idempotencyKey);
       const reason = cleanText(body.recall_reason, 300);
       if (!batchId || !reason) {
         throw new GuardError(400, 'RECALL_FIELDS_REQUIRED', 'batch_id and recall_reason are required.');
@@ -2891,13 +2894,16 @@ export const pharmacyModule: WorkerModule = {
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
       }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
 
       const linesRes = await ctx.env.DB.prepare(
         `SELECT dl.id AS line_id, dl.dispense_id, dl.qty,
                 dr.patient_id, dr.patient_name, dr.patient_phone
          FROM pharmacy_dispense_lines dl
          JOIN pharmacy_dispense_records dr
-           ON dr.id = dl.dispense_id AND dr.business_id = dl.business_id
+           ON dr.id = dl.dispense_id AND dr.business_id = dl.business_id AND dr.branch_id = dl.branch_id
          WHERE dl.business_id = ? AND dl.branch_id = ? AND dl.batch_id = ?
          ORDER BY dl.created_at DESC
          LIMIT 250`
@@ -3053,25 +3059,25 @@ export const pharmacyModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
       const scopedIdem = scopePharmacyIdempotencyKey(`recall-notification:${recallId}:${notifId}`, branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
       const [recall, notif] = await Promise.all([
         ctx.env.DB.prepare(
-          'SELECT * FROM pharmacy_recalls WHERE id = ? AND business_id = ? LIMIT 1'
+          'SELECT * FROM pharmacy_recalls WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
         )
-          .bind(recallId, businessId)
+          .bind(recallId, businessId, branchId)
           .first<PharmacyRecallRecord>(),
         ctx.env.DB.prepare(
-          'SELECT * FROM pharmacy_recall_notifications WHERE id = ? AND recall_id = ? AND business_id = ? LIMIT 1'
+          'SELECT * FROM pharmacy_recall_notifications WHERE id = ? AND recall_id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
         )
-          .bind(notifId, recallId, businessId)
+          .bind(notifId, recallId, businessId, branchId)
           .first<PharmacyRecallNotificationRecord>(),
       ]);
 
       if (!recall || !notif) {
         throw new GuardError(404, 'RECALL_NOTIF_NOT_FOUND', 'Recall notification not found.');
       }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
 
       const nextStatus = VALID_RECALL_NOTIF_STATUS.has(body.status as PharmacyRecallNotifStatus)
         ? (body.status as PharmacyRecallNotifStatus)
@@ -3126,7 +3132,7 @@ export const pharmacyModule: WorkerModule = {
           `UPDATE pharmacy_recall_notifications
            SET status = ?, returned_qty = ?, refund_minor = ?,
                return_journal_id = ?, notes = ?, updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           nextStatus,
           returnedQty,
@@ -3143,7 +3149,7 @@ export const pharmacyModule: WorkerModule = {
         stmts.push(
           ctx.env.DB.prepare(
             `UPDATE pharmacy_recalls SET status = 'RESOLVED', updated_at = ? WHERE id = ? AND business_id = ?`
-          ).bind(nowIso, recall.id, businessId)
+          ).bind(nowIso, recall.id, businessId, branchId)
         );
       }
 
