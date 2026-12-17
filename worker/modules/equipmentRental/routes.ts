@@ -603,9 +603,6 @@ export const equipmentRentalModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'branches.manage', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const ruleKey = String(body.rule_key || '').trim().toUpperCase() as RentalPolicyRuleKey;
       if (!VALID_POLICY_KEYS.has(ruleKey)) {
@@ -620,7 +617,39 @@ export const equipmentRentalModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const notes = cleanText(body.notes, 240);
       const nowIso = new Date().toISOString();
-      const id = cleanText(body.id, 64) || nextId('rpol');
+      const requestedId = cleanText(body.id, 64);
+      const idemRaw = requireIdempotencyKey(request, body);
+      const idemOperation = `policy:${ruleKey}:${effectiveFrom}:${requestedId || 'effective'}`;
+      const idempotencyKey = scopeRentalIdempotencyKey(idemOperation, branchId, idemRaw);
+
+      const existingById = requestedId
+        ? await env.DB.prepare('SELECT business_id, branch_id FROM rental_policy_rules WHERE id = ? LIMIT 1')
+            .bind(requestedId)
+            .first<{ business_id: string; branch_id: string }>()
+        : null;
+      if (existingById && existingById.business_id !== businessId) {
+        throw new GuardError(404, 'POLICY_NOT_FOUND', 'Rental policy rule not found.');
+      }
+      if (existingById && existingById.branch_id !== branchId) {
+        try {
+          resolveBranchId(ctx, existingById.branch_id);
+        } catch {
+          throw new GuardError(404, 'POLICY_NOT_FOUND', 'Rental policy rule not found.');
+        }
+        throw new GuardError(409, 'POLICY_ID_SCOPE_CONFLICT', 'Policy ID is already assigned to another branch.');
+      }
+
+      const existingEffective = await env.DB.prepare(
+        `SELECT id FROM rental_policy_rules
+         WHERE business_id = ? AND branch_id = ? AND rule_key = ? AND effective_from = ? LIMIT 1`
+      ).bind(businessId, branchId, ruleKey, effectiveFrom).first<{ id: string }>();
+      if (requestedId && existingEffective && existingEffective.id !== requestedId) {
+        throw new GuardError(409, 'POLICY_EFFECTIVE_DATE_CONFLICT', 'A policy already exists for this branch, rule and effective date.');
+      }
+      const id = requestedId || existingEffective?.id || nextId('rpol');
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const policy: RentalPolicyRuleRecord = {
         id,
