@@ -221,6 +221,29 @@ async function ensureBookshopPolicySeeds(
   return refreshed.results || [];
 }
 
+async function loadBookshopPolicyRules(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchId: string,
+  allowGlobalSeed: boolean
+): Promise<BookshopPolicyRuleRecord[]> {
+  if (allowGlobalSeed) return ensureBookshopPolicySeeds(db, businessId, actorUid);
+  const result = await db
+    .prepare(
+      `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+              effective_to, verification_status, notes, created_by, created_at, updated_at
+       FROM bookshop_policy_rules
+       WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+       ORDER BY effective_from DESC
+       LIMIT 120`
+    )
+    .bind(businessId, branchId)
+    .all<BookshopPolicyRuleRecord>()
+    .catch(() => ({ results: [] as BookshopPolicyRuleRecord[] }));
+  return result.results || [];
+}
+
 async function loadBookshopState(
   db: Env['DB'],
   businessId: string,
@@ -909,7 +932,7 @@ export const schoolBookshopModule: WorkerModule = {
 
       const actorUid = effectiveActorUid(ctx);
       await ensureBookshopCoaAccounts(env.DB, businessId);
-      const policies = await ensureBookshopPolicySeeds(env.DB, businessId, actorUid);
+      const policies = await loadBookshopPolicyRules(env.DB, businessId, actorUid, branchId, resolveConsolidatedOrBranchScope(ctx, body.branch_id) === '__consolidated__');
       const today = todayIsoDate();
       const wdRule = resolveEffectiveBookshopPolicy(policies, {
         branch_id: entry.branch_id,
@@ -1329,7 +1352,7 @@ export const schoolBookshopModule: WorkerModule = {
       }
 
       const actorUid = effectiveActorUid(ctx);
-      const policies = await ensureBookshopPolicySeeds(env.DB, businessId, actorUid);
+      const policies = await loadBookshopPolicyRules(env.DB, businessId, actorUid, branchId, resolveConsolidatedOrBranchScope(ctx, branchId) === '__consolidated__');
       const today = todayIsoDate();
       const feeRule = resolveEffectiveBookshopPolicy(policies, {
         branch_id: branchId,
@@ -1743,7 +1766,7 @@ export const schoolBookshopModule: WorkerModule = {
 
       const actorUid = effectiveActorUid(ctx);
       await ensureBookshopCoaAccounts(env.DB, businessId);
-      const policies = await ensureBookshopPolicySeeds(env.DB, businessId, actorUid);
+      const policies = await loadBookshopPolicyRules(env.DB, businessId, actorUid, branchId, resolveConsolidatedOrBranchScope(ctx, branchId) === '__consolidated__');
       const quoteDate = cleanText(body.quote_date, 16) || todayIsoDate();
 
       const bookTaxRule = resolveEffectiveBookshopPolicy(policies, {
