@@ -90,6 +90,27 @@ test('projects list and nested collections are restricted to the assigned branch
     seedProject(sqlite, 'biz_projects_scope', 'project_a', 'branch_a');
     seedProject(sqlite, 'biz_projects_scope', 'project_b', 'branch_b');
     seedBranchManager(sqlite, 'biz_projects_scope', 'staff_projects_a');
+    const now = new Date().toISOString();
+    for (const branchId of ['branch_a', 'branch_b']) {
+      sqlite.prepare(`INSERT INTO operations_engine_rules (
+        id, business_id, branch_id, domain, rule_code, rule_value_text, rule_value_bps,
+        rule_value_minor, effective_from, verification_status, created_at, updated_at
+      ) VALUES (?, ?, ?, 'PROJECTS', 'BRANCH_MARKER', ?, 0, NULL, '2026-01-01', 'NEEDS_VERIFICATION', ?, ?)`)
+        .run(`rule_${branchId}`, 'biz_projects_scope', branchId, branchId, now, now);
+    }
+
+    const rules = await call(env, 'token_projects_scope', 'GET', '/api/v2/projects/rules?branch_id=branch_a', undefined, 'staff_projects_a');
+    assert.equal(rules.status, 200);
+    assert.deepEqual((rules.json.rules as Array<{branch_id:string}>).map((row) => row.branch_id), ['branch_a']);
+
+    const deniedRuleWrite = await call(env, 'token_projects_scope', 'POST', '/api/v2/projects/rules', {
+      branch_id: 'branch_b', rule_code: 'UNAUTHORIZED', idempotency_key: 'rule-branch-b',
+    }, 'staff_projects_a');
+    assert.equal(deniedRuleWrite.status, 403);
+    const deniedProjectCreate = await call(env, 'token_projects_scope', 'POST', '/api/v2/projects', {
+      branch_id: 'branch_b', name: 'Unauthorized project', idempotency_key: 'project-branch-b',
+    }, 'staff_projects_a');
+    assert.equal(deniedProjectCreate.status, 403);
 
     const response = await call(env, 'token_projects_scope', 'GET', '/api/v2/projects', undefined, 'staff_projects_a');
     assert.equal(response.status, 200);
