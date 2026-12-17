@@ -939,11 +939,7 @@ export const apparelFashionModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        requirePermission(ctx, 'sales.discount');
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
         const scheduleRow = await env.DB.prepare(
           `SELECT * FROM fashion_markdown_schedules WHERE id = ? AND business_id = ? LIMIT 1`
@@ -953,12 +949,20 @@ export const apparelFashionModule: WorkerModule = {
         if (!scheduleRow) {
           throw new GuardError(404, 'MARKDOWN_NOT_FOUND', 'Markdown schedule not found.');
         }
+        const branchScope = scheduleRow.branch_id === '*'
+          ? resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true })
+          : resolveBranchId(ctx, scheduleRow.branch_id);
+        const branchId = branchScope === '__consolidated__' ? null : branchScope;
+        requirePermission(ctx, 'sales.discount', branchId || undefined);
+        const idempotencyKey = scopeFashionIdempotencyKey('markdown-apply', branchScope, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
 
         const asOfDate = cleanIsoDate(body.as_of_date, todayIsoDate());
         const variantsRes = await env.DB.prepare(
-          `SELECT * FROM item_variants WHERE business_id = ? AND active = 1 LIMIT 250`
+          `SELECT * FROM item_variants WHERE business_id = ? AND active = 1 ${branchId ? 'AND branch_id = ?' : ''} LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...(branchId ? [businessId, branchId] : [businessId]))
           .all<Record<string, unknown>>();
         const skusRes = await env.DB.prepare(
           `SELECT id, category, sell_price_minor FROM vendor_skus WHERE business_id = ? AND deleted_at IS NULL LIMIT 250`
@@ -996,12 +1000,12 @@ export const apparelFashionModule: WorkerModule = {
           updatedVariants += 1;
           stmts.push(
             env.DB.prepare(
-              `UPDATE item_variants SET price_override_minor = ?, updated_at = ? WHERE id = ? AND business_id = ?`
-            ).bind(resolved.effective_price_minor, nowIso, v.id, businessId)
+              `UPDATE item_variants SET price_override_minor = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?`
+            ).bind(resolved.effective_price_minor, nowIso, v.id, businessId, v.branch_id)
           );
         }
 
-        if (scheduleRow.scope_type === 'SKU' && scheduleRow.sku_id) {
+        if (!branchId && scheduleRow.scope_type === 'SKU' && scheduleRow.sku_id) {
           const sku = skuMap.get(scheduleRow.sku_id);
           if (sku && sku.sell_price_minor > 0) {
             const resSku = resolveActiveMarkdownPriceMinor({
@@ -1031,8 +1035,8 @@ export const apparelFashionModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE fashion_markdown_schedules
              SET status = 'ACTIVE', applied_count = applied_count + ?, last_applied_at = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(Math.max(1, updatedVariants), nowIso, nowIso, scheduleRow.id, businessId)
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(Math.max(1, updatedVariants), nowIso, nowIso, scheduleRow.id, businessId, scheduleRow.branch_id)
         );
 
         const result = {
