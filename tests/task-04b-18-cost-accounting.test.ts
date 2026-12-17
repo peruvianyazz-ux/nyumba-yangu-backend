@@ -165,6 +165,13 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
       assert.equal(response.status, 403, `${path}: ${response.status} ${JSON.stringify(response.data)}`);
     }
 
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_jobs WHERE business_id = ?').get(businessId) as { n: number }).n, 2);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_job_entries WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_centre_allocations WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM abc_allocations WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM standard_cost_variances WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM journal_entries WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
+
     const jobs = await call(env, token, 'GET', '/api/v2/cost-accounting/jobs', undefined, staffId);
     assert.equal(jobs.status, 200);
     assert.deepEqual((jobs.data.jobs as Array<{ job: { id: string } }>).map((x) => x.job.id), ['job_branch_a']);
