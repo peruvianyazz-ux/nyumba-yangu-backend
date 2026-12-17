@@ -688,10 +688,11 @@ export const produceModule: WorkerModule = {
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
       const idemKey = `${branchId}:produce:batches:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
-      await Promise.all([
-        ensureProduceDefaultsSeeded(env.DB, businessId, actorUid),
-        ensureProduceCoaAccounts(env.DB, businessId),
-      ]);
+      const defaultSeed =
+        resolveConsolidatedOrBranchScope(ctx, undefined) === '__consolidated__'
+          ? ensureProduceDefaultsSeeded(env.DB, businessId, actorUid)
+          : Promise.resolve();
+      await Promise.all([defaultSeed, ensureProduceCoaAccounts(env.DB, businessId)]);
 
       const skuId = cleanText(body.sku_id, 64) || '';
       const itemName = cleanText(body.item_name, 120) || '';
