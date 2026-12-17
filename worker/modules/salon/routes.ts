@@ -1361,7 +1361,6 @@ export const salonModule: WorkerModule = {
 
       const saleDate = cleanIsoDate(body.purchase_date, todayIsoDate());
       const actor = effectiveActorUid(ctx);
-      await ensureSalonCoaAccounts(env.DB, businessId);
       const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
       const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
       const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
@@ -1636,6 +1635,7 @@ export const salonModule: WorkerModule = {
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
+      await ensureSalonCoaAccounts(env.DB, businessId);
       const durationMins = selectedServices.reduce((sum, s) => sum + Math.max(5, s.duration_mins), 0);
       const endTime = computeEndTimeFromStartAndDuration(startTime, durationMins);
 
