@@ -987,6 +987,13 @@ export const warrantyModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const notes = cleanText(body.notes, 240);
       const ruleId = cleanText(body.id, 64) || nextId('wpr');
+      const existingRule = await env.DB
+        .prepare('SELECT branch_id FROM warranty_policy_rules WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, ruleId)
+        .first<{ branch_id: string | null }>();
+      if (existingRule && String(existingRule.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'RULE_NOT_FOUND', 'Warranty policy rule not found in this scope.');
+      }
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
 
