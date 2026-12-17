@@ -962,6 +962,76 @@ test('School & Bookshop ERP enforces branch isolation and validates linked resou
       assert.equal(denied.status, 403);
     }
 
+    seedGroceriesTenant(sqlite, {
+      uid: 'biz_other_bookshop_scope', username: 'otherbookshop', token: 'tok_other_bookshop_scope',
+    });
+    sqlite.prepare(
+      `INSERT INTO bookshop_isbn_catalogue (
+        id, business_id, branch_id, isbn_13, title, publisher, author, edition,
+        academic_level, created_at, updated_at
+      ) VALUES ('isbn_other_tenant', 'biz_other_bookshop_scope', 'main',
+                '9780306406157', 'Foreign ISBN', 'Other Publisher', 'Other Author',
+                'First', 'GENERAL_REFERENCE', ?, ?)`
+    ).run(nowIso, nowIso);
+
+    const validConsignment = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/consignment/batches',
+      {
+        branch_id: 'branch_b', isbn_13: '9780306406157',
+        publisher_name: 'Local Publisher', book_title: 'Valid Consignment',
+        qty_received: 10, retail_unit_price_minor: 1000, publisher_unit_cost_minor: 700,
+      }, 'bookshop-consignment-replay-key'
+    );
+    assert.equal(validConsignment.status, 201);
+    const replayWithForeignIsbn = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/consignment/batches',
+      {
+        branch_id: 'branch_b', isbn_entry_id: 'isbn_other_tenant',
+        isbn_13: '9780306406157', publisher_name: 'Local Publisher',
+        book_title: 'Tampered Consignment', qty_received: 10,
+        retail_unit_price_minor: 1000, publisher_unit_cost_minor: 700,
+      }, 'bookshop-consignment-replay-key'
+    );
+    assert.equal(replayWithForeignIsbn.status, 404);
+
+    sqlite.prepare(
+      `INSERT INTO bookshop_consignment_batches (
+        id, business_id, branch_id, batch_no, publisher_name, isbn_13, book_title,
+        received_date, qty_received, publisher_unit_cost_minor, retail_unit_price_minor,
+        idempotency_key, created_at, updated_at
+      ) VALUES ('batch_main_scope', ?, 'main', 'MAIN-CONS-1', 'Main Publisher',
+                '9780306406157', 'Main Branch Book', '2026-01-01', 5, 700, 1000,
+                'main-consignment-key', ?, ?)`
+    ).run(businessId, nowIso, nowIso);
+    sqlite.prepare(
+      `INSERT INTO bookshop_school_orders (
+        id, business_id, branch_id, order_no, school_name, quote_date,
+        idempotency_key, created_at, updated_at
+      ) VALUES ('order_main_scope', ?, 'main', 'MAIN-ORDER-1', 'Main Branch School',
+                '2026-01-01', 'main-order-key', ?, ?)`
+    ).run(businessId, nowIso, nowIso);
+
+    const foreignSale = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/consignment/batches/batch_main_scope/sale-return',
+      { qty: 1, event_type: 'SALE' }, 'bookshop-foreign-sale'
+    );
+    assert.equal(foreignSale.status, 403);
+    const foreignSettlement = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/consignment/settlements',
+      { batch_id: 'batch_main_scope' }, 'bookshop-foreign-settlement'
+    );
+    assert.equal(foreignSettlement.status, 403);
+    const foreignDeposit = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/school-orders/order_main_scope/deposit',
+      { deposit_minor: 100 }, 'bookshop-foreign-deposit'
+    );
+    assert.equal(foreignDeposit.status, 403);
+    const foreignFulfillment = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/school-orders/order_main_scope/fulfill',
+      {}, 'bookshop-foreign-fulfillment'
+    );
+    assert.equal(foreignFulfillment.status, 403);
+
     const validOrder = await apiCall(
       env, token, 'POST', '/api/v2/school-bookshop/school-orders',
       {
