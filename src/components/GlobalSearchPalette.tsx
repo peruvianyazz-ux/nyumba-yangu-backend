@@ -40,7 +40,9 @@ const copy = {
   },
 } as const;
 
-function portalLabel(portal: MazeSearchPortal, labels: typeof copy.en): string {
+type SearchCopy = (typeof copy)[keyof typeof copy];
+
+function portalLabel(portal: MazeSearchPortal, labels: SearchCopy): string {
   if (portal === 'consumer') return labels.consumer;
   if (portal === 'business') return labels.business;
   if (portal === 'cross-portal') return labels.cross;
