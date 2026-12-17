@@ -38,6 +38,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -71,6 +72,47 @@ const RULE_UNIT_MAP: Record<InventoryScienceRuleKey, InventoryScienceRuleUnit> =
   ANALYSIS_WINDOW_DAYS: 'days',
   MIN_SAMPLE_DAYS: 'count',
 };
+
+function isInventoryScienceBranchRestricted(ctx: Parameters<typeof resolveConsolidatedOrBranchScope>[0]): boolean {
+  const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+  return (
+    ctx.role === 'cashier' ||
+    (activeAssignments.length > 0 && !activeAssignments.some((assignment) => assignment.scope_type !== 'branch'))
+  );
+}
+
+async function scopeInventoryScienceIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchId: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchId}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function loadScienceRulesForBranch(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchId: string
+): Promise<InventoryScienceRuleRecord[]> {
+  if (branchId === '*') {
+    return ensureDefaultScienceRulesSeeded(db, businessId, actorUid);
+  }
+  const res = await db.prepare(
+    `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+            effective_from, effective_to, verification_status, active, note,
+            created_by, created_at, updated_at
+     FROM inventory_science_rules
+     WHERE business_id = ? AND branch_id IN ('*', ?)
+     ORDER BY effective_from DESC, rule_key ASC
+     LIMIT 100`
+  ).bind(businessId, branchId).all<InventoryScienceRuleRecord>();
+  return res.results || [];
+}
 
 const DEFAULT_SEED_SCIENCE_RULES: ReadonlyArray<{
   key: InventoryScienceRuleKey;
