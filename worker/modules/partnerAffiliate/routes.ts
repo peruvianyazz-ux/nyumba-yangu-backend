@@ -73,6 +73,18 @@ const VALID_STATUSES = new Set<PartnerStatus>(['ONBOARDING', 'ACTIVE', 'PAUSED',
 const VALID_FEED_FORMATS = new Set<PartnerFeedFormat>(['CSV', 'JSON', 'XML', 'NONE']);
 const VALID_CHANNELS = new Set<PartnerSettlementChannel>(['cash', 'mpesa', 'bank']);
 
+function scopePartnerIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const op = (cleanText(operation, 64) || 'operation').replace(/[^a-zA-Z0-9:_-]/g, '_');
+  const branch = (cleanText(branchId, 48) || 'main').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `partner:${op}:${branch}:${rawKey}`;
+}
+
+function assertPartnerBranch(partner: { branch_id?: string | null }, branchId: string): void {
+  if (String(partner.branch_id || 'main') !== branchId) {
+    throw new GuardError(409, 'PARTNER_BRANCH_MISMATCH', 'Partner belongs to a different branch.');
+  }
+}
+
 export const partnerAffiliateModule: WorkerModule = {
   name: 'partner_affiliate',
   register(router) {
@@ -93,7 +105,9 @@ export const partnerAffiliateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('rules:upsert', branchId, rawIdemKey);
+      requirePermission(ctx, 'branches.manage', branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
@@ -209,7 +223,9 @@ export const partnerAffiliateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'branches.manage', branchId);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('partner:create', branchId, rawIdemKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
@@ -344,15 +360,15 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.patch('/api/v2/partners/:id', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const existing = await getPartnerByIdScoped(env.DB, businessId, params.id);
+      const existingBranchId = String(existing.branch_id || 'main');
+      requirePermission(ctx, 'branches.manage', existingBranchId);
+      const idemKey = scopePartnerIdempotencyKey(`partner:update:${existing.id}`, existingBranchId, rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
-
-      const existing = await getPartnerByIdScoped(env.DB, businessId, params.id);
       const nextStatus =
         body.status !== undefined ? (String(body.status) as PartnerStatus) : existing.status;
       if (!VALID_STATUSES.has(nextStatus)) {
