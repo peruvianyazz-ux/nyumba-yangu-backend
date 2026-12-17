@@ -375,25 +375,26 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Added branch-qualified updates and branch/operation/resource-scoped idempotency. Added ledger/inventory permission checks before replay for fixed-asset links, deposit/refund/settlement journals, consumables stock/journals and completed maintenance costs.
 - Regression coverage: `tests/equipment-rental.test.ts` exercises branch-filtered bootstrap and policies, same raw idempotency keys across branches, cross-branch equipment/policy/maintenance ID collisions, branch-local staff permissions, foreign-branch fixed-asset and contract actions, meter/maintenance writes and no mutation of foreign-branch records.
 - Full GitHub Actions run **#940** (`50028406867`) passed on validated code head `e8fe155b05a1edb727a730f604ab624cd5a0904f`: dependency install, environment isolation, secret/dependency checks, migration check, Firestore rules lint, TypeScript, **698/698 JavaScript/TypeScript tests**, Python analytics tests, production frontend build and Cloudflare Worker dry run.
-- Resource-level inventory: **798/891 verified; 93 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Resource-level inventory: **811/891 verified; 80 TODO remain**. Gateway authorization remains **908/908 protected routes**.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-33-equipment-rental-validation.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains a draft; `main` is untouched.
 
-## IN PROGRESS 04B-34 — Health Index & Model Governance (15 routes)
+## COMPLETED 04B-34 — Health Index & Model Governance (15 routes)
 
-- Scope: 7 resource-level TODO routes under `/api/v2/health-index` (snapshots, challenges, benchmark consent and benchmark) and 8 routes under `/api/v2/model-governance`.
-- Current implementation hardening: branch-filter health challenge reads; validate challenge-to-snapshot branch ownership; scope snapshot/challenge/resolve idempotency by operation and branch; require consolidated access for business-wide benchmark consent.
-- Model governance hardening: require consolidated access for business-wide overview and fallback-mode changes; filter figure override history by selected branch; scope figure, override, revert, rule and backtest idempotency; reject mixed-branch figure batches.
-- Added two-branch regression tests in `tests/business-health.test.ts` and `tests/model-governance.test.ts` for branch-local snapshots/challenges, foreign snapshot references, branch-local override history, same-key writes across branches, rule/backtest isolation and global-mode denial for branch staff.
-- Validation passed in GitHub Actions run #990 (`50036255044`) on the current branch head. The 15 routes are now promoted in the route matrix; inventory is **798/891 verified; 93 TODO remain**.
+- Scope: 7 resource-level routes under `/api/v2/health-index` (snapshots, challenges and benchmark consent) plus 8 routes under `/api/v2/model-governance`.
+- Branch-safe behavior: challenge reads and snapshot references are branch-scoped; snapshot/challenge/resolve idempotency is operation- and branch-qualified; benchmark consent requires consolidated scope; model figure/override/rule/backtest operations are branch/resource scoped.
+- Regression tests: `tests/business-health.test.ts` and `tests/model-governance.test.ts` cover two-branch same-key writes, foreign snapshot references, branch-filtered history, mixed-branch batch rejection and global-mode denial.
+- Validation: GitHub Actions run #990 (`50036255044`) passed the complete workflow. Inventory after 04B-34: **798/891 verified; 93 TODO remain**.
+
+## COMPLETED 04B-35 — Agrovet ERP (13 routes)
+
+- Scope: all 13 Agrovet resource-level TODO routes in `docs/maze/authz-routes.md`.
+- Reviewed branch and business ownership for bootstrap, products, batches, sales, recalls, farmers, planting plans and policies; nested batch status/write-off, recall notification and farmer-credit repayment; and branch-qualified credit-evaluation idempotency.
+- Regression coverage: `tests/agrovet.test.ts` exercises two-branch staff/owner access, foreign-branch direct IDs, nested resource ownership, branch-local credit evaluation with a shared raw idempotency key, and mutation isolation.
+- Validation: the same full GitHub Actions run #990 passed on the code/test head, including the Agrovet suite. Inventory after 04B-35: **811/891 verified; 80 TODO remain**.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains a draft; `main` is untouched.
 
-**Next: 04B-35 — Agrovet ERP resource-level authorization (13 routes).**
+## NEXT 04B-36 — Analytics (10 routes)
 
-
-### Authorization validation update — 2026-12-17
-- 04B-34 Health Index & Model Governance: **complete** (7 Health Index + 8 Model Governance routes).
-- Route inventory: **798/891 verified; 92 remaining**.
-- Validation: GitHub Actions run #990 (`50036255044`) passed the complete validation workflow on the current branch head.
-- Next batch: **04B-35 Agrovet ERP** — continue from the remaining Agrovet TODO routes in `docs/maze/authz-routes.md`.
-- PR #21 remains unmerged; do not deploy.
+- Start with the remaining Analytics TODO routes in `docs/maze/authz-routes.md`; inspect route handlers, SQL predicates, direct resource IDs, nested rows, API-key revocation and idempotency before marking anything verified.
+- Keep PR #21 unmerged and do not deploy.
