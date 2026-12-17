@@ -802,7 +802,7 @@ export const analyticsModule: WorkerModule = {
       }
       const branchScope = ctx.is_platform_admin
         ? '__consolidated__'
-        : resolveConsolidatedOrBranchScope(ctx);
+        : resolveConsolidatedOrBranchScope(ctx, undefined);
       if (branchScope !== '__consolidated__' && existing.branch_id !== branchScope) {
         throw new GuardError(404, 'API_KEY_NOT_FOUND', 'Analytics API key not found in the active branch scope.');
       }
