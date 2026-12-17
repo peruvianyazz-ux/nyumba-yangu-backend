@@ -171,6 +171,24 @@ function resolveEventsBranchId(
   return resolved;
 }
 
+async function getEventsResourceBranchId(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  resourceId: string,
+  label: string
+): Promise<string> {
+  if (!EVENTS_BRANCH_TABLES.has(table)) {
+    throw new GuardError(500, 'INVALID_RESOURCE_TABLE', 'Unsupported Events ERP resource table.');
+  }
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<{ branch_id: string | null }>();
+  if (!row) throw new GuardError(404, 'RESOURCE_NOT_FOUND', `${label} not found.`);
+  return String(row.branch_id || 'main');
+}
+
 function scopeEventsIdempotencyKey(branchId: string, operation: string, key: string): string {
   return `events-erp:${branchId}:${operation}:${key}`;
 }
