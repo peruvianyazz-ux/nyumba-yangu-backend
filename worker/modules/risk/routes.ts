@@ -1238,13 +1238,10 @@ export const riskModule: WorkerModule = {
         await ensureRiskSchema(env.DB, env);
 
         const body = await readJsonBody(request);
-        const idempotencyKey = requireIdempotencyKey(request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'ledger.post', branchId);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const legalEntityId = resolveLegalEntityId(ctx, branchId);
         const entryDate = cleanText(body.entry_date, 10) || todayIsoDate();
@@ -1252,6 +1249,11 @@ export const riskModule: WorkerModule = {
         if (!Number.isFinite(deltaMinor) || deltaMinor === 0) {
           throw new GuardError(400, 'INVALID_ECL_DELTA', 'delta_minor must be a non-zero integer.');
         }
+        const idempotencyKey = await scopeRiskIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'ecl-provision:post'
+        );
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         const actor = effectiveActorUid(ctx);
         const nowIso = new Date().toISOString();
