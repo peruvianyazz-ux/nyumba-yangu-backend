@@ -364,3 +364,17 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Inspect existing E2E coverage and add second-branch regression tests for bootstrap/report isolation, catalogue vs. operational records, cross-branch ISBN/stationery/order references, consignment sale/return/settlement and deposit/fulfilment actions.
 - Validation has not yet been run for School & Bookshop. Do not change matrix counts until branch-isolation tests and full CI pass.
 - Current resource-level inventory: **757/891 verified; 134 TODO remain**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
+
+
+## COMPLETED 04B-32 — School & Bookshop ERP (14 routes)
+- Secured all 14 routes across bootstrap, policies, shared ISBN catalogue operations, course catalogues, stationery, consignment and school orders. Bootstrap now filters branch-owned records and policies by the selected branch with the existing main/global fallback; shared ISBN and vendor SKU catalogue semantics remain explicit.
+- Restricted ISBN import, metadata/stock edits and obsolescence write-downs to consolidated access. Branch users retain branch-owned stationery, course, consignment and order workflows.
+- Validated direct-ID parent ownership before replay or mutation for stationery adjustments, consignment sale/return/settlement and school-order deposit/fulfilment. Nested course stationery/ISBN references, school-order catalogue/line references and consignment batch references are checked against their owning business/branch.
+- Added branch-qualified stock/order writes, branch-aware permission evaluation using canonical RBAC keys, policy/course/stationery ID collision checks, and branch/operation/resource-scoped idempotency. Branch-only bootstrap and transaction paths do not seed global bookshop policy defaults.
+- Regression coverage: `tests/school-bookshop.test.ts` verifies branch-filtered bootstrap, same-key cross-branch writes, cross-branch ID/reference rejection, branch-local staff access, shared ISBN write restrictions, and foreign-branch consignment/order direct-ID denial without mutation.
+- Full GitHub Actions run **#897** (`50022615941`) passed on head `7fd46750b447def7d8a9602731c14583f0ad9928`: frozen dependency install, environment isolation, secret scan, dependency audit, migration check, Firestore rules lint, TypeScript typecheck, **697/697 JavaScript/TypeScript tests**, Python analytics tests, production frontend build and Cloudflare Worker dry run.
+- Resource-level inventory: **771/891 verified; 120 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-32-school-bookshop.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
+
+**Next: 04B-33 — Equipment Rental ERP (12 routes).**
