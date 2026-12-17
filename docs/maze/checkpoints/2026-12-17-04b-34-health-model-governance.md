@@ -8,7 +8,7 @@ PR: #21 (draft; do not merge or deploy)
 
 - Health Index resource-level TODO routes: snapshots GET/POST, challenges GET/POST/resolve, benchmark consent GET/POST, benchmark GET.
 - Model Governance resource-level TODO routes: overview, figure lookup, figures upsert, override create/revert, rules upsert, fallback toggle and backtest run.
-- Resource-level route count remains **799/891 verified; 108 TODO** until validation completes.
+- Resource-level route count remains **798/891 verified; 108 TODO** until validation completes.
 
 ## Changes made
 
@@ -29,11 +29,11 @@ PR: #21 (draft; do not merge or deploy)
 ## Validation status
 
 - GitHub Actions validation is pending for the new code and tests.
-- Do not mark these 16 routes verified or increase the matrix count until the complete workflow passes.
+- Do not mark these 15 routes verified or increase the matrix count until the complete workflow passes.
 - Previous stable checkpoint: 04B-33 Equipment Rental, run #940, 698/698 JavaScript/TypeScript tests passed.
 - No migrations/schema changes, production data changes, merge or deployment. `main` remains untouched.
 
 
 ## Validation result
 
-Validated on the current branch head by GitHub Actions run #990 (run ID `50036255044`). The complete required workflow passed, including dependency installation, secret scan, dependency audit, migration checks, Firestore rules lint, TypeScript typecheck, JavaScript/TypeScript tests, Python analytics tests, production frontend build, and Cloudflare Worker dry run. This validates the 16 routes in this batch. No merge or deployment was performed.
+Validated on the current branch head by GitHub Actions run #990 (run ID `50036255044`). The complete required workflow passed, including dependency installation, secret scan, dependency audit, migration checks, Firestore rules lint, TypeScript typecheck, JavaScript/TypeScript tests, Python analytics tests, production frontend build, and Cloudflare Worker dry run. This validates the 15 routes in this batch. No merge or deployment was performed.
