@@ -1356,6 +1356,7 @@ export const equipmentRentalModule: WorkerModule = {
         0,
         Math.trunc(Number(body.deposit_held_minor ?? depositRequiredMinor))
       );
+      if (depositHeldMinor > 0) requirePermission(ctx, 'ledger.post', branchId);
       const depositMethod = parsePaymentMethod(body.deposit_method, 'mpesa');
       const requestedStatus = String(body.status || 'ACTIVE_OUT').trim().toUpperCase();
       const contractStatus = requestedStatus === 'RESERVED' ? 'RESERVED' : 'ACTIVE_OUT';
@@ -2142,6 +2143,7 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
@@ -2382,6 +2384,7 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      requirePermission(ctx, 'ledger.post', branchId);
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
@@ -2822,6 +2825,7 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      requirePermission(ctx, 'ledger.post', branchId);
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
@@ -3178,6 +3182,8 @@ export const equipmentRentalModule: WorkerModule = {
 
       const transitioningToCompleted =
         nextStatus === 'COMPLETED' && existingMaint?.status !== 'COMPLETED';
+
+      if (transitioningToCompleted && totalCostMinor > 0) requirePermission(ctx, 'ledger.post', branchId);
 
       if (transitioningToCompleted && totalCostMinor > 0 && !journalId) {
         try {
