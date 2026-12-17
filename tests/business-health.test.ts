@@ -620,3 +620,86 @@ test('worker endpoints enforce tenancy, idempotency, challenges, and >=10 opt-in
     sqlite.close();
   }
 });
+
+
+test('health-index snapshots and challenges isolate branch reads, parent links and idempotency replay', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  try {
+    seedVendorTenant(sqlite, {
+      uid: 'biz_health_branch',
+      username: 'healthbranch',
+      token: 'tok_health_branch',
+    });
+    const now = new Date().toISOString();
+    sqlite.prepare(`
+      INSERT INTO branches (business_id, id, legal_entity_id, code, name, county, is_default, active, created_at, updated_at)
+      VALUES (?, 'branch_b', ?, 'BR-B', 'Branch B', 'Nairobi', 0, 1, ?, ?)
+    `).run('biz_health_branch', 'le_biz_health_branch', now, now);
+
+    const mainSnap = await apiReq(env, 'POST', '/api/v2/health-index/snapshots', 'tok_health_branch', {
+      assessment: { branch_id: 'main', as_of_date: '2026-12-17', period_ym: '2026-12', pillars: [] },
+    }, 'shared-snapshot-key');
+    const branchBSnap = await apiReq(env, 'POST', '/api/v2/health-index/snapshots', 'tok_health_branch', {
+      assessment: { branch_id: 'branch_b', as_of_date: '2026-12-17', period_ym: '2026-12', pillars: [] },
+    }, 'shared-snapshot-key');
+    assert.equal(mainSnap.status, 200, JSON.stringify(mainSnap.json));
+    assert.equal(branchBSnap.status, 200, JSON.stringify(branchBSnap.json));
+    const mainSnapshotId = String((mainSnap.json.snapshot as { id: string }).id);
+    const branchBSnapshotId = String((branchBSnap.json.snapshot as { id: string }).id);
+    assert.notEqual(mainSnapshotId, branchBSnapshotId);
+    assert.equal((mainSnap.json.snapshot as { branch_id: string }).branch_id, 'main');
+    assert.equal((branchBSnap.json.snapshot as { branch_id: string }).branch_id, 'branch_b');
+
+    const mainChallenge = await apiReq(env, 'POST', '/api/v2/health-index/challenges', 'tok_health_branch', {
+      branch_id: 'main',
+      snapshot_id: mainSnapshotId,
+      pillar_key: 'INVENTORY_HEALTH',
+      indicator_key: 'main-stock',
+      challenge_type: 'MISSING_DATA',
+      reason: 'Main branch stocktake evidence is pending.',
+    }, 'shared-challenge-key');
+    const branchBChallenge = await apiReq(env, 'POST', '/api/v2/health-index/challenges', 'tok_health_branch', {
+      branch_id: 'branch_b',
+      snapshot_id: branchBSnapshotId,
+      pillar_key: 'INVENTORY_HEALTH',
+      indicator_key: 'branch-b-stock',
+      challenge_type: 'MISSING_DATA',
+      reason: 'Branch B stocktake evidence is pending.',
+    }, 'shared-challenge-key');
+    assert.equal(mainChallenge.status, 200, JSON.stringify(mainChallenge.json));
+    assert.equal(branchBChallenge.status, 200, JSON.stringify(branchBChallenge.json));
+    const mainChallengeId = String((mainChallenge.json.challenge as { id: string }).id);
+    const branchBChallengeId = String((branchBChallenge.json.challenge as { id: string }).id);
+    assert.notEqual(mainChallengeId, branchBChallengeId);
+
+    const wrongParent = await apiReq(env, 'POST', '/api/v2/health-index/challenges', 'tok_health_branch', {
+      branch_id: 'branch_b',
+      snapshot_id: mainSnapshotId,
+      pillar_key: 'INVENTORY_HEALTH',
+      indicator_key: 'foreign-snapshot',
+      challenge_type: 'MISSING_DATA',
+      reason: 'Must reject a snapshot owned by another branch.',
+    }, 'wrong-snapshot-branch');
+    assert.equal(wrongParent.status, 404);
+
+    const mainList = await apiReq(env, 'GET', '/api/v2/health-index/challenges?branch_id=main', 'tok_health_branch');
+    const branchBList = await apiReq(env, 'GET', '/api/v2/health-index/challenges?branch_id=branch_b', 'tok_health_branch');
+    assert.equal(mainList.status, 200);
+    assert.equal(branchBList.status, 200);
+    assert.deepEqual((mainList.json.challenges as Array<{ id: string }>).map((x) => x.id), [mainChallengeId]);
+    assert.deepEqual((branchBList.json.challenges as Array<{ id: string }>).map((x) => x.id), [branchBChallengeId]);
+
+    const mainResolved = await apiReq(env, 'POST', `/api/v2/health-index/challenges/${mainChallengeId}/resolve`, 'tok_health_branch', {
+      status: 'RESOLVED', resolution_note: 'Main branch evidence reviewed.',
+    }, 'shared-resolve-key');
+    const branchBResolved = await apiReq(env, 'POST', `/api/v2/health-index/challenges/${branchBChallengeId}/resolve`, 'tok_health_branch', {
+      status: 'RESOLVED', resolution_note: 'Branch B evidence reviewed.',
+    }, 'shared-resolve-key');
+    assert.equal(mainResolved.status, 200, JSON.stringify(mainResolved.json));
+    assert.equal(branchBResolved.status, 200, JSON.stringify(branchBResolved.json));
+    assert.equal((mainResolved.json.challenge as { id: string }).id, mainChallengeId);
+    assert.equal((branchBResolved.json.challenge as { id: string }).id, branchBChallengeId);
+  } finally {
+    sqlite.close();
+  }
+});
