@@ -837,7 +837,7 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   const partnerAlertsRead = await callApi(env, {
     method: 'GET',
     path: '/api/v2/price-intelligence/alerts',
-    token: 'tok_partner_1',
+    token: 'tok_partner_2',
   });
   assert.equal(partnerAlertsRead.status, 200);
   const partnerAlerts = partnerAlertsRead.json.alerts as Array<Record<string, unknown>>;
@@ -847,7 +847,7 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   const foreignAlertUpdate = await callApi(env, {
     method: 'PATCH',
     path: `/api/v2/price-intelligence/alerts/${String(sellerAlert.id)}`,
-    token: 'tok_partner_1',
+    token: 'tok_partner_2',
     idempotencyKey: 'foreign-alert-update',
     body: { status: 'PAUSED' },
   });
@@ -873,7 +873,7 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   const partnerEvaluation = await callApi(env, {
     method: 'POST',
     path: '/api/v2/price-intelligence/alerts/evaluate',
-    token: 'tok_partner_1',
+    token: 'tok_partner_2',
     body: { canonical_id: canonId, owner_uid: 'biz_seller_1' },
   });
   assert.equal(partnerEvaluation.status, 200);
@@ -907,7 +907,7 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   const foreignDeliveryRead = await callApi(env, {
     method: 'POST',
     path: `/api/v2/price-intelligence/alerts/deliveries/${sellerDeliveryId}/read`,
-    token: 'tok_partner_1',
+    token: 'tok_partner_2',
     body: {},
   });
   assert.equal(foreignDeliveryRead.status, 200);
