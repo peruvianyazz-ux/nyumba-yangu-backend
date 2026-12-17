@@ -209,6 +209,22 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   const tokenB = 'tok_hlkf_tenant_b';
   seedTenant(sqlite, { uid: 'biz_hlkf_a', username: 'nyumba_living', token: tokenA, businessType: 'Furniture' });
   seedTenant(sqlite, { uid: 'biz_hlkf_b', username: 'other_decor', token: tokenB, businessType: 'Home Accessories' });
+  const profileRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('biz_hlkf_a') as { vendor_profile: string };
+  const profile = JSON.parse(profileRow.vendor_profile) as Record<string, unknown>;
+  profile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(profile), 'biz_hlkf_a');
+  const branchNow = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'branch_b', ?, 'B', 'Branch B Home & Kitchen', 0, 1, ?, ?)\`)
+    .run('biz_hlkf_a', 'ent_biz_hlkf_a', branchNow, branchNow);
+  for (const skuId of ['biz_hlkf_a_sku_pot24', 'biz_hlkf_a_sku_lid24', 'biz_hlkf_a_sku_mvule']) {
+    sqlite.prepare(`INSERT INTO vendor_stock_levels (
+      business_id, sku_id, branch_id, warehouse_id, qty, initial_qty, updated_at
+    ) VALUES (?, ?, 'branch_b', 'default', 20, 20, ?)\`)
+      .run('biz_hlkf_a', skuId, branchNow);
+  }
 
   // 1. Bootstrap seeds NEEDS_VERIFICATION policies; verify updating a policy works
   const boot1 = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/bootstrap');
