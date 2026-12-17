@@ -60,9 +60,9 @@ export const UiPreferencesPanel: React.FC = () => {
                 type="button"
                 aria-pressed={selected}
                 onClick={() => save({ theme: value })}
-                className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#315B46] ${
                   selected
-                    ? 'border-[#1F5FCF] bg-blue-50 text-[#1F5FCF]'
+                    ? 'border-[#315B46] bg-[#EDF3EE] text-[#244C39]'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
