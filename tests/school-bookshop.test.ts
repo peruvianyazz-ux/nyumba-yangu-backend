@@ -220,6 +220,23 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
       VALUES (?, 'branch_b', ?, 'B', 'Branch B Bookshop', 0, 1, ?, ?)`)
       .run('biz_school_authz', 'ent_biz_school_authz', now, now);
 
+    const policyB = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/policies', {
+      branch_id: 'branch_b', id: 'policy_branch_b', rule_key: 'SCHOOL_ORDER_MIN_DEPOSIT_BPS', value_int: 3500,
+    }, { idemKey: 'policy-branch-b' });
+    assert.equal(policyB.status, 201);
+    const policyIdCollision = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/policies', {
+      branch_id: 'main', id: 'policy_branch_b', rule_key: 'SCHOOL_ORDER_MIN_DEPOSIT_BPS', value_int: 1000,
+    }, { idemKey: 'policy-cross-branch-id' });
+    assert.equal(policyIdCollision.status, 409);
+
+    sqlite.prepare(`INSERT INTO bookshop_isbn_catalogue (
+      id, business_id, branch_id, isbn_13, title, publisher, author, edition,
+      academic_level, created_at, updated_at
+    ) VALUES (?, ?, 'main', ?, ?, ?, ?, ?, 'GENERAL_REFERENCE', ?, ?)`).run(
+      'isbn_shared_school', 'biz_school_authz', '9780306406157', 'Shared Reference Book',
+      'Shared Publisher', 'Shared Author', '1st', now, now
+    );
+
     const mainItem = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/stationery', {
       branch_id: 'main', name: 'Main Exercise Book', item_code: 'MAIN-EX-01',
       category: 'EXERCISE_BOOKS', stock_qty: 12, unit_cost_minor: 100, sell_price_minor: 150,
@@ -295,8 +312,19 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     const batchBId = (consignmentB.json.batch as { id: string }).id;
 
     seedTestStaff(sqlite, { businessId: 'biz_school_authz', staffId: 'stf_school_main', role: 'manager' });
+    seedTestStaff(sqlite, { businessId: 'biz_school_authz', staffId: 'stf_school_accountant', role: 'accountant' });
     sqlite.prepare(`UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main'
-      WHERE business_id = ? AND staff_id = ?`).run('biz_school_authz', 'stf_school_main');
+      WHERE business_id = ? AND staff_id IN (?, ?)`).run('biz_school_authz', 'stf_school_main', 'stf_school_accountant');
+
+    const foreignIsbnEntry = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/isbn/entry', {
+      id: 'isbn_shared_school', stock_qty: 100,
+    }, { idemKey: 'branch-isbn-entry', staffId: 'stf_school_main', staffRole: 'manager' });
+    assert.equal(foreignIsbnEntry.status, 403);
+
+    const foreignIsbnWritedown = await apiCall(env, 'tok_school_authz', 'POST',
+      '/api/v2/school-bookshop/isbn/isbn_shared_school/obsolescence-writedown',
+      { qty: 1 }, { idemKey: 'branch-isbn-writedown', staffId: 'stf_school_accountant', staffRole: 'accountant' });
+    assert.equal(foreignIsbnWritedown.status, 403);
 
     const foreignStationeryAdjustment = await apiCall(env, 'tok_school_authz', 'POST',
       `/api/v2/school-bookshop/stationery/${branchBItemId}/adjust`,
@@ -305,22 +333,22 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
 
     const foreignConsignmentSale = await apiCall(env, 'tok_school_authz', 'POST',
       `/api/v2/school-bookshop/consignment/batches/${batchBId}/sale-return`,
-      { event_type: 'SALE', qty: 1 }, { idemKey: 'foreign-consignment-sale', staffId: 'stf_school_main', staffRole: 'manager' });
+      { event_type: 'SALE', qty: 1 }, { idemKey: 'foreign-consignment-sale', staffId: 'stf_school_accountant', staffRole: 'accountant' });
     assert.equal(foreignConsignmentSale.status, 403);
 
     const foreignConsignmentSettlement = await apiCall(env, 'tok_school_authz', 'POST',
       '/api/v2/school-bookshop/consignment/settlements',
-      { batch_id: batchBId }, { idemKey: 'foreign-consignment-settlement', staffId: 'stf_school_main', staffRole: 'manager' });
+      { batch_id: batchBId }, { idemKey: 'foreign-consignment-settlement', staffId: 'stf_school_accountant', staffRole: 'accountant' });
     assert.equal(foreignConsignmentSettlement.status, 403);
 
     const foreignDeposit = await apiCall(env, 'tok_school_authz', 'POST',
       `/api/v2/school-bookshop/school-orders/${orderBId}/deposit`,
-      { deposit_minor: 100 }, { idemKey: 'foreign-order-deposit', staffId: 'stf_school_main', staffRole: 'manager' });
+      { deposit_minor: 100 }, { idemKey: 'foreign-order-deposit', staffId: 'stf_school_accountant', staffRole: 'accountant' });
     assert.equal(foreignDeposit.status, 403);
 
     const foreignFulfillment = await apiCall(env, 'tok_school_authz', 'POST',
       `/api/v2/school-bookshop/school-orders/${orderBId}/fulfill`,
-      {}, { idemKey: 'foreign-order-fulfill', staffId: 'stf_school_main', staffRole: 'manager' });
+      {}, { idemKey: 'foreign-order-fulfill', staffId: 'stf_school_accountant', staffRole: 'accountant' });
     assert.equal(foreignFulfillment.status, 403);
 
     const foreignIsbnImport = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/isbn/import', {
