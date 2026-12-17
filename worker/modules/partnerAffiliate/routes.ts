@@ -1068,8 +1068,19 @@ export const partnerAffiliateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales:write', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('conversion:reverse:' + params.id, branchId, rawIdemKey);
-
+      const existingConversion = await env.DB.prepare(
+        'SELECT id, partner_id FROM partner_conversions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
+      ).bind(params.id, businessId, branchId).first<{ id: string; partner_id: string }>();
+      if (!existingConversion) {
+        throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
+      }
+      const conversionPartner = await getPartnerByIdScoped(env.DB, businessId, existingConversion.partner_id);
+      assertPartnerBranch(conversionPartner, branchId);
+      const idemKey = scopePartnerIdempotencyKey(
+        `conversion:reverse:${existingConversion.id}:${conversionPartner.id}`,
+        branchId,
+        rawIdemKey
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
 
