@@ -732,6 +732,13 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
               </div>
 
               {/* Rename Username with explicit release warning */}
+              <details className="rounded-xl border border-slate-200 bg-white group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-slate-900 [&::-webkit-details-marker]:hidden">
+                  <span>Username</span>
+                  <span className="text-xs font-medium text-slate-500 group-open:hidden">@{session.username} · Expand</span>
+                  <span className="hidden text-xs text-slate-500 group-open:inline">Collapse</span>
+                </summary>
+                <div className="border-t border-slate-200 p-4">
               <form
                 onSubmit={handleRename}
                 className="p-4 rounded-xl border border-slate-200 space-y-3"
@@ -760,8 +767,17 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </button>
                 </div>
               </form>
+                </div>
+              </details>
 
               {/* Active Signed-in Devices */}
+              <details className="rounded-xl border border-slate-200 bg-white group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-slate-900 [&::-webkit-details-marker]:hidden">
+                  <span>Signed-in devices ({activeSessions.length})</span>
+                  <span className="text-xs font-medium text-slate-500 group-open:hidden">Expand</span>
+                  <span className="hidden text-xs text-slate-500 group-open:inline">Collapse</span>
+                </summary>
+                <div className="border-t border-slate-200 p-4">
               <div className="p-4 rounded-xl border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -808,6 +824,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </div>
                 )}
               </div>
+                </div>
+              </details>
 
               {/* Optional Zero-Knowledge Encrypted Vault & Binary R2 Attachments */}
               <div className="p-4 rounded-xl border border-slate-200 space-y-3 bg-slate-50/60">
