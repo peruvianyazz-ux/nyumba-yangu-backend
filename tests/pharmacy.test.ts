@@ -420,6 +420,15 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
   }, { idemKey: 'pharmacy-branch-b-cold-chain' });
   assert.equal(branchBColdChain.status, 201);
   assert.deepEqual(branchBColdChain.json.affected_batch_ids, [branchBBatch.id]);
+  const branchBColdLog = branchBColdChain.json.log as { id: string };
+  const foreignColdChainAck = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/cold-chain/' + branchBColdLog.id + '/ack?branch_id=main', {
+    corrective_action: 'Unauthorized main-branch acknowledgement',
+  }, { idemKey: 'pharmacy-foreign-cold-chain-ack' });
+  assert.equal(foreignColdChainAck.status, 404);
+  const branchBColdChainAck = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/cold-chain/' + branchBColdLog.id + '/ack?branch_id=branch_b', {
+    corrective_action: 'Branch B fridge checked and quarantined affected stock',
+  }, { idemKey: 'pharmacy-branch-b-cold-chain-ack' });
+  assert.equal(branchBColdChainAck.status, 200);
   const branchBBatchAfterExcursion = sqlite.prepare(
     'SELECT status FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ?'
   ).get(branchBBatch.id, 'biz_pharm_a', 'branch_b') as { status: string };
@@ -456,6 +465,42 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
     items: [{ medicine_id: medOtc.id, qty: 1 }],
   }, { idemKey: 'pharmacy-foreign-patient-dispense' });
   assert.equal(foreignPatientDispense.status, 404);
+
+  const branchBOtcBatch = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/batches?branch_id=branch_b', {
+    medicine_id: medOtc.id,
+    batch_no: 'OTC-BR-REC-01',
+    expiry_date: '2028-04-01',
+    initial_qty: 5,
+    unit_cost_minor: 5000,
+    unit_price_minor: 10000,
+    payment_method: 'cash',
+  }, { idemKey: 'pharmacy-branch-b-otc-batch' });
+  assert.equal(branchBOtcBatch.status, 201);
+  const branchBOtcBatchId = (branchBOtcBatch.json.batch as { id: string }).id;
+  const branchBDispense = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/dispense?branch_id=branch_b', {
+    patient_id: 'patient_branch_b',
+    payment_method: 'cash',
+    items: [{ medicine_id: medOtc.id, qty: 1 }],
+  }, { idemKey: 'pharmacy-branch-b-dispense' });
+  assert.equal(branchBDispense.status, 201);
+  const branchBRecall = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/recalls?branch_id=branch_b', {
+    batch_id: branchBOtcBatchId,
+    recall_reason: 'Branch B supplier recall',
+  }, { idemKey: 'pharmacy-branch-b-recall' });
+  assert.equal(branchBRecall.status, 201);
+  const branchBRecallId = (branchBRecall.json.recall as { id: string }).id;
+  const branchBNotif = (branchBRecall.json.affected_notifications as Array<{ id: string }>)[0];
+  assert.ok(branchBNotif?.id);
+  const foreignRecallNotification = await apiCall(env, 'tok_pharm_a', 'POST',
+    '/api/v2/pharmacy/recalls/' + branchBRecallId + '/notifications/' + branchBNotif.id + '?branch_id=main',
+    { status: 'CONTACTED' },
+    { idemKey: 'pharmacy-foreign-recall-notification' });
+  assert.equal(foreignRecallNotification.status, 404);
+  const branchBRecallNotification = await apiCall(env, 'tok_pharm_a', 'POST',
+    '/api/v2/pharmacy/recalls/' + branchBRecallId + '/notifications/' + branchBNotif.id + '?branch_id=branch_b',
+    { status: 'CONTACTED' },
+    { idemKey: 'pharmacy-branch-b-recall-notification' });
+  assert.equal(branchBRecallNotification.status, 200);
 
   // 5. Patient with Penicillin Allergy + Prescription with R2 Attachment + Refills
   const patRes = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/patients', {
