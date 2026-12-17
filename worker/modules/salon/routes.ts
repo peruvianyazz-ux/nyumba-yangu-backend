@@ -2266,7 +2266,7 @@ export const salonModule: WorkerModule = {
                 .prepare(
                   `UPDATE salon_appointment_deposits
                    SET status = 'FORFEITED'
-                   WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
+                   WHERE business_id = ? AND branch_id = ? AND appointment_id = ? AND status = 'HELD'`
                 )
                 .bind(businessId, branchId, appt.id)
             );
@@ -2465,7 +2465,7 @@ export const salonModule: WorkerModule = {
       const serviceIds = apptLines.map((l) => l.service_id);
       const consumablesRes = await env.DB
         .prepare('SELECT c.* FROM salon_service_consumables c INNER JOIN salon_services s ON s.business_id = c.business_id AND s.id = c.service_id WHERE c.business_id = ? AND s.branch_id = ? LIMIT 300')
-        .bind(businessId)
+        .bind(businessId, branchId)
         .all<SalonServiceConsumableRecord>();
       const consumablesByService = new Map<string, SalonServiceConsumableRecord[]>();
       for (const c of consumablesRes.results || []) {
