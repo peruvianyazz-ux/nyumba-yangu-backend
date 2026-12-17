@@ -641,9 +641,9 @@ export const ispModule: WorkerModule = {
           }
           const nextPlanId = cleanText(body.plan_id, 80) || existing.plan_id;
           const plan = await ctx.env.DB.prepare(
-            `SELECT id, connection_type FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
+            `SELECT id, connection_type FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1`
           )
-            .bind(businessId, branchId, nextPlanId)
+            .bind(businessId, nextPlanId)
             .first<{ id: string; connection_type: IspConnectionType }>();
           if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found.');
 
@@ -714,7 +714,7 @@ export const ispModule: WorkerModule = {
         const plan = await ctx.env.DB.prepare(
           `SELECT id, connection_type FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, branchId, planId)
+          .bind(businessId, planId)
           .first<{ id: string; connection_type: IspConnectionType }>();
         if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found.');
 
@@ -1246,9 +1246,9 @@ export const ispModule: WorkerModule = {
         if (!sub) throw new GuardError(404, 'SUBSCRIBER_NOT_FOUND', 'Subscriber not found.');
 
         const plan = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, branchId, sub.plan_id)
+          .bind(businessId, sub.plan_id)
           .first<IspPlanRecord>();
         if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Subscriber plan not found.');
 
@@ -1740,7 +1740,7 @@ export const ispModule: WorkerModule = {
         const planId = cleanText(body.plan_id, 80);
         if (planId) {
           const plan = await ctx.env.DB.prepare(
-            'SELECT id FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+            'SELECT id FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1'
           ).bind(businessId, branchId, planId).first<{ id: string }>();
           if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found in this branch.');
         }
@@ -2532,8 +2532,8 @@ export const ispModule: WorkerModule = {
           )
             .bind(businessId, branchId)
             .all<IspSubscriberRecord>(),
-          ctx.env.DB.prepare(`SELECT * FROM isp_plans WHERE business_id = ? AND branch_id = ? LIMIT 100`)
-            .bind(businessId, branchId)
+          ctx.env.DB.prepare(`SELECT * FROM isp_plans WHERE business_id = ? LIMIT 100`)
+            .bind(businessId)
             .all<IspPlanRecord>(),
           ctx.env.DB.prepare(
             `SELECT * FROM isp_invoices WHERE business_id = ? AND branch_id = ? AND status IN ('OPEN', 'PARTIAL') AND balance_minor > 0 ORDER BY issue_date DESC LIMIT 300`
@@ -2556,7 +2556,7 @@ export const ispModule: WorkerModule = {
         if (planFilterId) {
           const plan = await ctx.env.DB.prepare(
             'SELECT id FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
-          ).bind(businessId, branchId, planFilterId).first<{ id: string }>();
+          ).bind(businessId, planFilterId).first<{ id: string }>();
           if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found in this branch.');
         }
         const computed = computeOutageCustomerCredits({
