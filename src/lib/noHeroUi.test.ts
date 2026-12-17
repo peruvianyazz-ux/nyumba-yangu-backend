@@ -30,6 +30,13 @@ test('consumer page photography is kept out of hero/banner presentation', () => 
   assert.match(mall, /storeDetail\.banner_image_url/);
   assert.ok(css.includes('> div[class~="h-44"]'), 'shop cover image is not rendered as a page header');
 
+  const adConsole = fs.readFileSync(
+    path.join(root, 'src/components/adMarketplace/AdMarketplaceConsole.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(adConsole, /value: 'banner'|value: 'hero_banner'/);
+  assert.match(adConsole, /page banners are not offered/);
+
   const sponsoredSlot = fs.readFileSync(
     path.join(root, 'src/components/adMarketplace/SponsoredSlotStrip.tsx'),
     'utf8'
