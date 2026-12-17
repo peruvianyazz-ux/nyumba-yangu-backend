@@ -218,7 +218,9 @@ export const produceModule: WorkerModule = {
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
-      await ensureProduceDefaultsSeeded(env.DB, businessId, actorUid);
+      if (resolveConsolidatedOrBranchScope(ctx, undefined) === '__consolidated__') {
+        await ensureProduceDefaultsSeeded(env.DB, businessId, actorUid);
+      }
 
       const [
         policiesRes,
@@ -1010,9 +1012,9 @@ export const produceModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
       const [varItemsRes, vendorSkusRes] = await Promise.all([
         env.DB.prepare(
-          `SELECT * FROM produce_variable_items WHERE business_id = ? AND sku_id IN (${placeholders}) LIMIT 50`
+          `SELECT * FROM produce_variable_items WHERE business_id = ? AND branch_id = ? AND sku_id IN (${placeholders}) LIMIT 50`
         )
-          .bind(businessId, ...skuIds)
+          .bind(businessId, branchId, ...skuIds)
           .all<ProduceVariableItemRecord>(),
         env.DB.prepare(
           `SELECT id, name, sell_price_minor FROM vendor_skus WHERE business_id = ? AND id IN (${placeholders}) LIMIT 50`
