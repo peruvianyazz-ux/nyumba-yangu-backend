@@ -569,7 +569,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/apparel-fashion/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/apparel-fashion/collections": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/apparel-fashion/variants/bulk-grid": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
-  "POST /api/v2/apparel-fashion/markdowns": {"kind":"business","permission":"sales.discount","branchScope":"branch"},
+  "POST /api/v2/apparel-fashion/markdowns": {"kind":"business","permission":"sales.discount","branchScope":"branch","allowStarBranch":true},
   "POST /api/v2/apparel-fashion/markdowns/:id/apply": {"kind":"business","permission":"sales.discount","branchScope":"consolidated"},
   "POST /api/v2/apparel-fashion/documents/upload": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/apparel-fashion/specs": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
