@@ -793,3 +793,200 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
 
   sqlite.close();
 });
+
+
+test('Partner & Affiliate resource authorization isolates branch-owned partners, schedules, conversions and settlements', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  try {
+    seedAccount(sqlite, { uid: 'biz_partner_branch', username: 'partnerbranch', token: 'tok_partner_branch' });
+    const nowIso = new Date().toISOString();
+    sqlite.prepare(`
+      INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+      VALUES (?, 'branch_b', ?, 'BR-B', 'Branch B', 0, 1, ?, ?)
+    `).run('biz_partner_branch', 'ent_biz_partner_branch', nowIso, nowIso);
+    const vendorProfileRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+      .get('biz_partner_branch') as { vendor_profile: string };
+    const vendorProfile = JSON.parse(vendorProfileRow.vendor_profile) as Record<string, unknown>;
+    vendorProfile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(vendorProfile), 'biz_partner_branch');
+
+    const partnerBody = (branchId: string, code: string) => ({
+      branch_id: branchId,
+      partner_code: code,
+      name: code,
+      listing_type: 'partner',
+      status: 'ACTIVE',
+      feed_format: 'CSV',
+      deep_link_base_url: 'https://partner.example.com/go',
+      settlement_channel: 'bank',
+      idempotency_key: 'shared-partner-create',
+    });
+    const mainPartnerRes = await callApi(env, 'POST', '/api/v2/partners', {
+      token: 'tok_partner_branch', body: partnerBody('main', 'MAIN_PARTNER'),
+    });
+    const branchBPartnerRes = await callApi(env, 'POST', '/api/v2/partners', {
+      token: 'tok_partner_branch', body: partnerBody('branch_b', 'BRANCH_B_PARTNER'),
+    });
+    assert.equal(mainPartnerRes.status, 201, JSON.stringify(mainPartnerRes.json));
+    assert.equal(branchBPartnerRes.status, 201, JSON.stringify(branchBPartnerRes.json));
+    const mainPartner = mainPartnerRes.json.partner as { id: string; branch_id: string };
+    const branchBPartner = branchBPartnerRes.json.partner as { id: string; branch_id: string };
+    assert.notEqual(mainPartner.id, branchBPartner.id);
+    assert.equal(mainPartner.branch_id, 'main');
+    assert.equal(branchBPartner.branch_id, 'branch_b');
+
+    const mainRule = await callApi(env, 'POST', '/api/v2/partners/rules', {
+      token: 'tok_partner_branch',
+      body: {
+        branch_id: 'main', rule_key: 'PARTNER_DEFAULT_FRESHNESS_TTL_MINUTES',
+        value_int: 60, effective_from: '2026-12-01', idempotency_key: 'shared-partner-rule',
+      },
+    });
+    const branchBRule = await callApi(env, 'POST', '/api/v2/partners/rules', {
+      token: 'tok_partner_branch',
+      body: {
+        branch_id: 'branch_b', rule_key: 'PARTNER_DEFAULT_FRESHNESS_TTL_MINUTES',
+        value_int: 180, effective_from: '2026-12-01', idempotency_key: 'shared-partner-rule',
+      },
+    });
+    assert.equal(mainRule.status, 201, JSON.stringify(mainRule.json));
+    assert.equal(branchBRule.status, 201, JSON.stringify(branchBRule.json));
+    const ruleRows = sqlite.prepare(
+      'SELECT branch_id, value_int FROM partner_rules WHERE business_id = ? AND rule_key = ? ORDER BY branch_id'
+    ).all('biz_partner_branch', 'PARTNER_DEFAULT_FRESHNESS_TTL_MINUTES') as Array<{ branch_id: string; value_int: number }>;
+    assert.deepEqual(ruleRows.map((row) => ({ ...row })), [
+      { branch_id: 'branch_b', value_int: 180 },
+      { branch_id: 'main', value_int: 60 },
+    ]);
+
+    const wrongSchedule = await callApi(env, 'POST', '/api/v2/partners/schedules', {
+      token: 'tok_partner_branch',
+      body: {
+        branch_id: 'main', partner_id: branchBPartner.id, category: '*', rate_bps: 500,
+        effective_from: '2026-12-01', idempotency_key: 'wrong-branch-schedule',
+      },
+    });
+    assert.equal(wrongSchedule.status, 409);
+    const mainSchedule = await callApi(env, 'POST', '/api/v2/partners/schedules', {
+      token: 'tok_partner_branch',
+      body: {
+        branch_id: 'main', partner_id: mainPartner.id, category: '*', rate_bps: 500,
+        effective_from: '2026-12-01', idempotency_key: 'main-branch-schedule',
+      },
+    });
+    const branchBSchedule = await callApi(env, 'POST', '/api/v2/partners/schedules', {
+      token: 'tok_partner_branch',
+      body: {
+        branch_id: 'branch_b', partner_id: branchBPartner.id, category: '*', rate_bps: 500,
+        effective_from: '2026-12-01', idempotency_key: 'branch-b-schedule',
+      },
+    });
+    assert.equal(mainSchedule.status, 201, JSON.stringify(mainSchedule.json));
+    assert.equal(branchBSchedule.status, 201, JSON.stringify(branchBSchedule.json));
+
+    const patchBranchB = await callApi(env, 'PATCH', `/api/v2/partners/${branchBPartner.id}`, {
+      token: 'tok_partner_branch',
+      body: { name: 'Branch B Partner Updated', idempotency_key: 'patch-branch-b' },
+    });
+    assert.equal(patchBranchB.status, 200, JSON.stringify(patchBranchB.json));
+    const branchAfterPatch = sqlite.prepare(
+      'SELECT branch_id, name FROM partners WHERE id = ? AND business_id = ?'
+    ).get(branchBPartner.id, 'biz_partner_branch') as { branch_id: string; name: string };
+    assert.equal(branchAfterPatch.branch_id, 'branch_b');
+    assert.equal(branchAfterPatch.name, 'Branch B Partner Updated');
+
+    const wrongFeedImport = await callApi(env, 'POST', `/api/v2/partners/${branchBPartner.id}/feeds/import`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'main', format: 'CSV', payload: 'sku,title\nX,Test', idempotency_key: 'wrong-feed-branch' },
+    });
+    assert.equal(wrongFeedImport.status, 409);
+    const wrongEnqueue = await callApi(env, 'POST', `/api/v2/partners/${branchBPartner.id}/feeds/enqueue-sync`, {
+      token: 'tok_partner_branch', body: { branch_id: 'main', idempotency_key: 'wrong-enqueue-branch' },
+    });
+    assert.equal(wrongEnqueue.status, 409);
+    const wrongImages = await callApi(env, 'POST', `/api/v2/partners/${branchBPartner.id}/images/sync`, {
+      token: 'tok_partner_branch', body: { branch_id: 'main' },
+    });
+    assert.equal(wrongImages.status, 409);
+    const wrongClick = await callApi(env, 'POST', '/api/v2/partners/clicks/sign', {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'main', partner_id: branchBPartner.id, target_url: 'https://partner.example.com/item' },
+    });
+    assert.equal(wrongClick.status, 409);
+
+    const wrongPostback = await callApi(env, 'POST', '/api/v2/partners/postback', {
+      token: 'tok_partner_branch',
+      body: {
+        branch_id: 'main', partner_id: branchBPartner.id, external_order_id: 'WRONG-BRANCH-ORDER',
+        order_total_minor: 100000, idempotency_key: 'wrong-postback-branch',
+      },
+    });
+    assert.equal(wrongPostback.status, 409);
+
+    const reportCsv = (orderId: string) => [
+      'external_order_id,order_total_minor,commission_minor,category,status,converted_at',
+      `${orderId},100000,5000,General,APPROVED,${nowIso}`,
+    ].join('\n');
+    const mainImport = await callApi(env, 'POST', `/api/v2/partners/${mainPartner.id}/conversions/import`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'main', format: 'CSV', payload: reportCsv('MAIN-ORDER'), idempotency_key: 'shared-conversion-import' },
+    });
+    const branchBImport = await callApi(env, 'POST', `/api/v2/partners/${branchBPartner.id}/conversions/import`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'branch_b', format: 'CSV', payload: reportCsv('BRANCH-B-ORDER'), idempotency_key: 'shared-conversion-import' },
+    });
+    assert.equal(mainImport.status, 201, JSON.stringify(mainImport.json));
+    assert.equal(branchBImport.status, 201, JSON.stringify(branchBImport.json));
+    const branchBConversion = sqlite.prepare(
+      'SELECT id FROM partner_conversions WHERE business_id = ? AND partner_id = ? AND branch_id = ? LIMIT 1'
+    ).get('biz_partner_branch', branchBPartner.id, 'branch_b') as { id: string };
+
+    const wrongConversionImport = await callApi(env, 'POST', `/api/v2/partners/${branchBPartner.id}/conversions/import`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'main', format: 'CSV', payload: reportCsv('FOREIGN-ORDER'), idempotency_key: 'wrong-conversion-branch' },
+    });
+    assert.equal(wrongConversionImport.status, 409);
+    const wrongReverse = await callApi(env, 'POST', `/api/v2/partners/conversions/${branchBConversion.id}/reverse`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'main', reason: 'Must not reverse another branch.', idempotency_key: 'wrong-reverse-branch' },
+    });
+    assert.equal(wrongReverse.status, 404);
+    const branchBReverse = await callApi(env, 'POST', `/api/v2/partners/conversions/${branchBConversion.id}/reverse`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'branch_b', reason: 'Branch B return.', idempotency_key: 'shared-reverse-key' },
+    });
+    assert.equal(branchBReverse.status, 200, JSON.stringify(branchBReverse.json));
+
+    const wrongReconImport = await callApi(env, 'POST', `/api/v2/partners/${branchBPartner.id}/reconciliations/import`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'main', period_ym: nowIso.slice(0, 7), format: 'CSV', payload: reportCsv('BRANCH-B-ORDER'), idempotency_key: 'wrong-recon-branch' },
+    });
+    assert.equal(wrongReconImport.status, 409);
+    const reconCsv = [
+      'external_order_id,order_total_minor,commission_minor,status,converted_at',
+      `BRANCH-B-ORDER,100000,5000,APPROVED,${nowIso}`,
+    ].join('\n');
+    const reconImport = await callApi(env, 'POST', `/api/v2/partners/${branchBPartner.id}/reconciliations/import`, {
+      token: 'tok_partner_branch',
+      body: {
+        branch_id: 'branch_b', period_ym: nowIso.slice(0, 7), statement_ref: 'BRANCH-B-STMT',
+        format: 'CSV', payload: reconCsv, idempotency_key: 'branch-b-recon-import',
+      },
+    });
+    assert.equal(reconImport.status, 201, JSON.stringify(reconImport.json));
+    const recon = reconImport.json.reconciliation as { id: string };
+    const wrongSettle = await callApi(env, 'POST', `/api/v2/partners/reconciliations/${recon.id}/settle`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'main', amount_minor: 5000, idempotency_key: 'wrong-settle-branch' },
+    });
+    assert.equal(wrongSettle.status, 404);
+    const branchBSettle = await callApi(env, 'POST', `/api/v2/partners/reconciliations/${recon.id}/settle`, {
+      token: 'tok_partner_branch',
+      body: { branch_id: 'branch_b', amount_minor: 5000, settlement_channel: 'bank', idempotency_key: 'branch-b-settle' },
+    });
+    assert.equal(branchBSettle.status, 200, JSON.stringify(branchBSettle.json));
+  } finally {
+    sqlite.close();
+  }
+});
