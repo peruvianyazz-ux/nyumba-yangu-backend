@@ -83,6 +83,13 @@ function assertBranchBelongsToBusiness(ctx: BusinessContext, branchId: unknown):
   return resolveTenantBranchId(ctx, branchId);
 }
 
+function assertResourceBranch(authorizedBranchId: string, resourceBranchId: unknown, resourceName: string): void {
+  const storedBranchId = typeof resourceBranchId === 'string' && resourceBranchId.trim() ? resourceBranchId.trim() : 'main';
+  if (storedBranchId !== authorizedBranchId) {
+    throw new GuardError(403, 'FORBIDDEN', `${resourceName} belongs to a different branch.`);
+  }
+}
+
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text();
   if (!text.trim()) return {};
@@ -594,9 +601,6 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const fromId = cleanText(body.from_cost_centre_id, 64);
       const toId = cleanText(body.to_cost_centre_id, 64);
       const amountMinor = toInt(body.amount_minor);
@@ -620,6 +624,10 @@ export const costAccountingModule: WorkerModule = {
       if (!fromRow || !toRow) {
         throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'Source or destination cost centre not found.');
       }
+      assertResourceBranch(branchId, fromRow.branch_id, 'Source cost centre');
+      assertResourceBranch(branchId, toRow.branch_id, 'Destination cost centre');
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const entryDate = cleanText(body.entry_date, 10) || new Date().toISOString().slice(0, 10);
       const periodYm = periodYmFromDate(entryDate);
@@ -1358,12 +1366,22 @@ export const costAccountingModule: WorkerModule = {
         ctx.branch_legal_entity_map[branchId] ||
         ctx.legal_entity_id;
 
+      const costCentreId = cleanText(body.cost_centre_id, 64);
+      if (costCentreId) {
+        const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, costCentreId).first<{ branch_id: string }>();
+        if (!costCentre) throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'Cost centre not found.');
+        assertResourceBranch(branchId, costCentre.branch_id, 'Cost centre');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       const jobRecord: CostJobRecord = {
         id: jobId,
         business_id: businessId,
         legal_entity_id: legalEntityId,
         branch_id: branchId,
-        cost_centre_id: cleanText(body.cost_centre_id, 64),
+        cost_centre_id: costCentreId,
         job_code: jobCode.toUpperCase(),
         name,
         customer_id: cleanText(body.customer_id, 64),
@@ -1437,9 +1455,6 @@ export const costAccountingModule: WorkerModule = {
       const jobId = String(params.id || '').trim();
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const jobRow = await env.DB.prepare(
         'SELECT * FROM cost_jobs WHERE business_id = ? AND id = ? LIMIT 1'
       )
@@ -1450,7 +1465,10 @@ export const costAccountingModule: WorkerModule = {
       }
       const job = mapJobRow(jobRow);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || job.branch_id);
+      assertResourceBranch(branchId, job.branch_id, 'Cost job');
       requirePermission(ctx, 'ledger.post', branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const rawType = String(body.entry_type || 'MATERIAL').toUpperCase();
       if (
@@ -1623,11 +1641,21 @@ export const costAccountingModule: WorkerModule = {
       const overheadAcct = cleanText(body.overhead_account_code, 16) || '5238';
       const nowIso = new Date().toISOString();
 
+      const poolCostCentreId = cleanText(body.cost_centre_id, 64);
+      if (poolCostCentreId) {
+        const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, poolCostCentreId).first<{ branch_id: string }>();
+        if (!costCentre) throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'Cost centre not found.');
+        assertResourceBranch(branchId, costCentre.branch_id, 'Cost centre');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       const pool = {
         id: poolId,
         business_id: businessId,
         branch_id: branchId,
-        cost_centre_id: cleanText(body.cost_centre_id, 64),
+        cost_centre_id: poolCostCentreId,
         code: code.toUpperCase(),
         name,
         driver_name: driverName,
@@ -1685,9 +1713,6 @@ export const costAccountingModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const poolId = cleanText(body.pool_id, 64);
       if (!poolId) {
         throw new GuardError(400, 'INVALID_ABC_ALLOCATION', 'pool_id is required.');
@@ -1703,7 +1728,10 @@ export const costAccountingModule: WorkerModule = {
       }
 
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || poolRow.branch_id);
+      assertResourceBranch(branchId, poolRow.branch_id, 'ABC activity pool');
       requirePermission(ctx, 'ledger.post', branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const rawTargets = Array.isArray(body.targets) ? body.targets : [];
       if (rawTargets.length === 0 || rawTargets.length > 50) {
@@ -1879,13 +1907,23 @@ export const costAccountingModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const effectiveFrom = cleanText(body.effective_from, 10) || nowIso.slice(0, 10);
 
+      const cardCostCentreId = cleanText(body.cost_centre_id, 64);
+      if (cardCostCentreId) {
+        const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, cardCostCentreId).first<{ branch_id: string }>();
+        if (!costCentre) throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'Cost centre not found.');
+        assertResourceBranch(branchId, costCentre.branch_id, 'Cost centre');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       const card = {
         id: cardId,
         business_id: businessId,
         branch_id: branchId,
         sku_id: skuId,
         sku_name: skuName,
-        cost_centre_id: cleanText(body.cost_centre_id, 64),
+        cost_centre_id: cardCostCentreId,
         effective_from: effectiveFrom,
         effective_to: cleanText(body.effective_to, 10),
         std_material_qty_milli: Math.max(0, toInt(body.std_material_qty_milli, 1000)),
@@ -1949,9 +1987,6 @@ export const costAccountingModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const cardId = cleanText(body.card_id, 64);
       if (!cardId) {
         throw new GuardError(400, 'INVALID_CARD_ID', 'card_id is required.');
@@ -1977,7 +2012,17 @@ export const costAccountingModule: WorkerModule = {
       }
 
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || cardRow.branch_id);
+      assertResourceBranch(branchId, cardRow.branch_id, 'Standard cost card');
       requirePermission(ctx, 'ledger.post', branchId);
+      const jobId = cleanText(body.job_id, 64);
+      if (jobId) {
+        const jobRow = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, jobId).first<{ branch_id: string }>();
+        if (!jobRow) throw new GuardError(404, 'JOB_NOT_FOUND', 'Cost job not found.');
+        assertResourceBranch(branchId, jobRow.branch_id, 'Cost job');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const entryDate = cleanText(body.entry_date, 10) || new Date().toISOString().slice(0, 10);
       const periodYm = periodYmFromDate(entryDate);
@@ -2059,7 +2104,7 @@ export const costAccountingModule: WorkerModule = {
             branchId,
             cardId,
             String(cardRow.sku_id),
-            cleanText(body.job_id, 64),
+            jobId,
             periodYm,
             Math.max(0, toInt(body.actual_units_milli)),
             breakdown.material_price_var_minor,
