@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { UiPreferencesPanel } from './UiPreferencesPanel.tsx';
 import {
   compressImageToWebpMax2Mb,
   decryptBinaryFile,
@@ -609,6 +610,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
           {tab === 'account' && (
             <>
+              <UiPreferencesPanel />
+
               {/* Profile & Cloud Sync */}
               <div className="p-4 rounded-xl bg-[#F5F7FA] border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
