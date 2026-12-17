@@ -1784,7 +1784,14 @@ export const apparelFashionModule: WorkerModule = {
         }
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
+        const existingRepairId = await env.DB.prepare('SELECT id FROM fashion_repair_orders WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, id).first<{ id: string }>();
+        if (existingRepairId) throw new GuardError(409, 'REPAIR_ID_CONFLICT', 'Repair ID already exists in this branch.');
         const repairNo = cleanText(body.repair_no, 36) || genDocNo('JRP');
+        const existingRepairNo = await env.DB.prepare('SELECT id, branch_id FROM fashion_repair_orders WHERE business_id = ? AND repair_no = ? LIMIT 1')
+          .bind(businessId, repairNo).first<{ id: string; branch_id: string }>();
+        if (existingRepairNo && existingRepairNo.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Repair number belongs to another branch.');
+        if (existingRepairNo) throw new GuardError(409, 'REPAIR_NO_CONFLICT', 'Repair number already exists in this branch.');
         const nowIso = new Date().toISOString();
 
         const repair: FashionRepairOrderRecord = {
