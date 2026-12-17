@@ -398,6 +398,7 @@ interface BusinessAppProps {
   onOpenAccount: (tab?: 'account' | 'help' | 'admin') => void;
   onOpenGlobalSearch?: () => void;
   requestedSearchTab?: { tab: MazeBusinessTab; nonce: number } | null;
+  onBusinessSearchAccessChange?: (access: 'business' | 'business-finance' | 'business-cashier') => void;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
@@ -599,6 +600,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   onOpenAccount,
   onOpenGlobalSearch,
   requestedSearchTab,
+  onBusinessSearchAccessChange,
   onNotify,
 }) => {
   const [tab, setTab] = useState<BizTab>('inventory');
@@ -1047,6 +1049,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const isReadOnlyFinanceRole = Boolean(
     activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
   );
+
+  useEffect(() => {
+    onBusinessSearchAccessChange?.(
+      isCashierLocked ? 'business-cashier' : isReadOnlyFinanceRole ? 'business-finance' : 'business'
+    );
+  }, [onBusinessSearchAccessChange, isCashierLocked, isReadOnlyFinanceRole]);
+
 
   useEffect(() => {
     if (!requestedSearchTab) return;

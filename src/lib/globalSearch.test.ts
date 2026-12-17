@@ -13,6 +13,14 @@ test('global search finds Business workspace tabs and filters by active portal',
   assert.ok(searchMazeNavigationCommands('wholesale orders', ['business']).some((item) => item.id === 'business.b2b'));
 });
 
+
+test('global search limits Business results to role-accessible workspaces', () => {
+  const finance = searchMazeNavigationCommands('', ['business-finance']);
+  assert.deepEqual(finance.map((item) => item.target), ['business:summary', 'business:erp']);
+  const cashier = searchMazeNavigationCommands('', ['business-cashier']);
+  assert.deepEqual(cashier.map((item) => item.target), ['business:sales']);
+});
+
 test('global search finds exact consumer section names and puts the best match first', () => {
   const results = searchMazeNavigationCommands('Market Prices', ['consumer']);
   assert.equal(results[0]?.id, 'consumer.prices');

@@ -241,6 +241,9 @@ export default function App() {
     tab: MazeBusinessTab;
     nonce: number;
   } | null>(null);
+  const [businessSearchAccess, setBusinessSearchAccess] = useState<
+    'business' | 'business-finance' | 'business-cashier'
+  >('business');
 
   // Strictly in-memory Vault Data Encryption Key (never persisted in localStorage)
   const [vaultDek, setVaultDek] = useState<Uint8Array | null>(null);
@@ -1346,7 +1349,7 @@ export default function App() {
     portal === 'vendor'
       ? businessAccountGateActive
         ? ['shared']
-        : ['business', 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])]
+        : [businessSearchAccess, 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])]
       : ['consumer', 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])];
 
   return (
@@ -1400,6 +1403,7 @@ export default function App() {
               onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
               onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
               requestedSearchTab={requestedBusinessSearchTab}
+              onBusinessSearchAccessChange={setBusinessSearchAccess}
               onUpdateSessionProfile={(next) =>
                 setSession((cur) => (cur ? { ...cur, ...next } : cur))
               }

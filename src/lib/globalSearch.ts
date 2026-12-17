@@ -1,4 +1,10 @@
-export type MazeSearchPortal = 'consumer' | 'business' | 'shared' | 'cross-portal';
+export type MazeSearchPortal =
+  | 'consumer'
+  | 'business'
+  | 'business-finance'
+  | 'business-cashier'
+  | 'shared'
+  | 'cross-portal';
 export type MazeBusinessTab =
   | 'inventory'
   | 'sales'
@@ -79,7 +85,17 @@ export function searchMazeNavigationCommands(
   const allowed = new Set(availablePortals);
   const normalizedQuery = normalizeSearchText(rawQuery);
   const ranked = MAZE_NAVIGATION_COMMANDS
-    .filter((command) => allowed.has(command.portal))
+    .filter((command) => {
+      if (allowed.has(command.portal)) return true;
+      if (command.portal !== 'business') return false;
+      if (allowed.has('business-finance')) {
+        return command.target === 'business:erp' || command.target === 'business:summary';
+      }
+      if (allowed.has('business-cashier')) {
+        return command.target === 'business:sales';
+      }
+      return false;
+    })
     .map((command, index) => ({
       command,
       index,
