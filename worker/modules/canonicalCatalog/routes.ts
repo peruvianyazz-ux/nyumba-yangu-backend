@@ -1126,13 +1126,11 @@ export const canonicalCatalogModule: WorkerModule = {
 
     router.post('/api/v2/canonical-catalog/seller-mappings', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const listingType = String(body.listing_type || 'direct_vendor').trim() as CommerceListingType;
       const idType = String(body.seller_identifier_type || 'SKU_CODE').trim().toUpperCase() as SellerIdentifierType;
@@ -1163,6 +1161,37 @@ export const canonicalCatalogModule: WorkerModule = {
       const unitPriceMinor = Math.max(0, Math.trunc(Number(body.unit_price_minor ?? 0) || 0));
       const categoryHint = cleanText(body.category_hint, 64);
       const preferredCanonicalId = cleanText(body.canonical_id, 64);
+      const existingMapping = await env.DB.prepare(
+        `SELECT * FROM canonical_seller_mappings
+         WHERE business_id = ? AND listing_type = ? AND seller_identifier_type = ? AND seller_identifier = ?
+         LIMIT 1`
+      )
+        .bind(businessId, listingType, idType, sellerIdentifier)
+        .first<RawSellerMappingRow>();
+      if (existingMapping && existingMapping.branch_id !== branchId) {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          'A seller mapping owned by another branch cannot be modified.'
+        );
+      }
+      const targetCat = preferredCanonicalId
+        ? await env.DB.prepare('SELECT * FROM canonical_catalog WHERE id = ? LIMIT 1')
+            .bind(preferredCanonicalId)
+            .first<RawCanonicalCatalogRow>()
+        : null;
+      if (preferredCanonicalId && !targetCat) {
+        throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Target canonical_id not found.');
+      }
+      const idempotencyKey = await scopeCanonicalCatalogIdempotencyKey(
+        rawIdempotencyKey,
+        businessId,
+        branchId,
+        'seller-mapping:upsert',
+        `${listingType}:${idType}:${sellerIdentifier}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
 
       const synonyms = await loadActiveSynonymsBounded(env.DB);
@@ -1177,10 +1206,11 @@ export const canonicalCatalogModule: WorkerModule = {
       const [existingRows, candData] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM canonical_seller_mappings
-           WHERE business_id = ? AND listing_type = ? AND seller_identifier_type = ? AND seller_identifier = ?
+           WHERE business_id = ? AND branch_id = ? AND listing_type = ?
+             AND seller_identifier_type = ? AND seller_identifier = ?
            LIMIT 1`
         )
-          .bind(businessId, listingType, idType, sellerIdentifier)
+          .bind(businessId, branchId, listingType, idType, sellerIdentifier)
           .all<RawSellerMappingRow>(),
         loadBoundedCandidatesForResolution(env.DB, {
           cleanGtin,
@@ -1192,12 +1222,6 @@ export const canonicalCatalogModule: WorkerModule = {
 
       // Allow explicit linking to an existing canonical_id if caller verified and provided it
       if (preferredCanonicalId) {
-        const targetCat = await env.DB.prepare('SELECT * FROM canonical_catalog WHERE id = ? LIMIT 1')
-          .bind(preferredCanonicalId)
-          .first<RawCanonicalCatalogRow>();
-        if (!targetCat) {
-          throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Target canonical_id not found.');
-        }
         const mapId = existingRows.results?.[0]?.id || nextId('cmap');
         const provenance = normalizeSourceProvenance(
           { source_system: partnerCode || listingType, verified_by: effectiveActorUid(ctx) },
@@ -1245,7 +1269,8 @@ export const canonicalCatalogModule: WorkerModule = {
               mapping_status = 'ACTIVE',
               match_method = 'MANUAL',
               confidence_bps = 10000,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE canonical_seller_mappings.branch_id = excluded.branch_id`
           ).bind(
             mapping.id,
             businessId,
