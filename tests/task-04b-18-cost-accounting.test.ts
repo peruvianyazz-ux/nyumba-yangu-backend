@@ -107,6 +107,8 @@ test('Cost Accounting branch-owned parent references are checked on create and u
   assert.match(cards, /assertResourceBranch\(branchId, costCentre\.branch_id, 'Cost centre'\)/);
   assert.match(route('rules'), /resolveConsolidatedOrBranchScope\(ctx, null\)/);
   assert.match(route('transfer-pricing/policies'), /resolveConsolidatedOrBranchScope\(ctx, null\)/);
+  assert.match(route('rules'), /SELECT business_id FROM cost_accounting_rules WHERE id = \?/);
+  assert.match(route('standard-costs/cards'), /SELECT business_id, branch_id FROM standard_cost_cards WHERE id = \?/);
 });
 
 test('Cost Accounting route policies retain gateway authorization for all 17 routes', () => {
