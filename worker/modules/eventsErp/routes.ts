@@ -2208,17 +2208,13 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
-      const batchIdemKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, batchIdemKey);
-      if (replay) return jsonResponse(replay);
-
-      const rawScans: OfflineCheckInScanItem[] = Array.isArray(body.scans)
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const parsedScans: OfflineCheckInScanItem[] = Array.isArray(body.scans)
         ? (body.scans as OfflineCheckInScanItem[]).slice(0, 100)
         : body.event_id && body.scan_input
           ? [
               {
-                idempotency_key: batchIdemKey,
+                idempotency_key: rawIdempotencyKey,
                 event_id: String(body.event_id),
                 scan_input: String(body.scan_input),
                 scanned_at: cleanText(body.scanned_at, 40) || new Date().toISOString(),
@@ -2228,20 +2224,39 @@ export const eventsErpModule: WorkerModule = {
             ]
           : [];
 
-      if (rawScans.length === 0) {
+      if (parsedScans.length === 0) {
         throw new GuardError(400, 'EMPTY_SCANS', 'Provide scans array or event_id + scan_input.');
       }
+      if (parsedScans.some((scan) => !cleanText(scan.event_id, 64))) {
+        throw new GuardError(400, 'INVALID_SCAN_EVENT', 'Every scan must include an event_id.');
+      }
 
-      const eventIds = [...new Set(rawScans.map((s) => s.event_id))];
+      const eventIds = [...new Set(parsedScans.map((scan) => cleanText(scan.event_id, 64) as string))];
+      if (eventIds.length > 5) {
+        throw new GuardError(400, 'TOO_MANY_EVENTS', 'A check-in batch may contain at most five events.');
+      }
+      const firstEventBranch = await getEventsResourceBranchId(env.DB, businessId, 'erp_events', eventIds[0], 'Event');
+      const branchId = resolveEventsBranchId(ctx, firstEventBranch, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      for (const evtId of eventIds) {
+        await assertEventsResourceBranch(env.DB, businessId, 'erp_events', evtId, branchId, 'Event', new Set(), true);
+      }
+      const batchIdemKey = scopeEventsIdempotencyKey(branchId, 'checkin-sync', rawIdempotencyKey);
+      const rawScans: OfflineCheckInScanItem[] = parsedScans.map((scan) => ({
+        ...scan,
+        idempotency_key: scopeEventsIdempotencyKey(branchId, 'checkin-scan', scan.idempotency_key || rawIdempotencyKey),
+      }));
+      const replay = await checkIdempotencyReplay(env.DB, businessId, batchIdemKey);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const allTickets: EventQrTicketRecord[] = [];
 
       for (const evtId of eventIds.slice(0, 5)) {
         const res = await env.DB.prepare(
-          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND event_id = ? LIMIT 1000'
+          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? LIMIT 1000'
         )
-          .bind(businessId, evtId)
+          .bind(businessId, branchId, evtId)
           .all<EventQrTicketRecord>();
         allTickets.push(...(res.results || []));
       }
@@ -2263,7 +2278,7 @@ export const eventsErpModule: WorkerModule = {
                    checkin_mode = ?,
                    checkin_idempotency_key = ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ? AND status = 'VALID'`
+               WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'VALID'`
             ).bind(
               tk.checked_in_at || nowIso,
               tk.checked_in_by || actorUid,
@@ -2272,13 +2287,14 @@ export const eventsErpModule: WorkerModule = {
               tk.checkin_idempotency_key || batchIdemKey,
               nowIso,
               businessId,
+              branchId,
               tk.id
             ),
             env.DB.prepare(
               `UPDATE event_guests
                SET checked_in = 1, checked_in_at = COALESCE(checked_in_at, ?), updated_at = ?
-               WHERE business_id = ? AND ticket_id = ?`
-            ).bind(tk.checked_in_at || nowIso, nowIso, businessId, tk.id)
+               WHERE business_id = ? AND branch_id = ? AND event_id = ? AND ticket_id = ?`
+            ).bind(tk.checked_in_at || nowIso, nowIso, businessId, branchId, tk.event_id, tk.id)
           );
         }
       }
