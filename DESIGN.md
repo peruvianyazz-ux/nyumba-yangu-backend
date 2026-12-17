@@ -93,7 +93,7 @@ Defined via Google Fonts in `index.html` and mapped in `src/index.css` `@theme`:
 
 ## 4. Complete 21 Business Verticals Theme Registry
 
-Defined in `src/shared/businessVerticals.ts` (`BUSINESS_VERTICALS`). `BusinessApp` dynamically injects `vertical.theme` for active tabs, mobile bottom dock top-indicators, hero gradients, quick actions, and vertical badges.
+Defined in `src/shared/businessVerticals.ts` (`BUSINESS_VERTICALS`). `BusinessApp` injects `vertical.theme` primary/tint tokens for active tabs, mobile bottom dock indicators, quick actions, and vertical badges. Legacy hero-image/gradient fields are retained as catalogue metadata; do not use them for page banners or oversized workspace headers.
 
 | # | Vertical `id` | `gridLabel` | `appTitle` | `primaryHex` | `primaryHoverHex` | `tintTextHex` | `heroDarkHex` | `activeShadowCss` | `purchaseMode` |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
