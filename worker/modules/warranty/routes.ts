@@ -2956,7 +2956,7 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
@@ -3159,7 +3159,7 @@ export const warrantyModule: WorkerModule = {
                  remaining_minor = remaining_minor - ?,
                  status = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ? AND remaining_minor >= ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ? AND remaining_minor >= ?`
           ).bind(releaseAmt, releaseAmt, nextStatus, nowIso, businessId, branchId, activeProv.id, releaseAmt),
           env.DB.prepare(
             `INSERT INTO provision_movements (
