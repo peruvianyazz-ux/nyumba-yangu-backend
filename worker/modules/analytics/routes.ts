@@ -115,6 +115,7 @@ interface ResolvedAnalyticsPrincipal {
   kind: 'api_key' | 'session';
   businessId: string;
   branchId: string | null;
+  isConsolidated: boolean;
   actorUid: string;
   isAdmin: boolean;
   ctx?: BusinessContext;
@@ -226,6 +227,7 @@ async function resolveAnalyticsPrincipal(
       kind: 'api_key',
       businessId: resolvedBiz,
       branchId: keyRow.branch_id || reqBranch,
+      isConsolidated: !keyRow.branch_id,
       actorUid: `apikey:${keyRow.id}`,
       isAdmin: keyRow.business_id === '*',
     };
@@ -244,6 +246,10 @@ async function resolveAnalyticsPrincipal(
     }
   }
   const businessId = resolveBusinessId(ctx, opts.requestedBusinessId);
+  const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+  const branchRestricted =
+    ctx.role === 'cashier' ||
+    (activeAssignments.length > 0 && !activeAssignments.some((assignment) => assignment.scope_type !== 'branch'));
   const branchScope = resolveConsolidatedOrBranchScope(
     ctx,
     typeof opts.requestedBranchId === 'string' && opts.requestedBranchId.trim()
@@ -256,6 +262,7 @@ async function resolveAnalyticsPrincipal(
     kind: 'session',
     businessId,
     branchId: reqBranch,
+    isConsolidated: !branchRestricted,
     actorUid: effectiveActorUid(ctx),
     isAdmin: ctx.is_platform_admin,
     ctx,
@@ -507,7 +514,7 @@ export const analyticsModule: WorkerModule = {
         );
       }
       if (principal.branchId) {
-        if (modelRaw) {
+        if (modelRaw && !principal.isConsolidated) {
           throw new GuardError(
             403,
             'CONSOLIDATED_SCOPE_REQUIRED',
