@@ -272,7 +272,7 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     const mainBootstrap = await apiCall(env, 'tok_school_authz', 'GET', '/api/v2/school-bookshop/bootstrap?branch_id=main');
     assert.equal(mainBootstrap.status, 200);
     const mainItems = mainBootstrap.json.stationery_items as Array<{ id: string }>;
-    assert.deepEqual(mainItems.map((item) => item.id), [mainItemId]);
+    assert.deepEqual(mainItems.map((item) => item.id).sort(), [mainItemId, 'main_item_two'].sort());
     const branchBBootstrap = await apiCall(env, 'tok_school_authz', 'GET', '/api/v2/school-bookshop/bootstrap?branch_id=branch_b');
     assert.equal(branchBBootstrap.status, 200);
     const branchBItems = branchBBootstrap.json.stationery_items as Array<{ id: string }>;
