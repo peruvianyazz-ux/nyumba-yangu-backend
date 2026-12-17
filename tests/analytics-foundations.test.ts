@@ -466,6 +466,29 @@ test('scoped API keys enforce tenancy, scopes, revocation, quantile invariants, 
   const ingestToken = String(ingestKeyRes.json.plaintext_token || '');
   const ingestKeyMeta = ingestKeyRes.json.api_key as Record<string, unknown>;
 
+  // Platform-admin idempotency must also distinguish target businesses.
+  const adminKeyA = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/api-keys',
+    { Authorization: `Bearer ${tokAdmin}`, 'Idempotency-Key': 'admin-cross-business-key' },
+    { business_id: bizA, name: 'Admin key A', scopes: ['analytics:read'] }
+  );
+  assert.equal(adminKeyA.status, 201);
+  const adminKeyB = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/api-keys',
+    { Authorization: `Bearer ${tokAdmin}`, 'Idempotency-Key': 'admin-cross-business-key' },
+    { business_id: bizB, name: 'Admin key B', scopes: ['analytics:read'] }
+  );
+  assert.equal(adminKeyB.status, 201);
+  assert.notEqual(
+    (adminKeyA.json.api_key as Record<string, unknown>).id,
+    (adminKeyB.json.api_key as Record<string, unknown>).id
+  );
+  assert.equal((adminKeyB.json.api_key as Record<string, unknown>).business_id, bizB);
+
   // Confirm DB stores SHA-256 hash, never plaintext
   const dbKeyRow = sqlite
     .prepare('SELECT key_hash FROM analytics_api_keys WHERE id = ?')
@@ -1020,13 +1043,30 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
     assert.equal(denied.status, 403, `branch-B staff must not select main branch through ${path}`);
   }
 
+  sqlite.prepare(
+    `INSERT INTO vendor_stock_levels (
+       business_id, sku_id, branch_id, warehouse_id, qty, initial_qty,
+       safety_buffer, reorder_level, rev, updated_at
+     ) VALUES (?, ?, ?, 'default', ?, ?, 0, 1, 1, ?)`
+  ).run(bizId, 'sku_scope_test', 'main', 10, 10, nowIso);
+  sqlite.prepare(
+    `INSERT INTO vendor_stock_levels (
+       business_id, sku_id, branch_id, warehouse_id, qty, initial_qty,
+       safety_buffer, reorder_level, rev, updated_at
+     ) VALUES (?, ?, ?, 'default', ?, ?, 0, 1, 1, ?)`
+  ).run(bizId, 'sku_scope_test', 'branch_b', 25, 25, nowIso);
+
   const branchAggregates = await apiReq(
     env,
     'GET',
-    '/api/v2/analytics/aggregates',
+    '/api/v2/analytics/aggregates?include_stock=1',
     managerHeaders
   );
   assert.equal(branchAggregates.status, 200);
+  const branchStock = branchAggregates.json.stock_levels as Array<Record<string, unknown>>;
+  assert.equal(branchStock.length, 1);
+  assert.equal(branchStock[0].branch_id, 'branch_b');
+  assert.equal(Number(branchStock[0].qty_on_hand), 25);
 
   const mainKeyRes = await apiReq(
     env,
@@ -1037,6 +1077,26 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
   );
   assert.equal(mainKeyRes.status, 201);
   const mainKey = mainKeyRes.json.api_key as Record<string, unknown>;
+
+  // A shared raw idempotency key must not replay an API-key result into another operation.
+  const sameKeyCalendarRule = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/calendar-rules',
+    { ...ownerHeaders, 'Idempotency-Key': 'analytics-key-same-raw-key' },
+    {
+      event_type: 'school_term',
+      name: 'Independent calendar operation',
+      effective_from: '2027-03-01',
+      effective_to: '2027-03-31',
+      branch_id: 'main',
+    }
+  );
+  assert.equal(sameKeyCalendarRule.status, 201);
+  assert.equal(
+    (sameKeyCalendarRule.json.rule as Record<string, unknown>).name,
+    'Independent calendar operation'
+  );
 
   const branchKeyRes = await apiReq(
     env,
