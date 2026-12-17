@@ -20,12 +20,16 @@ export async function processPartnerFeedSyncJob(
     throw new Error('partner_feed_sync requires payload.partner_id');
   }
   const partner = await getPartnerByIdScoped(env.DB, job.business_id, partnerId);
+  const jobBranchId = job.branch_id || 'main';
+  if (String(partner.branch_id || 'main') !== jobBranchId) {
+    throw new Error('partner_feed_sync job branch does not match its partner');
+  }
   const inlinePayload = typeof payload.payload_text === 'string' ? payload.payload_text : null;
 
   const res = await ingestPartnerFeed({
     env,
     businessId: job.business_id,
-    branchId: job.branch_id || partner.branch_id || 'main',
+    branchId: jobBranchId,
     partner,
     payloadText: inlinePayload,
     triggerKind: 'SCHEDULED_JOB',
@@ -62,6 +66,11 @@ export async function processPartnerImageSyncJob(
   if (!partnerId) {
     throw new Error('partner_image_sync requires payload.partner_id');
   }
+  const partner = await getPartnerByIdScoped(env.DB, job.business_id, partnerId);
+  const jobBranchId = job.branch_id || 'main';
+  if (String(partner.branch_id || 'main') !== jobBranchId) {
+    throw new Error('partner_image_sync job branch does not match its partner');
+  }
   const itemIds = Array.isArray(payload.item_ids)
     ? payload.item_ids.slice(0, 5).map((v) => String(v))
     : undefined;
@@ -69,7 +78,7 @@ export async function processPartnerImageSyncJob(
   const res = await syncPartnerImagesToR2({
     env,
     businessId: job.business_id,
-    branchId: job.branch_id || 'main',
+    branchId: jobBranchId,
     partnerId,
     itemIds,
     maxImages: 5,
