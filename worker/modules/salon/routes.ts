@@ -1362,7 +1362,10 @@ export const salonModule: WorkerModule = {
       const saleDate = cleanIsoDate(body.purchase_date, todayIsoDate());
       const actor = effectiveActorUid(ctx);
       await ensureSalonCoaAccounts(env.DB, businessId);
-      await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
+      const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+      const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      if (!isBranchRestricted) await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
       const pricingCtx = await loadSalonPricingContext(env.DB, businessId, branchId, saleDate, pkgRow.tax_code);
 
       const taxSplit = computeTaxSplitMinor({
