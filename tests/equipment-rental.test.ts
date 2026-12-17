@@ -251,6 +251,8 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
       purchase_cost_minor: 25000,
     }, { idemKey: 'same-equipment-key' });
     assert.equal(branchBEquipment.status, 201);
+    const mainEquipmentId = (mainEquipment.json.equipment as { id: string }).id;
+    const branchBEquipmentId = (branchBEquipment.json.equipment as { id: string }).id;
 
     const mainPolicy = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/policies', {
       branch_id: 'main',
@@ -281,13 +283,13 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
 
     const storedBranchBEquipmentBeforeContract = sqlite.prepare(
       'SELECT id, business_id, branch_id, status FROM rental_equipment WHERE id = ?'
-    ).get('eq_branch_b') as { id: string; business_id: string; branch_id: string; status: string } | undefined;
+    ).get(branchBEquipmentId) as { id: string; business_id: string; branch_id: string; status: string } | undefined;
     assert.ok(storedBranchBEquipmentBeforeContract, 'Branch B equipment must exist before contract creation');
     assert.equal(storedBranchBEquipmentBeforeContract.business_id, businessId);
     assert.equal(storedBranchBEquipmentBeforeContract.branch_id, 'branch_b');
 
     const contractB = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/contracts', {
-      equipment_id: 'eq_branch_b',
+      equipment_id: branchBEquipmentId,
       customer_name: 'Branch B Customer',
       rate_unit: 'DAY',
       rate_qty: 1,
@@ -303,14 +305,14 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
 
     const mainBootstrap = await apiCall(env, token, 'GET', '/api/v2/equipment-rental/bootstrap?branch_id=main');
     assert.equal(mainBootstrap.status, 200);
-    assert.deepEqual((mainBootstrap.json.equipment as Array<{ id: string }>).map((x) => x.id).sort(), ['eq_main']);
+    assert.deepEqual((mainBootstrap.json.equipment as Array<{ id: string }>).map((x) => x.id), [mainEquipmentId]);
     assert.deepEqual((mainBootstrap.json.contracts as Array<{ id: string }>).map((x) => x.id), []);
     assert.ok((mainBootstrap.json.policies as Array<{ id: string }>).some((x) => x.id === 'rpol_main_custom'));
     assert.ok(!(mainBootstrap.json.policies as Array<{ id: string }>).some((x) => x.id === 'rpol_branch_b_custom'));
 
     const branchBBootstrap = await apiCall(env, token, 'GET', '/api/v2/equipment-rental/bootstrap?branch_id=branch_b');
     assert.equal(branchBBootstrap.status, 200);
-    assert.deepEqual((branchBBootstrap.json.equipment as Array<{ id: string }>).map((x) => x.id), ['eq_branch_b']);
+    assert.deepEqual((branchBBootstrap.json.equipment as Array<{ id: string }>).map((x) => x.id), [branchBEquipmentId]);
     assert.deepEqual((branchBBootstrap.json.contracts as Array<{ id: string }>).map((x) => x.id), [contractBId]);
     assert.ok((branchBBootstrap.json.policies as Array<{ id: string }>).some((x) => x.id === 'rpol_branch_b_custom'));
     assert.ok((branchBBootstrap.json.policies as Array<{ id: string }>).some((x) => x.id === 'rpol_main_custom'));
@@ -328,7 +330,7 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
     assert.deepEqual((staffBootstrap.json.equipment as Array<{ id: string }>).map((x) => x.id), ['eq_main']);
 
     const foreignEquipmentUpdate = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/equipment', {
-      id: 'eq_branch_b', branch_id: 'main', equipment_code: 'EQ-B', serial_no: 'SER-B',
+      id: branchBEquipmentId, branch_id: 'main', equipment_code: 'EQ-B', serial_no: 'SER-B',
       name: 'Attempted Cross-Branch Move', category: 'OTHER',
     }, { idemKey: 'foreign-equipment-update', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
     assert.equal(foreignEquipmentUpdate.status, 404);
@@ -353,7 +355,7 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
     assert.equal(foreignContractCreate.status, 403);
 
     const foreignLinkFixedAsset = await apiCall(env, token, 'POST',
-      '/api/v2/equipment-rental/equipment/eq_branch_b/link-fixed-asset', {},
+      `/api/v2/equipment-rental/equipment/${branchBEquipmentId}/link-fixed-asset`, {},
       { idemKey: 'foreign-fixed-asset-link', staffId: 'stf_rental_accountant_main', staffRole: 'accountant' });
     assert.equal(foreignLinkFixedAsset.status, 403);
 
@@ -376,18 +378,18 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
     }
 
     const foreignMeterLog = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/meter-logs', {
-      equipment_id: 'eq_branch_b', reading_value: 12,
+      equipment_id: branchBEquipmentId, reading_value: 12,
     }, { idemKey: 'foreign-meter-log', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
     assert.equal(foreignMeterLog.status, 403);
 
     const foreignMaintenance = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/maintenance', {
-      equipment_id: 'eq_branch_b', maintenance_type: 'PREVENTIVE', status: 'SCHEDULED',
+      equipment_id: branchBEquipmentId, maintenance_type: 'PREVENTIVE', status: 'SCHEDULED',
       description: 'Unauthorized branch maintenance',
     }, { idemKey: 'foreign-maintenance', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
     assert.equal(foreignMaintenance.status, 403);
 
     const localMeterLog = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/meter-logs', {
-      equipment_id: 'eq_main', reading_value: 5,
+      equipment_id: mainEquipmentId, reading_value: 5,
     }, { idemKey: 'shared-meter-key', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
     assert.equal(localMeterLog.status, 201);
 
@@ -398,7 +400,7 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
 
     const localMaintenance = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/maintenance', {
       id: 'maint_main',
-      equipment_id: 'eq_main', maintenance_type: 'PREVENTIVE', status: 'SCHEDULED',
+      equipment_id: mainEquipmentId, maintenance_type: 'PREVENTIVE', status: 'SCHEDULED',
       description: 'Routine branch maintenance', parts_cost_minor: 0, labor_cost_minor: 0,
     }, { idemKey: 'local-maintenance', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
     assert.equal(localMaintenance.status, 201);
@@ -419,12 +421,12 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
     assert.equal(storedContract.status, 'RESERVED');
     const storedEquipment = sqlite.prepare(
       'SELECT branch_id, status FROM rental_equipment WHERE business_id = ? AND id = ?'
-    ).get(businessId, 'eq_branch_b') as { branch_id: string; status: string };
+    ).get(businessId, branchBEquipmentId) as { branch_id: string; status: string };
     assert.equal(storedEquipment.branch_id, 'branch_b');
     assert.equal(storedEquipment.status, 'RESERVED');
     assert.equal(sqlite.prepare(
       'SELECT COUNT(*) AS n FROM rental_meter_logs WHERE business_id = ? AND equipment_id = ?'
-    ).get(businessId, 'eq_branch_b')?.n, 0);
+    ).get(businessId, branchBEquipmentId)?.n, 0);
     assert.equal(sqlite.prepare(
       'SELECT COUNT(*) AS n FROM rental_maintenance_logs WHERE business_id = ? AND equipment_id = ?'
     ).get(businessId, 'eq_branch_b')?.n, 0);
