@@ -2165,25 +2165,29 @@ export const eventsErpModule: WorkerModule = {
       requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const eventId = params.id;
+      const storedBranchId = await getEventsResourceBranchId(env.DB, businessId, 'erp_events', eventId, 'Event');
+      const branchId = resolveEventsBranchId(ctx, storedBranchId, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', eventId, branchId, 'Event', new Set(), true);
 
       const [evt, catsRes, ticketsRes, guestsRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, eventId)
+        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, eventId)
           .first<ErpEventRecord>(),
         env.DB.prepare(
-          'SELECT * FROM event_ticket_categories WHERE business_id = ? AND event_id = ? LIMIT 100'
+          'SELECT * FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND event_id = ? LIMIT 100'
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<EventTicketCategoryRecord>(),
         env.DB.prepare(
-          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND event_id = ? ORDER BY issued_at ASC LIMIT 1000'
+          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? ORDER BY issued_at ASC LIMIT 1000'
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<EventQrTicketRecord>(),
         env.DB.prepare(
-          'SELECT * FROM event_guests WHERE business_id = ? AND event_id = ? ORDER BY full_name ASC LIMIT 500'
+          'SELECT * FROM event_guests WHERE business_id = ? AND branch_id = ? AND event_id = ? ORDER BY full_name ASC LIMIT 500'
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<EventGuestRecord>(),
       ]);
 
