@@ -128,6 +128,9 @@ test('Cost Accounting route policies retain gateway authorization for all 17 rou
     'POST /api/v2/cost-accounting/transfer-pricing/post',
   ];
   for (const path of paths) assert.ok(policies.includes(`"${path}"`), `missing gateway policy: ${path}`);
+  assert.ok(policies.includes('"POST /api/v2/cost-accounting/jobs": {"kind":"business","permission":"ledger.post","branchScope":"branch"}'));
+  assert.ok(policies.includes('"GET /api/v2/cost-accounting/jobs": {"kind":"business","permission":"reports.view","branchScope":"consolidated"}'));
+  assert.ok(policies.includes('"POST /api/v2/cost-accounting/rules": {"kind":"business","permission":"ledger.post","branchScope":"consolidated"}'));
   assert.match(source, /function assertResourceBranch\([\s\S]*?throw new GuardError\(403, 'FORBIDDEN'/);
 });
 
