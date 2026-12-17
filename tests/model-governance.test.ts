@@ -772,7 +772,7 @@ test('model governance isolates branch provenance, overrides, rules, backtests a
     const figureRows = sqlite.prepare(
       'SELECT branch_id, figure_key FROM analytic_figure_provenance WHERE business_id = ? ORDER BY branch_id'
     ).all('biz_mg_branch') as Array<{ branch_id: string; figure_key: string }>;
-    assert.deepEqual(figureRows, [
+    assert.deepEqual(figureRows.map((row) => ({ ...row })), [
       { branch_id: 'branch_b', figure_key: 'risk_branch_b' },
       { branch_id: 'main', figure_key: 'risk_main_branch' },
     ]);
@@ -837,7 +837,10 @@ test('model governance isolates branch provenance, overrides, rules, backtests a
     const ruleRows = sqlite.prepare(
       'SELECT branch_id, value_int FROM model_governance_rules WHERE business_id = ? AND rule_key = ? ORDER BY branch_id'
     ).all('biz_mg_branch', 'MAX_WAPE_DEGRADATION_BPS') as Array<{ branch_id: string; value_int: number }>;
-    assert.deepEqual(ruleRows, [{ branch_id: 'branch_b', value_int: 700 }, { branch_id: 'main', value_int: 500 }]);
+    assert.deepEqual(ruleRows.map((row) => ({ ...row })), [
+      { branch_id: 'branch_b', value_int: 700 },
+      { branch_id: 'main', value_int: 500 },
+    ]);
 
     const mainBacktest = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/backtest/run', {
       idempotency_key: 'shared-backtest-key', branch_id: 'main', async_job: true,
