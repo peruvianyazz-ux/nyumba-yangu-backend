@@ -1611,7 +1611,7 @@ export const costAccountingModule: WorkerModule = {
       const [poolsRes, allocsRes] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM abc_activity_pools
-           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY code ASC
            LIMIT 100`
         )
@@ -1620,7 +1620,7 @@ export const costAccountingModule: WorkerModule = {
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT * FROM abc_allocations
-           WHERE business_id = ? AND period_ym = ?
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY created_at DESC
            LIMIT 250`
         )
