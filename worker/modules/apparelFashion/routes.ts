@@ -2221,10 +2221,7 @@ export const apparelFashionModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const idempotencyKey = scopeFashionIdempotencyKey('stock-adjustments', branchId, requireIdempotencyKey(request, body));
 
         const skuId = cleanText(body.sku_id, 80);
         const itemName = cleanText(body.item_name, 140) || skuId || '';
@@ -2237,17 +2234,31 @@ export const apparelFashionModule: WorkerModule = {
           );
         }
 
+        const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+          .bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Adjustment SKU not found in this business.');
+        const variantId = cleanText(body.variant_id, 80);
+        if (variantId) {
+          const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, skuId, variantId).first<{ id: string }>();
+          if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Adjustment variant not found in this branch or SKU.');
+        }
+        const adjustmentId = cleanText(body.id, 80) || nextId('fadj');
+        await assertFashionResourceBranch(env.DB, 'fashion_stock_adjustments', businessId, adjustmentId, branchId);
         const actorUid = effectiveActorUid(ctx);
-        await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
+        const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+        const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+        const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+        if (!isBranchRestricted) await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
 
         const [policyRes, specRow] = await Promise.all([
-          env.DB.prepare(`SELECT * FROM fashion_policy_rules WHERE business_id = ? LIMIT 60`)
-            .bind(businessId)
+          env.DB.prepare(`SELECT * FROM fashion_policy_rules WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 60`)
+            .bind(businessId, branchId)
             .all<FashionPolicyRuleRecord>(),
           env.DB.prepare(
-            `SELECT is_high_value, appraised_value_minor FROM fashion_jewellery_specs WHERE business_id = ? AND sku_id = ? LIMIT 1`
+            `SELECT is_high_value, appraised_value_minor FROM fashion_jewellery_specs WHERE business_id = ? AND branch_id = ? AND sku_id = ? LIMIT 1`
           )
-            .bind(businessId, skuId)
+            .bind(businessId, branchId, skuId)
             .first<{ is_high_value: number; appraised_value_minor: number }>()
             .catch(() => null),
         ]);
@@ -2272,10 +2283,14 @@ export const apparelFashionModule: WorkerModule = {
           threshold_minor: thresholdMinor,
         });
 
-        const variantId = cleanText(body.variant_id, 80);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
+        const existingAdjustmentId = await env.DB.prepare('SELECT id FROM fashion_stock_adjustments WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, adjustmentId).first<{ id: string }>();
+        if (existingAdjustmentId) throw new GuardError(409, 'ADJUSTMENT_ID_CONFLICT', 'Adjustment ID already exists in this branch.');
         const nowIso = new Date().toISOString();
         const adjustment: FashionStockAdjustmentRecord = {
-          id: cleanText(body.id, 80) || nextId('fadj'),
+          id: adjustmentId,
           business_id: businessId,
           branch_id: branchId,
           adjustment_no: genDocNo('ADJ'),
@@ -2300,8 +2315,8 @@ export const apparelFashionModule: WorkerModule = {
           if (variantId) {
             stmts.push(
               env.DB.prepare(
-                `UPDATE item_variants SET stock_qty = MAX(0, stock_qty + ?), updated_at = ? WHERE id = ? AND business_id = ?`
-              ).bind(qtyDelta, nowIso, variantId, businessId)
+                `UPDATE item_variants SET stock_qty = MAX(0, stock_qty + ?), updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ? AND sku_id = ?`
+              ).bind(qtyDelta, nowIso, variantId, businessId, branchId, skuId)
             );
           }
           stmts.push(
