@@ -712,9 +712,9 @@ test('ISP & Fibre branch isolation protects plans, subscribers, billing, CPE, de
     });
     assert.equal(utilMain.status, 201);
 
-    const policyMain = await staffCall('POST', '/api/v2/isp/policies', {
+    const policyMain = await apiCall(env, token, 'POST', '/api/v2/isp/policies', {
       branch_id: 'main', rule_key: 'DEFAULT_SLA_RESPONSE_MINS', value_int: 30,
-    });
+    }, 'isp-main-policy');
     assert.equal(policyMain.status, 200);
     const branchBPolicyCount = (sqlite.prepare(`SELECT COUNT(*) AS count FROM isp_policy_rules
       WHERE business_id = ? AND branch_id = 'branch_b'`).get('biz_isp_branch') as { count: number }).count;
