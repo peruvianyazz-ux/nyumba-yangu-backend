@@ -57,6 +57,7 @@ interface CalendarViewProps {
   userUid?: string;
   userAdmin?: boolean;
   resetSignal?: number;
+  onOpenPlanner?: () => void;
   onEventsUpdated?: (next: LocalEvent[]) => void;
   onUpdateData: (updater: (prev: HouseholdData) => HouseholdData) => void;
   onQuickAddShopping: (productName: string, brand?: string, imageUrl?: string) => void;
@@ -109,6 +110,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   userUid,
   userAdmin = false,
   resetSignal = 0,
+  onOpenPlanner,
   onEventsUpdated,
   onUpdateData,
   onQuickAddShopping,
@@ -120,6 +122,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const agendaSectionRef = useRef<HTMLDivElement | null>(null);
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth()); // 0-based
+  const [calendarViewMode, setCalendarViewMode] = useState<'month' | 'year'>('month');
   const [selectedDay, setSelectedDay] = useState(today.getDate());
   const [category, setCategory] = useState<string>('All');
   const [search, setSearch] = useState('');
@@ -1052,33 +1055,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <section
             ref={calendarSectionRef}
             aria-label="Purchase, Subscription and Restock Calendar"
-            className="lg:col-span-7 relative overflow-hidden rounded-[28px] p-4 sm:p-6 shadow-[0_24px_60px_rgba(9,32,42,0.28)] flex flex-col"
-            style={{
-              background: 'linear-gradient(155deg, #0E3A47 0%, #0C2B37 48%, #091E29 100%)',
-            }}
+            className="maze-calendar-paper lg:col-span-7 relative overflow-hidden p-3 sm:p-5 flex flex-col"
           >
-            {/* Ambient warm golden orbs glowing softly behind the frosted glass */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-2 right-3 sm:top-4 sm:right-5 w-32 h-32 sm:w-40 sm:h-40 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(235, 203, 126, 0.92) 0%, rgba(217, 180, 92, 0.52) 55%, rgba(217, 180, 92, 0) 76%)',
-                filter: 'blur(2px)',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-16 -right-12 w-72 h-72 sm:w-88 sm:h-88 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(214, 177, 94, 0.55) 0%, rgba(192, 152, 72, 0.28) 48%, rgba(192, 152, 72, 0) 75%)',
-                filter: 'blur(28px)',
-              }}
-            />
-
             {/* Main Frosted Glass Calendar Frame */}
-            <div className="relative z-10 rounded-[26px] border border-white/25 bg-[#123D49]/35 backdrop-blur-2xl px-4 py-4 sm:px-6 sm:py-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_18px_42px_rgba(6,22,30,0.34)]">
+            <div className="maze-calendar-frame relative z-10 px-3 py-4 sm:px-6 sm:py-5">
               {/* Top Colored-Dot Legend (Bought · Depleted · Trip / Plan + Sub · Event) */}
               <div
                 aria-label="Calendar dot color legend"
@@ -1162,6 +1142,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </div>
               </div>
 
+              <div className="mt-3 flex items-center justify-end">
+                <div className="inline-flex rounded-lg border border-[#E5E5E7] bg-[#F0F0F2] p-1" role="group" aria-label="Calendar view">
+                  <button type="button" aria-pressed={calendarViewMode === 'month'} onClick={() => setCalendarViewMode('month')} className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${calendarViewMode === 'month' ? 'bg-[#141414] text-white' : 'text-[#7A7A7E] hover:text-[#141414]'}`}>Month</button>
+                  <button type="button" aria-pressed={calendarViewMode === 'year'} onClick={() => setCalendarViewMode('year')} className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${calendarViewMode === 'year' ? 'bg-[#141414] text-white' : 'text-[#7A7A7E] hover:text-[#141414]'}`}>Year</button>
+                </div>
+              </div>
+
               {/* Editorial Month Title (interactive dropdown trigger) + Tabular Month Number */}
               <div className="mt-1.5 flex items-baseline justify-between gap-3">
                 <label className="relative inline-flex items-center gap-2 cursor-pointer group">
@@ -1193,7 +1180,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
 
               {/* Warm Golden Weekday Capsule Bar */}
-              <div className="mt-4 mb-3 rounded-2xl bg-[#E6CB88] text-[#142830] py-2.5 px-1 grid grid-cols-7 text-center text-xs font-bold tracking-wider shadow-[0_6px_18px_rgba(230,203,136,0.22)]">
+              <div className="maze-calendar-weekdays mt-4 mb-3 rounded-lg bg-[#F0F0F2] text-[#141414] py-2.5 px-1 grid grid-cols-7 text-center text-xs font-semibold tracking-wider">
                 {WEEKDAYS_SINGLE.map((w, idx) => (
                   <div key={`${w.full}-${idx}`} aria-label={w.full}>
                     {w.short}
@@ -1201,11 +1188,35 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 ))}
               </div>
 
-              {/* Airy 7-Column Numeric Grid */}
+              {calendarViewMode === 'year' ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {MONTH_NAMES.map((name, monthIndex) => {
+                    const summary = buildMonthCalendarSummary(data, events, viewYear, monthIndex);
+                    return (
+                      <button key={name} type="button" onClick={() => { setViewMonth(monthIndex); setSelectedDay(1); setCalendarViewMode('month'); }} className="min-h-[84px] rounded-lg border border-[#E5E5E7] bg-[#F0F0F2] px-3 py-3 text-left transition-colors hover:bg-[#E8E8EA]">
+                        <span className="block text-sm font-bold text-[#141414]">{name.slice(0, 3)}</span>
+                        <span className="mt-2 block text-[11px] text-[#7A7A7E] tabular-nums">{summary.monthMomentsCount} activities</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
               <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-                {Array.from({ length: firstWeekdayMon0 }).map((_, idx) => (
-                  <div key={`pad-${idx}`} className="min-h-[46px] sm:min-h-[52px]" />
-                ))}
+                {Array.from({ length: firstWeekdayMon0 }).map((_, idx) => {
+                  const previousMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+                  const day = previousMonthDays - firstWeekdayMon0 + idx + 1;
+                  return (
+                    <button
+                      key={`previous-${idx}`}
+                      type="button"
+                      onClick={() => { shiftMonth(-1); setSelectedDay(day); }}
+                      aria-label={`Select ${day} from previous month`}
+                      className="min-h-[46px] sm:min-h-[52px] flex items-center justify-center text-sm font-semibold text-[#C4C4C7] hover:bg-[#F0F0F2]"
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
                 {Array.from({ length: daysInMonth }, (_, idx) => idx + 1).map((day) => {
                   const ev = dayEvents.get(day);
                   const hasCommunityEvent = Boolean(ev?.localEvents.length);
@@ -1227,12 +1238,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       key={day}
                       type="button"
                       onClick={() => setSelectedDay(day)}
+                      aria-pressed={isSelected}
+                      aria-current={isToday ? 'date' : undefined}
                       className={`min-h-[46px] sm:min-h-[52px] rounded-[14px] flex flex-col items-center justify-center gap-1 py-1 px-0.5 transition-all ${
                         isSelected
-                          ? 'bg-[#E6CB88] text-[#13262E] font-bold shadow-[0_8px_20px_rgba(230,203,136,0.35)]'
+                          ? 'bg-[#141414] text-white font-bold'
                           : isToday
-                            ? 'bg-white/18 text-white font-semibold ring-1 ring-white/30'
-                            : 'text-white/90 hover:bg-white/10 font-normal'
+                            ? 'bg-[#F0F0F2] text-[#141414] font-semibold ring-1 ring-[#D4D4D8]'
+                            : 'text-[#141414] hover:bg-[#F0F0F2] font-normal'
                       }`}
                     >
                       <span className="text-sm sm:text-[15px] tabular-nums leading-none">
@@ -1241,7 +1254,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <div
                         className={`flex items-center justify-center gap-1 min-h-[10px] ${
                           isSelected && hasAnyDot
-                            ? 'bg-[#102E39]/90 px-1.5 py-0.5 rounded-full'
+                            ? 'bg-[#303030] px-1.5 py-0.5 rounded-full'
                             : ''
                         }`}
                       >
@@ -1279,8 +1292,21 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     </button>
                   );
                 })}
+                {Array.from({ length: (7 - ((firstWeekdayMon0 + daysInMonth) % 7)) % 7 }).map((_, idx) => (
+                  <button
+                    key={`next-${idx}`}
+                    type="button"
+                    onClick={() => { shiftMonth(1); setSelectedDay(idx + 1); }}
+                    aria-label={`Select ${idx + 1} from next month`}
+                    className="min-h-[46px] sm:min-h-[52px] flex items-center justify-center text-sm font-semibold text-[#C4C4C7] hover:bg-[#F0F0F2]"
+                  >
+                    {idx + 1}
+                  </button>
+                ))}
               </div>
 
+
+              )}
               {/* Card Bottom Footer Summary + View Agenda Trigger */}
               <div className="mt-4 pt-3 border-t border-white/12 flex items-center justify-between gap-2 text-xs">
                 <span className="text-white/75 tabular-nums">
@@ -1311,10 +1337,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openPurchaseModal()}
-                      className="text-xs font-semibold text-[#7DD3FC] hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 min-h-[34px] transition-colors"
+                      className="text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] rounded-lg px-2.5 py-1 min-h-[34px] transition-colors"
                     >
-                      + Bought
+                      + Purchase
                     </button>
+                    <button type="button" onClick={openSubscriptionModal} className="text-xs font-semibold text-[#047857] bg-[#D1FAE5] hover:bg-[#A7F3D0] rounded-lg px-2.5 py-1 min-h-[34px] transition-colors">+ Subscription</button>
+                    <button type="button" onClick={openDepleteModal} className="text-xs font-semibold text-[#BE123C] bg-[#FFE4E6] hover:bg-[#FECDD3] rounded-lg px-2.5 py-1 min-h-[34px] transition-colors">+ Depleted</button>
+                    <button type="button" onClick={() => onOpenPlanner?.()} className="text-xs font-semibold text-[#92400E] bg-[#FEF3C7] hover:bg-[#FDE68A] rounded-lg px-2.5 py-1 min-h-[34px] transition-colors">+ Trip</button>
+                    <button type="button" onClick={() => handleSelectPanelTab('events')} className="text-xs font-semibold text-[#BE123C] bg-[#FCE7F3] hover:bg-[#FBCFE8] rounded-lg px-2.5 py-1 min-h-[34px] transition-colors">+ Event</button>
                     <button
                       type="button"
                       onClick={openSubscriptionModal}

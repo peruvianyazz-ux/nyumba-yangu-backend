@@ -1803,6 +1803,7 @@ export default function App() {
                 userUid={session.uid}
                 userAdmin={session.admin}
                 resetSignal={calendarResetSeq}
+                onOpenPlanner={() => selectMainTab('planner')}
                 onEventsUpdated={setEvents}
                 onUpdateData={handleUpdateData}
                 onQuickAddShopping={(productName, brand, imageUrl) => {
