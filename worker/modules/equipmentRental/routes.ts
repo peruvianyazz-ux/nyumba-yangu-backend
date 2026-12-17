@@ -1110,6 +1110,12 @@ export const equipmentRentalModule: WorkerModule = {
           }
           throw new GuardError(409, 'FIXED_ASSET_BRANCH_CONFLICT', 'Rental equipment and its Fixed Asset must belong to the same branch.');
         }
+        const otherEquipment = await env.DB.prepare(
+          'SELECT id FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND fixed_asset_id = ? AND id != ? LIMIT 1'
+        ).bind(businessId, branchId, requestedFaId, eq.id).first<{ id: string }>();
+        if (otherEquipment) {
+          throw new GuardError(409, 'FIXED_ASSET_ALREADY_LINKED', 'Fixed Asset is already linked to another rental equipment unit.');
+        }
         fixedAssetSummary = normalizeFixedAssetSummary(existingFa);
         statements.push(
           env.DB
