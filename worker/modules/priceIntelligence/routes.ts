@@ -1090,10 +1090,8 @@ export const priceIntelligenceModule: WorkerModule = {
     router.post('/api/v2/price-intelligence/alerts', async ({ request, env }) => {
       const user = await requireSessionUser(request, env);
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const idemBiz = `usr_${user.uid}`;
-      const replay = await checkIdempotencyReplay(env.DB, idemBiz, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const canonicalId = cleanText(body.canonical_id, 96);
       const productName = cleanText(body.product_name_snapshot || body.product_name, 140);
@@ -1104,6 +1102,10 @@ export const priceIntelligenceModule: WorkerModule = {
           'canonical_id and product_name_snapshot are required.'
         );
       }
+      const canonical = await env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1')
+        .bind(canonicalId)
+        .first<{ id: string }>();
+      if (!canonical) throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
 
       const alertTypeRaw = String(body.alert_type || 'TARGET_PRICE').trim() as PriceAlertType;
       const alertType: PriceAlertType = VALID_ALERT_TYPES.has(alertTypeRaw)
@@ -1136,6 +1138,11 @@ export const priceIntelligenceModule: WorkerModule = {
         ? channelRaw
         : 'in_app';
       const recipientContact = cleanText(body.recipient_contact, 120);
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey, idemBiz, '__user__', 'alerts:create', `${canonicalId}:${alertType}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, idemBiz, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const id = nextId('palrt');
 
@@ -1218,10 +1225,8 @@ export const priceIntelligenceModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_ALERT_ID', 'Alert ID is required.');
       }
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const idemBiz = `usr_${user.uid}`;
-      const replay = await checkIdempotencyReplay(env.DB, idemBiz, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const existing = await env.DB.prepare(
         'SELECT * FROM price_alerts WHERE id = ? AND owner_uid = ? LIMIT 1'
@@ -1231,6 +1236,11 @@ export const priceIntelligenceModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'NOT_FOUND', 'Price alert not found.');
       }
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey, idemBiz, '__user__', 'alerts:update', alertId
+      );
+      const replay = await checkIdempotencyReplay(env.DB, idemBiz, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const nextStatus =
         typeof body.status === 'string' && VALID_ALERT_STATUSES.has(body.status as PriceAlertStatus)
