@@ -546,14 +546,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/products', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'inventory.adjust', branchId);
 
         const productName = cleanText(body.product_name, 120);
         if (!productName) {
@@ -640,13 +637,22 @@ export const agrovetModule: WorkerModule = {
           if (!existing) {
             throw new GuardError(404, 'PRODUCT_NOT_FOUND', 'Agricultural product not found.');
           }
+          assertAgrovetBranchMatch(auth, existing.branch_id, branchId, 'Agricultural product');
         }
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          existing ? `product:${existing.id}` : 'product:create',
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         const productId = existing ? existing.id : nextId('agprod');
         const record: AgrovetProductRecord = {
           id: productId,
           business_id: businessId,
-          branch_id: branchId,
+          branch_id: existing?.branch_id || branchId,
           product_code: existing ? existing.product_code : productCode,
           product_name: productName,
           category: catRaw,
@@ -703,7 +709,7 @@ export const agrovetModule: WorkerModule = {
                 target_species_or_crop = ?, withdrawal_phi_note = ?, preferred_season = ?,
                 default_cost_minor = ?, default_price_minor = ?, apply_vat = ?,
                 reorder_level_qty = ?, active = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               record.product_name,
               record.category,
@@ -740,6 +746,7 @@ export const agrovetModule: WorkerModule = {
               record.active,
               record.updated_at,
               businessId,
+              branchId,
               record.id
             )
           : ctx.env.DB.prepare(
