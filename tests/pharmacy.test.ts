@@ -377,7 +377,7 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
   const branchBBatch = branchBBatchRes.json.batch as { id: string; status: string };
 
   const mainSameRawIdemBatch = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/batches?branch_id=main', {
-    medicine_id: medCtrl.id,
+    medicine_id: medOtc.id,
     batch_no: 'MOR-MAIN-CC-02',
     expiry_date: '2027-10-01',
     initial_qty: 2,
