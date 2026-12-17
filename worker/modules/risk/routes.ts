@@ -279,8 +279,41 @@ async function ensureDefaultRiskRulesSeeded(
   return reloaded.results || [];
 }
 
+async function scopeRiskIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchScope: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchScope}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function loadRiskRulesForScope(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchScope: string
+): Promise<RiskRuleRecord[]> {
+  if (branchScope === '__consolidated__') {
+    return ensureDefaultRiskRulesSeeded(db, businessId, actorUid);
+  }
+  const res = await db.prepare(
+    `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+            effective_from, effective_to, verification_status, active, note,
+            created_by, created_at, updated_at
+     FROM risk_rules
+     WHERE business_id = ? AND branch_id IN ('*', ?)
+     ORDER BY effective_from DESC, rule_key ASC
+     LIMIT 150`
+  ).bind(businessId, branchScope).all<RiskRuleRecord>();
+  return res.results || [];
+}
+
 function resolveScopeBranch(ctx: BusinessContext, requestedBranch: unknown): string {
-  return resolveConsolidatedOrBranchScope(ctx, requestedBranch);
+  return resolveConsolidatedOrBranchScope(ctx, requestedBranch, { allowStar: true });
 }
 
 function addDaysIso(isoDate: string, days: number): string {
