@@ -185,13 +185,58 @@ test('Real Estate resource access is branch-filtered and cross-branch references
     assert.equal(foreignPayment.status, 403);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM re_payments WHERE business_id = ?')
       .get(businessId) as { n: number }).n, 0);
+
+    const mainCreate = await call(env, token, 'POST', '/api/v2/real-estate/landlords', {
+      branch_id: 'main', full_name: 'Main replay scope landlord', landlord_code: 'LL-MAIN-IDEM',
+    }, undefined, 'same-real-estate-idempotency-key');
+    const branchCreate = await call(env, token, 'POST', '/api/v2/real-estate/landlords', {
+      branch_id: 'branch_b', full_name: 'Branch B replay scope landlord', landlord_code: 'LL-B-IDEM',
+    }, undefined, 'same-real-estate-idempotency-key');
+    assert.equal(mainCreate.status, 201);
+    assert.equal(branchCreate.status, 201);
+    assert.notEqual((mainCreate.data.landlord as { id: string }).id, (branchCreate.data.landlord as { id: string }).id);
+    const sameBranchReplay = await call(env, token, 'POST', '/api/v2/real-estate/landlords', {
+      branch_id: 'main', full_name: 'Main replay scope landlord', landlord_code: 'LL-MAIN-IDEM',
+    }, undefined, 'same-real-estate-idempotency-key');
+    assert.equal(sameBranchReplay.status, 200);
+    assert.equal((sameBranchReplay.data.landlord as { id: string }).id, (mainCreate.data.landlord as { id: string }).id);
   } finally {
     sqlite.close();
   }
 });
 
-test('Real Estate branch idempotency keys are operation- and branch-scoped', () => {
+test('All 20 Real Estate routes retain explicit gateway policies and branch-aware resource guards', () => {
   const source = readFileSync('worker/modules/realEstate/routes.ts', 'utf8');
+  const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
+  const expected = [
+    'GET /api/v2/real-estate/bootstrap',
+    'POST /api/v2/real-estate/landlords',
+    'POST /api/v2/real-estate/properties',
+    'POST /api/v2/real-estate/units',
+    'POST /api/v2/real-estate/tenants',
+    'POST /api/v2/real-estate/leases',
+    'POST /api/v2/real-estate/leases/:id/terminate',
+    'POST /api/v2/real-estate/deposits',
+    'POST /api/v2/real-estate/jobs/rent-invoicing',
+    'POST /api/v2/real-estate/invoices',
+    'POST /api/v2/real-estate/payments',
+    'POST /api/v2/real-estate/meters',
+    'POST /api/v2/real-estate/meters/:id/bill',
+    'POST /api/v2/real-estate/service-charges/allocate',
+    'POST /api/v2/real-estate/arrears/remind',
+    'POST /api/v2/real-estate/maintenance',
+    'POST /api/v2/real-estate/landlord-statements',
+    'POST /api/v2/real-estate/landlord-statements/:id/settle',
+    'POST /api/v2/real-estate/tax/assess',
+    'POST /api/v2/real-estate/policies',
+  ];
+  for (const route of expected) {
+    assert.ok(policies.includes(`"${route}"`), `missing gateway policy: ${route}`);
+    assert.ok(source.includes(route.slice(route.indexOf('/api/v2/'))), `missing handler path: ${route}`);
+  }
+  assert.match(source, /function scopeRealEstateIdempotencyKey\\(branchId: string, operation: string, key: string\\)/);
+  assert.equal((source.match(/scopeRealEstateIdempotencyKey\\(branchId,/g) || []).length, 19);
+  assert.match(policies, /POST \/api\/v2\/real-estate\/leases\/:id\/terminate.*branchScope":"branch"/);
   assert.match(source, /function scopeRealEstateIdempotencyKey\(branchId: string, operation: string, key: string\)/);
   assert.match(source, /scopeRealEstateIdempotencyKey\(branchId, 'landlords'/);
   assert.match(source, /scopeRealEstateIdempotencyKey\(branchId, 'lease-terminate'/);
