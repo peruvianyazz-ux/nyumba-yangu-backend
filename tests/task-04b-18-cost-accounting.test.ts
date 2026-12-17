@@ -178,7 +178,6 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
       ['/api/v2/cost-accounting/cost-centres/allocate', { branch_id: 'branch_a', from_cost_centre_id: 'cc_branch_a', to_cost_centre_id: 'cc_branch_b', amount_minor: 500, idempotency_key: 'cost-centre-cross-allocation' }],
       ['/api/v2/cost-accounting/abc/allocate', { branch_id: 'branch_a', pool_id: 'pool_branch_b', targets: [{ target_type: 'JOB', target_id: 'job_branch_a', driver_qty_milli: 1000 }], idempotency_key: 'abc-foreign-pool' }],
       ['/api/v2/cost-accounting/standard-costs/variances', { branch_id: 'branch_a', card_id: 'card_branch_b', idempotency_key: 'variance-foreign-card' }],
-      ['/api/v2/cost-accounting/standard-costs/cards', { id: 'foreign_card_global_id', branch_id: 'branch_a', sku_id: 'sku_branch_a', sku_name: 'Collision', effective_from: '2026-12-01', idempotency_key: 'foreign-card-id-collision' }],
       ['/api/v2/cost-accounting/jobs', { branch_id: 'branch_a', job_code: 'FOREIGN-CUSTOMER', name: 'Bad customer job', customer_id: 'customer_branch_b', idempotency_key: 'foreign-customer-job' }],
       ['/api/v2/cost-accounting/standard-costs/cards', { branch_id: 'branch_a', sku_id: 'sku_branch_b', sku_name: 'Foreign SKU', effective_from: '2026-12-01', idempotency_key: 'foreign-sku-card' }],
       ['/api/v2/cost-accounting/abc/allocate', { branch_id: 'branch_a', pool_id: 'pool_branch_a', targets: [{ target_type: 'PRODUCT', target_id: 'sku_branch_b', driver_qty_milli: 1000 }], idempotency_key: 'foreign-product-target' }],
@@ -196,6 +195,11 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
     });
     assert.equal(foreignRuleCollision.status, 404);
     assert.equal((sqlite.prepare("SELECT business_id FROM cost_accounting_rules WHERE id = 'foreign_rule_global_id'").get() as { business_id: string }).business_id, 'biz_other_cost_18');
+    const foreignCardCollision = await call(env, token, 'POST', '/api/v2/cost-accounting/standard-costs/cards', {
+      id: 'foreign_card_global_id', branch_id: 'branch_a', sku_id: 'sku_branch_a', sku_name: 'Collision', effective_from: '2026-12-01', idempotency_key: 'foreign-card-id-collision',
+    }, staffId);
+    assert.equal(foreignCardCollision.status, 404);
+    assert.equal((sqlite.prepare("SELECT business_id FROM standard_cost_cards WHERE id = 'foreign_card_global_id'").get() as { business_id: string }).business_id, 'biz_other_cost_18');
 
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_jobs WHERE business_id = ?').get(businessId) as { n: number }).n, 2);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_job_entries WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
