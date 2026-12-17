@@ -883,9 +883,9 @@ export const partnerAffiliateModule: WorkerModule = {
         actorUid = `postback:${partnerRow.partner_code}`;
       } else {
         const ctx = await requireBusiness(request, env);
-        requirePermission(ctx, 'sales.create');
         businessId = resolveBusinessId(ctx, body.business_id);
         branchId = resolveBranchId(ctx, body.branch_id);
+        requirePermission(ctx, 'sales.create', branchId);
         legalEntityId = resolveLegalEntityId(ctx, branchId);
         actorUid = effectiveActorUid(ctx);
         if (partnerId) {
@@ -900,9 +900,11 @@ export const partnerAffiliateModule: WorkerModule = {
         if (!partnerRow) {
           throw new GuardError(404, 'PARTNER_NOT_FOUND', 'Partner not found for postback.');
         }
+        assertPartnerBranch(partnerRow, branchId);
       }
 
-      const idemKey = requireIdempotencyKey(request, body);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('postback', branchId, rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
 
@@ -1003,16 +1005,16 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners/:id/conversions/import', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales:write');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
+      requirePermission(ctx, 'sales:write', branchId);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('conversion:import', branchId, rawIdemKey);
+      const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
+      assertPartnerBranch(partner, branchId);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
-
-      const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
       const format = cleanText(body.format, 8)?.toUpperCase() === 'JSON' ? 'JSON' : 'CSV';
       const rawText = typeof body.payload === 'string' ? body.payload : '';
 
@@ -1049,11 +1051,12 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners/conversions/:id/reverse', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales:write');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'sales:write', branchId);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('conversion:reverse:' + params.id, branchId, rawIdemKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
@@ -1136,16 +1139,16 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners/:id/reconciliations/import', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
+      requirePermission(ctx, 'ledger.post', branchId);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('reconciliation:import', branchId, rawIdemKey);
+      const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
+      assertPartnerBranch(partner, branchId);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
-
-      const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
       const periodYm = cleanText(body.period_ym, 7) || todayIsoDate().slice(0, 7);
       if (!/^\d{4}-\d{2}$/.test(periodYm)) {
         throw new GuardError(400, 'INVALID_PERIOD_YM', 'period_ym must be YYYY-MM.');
@@ -1277,11 +1280,12 @@ export const partnerAffiliateModule: WorkerModule = {
 
     router.post('/api/v2/partners/reconciliations/:id/settle', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('reconciliation:settle:' + params.id, branchId, rawIdemKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
