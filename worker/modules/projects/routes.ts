@@ -58,10 +58,10 @@ export const projectsModule: WorkerModule = {
     // 1. Rules (GET / POST)
     router.get('/api/v2/projects/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
       const branchId = branchScope === '__consolidated__' ? resolveBranchId(ctx, undefined) : branchScope;
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchId);
       const allRules = await loadOperationsRules(env.DB, businessId, 'PROJECTS');
       const rules = allRules.filter((rule) =>
         branchScope === '__consolidated__' || !rule.branch_id || rule.branch_id === branchScope
@@ -99,10 +99,10 @@ export const projectsModule: WorkerModule = {
 
     router.post('/api/v2/projects/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId);
       const idempotencyKey = `${branchId}:projects:rules:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -170,9 +170,9 @@ export const projectsModule: WorkerModule = {
     // 2. Projects List & Profitability Overview
     router.get('/api/v2/projects', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const status = cleanText(url.searchParams.get('status'), 32);
       const projectClauses = ['business_id = ?'];
       const projectBinds: unknown[] = [businessId];
@@ -254,14 +254,14 @@ export const projectsModule: WorkerModule = {
 
     router.get('/api/v2/projects/:id/profitability', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const project = await env.DB
         .prepare('SELECT * FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<ProjectRecord>();
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
-      resolveBranchId(ctx, project.branch_id);
+      const projectBranchId = resolveBranchId(ctx, project.branch_id);
+      requirePermission(ctx, 'reports.view', projectBranchId);
       const [msRes, rules] = await Promise.all([
         env.DB
           .prepare('SELECT * FROM project_milestones WHERE business_id = ? AND project_id = ? ORDER BY seq_no ASC LIMIT 100')
@@ -284,10 +284,10 @@ export const projectsModule: WorkerModule = {
     // 3. Create Project (with optional initial budget lines + milestones)
     router.post('/api/v2/projects', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const startDate = cleanText(body.start_date, 16) || todayIsoDate();
       await assertEngineEnabled(env.DB, businessId, branchId, 'PROJECTS', startDate);
 
@@ -497,7 +497,6 @@ export const projectsModule: WorkerModule = {
     // 4. Add Milestone (POST) & Complete/Bill Milestone (POST)
     router.post('/api/v2/projects/:id/milestones', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const clientIdempotencyKey = requireIdempotencyKey(request, body);
@@ -506,7 +505,8 @@ export const projectsModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<ProjectRecord>();
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
-      resolveBranchId(ctx, project.branch_id);
+      const projectBranchId = resolveBranchId(ctx, project.branch_id);
+      requirePermission(ctx, 'ledger.post', projectBranchId);
       const idempotencyKey = `${project.branch_id}:projects:${project.id}:milestones:${clientIdempotencyKey}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -561,7 +561,6 @@ export const projectsModule: WorkerModule = {
 
     router.post('/api/v2/projects/:id/milestones/:milestoneId/bill', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const clientIdempotencyKey = requireIdempotencyKey(request, body);
@@ -577,7 +576,8 @@ export const projectsModule: WorkerModule = {
       ]);
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
       if (!milestone) throw new GuardError(404, 'MILESTONE_NOT_FOUND', 'Milestone not found.');
-      resolveBranchId(ctx, project.branch_id);
+      const projectBranchId = resolveBranchId(ctx, project.branch_id);
+      requirePermission(ctx, 'ledger.post', projectBranchId);
       const idempotencyKey = `${project.branch_id}:projects:${project.id}:milestone:${milestone.id}:bill:${clientIdempotencyKey}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -705,7 +705,6 @@ export const projectsModule: WorkerModule = {
     // 5. Record Project Cost (MATERIAL issues inventory + WIP, LABOUR/SUBCONTRACT/OVERHEAD -> WIP)
     router.post('/api/v2/projects/:id/costs', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const clientIdempotencyKey = requireIdempotencyKey(request, body);
@@ -714,7 +713,8 @@ export const projectsModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<ProjectRecord>();
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
-      resolveBranchId(ctx, project.branch_id);
+      const projectBranchId = resolveBranchId(ctx, project.branch_id);
+      requirePermission(ctx, 'ledger.post', projectBranchId);
       const idempotencyKey = `${project.branch_id}:projects:${project.id}:costs:${clientIdempotencyKey}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -963,7 +963,6 @@ export const projectsModule: WorkerModule = {
     // 6. Recognize Project WIP to COGS / Close Project (Dr 5010 / Cr 1345)
     router.post('/api/v2/projects/:id/recognize-cogs', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const clientIdempotencyKey = requireIdempotencyKey(request, body);
@@ -972,7 +971,8 @@ export const projectsModule: WorkerModule = {
         .bind(businessId, params.id)
         .first<ProjectRecord>();
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
-      resolveBranchId(ctx, project.branch_id);
+      const projectBranchId = resolveBranchId(ctx, project.branch_id);
+      requirePermission(ctx, 'ledger.post', projectBranchId);
       const idempotencyKey = `${project.branch_id}:projects:${project.id}:recognize-cogs:${clientIdempotencyKey}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
