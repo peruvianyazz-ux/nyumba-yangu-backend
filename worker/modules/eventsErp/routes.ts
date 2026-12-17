@@ -1049,7 +1049,7 @@ export const eventsErpModule: WorkerModule = {
               .first<ErpEventRecord>()
               .catch(() => null)
           : Promise.resolve(null),
-        loadEventsPolicyAndTax(env.DB, businessId, effectiveActorUid(ctx)),
+        loadEventsPolicyAndTax(env.DB, businessId, effectiveActorUid(ctx), branchId),
       ]);
 
       const eventId = existing ? existing.id : existingId || nextId('eevt');
@@ -1401,7 +1401,7 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const actorUid = effectiveActorUid(ctx);
-      const { policies } = await loadEventsPolicyAndTax(env.DB, businessId, actorUid);
+      const { policies } = await loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId);
       const nowIso = new Date().toISOString();
       const defaultTaxPolicy = resolveEffectiveEventPolicy(policies, {
         branch_id: branchId,
@@ -1591,7 +1591,7 @@ export const eventsErpModule: WorkerModule = {
         )
           .bind(businessId, eventId, categoryId)
           .first<EventTicketCategoryRecord>(),
-        loadEventsPolicyAndTax(env.DB, businessId, actorUid),
+        loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
 
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
@@ -2441,7 +2441,7 @@ export const eventsErpModule: WorkerModule = {
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
       const actorUid = effectiveActorUid(ctx);
-      const { policies } = await loadEventsPolicyAndTax(env.DB, businessId, actorUid);
+      const { policies } = await loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId);
       const nowIso = new Date().toISOString();
       const entryDate = cleanText(body.entry_date, 16) || nowIso.slice(0, 10);
       const legalEntityId = resolveLegalEntityId(ctx, evt.branch_id);
@@ -3155,7 +3155,7 @@ export const eventsErpModule: WorkerModule = {
         env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1')
           .bind(businessId, eventId)
           .first<ErpEventRecord>(),
-        loadEventsPolicyAndTax(env.DB, businessId, actorUid),
+        loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
@@ -3504,7 +3504,7 @@ export const eventsErpModule: WorkerModule = {
         )
           .bind(businessId, orderId)
           .all<EventQrTicketRecord>(),
-        loadEventsPolicyAndTax(env.DB, businessId, actorUid),
+        loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
 
       if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Ticket order not found.');
