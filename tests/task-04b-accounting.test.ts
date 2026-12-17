@@ -856,7 +856,7 @@ test('04B-2: inter-branch journals require authorization for both participating 
      VALUES ('biz_a', 'br_west', 'ent_biz_a', 'WEST', 'West', 0, 1, ?, ?)`
   ).run(nowIso, nowIso);
 
-  seedTestStaff(sqlite, { businessId: 'biz_a', staffId: 'stf_west_interbranch', role: 'manager' });
+  seedTestStaff(sqlite, { businessId: 'biz_a', staffId: 'stf_west_interbranch', role: 'accountant' });
   sqlite.prepare(
     "UPDATE role_assignments SET scope_type = 'branch', scope_id = 'br_west' WHERE staff_id = ?"
   ).run('stf_west_interbranch');
