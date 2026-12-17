@@ -316,7 +316,7 @@ async function setup() {
   });
   const owner = { Authorization: 'Bearer tok_mx_a', 'X-Requested-With': 'maze-web' };
   const west = { ...owner, 'x-staff-token': staffToken };
-  return { env, owner, west };
+  return { sqlite, env, owner, west };
 }
 
 test('04B matrix: every business route allows same-tenant owner and denies cross-tenant requests', async () => {
