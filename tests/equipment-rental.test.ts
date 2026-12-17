@@ -388,14 +388,29 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
 
     const localMeterLog = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/meter-logs', {
       equipment_id: 'eq_main', reading_value: 5,
-    }, { idemKey: 'local-meter-log', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
+    }, { idemKey: 'shared-meter-key', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
     assert.equal(localMeterLog.status, 201);
 
+    const branchBMeterLog = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/meter-logs', {
+      equipment_id: 'eq_branch_b', reading_value: 12,
+    }, { idemKey: 'shared-meter-key' });
+    assert.equal(branchBMeterLog.status, 201, 'same raw meter idempotency key must be isolated by branch');
+
     const localMaintenance = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/maintenance', {
+      id: 'maint_main',
       equipment_id: 'eq_main', maintenance_type: 'PREVENTIVE', status: 'SCHEDULED',
       description: 'Routine branch maintenance', parts_cost_minor: 0, labor_cost_minor: 0,
     }, { idemKey: 'local-maintenance', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
     assert.equal(localMaintenance.status, 201);
+
+    const crossBranchMaintenanceIdReuse = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/maintenance', {
+      id: 'maint_main',
+      equipment_id: 'eq_branch_b',
+      maintenance_type: 'PREVENTIVE',
+      status: 'SCHEDULED',
+      description: 'Attempted cross-branch maintenance reassignment',
+    }, { idemKey: 'cross-branch-maintenance-id' });
+    assert.equal(crossBranchMaintenanceIdReuse.status, 409);
 
     const storedContract = sqlite.prepare(
       'SELECT branch_id, status FROM rental_contracts WHERE business_id = ? AND id = ?'
