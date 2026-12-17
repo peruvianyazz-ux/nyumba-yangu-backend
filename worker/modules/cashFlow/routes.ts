@@ -1176,7 +1176,7 @@ export const cashFlowModule: WorkerModule = {
       await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const forecast = body.forecast as CashFlowForecastResult | undefined;
       if (!forecast || typeof forecast !== 'object') {
         throw new GuardError(400, 'INVALID_SNAPSHOT', 'forecast payload is required.');
@@ -1186,9 +1186,12 @@ export const cashFlowModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, forecast.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
+      const asOfDate = cleanText(forecast.as_of_date, 10) || todayIsoDate();
+      const idempotencyKey = await scopeCashFlowIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'snapshots:save', asOfDate
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
-      const asOfDate = cleanText(forecast.as_of_date, 10) || todayIsoDate();
       const horizonDays = Math.max(30, Math.min(180, Math.round(Number(forecast.horizon_days || 90))));
       const h30 = forecast.horizons?.find((h) => h.horizon_days === 30);
       const h60 = forecast.horizons?.find((h) => h.horizon_days === 60);
