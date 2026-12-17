@@ -1018,13 +1018,17 @@ export const partnerAffiliateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('conversion:import', branchId, rawIdemKey);
       const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
       assertPartnerBranch(partner, branchId);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay, 200);
       const format = cleanText(body.format, 8)?.toUpperCase() === 'JSON' ? 'JSON' : 'CSV';
       const rawText = typeof body.payload === 'string' ? body.payload : '';
+      const idemKey = scopePartnerIdempotencyKey(
+        `conversion:import:${partner.id}:${format}`,
+        branchId,
+        rawIdemKey
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay, 200);
 
       try {
         const res = await importPartnerReportRows({
