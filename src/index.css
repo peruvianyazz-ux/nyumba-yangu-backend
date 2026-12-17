@@ -452,24 +452,31 @@ button .truncate,
 :root {
   color-scheme: light;
   --maze-surface: #ffffff;
-  --maze-surface-muted: #f4f5f7;
-  --maze-text: #0f172a;
-  --maze-text-muted: #64748b;
-  --maze-border: #e2e8f0;
+  --maze-surface-muted: #f8f8f8;
+  --maze-text: #141414;
+  --maze-text-muted: #7a7a7e;
+  --maze-border: #e5e5e7;
+  --maze-consumer-canvas: #f8f8f8;
+  --maze-consumer-card: #f0f0f2;
+  --maze-consumer-ink: #141414;
+  --maze-consumer-muted: #7a7a7e;
+  --maze-consumer-rose: #ffe4e6;
+  --maze-consumer-rose-ink: #be123c;
+  --maze-consumer-stock: #22c55e;
 }
 
 html[data-maze-theme="dark"] {
   color-scheme: dark;
-  --maze-surface: #111827;
-  --maze-surface-muted: #1f2937;
-  --maze-text: #f8fafc;
-  --maze-text-muted: #cbd5e1;
-  --maze-border: #374151;
+  --maze-surface: #080808;
+  --maze-surface-muted: #111111;
+  --maze-text: #fafafa;
+  --maze-text-muted: #b8b8b8;
+  --maze-border: #303030;
 }
 
 html[data-maze-theme="dark"] body,
 html[data-maze-theme="dark"] #root {
-  background-color: #0b1220;
+  background-color: #000000;
   color: var(--maze-text);
 }
 
@@ -505,7 +512,7 @@ html[data-maze-theme="dark"] .bg-gray-100 {
 
 html[data-maze-theme="dark"] .bg-gray-200,
 html[data-maze-theme="dark"] .bg-gray-300 {
-  background-color: #374151 !important;
+  background-color: #292929 !important;
 }
 
 html[data-maze-theme="dark"] .text-gray-900,
@@ -580,9 +587,114 @@ html[data-maze-theme="dark"] textarea {
 
 
 html[data-maze-theme="dark"] .maze-ui-preferences-panel button[aria-pressed="true"] {
-  border-color: #60a5fa !important;
-  background-color: #172b4d !important;
-  color: #bfdbfe !important;
+  border-color: #f5f5f5 !important;
+  background-color: #242424 !important;
+  color: #ffffff !important;
+}
+
+/* Neutral, true-black dark palette; retain portal-specific light styling. */
+html[data-maze-theme="dark"] [class*="bg-blue-"],
+html[data-maze-theme="dark"] [class*="bg-indigo-"],
+html[data-maze-theme="dark"] [class*="bg-[#0F172A]"],
+html[data-maze-theme="dark"] [class*="bg-[#111827]"],
+html[data-maze-theme="dark"] [class*="bg-[#172b4d]"] {
+  background-color: #181818 !important;
+}
+html[data-maze-theme="dark"] [class*="text-blue-"],
+html[data-maze-theme="dark"] [class*="text-indigo-"],
+html[data-maze-theme="dark"] [class*="text-sky-"] {
+  color: #e5e5e5 !important;
+}
+html[data-maze-theme="dark"] [class*="border-blue-"],
+html[data-maze-theme="dark"] [class*="border-indigo-"] {
+  border-color: #454545 !important;
+}
+
+/* Scandinavian canvas for Consumer and Mall only. */
+.warm-bento-canvas {
+  background: #f8f8f8 !important;
+  color: #141414 !important;
+}
+.warm-bento-canvas .bento-glass {
+  background: #f0f0f2 !important;
+  border-color: #e6e6e8 !important;
+  box-shadow: none !important;
+}
+
+/* Calendar-paper visual language inspired by the supplied date-page reference. */
+.maze-calendar-paper {
+  background: #f8f8f8 !important;
+  color: #141414 !important;
+  border: 1px solid #e5e5e7 !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+.maze-calendar-paper .maze-calendar-frame {
+  background: #ffffff !important;
+  border: 1px solid #e5e5e7 !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+.maze-calendar-paper .maze-calendar-frame [class*="text-white"] {
+  color: #141414 !important;
+}
+.maze-calendar-paper .maze-calendar-frame [class*="bg-white/"] {
+  background: #f0f0f2 !important;
+}
+.maze-calendar-paper .maze-calendar-frame [class*="border-white/"] {
+  border-color: #e5e5e7 !important;
+}
+.maze-calendar-paper .maze-calendar-frame [class*="text-[#E6CB88]"] {
+  color: #7a7a7e !important;
+}
+.maze-calendar-paper .maze-calendar-frame [class*="bg-[#E6CB88]"] {
+  background: #141414 !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+.maze-calendar-paper .maze-calendar-frame [class*="shadow-"] {
+  box-shadow: none !important;
+}
+.maze-calendar-paper .maze-calendar-frame .grid.grid-cols-7 > button {
+  border-radius: 0 !important;
+  border-bottom: 1px solid #e6e6e8 !important;
+  min-height: 50px !important;
+}
+.maze-calendar-paper .maze-calendar-frame .grid.grid-cols-7 > button:hover {
+  background: #f0f0f2 !important;
+}
+.maze-calendar-paper .maze-calendar-frame .grid.grid-cols-7 > button[aria-pressed="true"],
+.maze-calendar-paper .maze-calendar-frame .grid.grid-cols-7 > button[aria-current="date"] {
+  background: #141414 !important;
+  color: #ffffff !important;
+}
+.maze-calendar-paper .maze-calendar-frame h2 {
+  font-family: var(--font-display);
+  font-size: clamp(3rem, 7vw, 5.25rem);
+  line-height: 0.98;
+  letter-spacing: -0.065em;
+  font-weight: 800;
+  color: #141414 !important;
+}
+
+/* Mall surfaces use a quiet material palette; use compact cards, never page heroes. */
+.maze-mall-scandinavian {
+  background: #f8f8f8;
+  color: #141414;
+}
+.maze-mall-scandinavian .maze-mall-card {
+  background: #f0f0f2;
+  border: 1px solid #e5e5e7;
+  border-radius: 20px;
+  box-shadow: none;
+}
+.maze-mall-scandinavian .maze-promo-pill {
+  background: #ffe4e6;
+  color: #be123c;
+}
+.maze-mall-scandinavian .maze-stock-dot {
+  background: #22c55e;
 }
 
 

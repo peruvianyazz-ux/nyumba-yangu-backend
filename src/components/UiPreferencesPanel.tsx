@@ -40,11 +40,13 @@ export const UiPreferencesPanel: React.FC = () => {
   ];
 
   return (
-    <section className="maze-ui-preferences-panel rounded-xl border border-slate-200 bg-white p-4 space-y-3" aria-labelledby="maze-ui-preferences-title">
-      <div>
-        <h3 id="maze-ui-preferences-title" className="text-sm font-bold text-slate-900">{t.title}</h3>
-        <p className="mt-1 text-xs text-slate-500">{t.description}</p>
-      </div>
+    <details className="maze-ui-preferences-panel rounded-xl border border-slate-200 bg-white p-4">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg text-sm font-bold text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500">
+        <span>{t.title}</span>
+        <span className="text-xs font-medium text-slate-500">{preferences.theme === 'light' ? t.light : preferences.theme === 'dark' ? t.dark : t.system} · {preferences.language === 'en' ? t.english : t.swahili}</span>
+      </summary>
+      <div className="mt-4 space-y-3">
+        <p className="text-xs text-slate-500">{t.description}</p>
 
       <fieldset className="space-y-2">
         <legend className="text-xs font-semibold text-slate-700">{t.theme}</legend>
@@ -84,6 +86,7 @@ export const UiPreferencesPanel: React.FC = () => {
         </select>
       </div>
       <p className="text-[11px] leading-relaxed text-slate-500">{t.note}</p>
-    </section>
+      </div>
+    </details>
   );
 };
