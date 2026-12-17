@@ -13,6 +13,7 @@ const DEFAULT_PREFERENCES: MazeUiPreferences = { theme: 'system', language: 'en'
 const listeners = new Set<() => void>();
 let cachedPreferences: MazeUiPreferences | null = null;
 let mediaQuery: MediaQueryList | null = null;
+let mediaQueryListener: ((event: MediaQueryListEvent) => void) | null = null;
 let storageListenerAttached = false;
 
 function isTheme(value: unknown): value is MazeThemePreference {
@@ -29,6 +30,22 @@ function getSystemThemeQuery(): MediaQueryList | null {
     return window.matchMedia('(prefers-color-scheme: dark)');
   } catch {
     return null;
+  }
+}
+
+function ensureSystemThemeListener(): void {
+  if (mediaQuery && mediaQueryListener) return;
+  mediaQuery = getSystemThemeQuery();
+  if (!mediaQuery) return;
+  mediaQueryListener = () => {
+    if (readMazeUiPreferences().theme === 'system') {
+      applyPreferences(readMazeUiPreferences());
+    }
+  };
+  if (typeof mediaQuery.addEventListener === 'function') {
+    mediaQuery.addEventListener('change', mediaQueryListener);
+  } else {
+    mediaQuery.addListener?.(mediaQueryListener);
   }
 }
 
@@ -90,7 +107,7 @@ function attachStorageListener(): void {
 
 export function initializeMazeUiPreferences(): void {
   if (typeof window === 'undefined') return;
-  mediaQuery = getSystemThemeQuery();
+  ensureSystemThemeListener();
   attachStorageListener();
   applyPreferences(readMazeUiPreferences());
 }
@@ -127,20 +144,9 @@ export function useMazeUiPreferences(): [
     const refresh = () => setPreferences(readMazeUiPreferences());
     const unsubscribe = subscribeMazeUiPreferences(refresh);
     if (typeof window !== 'undefined') {
-      mediaQuery = getSystemThemeQuery();
+      ensureSystemThemeListener();
       attachStorageListener();
-      const activeMediaQuery = mediaQuery;
-      const onSystemThemeChange = () => {
-        if (readMazeUiPreferences().theme === 'system') {
-          applyPreferences(readMazeUiPreferences());
-        }
-      };
-      activeMediaQuery?.addEventListener?.('change', onSystemThemeChange);
       applyPreferences(readMazeUiPreferences());
-      return () => {
-        unsubscribe();
-        activeMediaQuery?.removeEventListener?.('change', onSystemThemeChange);
-      };
     }
     return unsubscribe;
   }, []);
