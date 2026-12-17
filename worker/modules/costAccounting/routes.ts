@@ -1591,15 +1591,16 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
 
       const [poolsRes, allocsRes] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM abc_activity_pools
-           WHERE business_id = ? AND period_ym = ?
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY code ASC
            LIMIT 100`
         )
-          .bind(businessId, periodYm)
+          .bind(...(branchScope === '__consolidated__' ? [businessId, periodYm] : [businessId, periodYm, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
@@ -1608,7 +1609,7 @@ export const costAccountingModule: WorkerModule = {
            ORDER BY created_at DESC
            LIMIT 250`
         )
-          .bind(businessId, periodYm)
+          .bind(...(branchScope === '__consolidated__' ? [businessId, periodYm] : [businessId, periodYm, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
       ]);
