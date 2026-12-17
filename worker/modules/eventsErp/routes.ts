@@ -351,12 +351,13 @@ async function syncConsumerEventMetrics(
     .prepare(
       'SELECT id, consumer_event_id, capacity, budget_minor, branch_id FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
     )
-    .bind(businessId, eventId, evt.branch_id)
+    .bind(businessId, eventId)
     .first<{
       id: string;
       consumer_event_id: string | null;
       capacity: number;
       budget_minor: number;
+      branch_id: string;
     }>()
     .catch(() => null);
   if (!evt || !evt.consumer_event_id) return;
