@@ -1636,7 +1636,7 @@ export const warrantyModule: WorkerModule = {
       const serialRow = serialUnitId
         ? await env.DB
             .prepare('SELECT * FROM item_serial_units WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, branchId, serialUnitId)
+            .bind(businessId, serialUnitId)
             .first<Record<string, unknown>>()
             .catch(() => null)
         : null;
@@ -1644,8 +1644,8 @@ export const warrantyModule: WorkerModule = {
       const warrantyId = cleanText(body.warranty_registration_id, 64);
       const warrantyRow = warrantyId
         ? await env.DB
-            .prepare('SELECT * FROM warranty_registrations WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, warrantyId)
+            .prepare('SELECT * FROM warranty_registrations WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, warrantyId)
             .first<Record<string, unknown>>()
             .catch(() => null)
         : serialUnitId
@@ -1655,7 +1655,7 @@ export const warrantyModule: WorkerModule = {
                WHERE business_id = ? AND branch_id = ? AND serial_unit_id = ? AND status IN ('ACTIVE', 'CLAIMED')
                ORDER BY warranty_expiry_date DESC LIMIT 1`
             )
-            .bind(businessId, serialUnitId)
+            .bind(businessId, branchId, serialUnitId)
             .first<Record<string, unknown>>()
             .catch(() => null)
         : null;
