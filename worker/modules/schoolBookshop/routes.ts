@@ -531,10 +531,10 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.get('/api/v2/school-bookshop/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
       const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const actorUid = effectiveActorUid(ctx);
       await ensureBookshopCoaAccounts(env.DB, businessId);
       const state = await loadBookshopState(env.DB, businessId, actorUid, branchFilter);
@@ -546,10 +546,10 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId);
       const idemKey = scopeBookshopIdempotencyKey('policies', branchId, requireIdempotencyKey(request, body));
       const id = cleanText(body.id, 64) || nextId('schpol');
       const existingPolicy = await env.DB.prepare(
@@ -1058,10 +1058,10 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/courses', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idemKey = scopeBookshopIdempotencyKey('courses', branchId, requireIdempotencyKey(request, body));
       const id = cleanText(body.id, 64) || nextId('ccat');
       const existingCourse = await env.DB.prepare(
@@ -1233,10 +1233,10 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/stationery', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idemKey = scopeBookshopIdempotencyKey('stationery', branchId, requireIdempotencyKey(request, body));
       const id = cleanText(body.id, 64) || nextId('stat');
       const existingItem = await env.DB.prepare(
@@ -1350,7 +1350,6 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/stationery/:id/adjust', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdemKey = requireIdempotencyKey(request, body);
@@ -1362,6 +1361,7 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found.');
       }
       const branchId = resolveBranchId(ctx, existing.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idemKey = scopeBookshopIdempotencyKey('stationery-adjust', branchId, rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -1388,10 +1388,10 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/consignment/batches', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idemKey = scopeBookshopIdempotencyKey('consignment-batches', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
@@ -1511,7 +1511,6 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/consignment/batches/:id/sale-return', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdemKey = requireIdempotencyKey(request, body);
@@ -1523,6 +1522,7 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found.');
       }
       const branchId = resolveBranchId(ctx, batch.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const idemKey = scopeBookshopIdempotencyKey('consignment-sale-return', branchId, rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -1663,7 +1663,6 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/consignment/settlements', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdemKey = requireIdempotencyKey(request, body);
@@ -1680,6 +1679,7 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found.');
       }
       const branchId = resolveBranchId(ctx, batch.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const idemKey = scopeBookshopIdempotencyKey('consignment-settlement', branchId, rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -1805,10 +1805,10 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/school-orders', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const idemKey = scopeBookshopIdempotencyKey('school-orders', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
@@ -2063,7 +2063,6 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/school-orders/:id/deposit', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdemKey = requireIdempotencyKey(request, body);
@@ -2075,6 +2074,7 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(404, 'ORDER_NOT_FOUND', 'School order not found.');
       }
       const branchId = resolveBranchId(ctx, order.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const idemKey = scopeBookshopIdempotencyKey('school-order-deposit', branchId, rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -2144,7 +2144,6 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/school-orders/:id/fulfill', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdemKey = requireIdempotencyKey(request, body);
@@ -2156,6 +2155,7 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(404, 'ORDER_NOT_FOUND', 'School order not found.');
       }
       const branchId = resolveBranchId(ctx, order.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const idemKey = scopeBookshopIdempotencyKey('school-order-fulfill', branchId, rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
