@@ -476,12 +476,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/plans', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_plan:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('plan', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -508,9 +508,26 @@ export const ispModule: WorkerModule = {
         const active = body.active === undefined ? 1 : body.active ? 1 : 0;
         const notes = cleanText(body.notes, 400);
         const planCode = (cleanText(body.plan_code, 40) || '').toUpperCase() || genCode('PLAN');
+        const existingByCode = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM isp_plans WHERE business_id = ? AND plan_code = ? LIMIT 1'
+        ).bind(businessId, planCode).first<{ id: string; branch_id: string }>();
+        if (existingByCode && existingByCode.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'ISP plan is managed by another branch.');
+        }
+        const requestedPlanId = cleanText(body.id, 80);
+        if (existingByCode && requestedPlanId && requestedPlanId !== existingByCode.id) {
+          throw new GuardError(409, 'PLAN_CODE_CONFLICT', 'Plan code already exists in this branch.');
+        }
+        const planId = requestedPlanId || existingByCode?.id || nextId('isppln');
+        await assertIspResourceBranch(ctx.env.DB, 'isp_plans', businessId, planId, branchId);
+        const existingById = await ctx.env.DB.prepare(
+          'SELECT plan_code FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, planId).first<{ plan_code: string }>();
+        if (existingById && existingById.plan_code !== planCode) {
+          throw new GuardError(409, 'PLAN_ID_CONFLICT', 'Plan ID already belongs to another plan code.');
+        }
         const actorUid = effectiveActorUid(auth);
         const nowIso = new Date().toISOString();
-        const planId = cleanText(body.id, 80) || nextId('isppln');
 
         const stmt = ctx.env.DB.prepare(
           `INSERT INTO isp_plans (
