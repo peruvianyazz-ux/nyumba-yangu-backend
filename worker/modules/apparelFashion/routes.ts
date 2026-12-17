@@ -1499,6 +1499,9 @@ export const apparelFashionModule: WorkerModule = {
         }
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
+        const existingId = await env.DB.prepare('SELECT id FROM fashion_custom_orders WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, id).first<{ id: string }>();
+        if (existingId) throw new GuardError(409, 'CUSTOM_ORDER_ID_CONFLICT', 'Custom order ID already exists in this branch.');
         const orderNo = cleanText(body.order_no, 36) || genDocNo('CUS');
         const existingByOrderNo = await env.DB.prepare(
           'SELECT id, branch_id FROM fashion_custom_orders WHERE business_id = ? AND order_no = ? LIMIT 1'
@@ -2029,6 +2032,9 @@ export const apparelFashionModule: WorkerModule = {
         await assertFashionResourceBranch(env.DB, 'fashion_reservations', businessId, reservationId, branchId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
+        const existingReservationId = await env.DB.prepare('SELECT id FROM fashion_reservations WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, reservationId).first<{ id: string }>();
+        if (existingReservationId) throw new GuardError(409, 'RESERVATION_ID_CONFLICT', 'Reservation ID already exists in this branch.');
         const reservationNo = cleanText(body.reservation_no, 36) || genDocNo('HLD');
         const existingNo = await env.DB.prepare('SELECT id, branch_id FROM fashion_reservations WHERE business_id = ? AND reservation_no = ? LIMIT 1')
           .bind(businessId, reservationNo).first<{ id: string; branch_id: string }>();
