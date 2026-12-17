@@ -612,7 +612,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/school-bookshop/school-orders": {"kind":"business","permission":"sales.create","branchScope":"branch"},
   "POST /api/v2/school-bookshop/school-orders/:id/deposit": {"kind":"business","permission":"ledger.post","branchScope":"none"},
   "POST /api/v2/school-bookshop/school-orders/:id/fulfill": {"kind":"business","permission":"ledger.post","branchScope":"none"},
-  "GET /api/v2/events-erp/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
+  "GET /api/v2/events-erp/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"none"},
   "POST /api/v2/events-erp/policies": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/events-erp/events": {"kind":"business","permission":"sales.create","branchScope":"branch"},
   "POST /api/v2/events-erp/ticket-categories": {"kind":"business","permission":"sales.create","branchScope":"branch"},
