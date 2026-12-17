@@ -24,8 +24,8 @@
     overflow-x: clip;
     -webkit-overflow-scrolling: touch;
     font-family: var(--font-sans);
-    background: #F4F5F7;
-    color: #0F172A;
+    background: var(--maze-surface-muted, #F4F5F7);
+    color: var(--maze-text, #0F172A);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
