@@ -1290,32 +1290,33 @@ export const costAccountingModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
       const jobIdFilter = cleanText(url.searchParams.get('job_id'), 64);
 
       const [jobsRes, entriesRes] = await Promise.all([
         env.DB.prepare(
-          `SELECT * FROM cost_jobs WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100`
+          `SELECT * FROM cost_jobs WHERE business_id = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'} ORDER BY updated_at DESC LIMIT 100`
         )
-          .bind(businessId)
+          .bind(...(branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         jobIdFilter
           ? env.DB.prepare(
               `SELECT * FROM cost_job_entries
-               WHERE business_id = ? AND job_id = ?
+               WHERE business_id = ? AND job_id = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
                ORDER BY entry_date DESC, created_at DESC
                LIMIT 200`
             )
-              .bind(businessId, jobIdFilter)
+              .bind(...(branchScope === '__consolidated__' ? [businessId, jobIdFilter] : [businessId, jobIdFilter, branchScope]))
               .all<Record<string, unknown>>()
               .catch(() => ({ results: [] }))
           : env.DB.prepare(
               `SELECT * FROM cost_job_entries
-               WHERE business_id = ?
+               WHERE business_id = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
                ORDER BY entry_date DESC, created_at DESC
                LIMIT 250`
             )
-              .bind(businessId)
+              .bind(...(branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope]))
               .all<Record<string, unknown>>()
               .catch(() => ({ results: [] })),
       ]);
