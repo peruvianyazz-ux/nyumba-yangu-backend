@@ -850,7 +850,9 @@ export const canonicalCatalogModule: WorkerModule = {
             ref_price_minor = excluded.ref_price_minor,
             verification_status = excluded.verification_status,
             status = excluded.status,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE commerce_network_listings.business_id = excluded.business_id
+            AND commerce_network_listings.branch_id = excluded.branch_id`
         ).bind(
           item.id,
           item.name,
@@ -1832,13 +1834,11 @@ export const canonicalCatalogModule: WorkerModule = {
 
     router.post('/api/v2/canonical-catalog/listings', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const canonicalId = cleanText(body.canonical_id, 64);
       const sellerIdentifier = cleanText(body.seller_identifier, 120);
@@ -1859,13 +1859,43 @@ export const canonicalCatalogModule: WorkerModule = {
         throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
       }
 
+      const sellerMappingId = cleanText(body.seller_mapping_id, 64);
+      if (sellerMappingId) {
+        const sellerMapping = await env.DB.prepare(
+          `SELECT business_id, branch_id FROM canonical_seller_mappings WHERE id = ? LIMIT 1`
+        ).bind(sellerMappingId).first<{ business_id: string; branch_id: string }>();
+        if (!sellerMapping || sellerMapping.business_id !== businessId) {
+          throw new GuardError(404, 'SELLER_MAPPING_NOT_FOUND', 'Seller mapping does not exist for this business.');
+        }
+        if (sellerMapping.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Seller mapping belongs to another branch.');
+        }
+      }
+
+      const id = cleanText(body.id, 64) || nextId('nlst');
+      const existingListing = await env.DB.prepare(
+        `SELECT business_id, branch_id FROM commerce_network_listings WHERE id = ? LIMIT 1`
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingListing && existingListing.business_id !== businessId) {
+        throw new GuardError(404, 'LISTING_NOT_FOUND', 'Listing does not exist for this business.');
+      }
+      if (existingListing && existingListing.branch_id !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'A listing owned by another branch cannot be modified.');
+      }
+
+      const idempotencyKey = await scopeCanonicalCatalogIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'listing:upsert', cleanText(body.id, 64)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       let validated: ReturnType<typeof buildValidatedNetworkListing>;
       try {
         validated = buildValidatedNetworkListing({
           business_id: businessId,
           branch_id: branchId,
           canonical_id: canonicalId,
-          seller_mapping_id: cleanText(body.seller_mapping_id, 64),
+          seller_mapping_id: sellerMappingId,
           listing_type: String(body.listing_type || 'direct_vendor').trim() as CommerceListingType,
           partner_code: cleanText(body.partner_code, 64),
           seller_identifier: sellerIdentifier,
@@ -1889,8 +1919,6 @@ export const canonicalCatalogModule: WorkerModule = {
         handleDomainErr(err);
       }
 
-      const id = cleanText(body.id, 64) || nextId('nlst');
-      const sellerMappingId = cleanText(body.seller_mapping_id, 64);
       const partnerCode = cleanText(body.partner_code, 64);
       const county = cleanText(body.county, 64);
       const town = cleanText(body.town, 64);
