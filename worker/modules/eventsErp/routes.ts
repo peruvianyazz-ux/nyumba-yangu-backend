@@ -3586,7 +3586,7 @@ export const eventsErpModule: WorkerModule = {
       const orderId = cleanText(body.order_id, 64);
       if (!orderId) throw new GuardError(400, 'INVALID_REFUND', 'order_id is required.');
       const authOrder = await env.DB.prepare(
-        'SELECT * FROM event_ticket_orders WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_ticket_orders WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       ).bind(businessId, orderId).first<EventTicketOrderRecord>();
       if (!authOrder) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Ticket order not found.');
       const branchId = resolveEventsBranchId(ctx, authOrder.branch_id, body.branch_id);
@@ -3733,26 +3733,38 @@ export const eventsErpModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE accounting_schedule_lines
                SET status = 'CANCELLED', amount_minor = 0
-               WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'`
-            ).bind(businessId, order.schedule_id),
+               WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'
+                 AND EXISTS (
+                   SELECT 1 FROM accounting_schedules s
+                   WHERE s.business_id = accounting_schedule_lines.business_id
+                     AND s.id = accounting_schedule_lines.schedule_id
+                     AND s.branch_id = ?
+                 )`
+            ).bind(businessId, order.schedule_id, branchId),
             env.DB.prepare(
               `UPDATE accounting_schedules
                SET status = 'CANCELLED', total_minor = 0, updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(nowIso, businessId, order.schedule_id)
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(nowIso, businessId, branchId, order.schedule_id)
           );
         } else {
           stmts.push(
             env.DB.prepare(
               `UPDATE accounting_schedule_lines
                SET amount_minor = MAX(0, amount_minor - ?)
-               WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'`
-            ).bind(netReversedMinor, businessId, order.schedule_id),
+               WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'
+                 AND EXISTS (
+                   SELECT 1 FROM accounting_schedules s
+                   WHERE s.business_id = accounting_schedule_lines.business_id
+                     AND s.id = accounting_schedule_lines.schedule_id
+                     AND s.branch_id = ?
+                 )`
+            ).bind(netReversedMinor, businessId, order.schedule_id, branchId),
             env.DB.prepare(
               `UPDATE accounting_schedules
                SET total_minor = MAX(0, total_minor - ?), updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(netReversedMinor, nowIso, businessId, order.schedule_id)
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(netReversedMinor, nowIso, businessId, branchId, order.schedule_id)
           );
         }
       }
