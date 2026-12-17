@@ -135,6 +135,7 @@ import {
 } from '../lib/pdfGenerator.ts';
 import { StoreAvatar, StoreIconPicker } from './StoreIconPicker.tsx';
 import { SyncBadge } from './SyncBadge.tsx';
+import { FloatingNav } from './ui/FloatingNav.tsx';
 import {
   KENYA_COUNTIES,
   detectBrowserKenyanLocation,
@@ -7558,8 +7559,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   return (
     <div className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
-      {/* Top Bar: Crisp 3-Zone Navigation */}
-      <header className="sticky top-0 z-30 safe-top maze-header-shell bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
+      {/* Top Bar: Crisp 3-Zone Floating Navigation */}
+      <FloatingNav barClassName="maze-header-shell" spacerClassName="h-[70px]">
         <div className="maze-header-inner">
           {/* Zone 1: Brand Left */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">
@@ -7575,15 +7576,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <img
                 src="/business-icon.png"
                 alt="Maze® Business"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] border border-[#E2E8F0] object-cover shrink-0 shadow-xs"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] border border-[#E2E8F0] dark:border-[#2C2C2E] object-cover shrink-0 shadow-xs"
                 referrerPolicy="no-referrer"
               />
             )}
             <div className="min-w-0 flex-1">
-              <span className="text-[13px] sm:text-base font-bold tracking-tight text-[#0F172A] truncate block leading-tight">
+              <span className="text-[13px] sm:text-base font-bold tracking-tight text-[#0F172A] dark:text-white truncate block leading-tight">
                 {vertical.appTitle}
               </span>
-              <span className="hidden xl:block text-[11px] font-medium text-[#64748B] leading-none truncate max-w-[185px]">
+              <span className="hidden xl:block text-[11px] font-medium text-[#4A4A4E] dark:text-[#D4D4D8] leading-none truncate max-w-[185px]">
                 {profile.shop_name ||
                   (locationComplete
                     ? `${profile.town}, ${profile.county}`
@@ -7596,7 +7597,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           {!isCashierLocked && (
             <div className="hidden lg:flex maze-header-center">
               <nav
-                className="mx-auto flex items-center gap-1 rounded-[10px] p-1 w-max bg-[#F1F5F9]/85 border border-[#E2E8F0]"
+                className="mx-auto flex items-center gap-1 rounded-[10px] p-1 w-max bg-[#F1F5F9]/85 dark:bg-[#141414] border border-[#E2E8F0] dark:border-[#2C2C2E]"
                 aria-label="Business navigation"
               >
                 {DESKTOP_NAV_ITEMS.map((item) => {
@@ -7614,7 +7615,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       className={`maze-nav-pill inline-flex items-center rounded-[7px] font-semibold transition-all duration-150 min-h-[36px] ${
                         active
                           ? 'text-white shadow-xs'
-                          : 'text-[#334155] hover:bg-[#FFFFFF] hover:text-[#0F172A]'
+                          : 'text-[#334155] dark:text-[#D4D4D8] hover:bg-[#FFFFFF] dark:hover:bg-[#1C1C1E] hover:text-[#0F172A] dark:hover:text-white'
                       }`}
                     >
                       {item.icon}
@@ -7640,7 +7641,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 aria-label="Search Maze"
                 title="Search Maze (Ctrl+K)"
                 data-maze-tooltip="Search Maze · Ctrl+K"
-                className="maze-tooltip-trigger maze-action-pill inline-flex items-center rounded-[6px] border border-[#E2E8F0] bg-white font-medium text-[#334155] hover:bg-[#F8FAFC] min-h-[36px] transition-colors"
+                className="maze-tooltip-trigger maze-action-pill inline-flex items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] font-medium text-[#334155] dark:text-white hover:bg-[#F8FAFC] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
               >
                 <Search className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden 2xl:inline">Search</span>
@@ -7694,7 +7695,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => setPosModalOpen(true)}
                   aria-label="POS Sync"
                   title="POS & CSV Sync"
-                  className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] font-medium text-[#0F172A] hover:bg-[#F5F5F4] min-h-[36px] transition-colors"
+                  className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#141414] font-medium text-[#0F172A] dark:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
                 >
                   <Database className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                   <span className="hidden 2xl:inline">POS Sync</span>
@@ -7705,7 +7706,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   onClick={() => onOpenChat()}
                   aria-label="Messages"
                   title="Customer & Support Messages"
-                  className="relative maze-action-pill inline-flex items-center rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] font-medium text-[#0F172A] hover:bg-[#F5F5F4] min-h-[36px] transition-colors"
+                  className="relative maze-action-pill inline-flex items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#141414] font-medium text-[#0F172A] dark:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
                 >
                   <MessageSquare className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                   <span className="hidden 2xl:inline">Messages</span>
@@ -7717,9 +7718,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     type="button"
                     onClick={onSwitchToHousehold}
                     title="Switch to Maze® Household"
-                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] font-medium text-[#0F172A] hover:bg-[#F5F5F4] min-h-[36px] transition-colors"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#141414] font-medium text-[#0F172A] dark:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
                   >
-                    <Home className="w-3.5 h-3.5 text-[#0F5132] shrink-0" />
+                    <Home className="w-3.5 h-3.5 text-[#0F5132] dark:text-[#86EFAC] shrink-0" />
                     <span className="hidden xl:inline">Household</span>
                   </button>
                 )}
@@ -7728,10 +7729,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   type="button"
                   onClick={() => onOpenAccount('account')}
                   title={session.admin ? 'Admin & Account Settings' : 'Account Settings'}
-                  className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#0F172A] text-white font-medium hover:bg-[#1E293B] min-h-[36px] transition-colors"
+                  className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#141414] dark:bg-white text-white dark:text-[#141414] font-medium hover:opacity-90 min-h-[36px] transition-colors"
                 >
                   {session.admin ? (
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#6EE7B7] shrink-0" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#86EFAC] dark:text-[#0F5132] shrink-0" />
                   ) : (
                     <User className="w-3.5 h-3.5 shrink-0" />
                   )}
@@ -7741,7 +7742,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
           </div>
         </div>
-      </header>
+      </FloatingNav>
 
       {/* Minimal Location & Type Info Bar */}
       <div className="bg-[#FFFFFF] text-xs text-[#64748B] px-3 sm:px-4 py-2 border-b border-[#E2E8F0]">

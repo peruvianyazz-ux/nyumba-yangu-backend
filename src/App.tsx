@@ -36,6 +36,7 @@ import { SummaryView } from './components/SummaryView.tsx';
 import { SupportChatModal } from './components/SupportChatModal.tsx';
 import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { PermissionsHardwareModal } from './components/PermissionsHardwareModal.tsx';
+import { FloatingNav } from './components/ui/FloatingNav.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { ApiHttpError, api } from './lib/api.ts';
 import type { MazeBusinessTab, MazeSearchPortal } from './lib/globalSearch.ts';
@@ -1426,8 +1427,8 @@ export default function App() {
         </React.Suspense>
       ) : (
         <div className="warm-bento-canvas min-h-screen text-[#141414] dark:text-[#F5F5F7] flex flex-col pb-8">
-          {/* Adaptive Top Bar — Direct Functional Buttons across all viewports */}
-          <header className="sticky top-0 z-30 safe-top bg-white/95 dark:bg-black/95 backdrop-blur-md border-b border-[#E5E5E7] dark:border-[#2C2C2E]">
+          {/* Adaptive Floating Top Bar — Direct Functional Buttons across all viewports */}
+          <FloatingNav spacerClassName="h-[124px] lg:h-[68px]">
             <div className="maze-container px-2.5 sm:px-6 h-14 flex items-center justify-between gap-2">
               {/* Brand Left */}
               <div className="flex items-center gap-2 shrink-0">
@@ -1444,9 +1445,9 @@ export default function App() {
                   />
                   <div className="min-w-0">
                     <span className="text-sm sm:text-base font-extrabold tracking-tight text-[#141414] dark:text-white whitespace-nowrap block leading-tight">
-                      Maze<span className="text-[#BE123C]">®</span>
+                      Maze<span className="text-[#BE123C] dark:text-[#FDA4AF]">®</span>
                     </span>
-                    <span className="hidden xl:block text-[10px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA] leading-none whitespace-nowrap">
+                    <span className="hidden xl:block text-[10px] font-medium text-[#4A4A4E] dark:text-[#D4D4D8] leading-none whitespace-nowrap">
                       Nyumba Yangu
                     </span>
                   </div>
@@ -1468,7 +1469,7 @@ export default function App() {
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold whitespace-nowrap transition-colors ${
                         active
                           ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                          : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white'
+                          : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white'
                       }`}
                     >
                       {item.icon}
@@ -1492,7 +1493,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openMarketplaceMall(null)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white whitespace-nowrap transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white whitespace-nowrap transition-colors"
                   >
                     <ShoppingBag className="w-4 h-4 text-[#141414] dark:text-white" strokeWidth={1.75} />
                     <span>Mall</span>
@@ -1503,9 +1504,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => navigatePortal('vendor')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white whitespace-nowrap transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white whitespace-nowrap transition-colors"
                   >
-                    <Briefcase className="w-4 h-4 text-[#22C55E]" strokeWidth={1.75} />
+                    <Briefcase className="w-4 h-4 text-[#0F5132] dark:text-[#86EFAC]" strokeWidth={1.75} />
                     <span>Business</span>
                   </button>
                 )}
@@ -1519,7 +1520,7 @@ export default function App() {
                     className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold whitespace-nowrap transition-colors ${
                       moreDropdownActive
                         ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                        : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white'
+                        : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white'
                     }`}
                   >
                     <span>
@@ -1540,7 +1541,7 @@ export default function App() {
                         className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                           activeTab === 'prices'
                             ? 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white'
-                            : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
+                            : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
                         }`}
                       >
                         <Store className="w-4 h-4 shrink-0" />
@@ -1552,7 +1553,7 @@ export default function App() {
                         className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                           activeTab === 'summary'
                             ? 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white'
-                            : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
+                            : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
                         }`}
                       >
                         <BarChart3 className="w-4 h-4 shrink-0" />
@@ -1564,7 +1565,7 @@ export default function App() {
                         className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                           activeTab === 'more'
                             ? 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white'
-                            : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
+                            : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
                         }`}
                       >
                         <LayoutGrid className="w-4 h-4 shrink-0" />
@@ -1577,7 +1578,7 @@ export default function App() {
                           setDesktopMoreOpen(false);
                           setPermissionsModalOpen(true);
                         }}
-                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] flex items-center gap-2.5"
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] flex items-center gap-2.5"
                       >
                         <Shield className="w-4 h-4 shrink-0" />
                         <span>Permissions</span>
@@ -1588,7 +1589,7 @@ export default function App() {
                           setDesktopMoreOpen(false);
                           openDownloads();
                         }}
-                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] flex items-center gap-2.5"
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] flex items-center gap-2.5"
                       >
                         <Download className="w-4 h-4 shrink-0" />
                         <span>Get Apps</span>
@@ -1599,7 +1600,7 @@ export default function App() {
                           setDesktopMoreOpen(false);
                           setAccountModal({ open: true, tab: 'help' });
                         }}
-                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] flex items-center gap-2.5"
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] flex items-center gap-2.5"
                       >
                         <HelpCircle className="w-4 h-4 shrink-0" />
                         <span>Help &amp; Guides</span>
@@ -1611,7 +1612,7 @@ export default function App() {
                             setDesktopMoreOpen(false);
                             setAccountModal({ open: true, tab: 'admin' });
                           }}
-                          className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#22C55E] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] flex items-center gap-2.5"
+                          className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#0F5132] dark:text-[#86EFAC] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] flex items-center gap-2.5"
                         >
                           <Shield className="w-4 h-4 shrink-0" />
                           <span>Admin Console</span>
@@ -1666,13 +1667,13 @@ export default function App() {
                   className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold disabled:opacity-50 transition-colors tabular-nums ${
                     pendingCount > 0
                       ? 'border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C] dark:bg-[#1F1209] dark:border-amber-800 dark:text-amber-300'
-                      : 'border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-[#22C55E]'
+                      : 'border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-[#86EFAC]'
                   }`}
                 >
                   {syncing ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.75} />
                   ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#22C55E]" strokeWidth={1.75} />
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#0F5132] dark:text-[#86EFAC]" strokeWidth={1.75} />
                   )}
                   <span className="hidden xl:inline">
                     {syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
@@ -1693,7 +1694,7 @@ export default function App() {
                   <MessageSquare className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                   <span className="hidden xl:inline">Messages</span>
                   {hasUnreadChat && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-[#22C55E] text-white text-[10px] font-bold leading-none" aria-label="Unread messages">
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#15803D] text-white text-[10px] font-bold leading-none" aria-label="Unread messages">
                       New
                     </span>
                   )}
@@ -1720,7 +1721,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#141414] text-white dark:bg-white dark:text-black text-xs font-semibold hover:opacity-90 transition-colors shrink-0"
                 >
                   {session.admin ? (
-                    <Shield className="w-3.5 h-3.5 text-[#22C55E] shrink-0" strokeWidth={1.75} />
+                    <Shield className="w-3.5 h-3.5 text-[#86EFAC] dark:text-[#0F5132] shrink-0" strokeWidth={1.75} />
                   ) : (
                     <User className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                   )}
@@ -1732,7 +1733,7 @@ export default function App() {
             {/* Direct Functional Navigation Strip (< 1024px): Calendar, Planner, Purchases, Finance, More (no hamburger menu) */}
             <nav
               aria-label="Primary sections"
-              className="lg:hidden border-t border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#0A0A0A] px-2 py-1.5"
+              className="lg:hidden border-t border-[#E5E5E7] dark:border-[#2C2C2E] bg-black/[0.03] dark:bg-white/[0.04] rounded-b-2xl px-2 py-1.5"
             >
               <div className="maze-container grid grid-cols-5 gap-1">
                 {[
@@ -1753,7 +1754,7 @@ export default function App() {
                       className={`relative flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 py-1.5 rounded-xl text-[10px] sm:text-xs font-semibold min-h-[42px] transition-colors ${
                         active
                           ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                          : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
+                          : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
                       }`}
                     >
                       {item.icon}
@@ -1762,7 +1763,7 @@ export default function App() {
                         <span
                           className={`absolute top-1 right-1 sm:static px-1 rounded-full text-[9px] font-bold tabular-nums leading-tight ${
                             active
-                              ? 'bg-[#22C55E] text-white'
+                              ? 'bg-[#15803D] text-white'
                               : 'bg-[#FFE4E6] text-[#BE123C]'
                           }`}
                         >
@@ -1774,7 +1775,7 @@ export default function App() {
                 })}
               </div>
             </nav>
-          </header>
+          </FloatingNav>
 
           {/* Platform-Neutral Update Notice */}
           {hasNewUpdate && (
