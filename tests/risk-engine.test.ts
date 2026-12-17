@@ -773,6 +773,11 @@ test('Risk Engine Worker endpoints enforce tenancy, idempotency, rules, snapshot
                'owner', 'branch', 'branch_b', 1, 'biz_risk_a', ?, ?)`
   ).run(nowIso, nowIso);
 
+  sqlite.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at)
+     VALUES ( 'owner', ?, ?), ( 'owner', ?, ?)`
+  ).run('reports.view', nowIso, 'branches.manage', nowIso);
+
   const branchRulesRes = await workerApp.fetch(
     new Request('http://localhost/api/v2/risk/rules', {
       headers: { Authorization: 'Bearer tok_risk_a' },
