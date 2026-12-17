@@ -1414,7 +1414,7 @@ export const ispModule: WorkerModule = {
           journalId,
           cleanText(body.notes, 300),
           scopedIdem,
-          actorUid,actorUid,
+          actorUid,
           nowIso,
           nowIso
         );
@@ -1680,7 +1680,7 @@ export const ispModule: WorkerModule = {
             journalId,
             cleanText(body.notes, 300),
             scopedIdem,
-            actorUid,actorUid,
+            actorUid,
             nowIso
           ),
           ctx.env.DB.prepare(
@@ -1827,7 +1827,7 @@ export const ispModule: WorkerModule = {
               paymentMethod,
               journalId,
               scopedIdem,
-              actorUid,actorUid,
+              actorUid,
               nowIso
             )
           );
@@ -2262,7 +2262,7 @@ export const ispModule: WorkerModule = {
             httpStatus,
             responseSnippet,
             scopedIdem,
-            actorUid,actorUid,
+            actorUid,
             nowIso
           ),
           ctx.env.DB.prepare(
@@ -2458,7 +2458,7 @@ export const ispModule: WorkerModule = {
             nowIso,
             cleanText(body.assigned_to, 80),
             scopedIdem,
-            actorUid,actorUid,
+            actorUid,
             nowIso,
             nowIso
           ),
@@ -2632,7 +2632,7 @@ export const ispModule: WorkerModule = {
             outageStatus,
             cleanText(body.notes, 300),
             scopedIdem,
-            actorUid,actorUid,
+            actorUid,
             nowIso,
             nowIso
           )
@@ -2779,7 +2779,7 @@ export const ispModule: WorkerModule = {
             towerCostMinor,
             cleanText(body.notes, 300),
             scopedIdem,
-            actorUid,actorUid,
+            actorUid,
             nowIso
           ),
         ]);
