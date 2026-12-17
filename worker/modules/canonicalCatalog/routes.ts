@@ -684,7 +684,8 @@ export const canonicalCatalogModule: WorkerModule = {
     // 4. Canonical Catalog Items (Admin/Curator Management + Authenticated Lookup)
     router.get('/api/v2/canonical-catalog/items', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const readScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', readScope === '__consolidated__' ? undefined : readScope);
       const q = cleanText(url.searchParams.get('q'), 120) || '';
       const statusFilter = cleanText(url.searchParams.get('status'), 20);
       const limit = Math.min(80, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '40', 10) || 40));
@@ -910,7 +911,8 @@ export const canonicalCatalogModule: WorkerModule = {
     // 5. Aliases & Synonyms Management
     router.get('/api/v2/canonical-catalog/aliases', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const readScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', readScope === '__consolidated__' ? undefined : readScope);
       const canonicalId = cleanText(url.searchParams.get('canonical_id'), 64);
       const res = canonicalId
         ? await env.DB.prepare(
@@ -1011,9 +1013,10 @@ export const canonicalCatalogModule: WorkerModule = {
       return jsonResponse(result, 201);
     });
 
-    router.get('/api/v2/canonical-catalog/synonyms', async ({ request, env }) => {
+    router.get('/api/v2/canonical-catalog/synonyms', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const readScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', readScope === '__consolidated__' ? undefined : readScope);
       const res = await env.DB.prepare(
         `SELECT * FROM canonical_token_synonyms
          ORDER BY active DESC, synonym_type ASC, source_term ASC
