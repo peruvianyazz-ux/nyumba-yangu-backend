@@ -1043,6 +1043,15 @@ export const eventsErpModule: WorkerModule = {
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'events', requireIdempotencyKey(request, body));
       await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.id, 64), branchId, 'Event', new Set(), true);
       await assertConsumerEventOwnership(env.DB, ctx.uid, cleanText(body.consumer_event_id, 64));
+      const existingEventIdForLink = cleanText(body.id, 64);
+      if (existingEventIdForLink) {
+        const existingConsumerLink = await env.DB.prepare(
+          'SELECT consumer_event_id FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, existingEventIdForLink).first<{ consumer_event_id: string | null }>();
+        if (existingConsumerLink?.consumer_event_id) {
+          await assertConsumerEventOwnership(env.DB, ctx.uid, existingConsumerLink.consumer_event_id);
+        }
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
