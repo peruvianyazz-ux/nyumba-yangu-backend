@@ -1680,7 +1680,8 @@ export const foodModule: WorkerModule = {
       requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const branchId = resolveBranchId(ctx, body.branch_id);
+      const idempotencyKey = `${branchId}:food:reservation-status:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1691,9 +1692,9 @@ export const foodModule: WorkerModule = {
       }
 
       const existing = await env.DB.prepare(
-        'SELECT * FROM food_reservations WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM food_reservations WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, resId)
+        .bind(businessId, branchId, resId)
         .first<FoodReservationRecord>();
       if (!existing) throw new GuardError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found.');
 
@@ -1701,8 +1702,8 @@ export const foodModule: WorkerModule = {
       const result = { ok: true, reservation_id: resId, status };
       const stmts: D1Statement[] = [
         env.DB.prepare(
-          'UPDATE food_reservations SET status = ?, updated_at = ? WHERE business_id = ? AND id = ?'
-        ).bind(status, nowIso, businessId, resId),
+          'UPDATE food_reservations SET status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?'
+        ).bind(status, nowIso, businessId, branchId, resId),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'food_reservations', resId, result, nowIso),
       ];
 
@@ -1716,8 +1717,8 @@ export const foodModule: WorkerModule = {
         if (nextTableStatus) {
           stmts.push(
             env.DB.prepare(
-              'UPDATE food_tables SET status = ?, updated_at = ? WHERE business_id = ? AND id = ?'
-            ).bind(nextTableStatus, nowIso, businessId, existing.table_id)
+              'UPDATE food_tables SET status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?'
+            ).bind(nextTableStatus, nowIso, businessId, branchId, existing.table_id)
           );
         }
       }
@@ -1735,7 +1736,7 @@ export const foodModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:orders:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1995,7 +1996,7 @@ export const foodModule: WorkerModule = {
                  SET sold_portions = sold_portions + ?, updated_at = ?
                  WHERE business_id = ? AND branch_id = ? AND recipe_id = ?
                    AND daily_menu_id IN (
-                     SELECT id FROM food_daily_menus WHERE business_id = ? AND menu_date = ?
+                     SELECT id FROM food_daily_menus WHERE business_id = ? AND branch_id = ? AND menu_date = ?
                    )`
               ).bind(ln.qty, nowIso, businessId, branchId, ln.recipe_id, businessId, orderDate)
             );
@@ -2046,7 +2047,7 @@ export const foodModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE food_tables
                SET status = ?, current_order_id = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               settleNow ? 'AVAILABLE' : 'BILL_OPEN',
               settleNow ? null : orderId,
@@ -2076,7 +2077,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:order-split:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2084,9 +2085,9 @@ export const foodModule: WorkerModule = {
       if (!orderId) throw new GuardError(400, 'INVALID_ORDER', 'order_id is required.');
 
       const order = await env.DB.prepare(
-        'SELECT * FROM food_orders WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM food_orders WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, orderId)
+        .bind(businessId, branchId, orderId)
         .first<FoodOrderRecord>();
       if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Order not found.');
       if (order.tab_status === 'SETTLED' || order.tab_status === 'VOIDED') {
@@ -2158,8 +2159,8 @@ export const foodModule: WorkerModule = {
 
         const stmts: D1Statement[] = [
           env.DB.prepare(
-            "DELETE FROM food_order_splits WHERE business_id = ? AND order_id = ? AND status = 'UNPAID'"
-          ).bind(businessId, orderId),
+            "DELETE FROM food_order_splits WHERE business_id = ? AND branch_id = ? AND order_id = ? AND status = 'UNPAID'"
+          ).bind(businessId, branchId, orderId),
         ];
         for (const sp of splitRecords) {
           stmts.push(
@@ -2201,7 +2202,7 @@ export const foodModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:order-settle:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2209,9 +2210,9 @@ export const foodModule: WorkerModule = {
       if (!orderId) throw new GuardError(400, 'INVALID_ORDER', 'order_id is required.');
 
       const order = await env.DB.prepare(
-        'SELECT * FROM food_orders WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM food_orders WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, orderId)
+        .bind(businessId, branchId, orderId)
         .first<FoodOrderRecord>();
       if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Order not found.');
       if (order.tab_status === 'SETTLED' || order.tab_status === 'VOIDED') {
@@ -2308,7 +2309,7 @@ export const foodModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE food_order_splits
                SET status = 'PAID', payment_method = ?, payment_ref = ?, paid_at = ?, journal_id = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(payMethod, payRef ?? null, nowIso, saleJournal.journal_id, businessId, splitId)
           );
         }
@@ -2391,7 +2392,8 @@ export const foodModule: WorkerModule = {
       requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const branchId = resolveBranchId(ctx, body.branch_id);
+      const idempotencyKey = `${branchId}:food:kds-status:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2402,9 +2404,9 @@ export const foodModule: WorkerModule = {
       }
 
       const ticket = await env.DB.prepare(
-        'SELECT * FROM food_kitchen_tickets WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM food_kitchen_tickets WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, ticketId)
+        .bind(businessId, branchId, ticketId)
         .first<FoodKitchenTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Kitchen ticket not found.');
 
@@ -2420,8 +2422,8 @@ export const foodModule: WorkerModule = {
                ready_at = CASE WHEN ? = 'READY' AND ready_at IS NULL THEN ? ELSE ready_at END,
                served_at = CASE WHEN ? = 'SERVED' AND served_at IS NULL THEN ? ELSE served_at END,
                updated_by = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(status, status, nowIso, status, nowIso, status, nowIso, actor, nowIso, businessId, ticketId),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(status, status, nowIso, status, nowIso, status, nowIso, actor, nowIso, businessId, branchId, ticketId),
         env.DB.prepare(
           'UPDATE food_orders SET kds_status = ?, updated_at = ? WHERE business_id = ? AND id = ?'
         ).bind(status, nowIso, businessId, ticket.order_id),
@@ -2438,7 +2440,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:daily-menus:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2586,7 +2588,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:shifts:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2596,9 +2598,9 @@ export const foodModule: WorkerModule = {
 
       if (action === 'CLOCK_IN' || action === 'CLOCK_OUT') {
         const existing = await env.DB.prepare(
-          'SELECT * FROM food_staff_shifts WHERE business_id = ? AND id = ? LIMIT 1'
+          'SELECT * FROM food_staff_shifts WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
         )
-          .bind(businessId, shiftId)
+          .bind(businessId, branchId, shiftId)
           .first<FoodStaffShiftRecord>();
         if (!existing) throw new GuardError(404, 'SHIFT_NOT_FOUND', 'Staff shift not found.');
 
@@ -2615,8 +2617,8 @@ export const foodModule: WorkerModule = {
                  clock_out_at = CASE WHEN ? = 'CLOCK_OUT' THEN ? ELSE clock_out_at END,
                  tips_minor = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nextStatus, action, nowIso, action, nowIso, tipsMinor, nowIso, businessId, shiftId),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nextStatus, action, nowIso, action, nowIso, tipsMinor, nowIso, businessId, branchId, shiftId),
           buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'food_staff_shifts', shiftId, result, nowIso),
         ]);
         return jsonResponse(result);
@@ -2692,7 +2694,7 @@ export const foodModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:wastage:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
