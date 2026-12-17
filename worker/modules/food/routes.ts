@@ -199,6 +199,21 @@ async function assertFoodBranchOwnership(
   }
 }
 
+
+async function assertFoodSkuBranchOwnership(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  skuId: string | null
+): Promise<void> {
+  if (!skuId) return;
+  const sku = await db
+    .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, branchId, skuId)
+    .first<{ id: string }>();
+  if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Ingredient SKU not found in this branch.');
+}
+
 async function ensureFoodDefaultsSeeded(
   db: Env['DB'],
   businessId: string,
@@ -1101,6 +1116,10 @@ export const foodModule: WorkerModule = {
         };
       });
 
+      await Promise.all(ingredients.map((ingredient) =>
+        assertFoodSkuBranchOwnership(env.DB, businessId, branchId, ingredient.material_sku_id)
+      ));
+
       const yieldQty = Math.max(0.01, Number(body.yield_qty || 1));
       const menuPriceMinor = Math.max(0, cleanInt(body.menu_price_minor, 0));
       const stdLabourMinor = Math.max(0, cleanInt(body.std_labour_minor, 0));
@@ -1363,6 +1382,7 @@ export const foodModule: WorkerModule = {
           .bind(businessId, branchId, recipeId).first<{ id: string }>();
         if (!recipe) throw new GuardError(404, 'RECIPE_NOT_FOUND', 'Recipe not found in this branch.');
       }
+      await assertFoodSkuBranchOwnership(env.DB, businessId, branchId, cleanText(body.material_sku_id, 64));
       const modName = cleanText(body.modifier_name, 100);
       if (!modName) throw new GuardError(400, 'INVALID_MODIFIER', 'modifier_name is required.');
 
@@ -1781,7 +1801,9 @@ export const foodModule: WorkerModule = {
       const nowIso = new Date().toISOString();
 
       await ensureFoodCoaAccounts(env.DB, businessId);
-      await ensureFoodDefaultsSeeded(env.DB, businessId, actor);
+      if (resolveConsolidatedOrBranchScope(ctx, undefined) === '__consolidated__') {
+        await ensureFoodDefaultsSeeded(env.DB, businessId, actor);
+      }
 
       const pricingCtx = await loadFoodPricingContext(
         env.DB,
@@ -2732,9 +2754,6 @@ export const foodModule: WorkerModule = {
       const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       const idempotencyKey = `${branchId}:food:wastage:${requireIdempotencyKey(request, body)}`;
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const materialSkuId = cleanText(body.material_sku_id, 64);
       const itemName = cleanText(body.item_name, 140);
       const qtyMilli = Math.max(0, cleanInt(body.qty_milli, 0));
@@ -2745,6 +2764,9 @@ export const foodModule: WorkerModule = {
           'material_sku_id, item_name, and qty_milli > 0 are required.'
         );
       }
+      await assertFoodSkuBranchOwnership(env.DB, businessId, branchId, materialSkuId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const reasonRaw = String(body.reason_code || 'SPOILAGE').toUpperCase() as FoodWastageReasonCode;
       const reasonCode: FoodWastageReasonCode = VALID_WASTE_REASONS.has(reasonRaw) ? reasonRaw : 'SPOILAGE';
@@ -2753,7 +2775,9 @@ export const foodModule: WorkerModule = {
       const nowIso = new Date().toISOString();
 
       await ensureFoodCoaAccounts(env.DB, businessId);
-      await ensureFoodDefaultsSeeded(env.DB, businessId, actor);
+      if (resolveConsolidatedOrBranchScope(ctx, undefined) === '__consolidated__') {
+        await ensureFoodDefaultsSeeded(env.DB, businessId, actor);
+      }
       const pricingCtx = await loadFoodPricingContext(env.DB, businessId, branchId, wastageDate);
       const shrinkageAccount = pricingCtx.shrinkageAccountCode || FOOD_SHRINKAGE_ACCOUNT_CODE;
 
