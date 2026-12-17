@@ -489,10 +489,6 @@ export const partnerAffiliateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'branches.manage', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('schedule:create', branchId, rawIdemKey);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const partnerId = cleanText(body.partner_id, 64);
       if (!partnerId) {
@@ -502,10 +498,20 @@ export const partnerAffiliateModule: WorkerModule = {
       assertPartnerBranch(schedulePartner, branchId);
 
       const category = cleanText(body.category, 80) || '*';
-      const rateBps = Math.max(0, Math.min(10000, Math.round(Number(body.rate_bps ?? 0))));
-      const fixedFeeMinor = Math.max(0, Math.round(Number(body.fixed_fee_minor ?? 0)));
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 10);
+      if (effectiveTo && effectiveTo < effectiveFrom) {
+        throw new GuardError(400, 'INVALID_EFFECTIVE_WINDOW', 'effective_to cannot precede effective_from.');
+      }
+      const idemKey = scopePartnerIdempotencyKey(
+        `schedule:create:${partnerId}:${category}:${effectiveFrom}`,
+        branchId,
+        rawIdemKey
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay, 200);
+      const rateBps = Math.max(0, Math.min(10000, Math.round(Number(body.rate_bps ?? 0))));
+      const fixedFeeMinor = Math.max(0, Math.round(Number(body.fixed_fee_minor ?? 0)));
       const priority = Math.max(1, Math.min(1000, Math.round(Number(body.priority ?? (category === '*' ? 100 : 50)))));
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
