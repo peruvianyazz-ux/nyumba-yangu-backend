@@ -1939,10 +1939,7 @@ export const salonModule: WorkerModule = {
       requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const appointmentId = cleanText(body.appointment_id, 64);
       if (!appointmentId) {
@@ -1955,6 +1952,10 @@ export const salonModule: WorkerModule = {
       if (!appt) {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      const branchId = resolveBranchId(ctx, appt.branch_id);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-reschedule', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (appt.status === 'COMPLETED' || appt.status === 'CANCELLED' || appt.status === 'NO_SHOW') {
         throw new GuardError(409, 'INVALID_STATE', `Cannot reschedule a ${appt.status} appointment.`);
       }
@@ -1967,8 +1968,8 @@ export const salonModule: WorkerModule = {
       let staffName = appt.staff_name;
       if (body.staff_id && cleanText(body.staff_id, 64) !== appt.staff_id) {
         const staffRow = await env.DB
-          .prepare('SELECT id, staff_name FROM salon_staff WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-          .bind(businessId, cleanText(body.staff_id, 64))
+          .prepare('SELECT id, staff_name FROM salon_staff WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, branchId, cleanText(body.staff_id, 64))
           .first<{ id: string; staff_name: string }>();
         if (!staffRow) throw new GuardError(404, 'STAFF_NOT_FOUND', 'Stylist not found.');
         staffId = staffRow.id;
@@ -1983,8 +1984,8 @@ export const salonModule: WorkerModule = {
           stationCode = null;
         } else {
           const stRow = await env.DB
-            .prepare('SELECT id, station_code FROM salon_stations WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-            .bind(businessId, cleanText(body.station_id, 64))
+            .prepare('SELECT id, station_code FROM salon_stations WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+            .bind(businessId, branchId, cleanText(body.station_id, 64))
             .first<{ id: string; station_code: string }>();
           if (!stRow) throw new GuardError(404, 'STATION_NOT_FOUND', 'Station not found.');
           stationId = stRow.id;
@@ -2053,10 +2054,7 @@ export const salonModule: WorkerModule = {
       requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const appointmentId = cleanText(body.appointment_id, 64);
       const amountMinor = cleanInt(body.amount_minor, 0);
@@ -2072,6 +2070,10 @@ export const salonModule: WorkerModule = {
       if (!appt) {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      const branchId = resolveBranchId(ctx, appt.branch_id);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-deposit', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (appt.status === 'COMPLETED' || appt.status === 'CANCELLED' || appt.status === 'NO_SHOW') {
         throw new GuardError(409, 'INVALID_STATE', `Cannot collect deposit on ${appt.status} appointment.`);
       }
@@ -2178,10 +2180,7 @@ export const salonModule: WorkerModule = {
       requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const appointmentId = cleanText(body.appointment_id, 64);
       const nextStatus = (cleanText(body.status, 24) || '').toUpperCase() as SalonAppointmentStatus;
@@ -2200,6 +2199,10 @@ export const salonModule: WorkerModule = {
       if (!appt) {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      const branchId = resolveBranchId(ctx, appt.branch_id);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-status', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (appt.status === 'COMPLETED') {
         throw new GuardError(409, 'ALREADY_COMPLETED', 'Completed appointments cannot change status.');
       }
@@ -2223,9 +2226,9 @@ export const salonModule: WorkerModule = {
             .prepare(
               `SELECT COALESCE(SUM(amount_minor), 0) AS held_sum
                FROM salon_appointment_deposits
-               WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
+               WHERE business_id = ? AND branch_id = ? AND appointment_id = ? AND status = 'HELD'`
             )
-            .bind(businessId, appt.id)
+            .bind(businessId, branchId, appt.id)
             .first<{ held_sum: number }>();
           forfeitedMinor = Math.max(0, Number(heldRes?.held_sum || 0));
 
@@ -2265,7 +2268,7 @@ export const salonModule: WorkerModule = {
                    SET status = 'FORFEITED'
                    WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
                 )
-                .bind(businessId, appt.id)
+                .bind(businessId, branchId, appt.id)
             );
           }
         }
@@ -2305,10 +2308,7 @@ export const salonModule: WorkerModule = {
       requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const appointmentId = cleanText(body.appointment_id, 64);
       if (!appointmentId) {
@@ -2322,6 +2322,10 @@ export const salonModule: WorkerModule = {
       if (!appt) {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      const branchId = resolveBranchId(ctx, appt.branch_id);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-complete', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (appt.status === 'COMPLETED') {
         throw new GuardError(409, 'ALREADY_COMPLETED', 'Appointment is already completed.');
       }
@@ -2342,16 +2346,16 @@ export const salonModule: WorkerModule = {
       await ensureSalonCoaAccounts(env.DB, businessId);
       const [linesRes, heldDepRes, pricingCtx] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM salon_appointment_services WHERE business_id = ? AND appointment_id = ? LIMIT 30')
-          .bind(businessId, appt.id)
+          .prepare('SELECT * FROM salon_appointment_services WHERE business_id = ? AND branch_id = ? AND appointment_id = ? LIMIT 30')
+          .bind(businessId, branchId, appt.id)
           .all<SalonAppointmentServiceRecord>(),
         env.DB
           .prepare(
             `SELECT COALESCE(SUM(amount_minor), 0) AS held_sum
              FROM salon_appointment_deposits
-             WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
+             WHERE business_id = ? AND branch_id = ? AND appointment_id = ? AND status = 'HELD'`
           )
-          .bind(businessId, appt.id)
+          .bind(businessId, branchId, appt.id)
           .first<{ held_sum: number }>(),
         loadSalonPricingContext(env.DB, businessId, appt.branch_id, completionDate, appt.tax_code),
       ]);
@@ -2373,8 +2377,8 @@ export const salonModule: WorkerModule = {
 
       if (customerPackageId) {
         const custPkg = await env.DB
-          .prepare('SELECT * FROM salon_customer_packages WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, customerPackageId)
+          .prepare('SELECT * FROM salon_customer_packages WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, customerPackageId)
           .first<SalonCustomerPackageRecord>();
         if (!custPkg) {
           throw new GuardError(404, 'CUSTOMER_PACKAGE_NOT_FOUND', 'Customer package/membership not found.');
@@ -2460,7 +2464,7 @@ export const salonModule: WorkerModule = {
       // Deduct backbar consumables for all services + any extra consumables
       const serviceIds = apptLines.map((l) => l.service_id);
       const consumablesRes = await env.DB
-        .prepare('SELECT * FROM salon_service_consumables WHERE business_id = ? LIMIT 300')
+        .prepare('SELECT c.* FROM salon_service_consumables c INNER JOIN salon_services s ON s.business_id = c.business_id AND s.id = c.service_id WHERE c.business_id = ? AND s.branch_id = ? LIMIT 300')
         .bind(businessId)
         .all<SalonServiceConsumableRecord>();
       const consumablesByService = new Map<string, SalonServiceConsumableRecord[]>();
@@ -2551,9 +2555,9 @@ export const salonModule: WorkerModule = {
             .prepare(
               `UPDATE salon_appointment_deposits
                SET status = 'APPLIED'
-               WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
+               WHERE business_id = ? AND branch_id = ? AND appointment_id = ? AND status = 'HELD'`
             )
-            .bind(businessId, appt.id)
+            .bind(businessId, branchId, appt.id)
         );
       }
 
