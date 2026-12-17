@@ -2396,6 +2396,15 @@ export const eventsErpModule: WorkerModule = {
         if (!ticketLink) throw new GuardError(404, 'TICKET_NOT_FOUND', 'QR ticket does not belong to this event.');
       }
       await assertEventsResourceBranch(env.DB, businessId, 'event_guests', cleanText(body.id, 64), branchId, 'Guest', new Set(), true);
+      const existingGuestId = cleanText(body.id, 64);
+      if (existingGuestId) {
+        const existingGuestLink = await env.DB.prepare(
+          'SELECT event_id FROM event_guests WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, existingGuestId).first<{ event_id: string }>();
+        if (existingGuestLink && existingGuestLink.event_id !== cleanText(body.event_id, 64)) {
+          throw new GuardError(403, 'FORBIDDEN', 'Guest cannot be moved to another event.');
+        }
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
