@@ -444,6 +444,39 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
       )
       .run(canonId);
   });
+  // Branch-scoped price rules and observations must not replay or mutate Main.
+  const mainPriceRule = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/rules',
+    token: 'tok_seller_1',
+    idempotencyKey: 'shared-price-rule-key',
+    body: {
+      branch_id: 'main',
+      rule_key: 'FRESHNESS_LIVE_MAX_HOURS',
+      value_int: 24,
+      unit: 'hours',
+      effective_from: '2026-01-01',
+    },
+  });
+  assert.equal(mainPriceRule.status, 201);
+
+  const mainObservation = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/observations',
+    token: 'tok_seller_1',
+    idempotencyKey: 'shared-price-observation-key',
+    body: {
+      branch_id: 'main',
+      canonical_id: canonId,
+      listing_id: (directListing.json.listing as Record<string, unknown>).id,
+      listing_type: 'direct_vendor',
+      price_minor: 23000,
+      availability_status: 'IN_STOCK',
+      source_kind: 'LISTING_UPDATE',
+    },
+  });
+  assert.equal(mainObservation.status, 201);
+
   // Branch isolation: the same raw idempotency key must not replay a mapping
   // or listing from Main into Branch B.
   const nowIso = new Date().toISOString();
@@ -509,6 +542,86 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   const branchListing = branchListingRes.json.listing as Record<string, unknown>;
   assert.equal(branchListing.branch_id, 'branch_b');
   assert.notEqual(branchListing.id, (directListing.json.listing as Record<string, unknown>).id);
+
+  const branchPriceRule = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/rules',
+    token: 'tok_seller_1',
+    idempotencyKey: 'shared-price-rule-key',
+    body: {
+      branch_id: 'branch_b',
+      rule_key: 'FRESHNESS_LIVE_MAX_HOURS',
+      value_int: 18,
+      unit: 'hours',
+      effective_from: '2026-01-01',
+    },
+  });
+  assert.equal(branchPriceRule.status, 201);
+  const priceRuleRows = sqlite.prepare(
+    `SELECT branch_id, value_int FROM price_intelligence_rules
+     WHERE business_id = 'biz_seller_1' AND rule_key = 'FRESHNESS_LIVE_MAX_HOURS'
+       AND effective_from = '2026-01-01' ORDER BY branch_id`
+  ).all() as Array<{ branch_id: string; value_int: number }>;
+  assert.deepEqual(
+    priceRuleRows.map((row) => [row.branch_id, Number(row.value_int)]),
+    [['branch_b', 18], ['main', 24]]
+  );
+
+  const branchObservation = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/observations',
+    token: 'tok_seller_1',
+    idempotencyKey: 'shared-price-observation-key',
+    body: {
+      branch_id: 'branch_b',
+      canonical_id: canonId,
+      listing_id: branchListing.id,
+      listing_type: 'direct_vendor',
+      price_minor: 22800,
+      availability_status: 'IN_STOCK',
+      source_kind: 'LISTING_UPDATE',
+    },
+  });
+  assert.equal(branchObservation.status, 201);
+  const branchObservationRow = sqlite.prepare(
+    `SELECT branch_id, listing_id FROM canonical_price_history
+     WHERE id = ? LIMIT 1`
+  ).get((branchObservation.json.observation as Record<string, unknown>).id) as {
+    branch_id: string; listing_id: string;
+  };
+  assert.equal(branchObservationRow.branch_id, 'branch_b');
+  assert.equal(branchObservationRow.listing_id, branchListing.id);
+
+  const denyMainListingObservation = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/observations',
+    token: 'tok_seller_1',
+    idempotencyKey: 'cross-branch-observation-denied',
+    body: {
+      canonical_id: canonId,
+      listing_id: (directListing.json.listing as Record<string, unknown>).id,
+      listing_type: 'direct_vendor',
+      price_minor: 22500,
+      availability_status: 'IN_STOCK',
+      source_kind: 'LISTING_UPDATE',
+    },
+  });
+  assert.equal(denyMainListingObservation.status, 403);
+
+  const denyGlobalPriceRule = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/rules',
+    token: 'tok_seller_1',
+    idempotencyKey: 'branch-global-price-rule-denied',
+    body: {
+      branch_id: '*',
+      rule_key: 'FRESHNESS_LIVE_MAX_HOURS',
+      value_int: 12,
+      unit: 'hours',
+      effective_from: '2026-01-01',
+    },
+  });
+  assert.equal(denyGlobalPriceRule.status, 403);
 
   const branchMappingsRead = await callApi(env, {
     method: 'GET',
