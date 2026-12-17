@@ -1619,11 +1619,7 @@ export const apparelFashionModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        requirePermission(ctx, 'sales.create');
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
         const existing = await env.DB.prepare(
           `SELECT * FROM fashion_custom_orders WHERE id = ? AND business_id = ? LIMIT 1`
@@ -1633,6 +1629,11 @@ export const apparelFashionModule: WorkerModule = {
         if (!existing) {
           throw new GuardError(404, 'ORDER_NOT_FOUND', 'Custom order not found.');
         }
+        const branchId = resolveBranchId(ctx, existing.branch_id);
+        requirePermission(ctx, 'sales.create', branchId);
+        const idempotencyKey = scopeFashionIdempotencyKey('custom-order-settle', branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
 
         const nextStatus = cleanText(body.status, 32) as FashionCustomOrderStatus | null;
         const payMethod = VALID_PAY_METHOD.has(body.payment_method as FashionPaymentMethod)
@@ -1674,8 +1675,8 @@ export const apparelFashionModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE fashion_custom_orders
              SET status = ?, balance_due_minor = ?, completion_journal_id = COALESCE(?, completion_journal_id), updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(finalStatus, balanceDue, completionJournalId, nowIso, existing.id, businessId)
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(finalStatus, balanceDue, completionJournalId, nowIso, existing.id, businessId, branchId)
         );
 
         const updated: FashionCustomOrderRecord = {
