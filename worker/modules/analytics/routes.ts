@@ -249,6 +249,17 @@ async function resolveAnalyticsPrincipal(
         `API key is scoped to branch '${keyRow.branch_id}'.`
       );
     }
+    const effectiveKeyBranch = keyRow.branch_id || reqBranch;
+    if (effectiveKeyBranch) {
+      const branch = await env.DB.prepare(
+        'SELECT id FROM branches WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1'
+      )
+        .bind(resolvedBiz, effectiveKeyBranch)
+        .first<{ id: string }>();
+      if (!branch) {
+        throw new GuardError(404, 'BRANCH_NOT_FOUND', 'Requested analytics branch was not found for this business.');
+      }
+    }
 
     await env.DB.prepare('UPDATE analytics_api_keys SET last_used_at = ? WHERE id = ?')
       .bind(new Date().toISOString(), keyRow.id)
