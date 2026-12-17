@@ -209,6 +209,12 @@ function resolveScopeBranch(ctx: BusinessContext, requested: unknown): string {
   return resolveConsolidatedOrBranchScope(ctx, requested, { allowStar: true });
 }
 
+function scopeHealthIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const op = (cleanText(operation, 64) || 'operation').replace(/[^a-zA-Z0-9:_-]/g, '_');
+  const branch = (cleanText(branchId, 48) || '__consolidated__').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `health:${op}:${branch}:${rawKey}`;
+}
+
 function normalizeVertical(raw: string | null | undefined): string {
   const clean = String(raw || '').trim();
   return clean ? clean.slice(0, 80) : 'Shopping';
@@ -1032,7 +1038,7 @@ export const businessHealthModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const assessment = body.assessment as BusinessHealthAssessment | undefined;
       if (!assessment || !Array.isArray(assessment.pillars)) {
@@ -1041,6 +1047,7 @@ export const businessHealthModule: WorkerModule = {
 
       const branchId = resolveScopeBranch(ctx, assessment.branch_id || body.branch_id);
       requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+      const idempotencyKey = scopeHealthIdempotencyKey('snapshot:create', branchId, rawIdempotencyKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
@@ -1198,15 +1205,20 @@ export const businessHealthModule: WorkerModule = {
       await ensureBusinessHealthSchema(env.DB, env);
 
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const res = await env.DB.prepare(
+      const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      const branchFilter = branchScope === '__consolidated__' ? '' : ' AND branch_id = ?';
+      const challengeQuery = env.DB.prepare(
         `SELECT id, business_id, branch_id, snapshot_id, pillar_key, indicator_key,
                 challenge_type, reason, proposed_value_text, evidence_ref,
                 status, resolution_note, created_by, resolved_by, created_at, updated_at
          FROM business_health_challenges
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY created_at DESC LIMIT 100`
-      )
-        .bind(businessId)
+      );
+      const res = await (branchScope === '__consolidated__'
+        ? challengeQuery.bind(businessId)
+        : challengeQuery.bind(businessId, branchScope))
         .all<HealthChallengeRecord>()
         .catch(() => ({ results: [] as HealthChallengeRecord[] }));
 
@@ -1219,10 +1231,11 @@ export const businessHealthModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const branchId = resolveScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+      const idempotencyKey = scopeHealthIdempotencyKey('challenge:create', branchId, rawIdempotencyKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
@@ -1245,6 +1258,16 @@ export const businessHealthModule: WorkerModule = {
       }
 
       const snapshotId = cleanText(body.snapshot_id, 64);
+      if (snapshotId) {
+        const snapshot = await env.DB.prepare(
+          `SELECT branch_id FROM business_health_snapshots
+           WHERE business_id = ? AND id = ? LIMIT 1`
+        ).bind(businessId, snapshotId).first<{ branch_id: string }>();
+        if (!snapshot) throw new GuardError(404, 'SNAPSHOT_NOT_FOUND', 'Health snapshot was not found.');
+        if (snapshot.branch_id !== branchId) {
+          throw new GuardError(404, 'SNAPSHOT_NOT_FOUND', 'Health snapshot was not found in this scope.');
+        }
+      }
       const proposedValueText = cleanText(body.proposed_value_text, 240);
       const evidenceRef = cleanText(body.evidence_ref, 240);
       const nowIso = new Date().toISOString();
@@ -1317,7 +1340,7 @@ export const businessHealthModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const status = cleanText(body.status, 32) as HealthChallengeStatus | null;
       if (!status || !VALID_CHALLENGE_STATUSES.has(status)) {
@@ -1340,6 +1363,11 @@ export const businessHealthModule: WorkerModule = {
           : undefined
       );
 
+      const idempotencyKey = scopeHealthIdempotencyKey(
+        `challenge:resolve:${params.id}`,
+        existing.branch_id || '__consolidated__',
+        rawIdempotencyKey
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
 
@@ -1381,6 +1409,7 @@ export const businessHealthModule: WorkerModule = {
     // 5. Anonymised Benchmark Consent (Explicit Opt-In / Opt-Out)
     router.get('/api/v2/health-index/benchmark/consent', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      resolveScopeBranch(ctx, '__consolidated__');
       requirePermission(ctx, 'reports.view');
       await ensureBusinessHealthSchema(env.DB, env);
 
@@ -1434,12 +1463,14 @@ export const businessHealthModule: WorkerModule = {
 
     router.post('/api/v2/health-index/benchmark/consent', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
+      resolveScopeBranch(ctx, '__consolidated__');
       requirePermission(ctx, 'branches.manage');
       await ensureBusinessHealthSchema(env.DB, env);
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeHealthIdempotencyKey('benchmark-consent', '__consolidated__', rawIdempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
 
