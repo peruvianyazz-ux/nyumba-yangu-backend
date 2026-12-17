@@ -75,7 +75,7 @@ const CAMPAIGN_TYPE_OPTIONS: ReadonlyArray<{
   { value: 'vendor_profile', label: 'Vendor Profile Spotlight', defaultSlot: 'featured_store_row' },
   { value: 'featured_store', label: 'Featured Store', defaultSlot: 'featured_store_row' },
   { value: 'featured_event', label: 'Featured Event', defaultSlot: 'featured_event_slot' },
-  { value: 'banner', label: 'Mall Hero Banner', defaultSlot: 'hero_banner' },
+  { value: 'banner', label: 'Mall Sponsored Graphic', defaultSlot: 'hero_banner' },
   { value: 'geo_promotion', label: 'Geographic Radius Promo', defaultSlot: 'geo_spotlight' },
   { value: 'discount_campaign', label: 'Discount / Voucher Campaign', defaultSlot: 'sponsored_product_slot' },
 ];
@@ -83,7 +83,7 @@ const CAMPAIGN_TYPE_OPTIONS: ReadonlyArray<{
 const PLACEMENT_SLOTS: ReadonlyArray<{ value: AdPlacementSlot; label: string }> = [
   { value: 'sponsored_product_slot', label: 'Sponsored Product Slot' },
   { value: 'featured_store_row', label: 'Featured Store Row' },
-  { value: 'hero_banner', label: 'Mall Hero Banner' },
+  { value: 'hero_banner', label: 'Mall Sponsored Graphic' },
   { value: 'featured_event_slot', label: 'Featured Event Slot' },
   { value: 'geo_spotlight', label: 'Geographic Local Spotlight' },
 ];
