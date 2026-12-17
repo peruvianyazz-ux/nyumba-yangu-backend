@@ -443,8 +443,10 @@ export const equipmentRentalModule: WorkerModule = {
     // 1. Bootstrap (all bounded reads, runs in parallel)
     router.get('/api/v2/equipment-rental/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
 
       await ensureRentalCoaAccounts(env.DB, businessId);
       const [
@@ -460,59 +462,59 @@ export const equipmentRentalModule: WorkerModule = {
         stockRes,
         branchRes,
       ] = await Promise.all([
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchFilter, branchFilter === null),
         env.DB.prepare(
           `SELECT * FROM rental_equipment
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalEquipmentRecord>()
           .catch(() => ({ results: [] as RentalEquipmentRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_contracts
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY start_at DESC, created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalContractRecord>()
           .catch(() => ({ results: [] as RentalContractRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_contract_consumables
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY created_at DESC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalContractConsumableRecord>()
           .catch(() => ({ results: [] as RentalContractConsumableRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_inspections
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY inspected_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalInspectionRecord>()
           .catch(() => ({ results: [] as RentalInspectionRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_meter_logs
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY recorded_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalMeterLogRecord>()
           .catch(() => ({ results: [] as RentalMeterLogRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_maintenance_logs
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY scheduled_date DESC, created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalMaintenanceLogRecord>()
           .catch(() => ({ results: [] as RentalMaintenanceLogRecord[] })),
         env.DB.prepare(
@@ -521,11 +523,11 @@ export const equipmentRentalModule: WorkerModule = {
                   accumulated_dep_minor, accumulated_dep_kes, carrying_amount_minor,
                   last_depreciated_ym, status
            FROM fixed_assets
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY purchase_date DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
         env.DB.prepare(
@@ -550,19 +552,19 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB.prepare(
           `SELECT sku_id, branch_id, qty
            FROM vendor_stock_levels
-           WHERE business_id = ? AND deleted_at IS NULL
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''} AND deleted_at IS NULL
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<{ sku_id: string; branch_id: string; qty: number }>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT id, name, branch_code
            FROM branches
-           WHERE business_id = ? AND active = 1
+           WHERE business_id = ? AND active = 1${branchFilter ? ' AND id = ?' : ''}
            LIMIT 30`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<{ id: string; name: string; branch_code?: string }>()
           .catch(() => ({ results: [] })),
       ]);
