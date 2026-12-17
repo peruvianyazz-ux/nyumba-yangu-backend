@@ -13106,7 +13106,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </div>
                           )}
                         </div>
-                        <div className="space-y-2 max-h-[340px] xl:overflow-y-auto pr-0.5">
+                        <div className="space-y-2 max-h-[340px] overflow-y-auto overscroll-contain pr-1">
                         {saleRows.map((row) => {
                           const rowSku = skus.find((s) => s.id === row.sku_id);
                           const rowBundle = rowSku ? itemModelBySku[rowSku.id] || null : null;
