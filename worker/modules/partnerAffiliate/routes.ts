@@ -916,9 +916,9 @@ export const partnerAffiliateModule: WorkerModule = {
       const eventType = String(body.event_type || body.status || 'APPROVED').trim().toUpperCase();
       if (eventType === 'CANCELLED' || eventType === 'RETURNED' || eventType === 'REVERSED') {
         const existingConv = await env.DB.prepare(
-          'SELECT id FROM partner_conversions WHERE business_id = ? AND partner_id = ? AND external_order_id = ? LIMIT 1'
+          'SELECT id FROM partner_conversions WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND external_order_id = ? LIMIT 1'
         )
-          .bind(businessId, partnerRow.id, externalOrderId)
+          .bind(businessId, partnerRow.id, branchId, externalOrderId)
           .first<{ id: string }>();
         if (!existingConv) {
           throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Cannot reverse unknown external_order_id.');
@@ -1169,11 +1169,11 @@ export const partnerAffiliateModule: WorkerModule = {
 
       const convRes = await env.DB.prepare(
         `SELECT * FROM partner_conversions
-         WHERE business_id = ? AND partner_id = ? AND SUBSTR(converted_at, 1, 7) = ?
+         WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND SUBSTR(converted_at, 1, 7) = ?
          ORDER BY converted_at ASC
          LIMIT 200`
       )
-        .bind(businessId, partner.id, periodYm)
+        .bind(businessId, partner.id, branchId, periodYm)
         .all<PartnerConversionRecord>();
 
       const reconId = nextId('prec');
