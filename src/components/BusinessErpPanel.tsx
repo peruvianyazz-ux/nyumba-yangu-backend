@@ -3488,56 +3488,35 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               </div>
               <div className="md:col-span-3 flex flex-wrap items-center gap-2">
                 {!isReadOnlyRole && (
-                  <>
-                    <label className="px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer inline-flex items-center gap-1">
-                      <Upload className="w-3.5 h-3.5" />
-                      Banner
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleUploadStoreBanner}
-                        className="hidden"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setBannerCameraOpen(true)}
-                      className="px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1"
-                    >
-                      <Camera className="w-3.5 h-3.5 text-[#0F5132]" />
-                      Take Photo
-                    </button>
-                    {bannerUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setBannerUrl('')}
-                        title="Remove storefront banner"
-                        aria-label="Remove storefront banner"
-                        className="p-2 rounded-lg border border-slate-200 hover:bg-red-50 text-slate-500 hover:text-[#D92B2B]"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={affSaving}
-                      className="flex-1 px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
-                    >
-                      {affSaving ? 'Saving...' : 'Save Settings'}
-                    </button>
-                  </>
+                  <button
+                    type="submit"
+                    disabled={affSaving}
+                    className="flex-1 px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
+                  >
+                    {affSaving ? 'Saving...' : 'Save Settings'}
+                  </button>
                 )}
               </div>
-              {resolveRenderableMediaUrl(bannerUrl) && (
-                <div className="md:col-span-12 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 h-28 sm:h-32">
-                  <img
-                    src={resolveRenderableMediaUrl(bannerUrl)!}
-                    alt="Storefront banner preview"
-                    className="w-full h-full object-cover crisp-studio-img"
-                    referrerPolicy="no-referrer"
+              <div className="md:col-span-12 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                <p className="text-xs font-semibold text-slate-700">Compact storefront identity</p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                  Public Maze store pages use your store name and icon in a compact header. Existing cover-image data is preserved, but page-banner uploads and display are disabled.
+                </p>
+                <div className="hidden" aria-hidden="true">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled
+                    onChange={handleUploadStoreBanner}
                   />
+                  <button type="button" disabled onClick={() => setBannerCameraOpen(true)}>
+                    <Camera />
+                  </button>
+                  <button type="button" disabled onClick={() => setBannerUrl('')}>
+                    <Trash2 />
+                  </button>
                 </div>
-              )}
+              </div>
             </form>
             <CameraPhotoModal
               open={bannerCameraOpen}
