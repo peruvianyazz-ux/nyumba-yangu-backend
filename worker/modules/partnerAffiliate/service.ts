@@ -990,6 +990,7 @@ export async function syncPartnerImagesToR2(opts: {
   partnerId: string;
   itemIds?: readonly string[];
   maxImages?: number;
+  allowCanonicalMediaWrite?: boolean;
   actorUid: string;
   nowIso?: string;
 }): Promise<{
@@ -1005,6 +1006,7 @@ export async function syncPartnerImagesToR2(opts: {
   let rows: Array<{
     id: string;
     canonical_id: string | null;
+    canonical_media_id: string | null;
     external_item_id: string;
     image_source_url: string | null;
   }> = [];
@@ -1013,7 +1015,7 @@ export async function syncPartnerImagesToR2(opts: {
     const cleanIds = opts.itemIds.slice(0, limit);
     const ph = cleanIds.map(() => '?').join(', ');
     const res = await env.DB.prepare(
-      `SELECT id, canonical_id, external_item_id, image_source_url
+      `SELECT id, canonical_id, canonical_media_id, external_item_id, image_source_url
        FROM partner_catalog_items
        WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND id IN (${ph})
          AND image_source_url IS NOT NULL
@@ -1029,7 +1031,7 @@ export async function syncPartnerImagesToR2(opts: {
     rows = res.results || [];
   } else {
     const res = await env.DB.prepare(
-      `SELECT id, canonical_id, external_item_id, image_source_url
+      `SELECT id, canonical_id, canonical_media_id, external_item_id, image_source_url
        FROM partner_catalog_items
        WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND image_sync_status = 'PENDING'
          AND image_source_url IS NOT NULL
@@ -1094,34 +1096,34 @@ export async function syncPartnerImagesToR2(opts: {
 
       let canonicalMediaId: string | null = null;
       if (row.canonical_id) {
-        canonicalMediaId = `cm_${stored.document.content_hash.slice(0, 16)}`;
-        await env.DB.prepare(
-          `INSERT INTO canonical_media (
-            media_id, canonical_id, business_id, content_hash, r2_key, mime_type,
-            width, height, size_bytes, storage_backend, inline_fallback, uploaded_by, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL, ?, ?)
-          ON CONFLICT(canonical_id) DO UPDATE SET
-            business_id = excluded.business_id,
-            content_hash = excluded.content_hash,
-            r2_key = excluded.r2_key,
-            mime_type = excluded.mime_type,
-            size_bytes = excluded.size_bytes,
-            storage_backend = excluded.storage_backend`
+        const existingCanonicalMedia = await env.DB.prepare(
+          'SELECT media_id, business_id FROM canonical_media WHERE canonical_id = ? LIMIT 1'
         )
-          .bind(
-            canonicalMediaId,
-            row.canonical_id,
-            businessId,
-            stored.document.content_hash,
-            stored.document.r2_key,
-            stored.document.mime_type,
-            stored.document.size,
-            stored.storage_backend,
-            opts.actorUid,
-            nowIso
-          )
-          .run()
-          .catch(() => undefined);
+          .bind(row.canonical_id)
+          .first<{ media_id: string; business_id: string }>();
+        if (existingCanonicalMedia?.business_id === businessId) {
+          canonicalMediaId = existingCanonicalMedia.media_id;
+          if (opts.allowCanonicalMediaWrite) {
+            await env.DB.prepare(
+              `UPDATE canonical_media
+               SET content_hash = ?, r2_key = ?, mime_type = ?, size_bytes = ?,
+                   storage_backend = ?, uploaded_by = ?, created_at = ?
+               WHERE canonical_id = ? AND business_id = ?`
+            )
+              .bind(
+                stored.document.content_hash,
+                stored.document.r2_key,
+                stored.document.mime_type,
+                stored.document.size,
+                stored.storage_backend,
+                opts.actorUid,
+                nowIso,
+                row.canonical_id,
+                businessId
+              )
+              .run();
+          }
+        }
       }
 
       await env.DB.prepare(
@@ -1129,7 +1131,7 @@ export async function syncPartnerImagesToR2(opts: {
          SET r2_document_id = ?, r2_key = ?, canonical_media_id = ?, image_sync_status = 'SYNCED', updated_at = ?
          WHERE id = ? AND business_id = ? AND partner_id = ? AND branch_id = ?`
       )
-        .bind(stored.document.id, stored.document.r2_key, canonicalMediaId, nowIso, row.id, businessId, partnerId, branchId)
+        .bind(stored.document.id, stored.document.r2_key, canonicalMediaId ?? row.canonical_media_id, nowIso, row.id, businessId, partnerId, branchId)
         .run();
 
       synced += 1;
