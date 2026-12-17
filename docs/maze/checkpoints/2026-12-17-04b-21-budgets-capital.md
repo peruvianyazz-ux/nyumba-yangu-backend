@@ -1,39 +1,58 @@
-# Maze authorization checkpoint — 04B-21 Budgets & Capital Projects
+# Maze authorization checkpoint — 04B-21 and 04B-22
 
 Date: 2026-12-17
 Repository: `peruvianyazz-ux/nyumba-yangu-backend`
 Working branch: `tasks-04b-13-fixed-assets-reporting-2026-12-16`
-PR: #21 (draft, open, unmerged; do not merge or deploy)
+PR: #21 (open, unmerged; do not merge or deploy)
 
-## Batch scope
-10 routes:
-- GET /api/v2/budgets/meta
-- POST /api/v2/budgets/rules
-- GET /api/v2/budgets
-- POST /api/v2/budgets
-- GET /api/v2/budgets/:id/variance
-- POST /api/v2/budgets/:id/commentary
-- POST /api/v2/budgets/:id/post-event
-- GET /api/v2/capital/projects
-- POST /api/v2/capital/projects
-- POST /api/v2/capital/projects/:id/approve
+## Completed batches
 
-## Changes committed
-- Branch-scoped budget and capital-project collection reads; consolidated-only budget metadata and global rule mutation.
-- Tenant and branch collision checks before idempotency replay for budget and capital-project creates.
-- Parent budget/project authorization before replay for commentary, event posting, and capital approval.
-- Nested budget-line checks for commentary and event posting.
-- Linked-budget tenant/branch validation for capital project creation and approval.
-- Branch-mapped legal entity and department ownership checks for budget/project writes.
-- Regression suite: `tests/task-04b-21-budgets-capital.test.ts`.
-- Route inventory marks 10 additional routes complete: 624/891 marked complete, 267 TODO remaining.
+### 04B-21 — Budgets & Capital Projects (10 routes)
+- Branch-scoped budget and capital-project collection reads.
+- Consolidated-only budget metadata and global budget-rule mutation.
+- Tenant/branch collision checks for budget and capital-project IDs.
+- Parent resource checks before idempotency replay for commentary, budget event posting, and capital approval.
+- Budget-line branch validation and linked-budget branch validation.
+- Branch-mapped legal entity and department checks.
+- Capital-project rule output filtered to the authorized legal entity.
 
-## Validation status
-- Latest historical full CI remains run #625 on the earlier 04B-20 commit: 645/645 JS/TS tests, 5/5 Python analytics tests, TypeScript, secret scan, dependency audit, migration check, Firestore rules lint, production frontend build and Worker dry run.
-- The GitHub connector currently reports no workflow run or commit status for the 04B-21 head. Therefore this batch is committed but **not yet CI-verified**. Do not treat the route inventory count as a passing test count.
-- No schema/migration change, production data change, merge, or deployment.
+### 04B-22 — Salon & Professional Services (17 routes)
+- Branch-isolated bootstrap, services, staff, stations, schedules, commission rules, packages, and customer package sales.
+- Branch-scoped customer history and analytics.
+- Appointment create/reschedule/deposit/status/complete now validate parent appointment branch and nested staff, station, service, deposit, and customer-package ownership.
+- Service consumables are read through their owning branch-scoped service.
+- Idempotency keys are scoped by operation and branch to prevent cross-branch replay.
+- Global policy seeding is skipped for branch-restricted actors.
+- Handler permissions now use canonical permission keys and are evaluated against the verified branch.
+- Route policy branch scopes were aligned so branch-level actors reach the handler-level parent-resource checks.
+
+## Regression coverage
+- `tests/task-04b-21-budgets-capital.test.ts`
+- `tests/task-04b-22-salon-catalog.test.ts`
+
+## CI verification
+GitHub Actions run **#659** passed on commit `6914c922b8356a6532a437b978e17b979448db47`:
+- TypeScript typecheck: passed.
+- JavaScript/TypeScript tests: **649 passed, 0 failed**.
+- Python analytics tests: **5 passed**.
+- Secret scan, dependency audit, migration check, Firestore rules lint: passed.
+- Production frontend build: passed.
+- Cloudflare Worker dry run: passed (no deployment).
+
+## Authorization inventory
+- Protected gateway routes: 908/908.
+- Resource-level routes marked complete: **641/891**.
+- Remaining TODO: **250**.
+- These counts are from `docs/maze/authz-routes.md`.
+
+## Safety boundary
+- No schema/migration change.
+- No production data mutation.
+- No merge to `main`.
+- No Cloudflare deployment.
 
 ## Resume instructions
-1. Run full CI for the current PR head and resolve any failures before marking 04B-21 verified.
-2. Recount the remaining TODO rows from `docs/maze/authz-routes.md`.
-3. Continue with the next TODO route family in a new small batch, preserving tenant/branch ownership checks and replay-after-authorization ordering.
+1. Continue with 04B-23 Apparel & Fashion, split catalog/configuration from transaction workflows.
+2. Preserve branch scope in both route policies and handler checks.
+3. Validate parent and nested resources before replaying idempotency results.
+4. Add regression tests and a new checkpoint after each passing CI batch.
