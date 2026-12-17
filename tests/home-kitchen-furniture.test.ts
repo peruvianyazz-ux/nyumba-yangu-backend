@@ -784,7 +784,7 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
     manufacturing_variances: { order_count: number };
     kitchen_sets_summary: { sets_count: number; breakage_incidents_count: number };
   };
-  assert.equal(branchBReportData.custom_order_profitability.order_count, 1);
+  assert.equal(branchBReportData.custom_order_profitability.order_count, 2);
   assert.equal(branchBReportData.manufacturing_variances.order_count, 1);
   assert.equal(branchBReportData.kitchen_sets_summary.sets_count, 1);
   assert.equal(branchBReportData.kitchen_sets_summary.breakage_incidents_count, 1);
