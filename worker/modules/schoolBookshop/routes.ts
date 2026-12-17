@@ -387,6 +387,7 @@ async function loadBookshopState(
       .bind(...scopedParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
+    // vendor_skus is the shared business-wide SKU catalogue; total_stock_qty is its aggregate balance.
     db
       .prepare(
         `SELECT id, sku_code, name, category, unit, sell_price_minor, cost_price_minor, total_stock_qty
@@ -647,7 +648,7 @@ export const schoolBookshopModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       requireBookshopConsolidatedScope(ctx);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = scopeBookshopIdempotencyKey('isbn-import', '__consolidated__', requireIdempotencyKey(request, body));
+      const idemKey = scopeBookshopIdempotencyKey('isbn-import', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
