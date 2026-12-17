@@ -138,7 +138,7 @@ function seedAccount(
 async function callApi(
   env: Parameters<typeof workerApp.fetch>[1],
   opts: {
-    method: 'GET' | 'POST';
+    method: 'GET' | 'POST' | 'PATCH';
     path: string;
     token?: string;
     body?: Record<string, unknown>;
@@ -151,7 +151,7 @@ async function callApi(
   };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
-  if (opts.method === 'POST') headers['Content-Type'] = 'application/json';
+  if (opts.method !== 'GET') headers['Content-Type'] = 'application/json';
   const req = new Request(`https://worker.test${opts.path}`, {
     method: opts.method,
     headers,
