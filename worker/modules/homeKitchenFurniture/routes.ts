@@ -1428,22 +1428,24 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     });
 
     // 8. Update Linen Custom Order status / record tailoring costs / complete + settle GL
-    router.post('/api/v2/home-kitchen-furniture/custom-orders/:id/status', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/custom-orders/:id/status', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const raw = await env.DB
         .prepare('SELECT * FROM linen_custom_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!raw) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Custom linen order not found.');
-
       const order = mapLinenOrderRow(raw);
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      if (order.branch_id !== branchId) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Custom linen order not found in this branch.');
+      const scopedIdem = scopeHlkfIdempotencyKey(`linen-order-status:${params.id}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_ORDER_STATUS', `Order is already ${order.status}.`);
       }
@@ -1493,7 +1495,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:lco_adddep`
+            `${scopedIdem}:lco_adddep`
           );
           depJournalId = depJournalId || jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -1521,7 +1523,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:lco_cmp`
+            `${scopedIdem}:lco_cmp`
           );
           cmpJournalId = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -1559,7 +1561,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  completion_journal_id = ?,
                  notes = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             finalOrder.status,
@@ -1573,13 +1575,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             finalOrder.notes,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
       );
 
       const result = { ok: true, order: finalOrder };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_custom_orders', order.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_custom_orders', order.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result);
