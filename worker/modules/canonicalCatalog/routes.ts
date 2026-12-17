@@ -1884,7 +1884,7 @@ export const canonicalCatalogModule: WorkerModule = {
       }
 
       const idempotencyKey = await scopeCanonicalCatalogIdempotencyKey(
-        rawIdempotencyKey, businessId, branchId, 'listing:upsert', cleanText(body.id, 64)
+        rawIdempotencyKey, businessId, branchId, 'listing:upsert', cleanText(body.id, 64) || ''
       );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
