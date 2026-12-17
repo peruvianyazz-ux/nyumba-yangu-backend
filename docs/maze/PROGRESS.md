@@ -311,17 +311,16 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Resource-level inventory: **682/891 verified; 209 TODO remain**. Gateway authorization remains **908/908 protected routes**.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 
-**Next: 04B-27 — Produce ERP (10 routes).**
+**Next: continue 04B-29 — ISP & Fibre ERP (17 routes), then proceed to the next unverified ERP domain.**
 
 
-## COMPLETED 04B-27 — Produce ERP (8 of 10 routes resource-verified)
-- Implemented branch-filtered Produce bootstrap collections and sourcing-batch reads; branch-specific policies resolve through validated consolidated-or-branch scope, while grade configuration is consolidated-only.
-- Scoped Produce write idempotency keys by branch and operation. Wastage batch lookups, settlement batch lookups, and market-price SKU reads include branch predicates; foreign-branch parent/SKU ownership is checked before idempotency replay or writes.
-- Regression coverage in `tests/produce-groceries.test.ts` verifies branch-filtered bootstrap/batch reads and foreign-branch SKU, batch intake, repricing, wastage, settlement and market-price denial without writes. Eight route families now have resource-level evidence. Policy and grade configuration remain TODO pending dedicated consolidated-scope tests.
-- Validation: GitHub Actions run **#764** (`49998937817`) passed on head `e262b21181dc5fc48d38ed6d2f781ed9617fcb26`: dependency install, security scan, dependency audit, migration check, Firestore rules lint, TypeScript, JavaScript/TypeScript tests, Python analytics tests, production frontend build and Cloudflare Worker dry run.
-- Resource-level inventory: **690/891 verified; 201 TODO remain**. Gateway authorization remains **908/908 protected routes**.
-- Next: **04B-28 — Food ERP (16 routes)**. First finish the remaining Produce policy/grade scope tests, then secure and test Food routes in a separate batch.
-- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
+## COMPLETED 04B-27 — Produce ERP (10 routes)
+- Completed branch-filtered Produce bootstrap and sourcing-batch reads; validated branch/consolidated policy scope and consolidated-only grade configuration.
+- Scoped Produce write idempotency by branch and operation. Wastage, settlement and market-price reads are branch-filtered; foreign-branch parent/SKU ownership is checked before replay or writes. Policy record-ID reuse across branch scopes is rejected before replay.
+- Regression coverage in tests/produce-groceries.test.ts covers bootstrap/batch isolation, foreign-branch SKU, batch intake, repricing, wastage, settlement and market-price rejection, policy-ID collision, branch-only global-policy denial, branch-only grade denial and consolidated grade creation.
+- Full GitHub Actions run **#803** (50004327806) passed on head 9bdc767b7359c860d7ae8b6872b7df820a7d4f98: dependency install, security and dependency checks, migration check, Firestore rules lint, TypeScript, JavaScript/TypeScript tests, Python analytics tests, production frontend build and Cloudflare Worker dry run.
+- Resource-level inventory: **708/891 verified; 183 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; main is untouched.
 
 ## COMPLETED 04B-28 — Food ERP (16 routes)
 - Completed branch isolation across all 16 registered Food routes: bootstrap configuration and nested recipe/combo children are branch-filtered; policy/tax writes use validated branch/consolidated scope; recipe ingredients, modifier/combo recipes, reservation tables and order reservations are validated against the selected branch.
@@ -331,19 +330,10 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Resource-level inventory: **706/891 verified; 185 TODO remain**. Gateway authorization remains **908/908 protected routes**.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
 
-## IN PROGRESS 04B-28 — Food ERP (16 routes)
-- Audit found branch leakage in bootstrap configuration/recipe collections and linked child rows; global-seeming policy/tax writes accepted client-supplied branch IDs without validated scope; several linked table, recipe, order, reservation, split-bill, kitchen-ticket and shift operations lacked branch predicates.
-- Implemented branch-aware bootstrap filtering for policies, tax rules, recipes/ingredients, modifiers, combos/items; defaults are seeded only from consolidated scope. Food policy/tax writes now use validated consolidated-or-branch scope and branch/operation-prefixed idempotency keys.
-- Added branch/operation idempotency scoping across the remaining Food write routes. Added branch ownership checks for modifier recipe references, combo recipe references, reservation table references, and branch predicates to reservation/order/split/settlement/KDS/shift reads and writes.
-- Added a Food branch-isolation regression test (currently in `tests/produce-groceries.test.ts`) for bootstrap filtering, foreign-branch modifier/combo/reservation rejection and branch-specific policy/tax writes.
-- Validation: pending on the latest Food changes. Do not count Food routes as resource-verified until CI and route-level regression coverage pass.
-- Open: finish checking SQL placeholder/bind parity and direct-ID collision handling; complete branch predicates and parent/child ownership across all 16 handlers; add coverage for order settlement/splits, KDS, daily menus, shifts and wastage; run full CI.
-- Current resource-level inventory remains **690/891 verified; 201 TODO**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
-
 ## IN PROGRESS 04B-29 — ISP & Fibre ERP (17 routes)
-- Route audit confirmed ISP plans are an intentionally shared business-wide catalogue (preserve visibility across branches), while subscriber, CPE, invoice, voucher, webhook, ticket, outage and utilisation records are branch-owned. It also found cross-branch linked plan/subscriber/invoice lookups, deferred schedule release/update paths without branch predicates, and outage-credit calculations that loaded subscribers, plans and invoices across the whole business. Voucher/webhook/ticket direct-ID operations and several idempotency keys also lacked branch qualification.
-- Implemented branch filtering for plans and linked plan lookups; branch-qualified billing, deferred revenue release, payments, voucher generation/status, webhook configuration/dispatch, ticket lifecycle, outage credits, utilisation and policy operations. Added branch/operation-scoped idempotency and moved route permission checks to use the resolved branch.
-- Added cross-branch regression coverage in `tests/isp-fibre.test.ts` for branch-filtered bootstrap, subscriber/CPE/billing/payment/voucher/webhook/ticket denials, deferred release isolation and outage-credit isolation.
-- Produce policy/grade scope tests are being corrected after the first test run exposed an unsupported fixture rule key; the permission-order typecheck issue from the first ISP patch was corrected. Latest full validation is still pending.
+- Route audit confirmed ISP plans are an intentionally shared business-wide catalogue (preserve visibility across branches), while subscriber, CPE, invoice, voucher, webhook, ticket, outage and utilisation records are branch-owned. It found cross-branch subscriber/invoice lookups, deferred schedule release/update paths without branch predicates, and outage-credit calculations that loaded subscribers and invoices across the whole business. Voucher/webhook/ticket direct-ID operations and several idempotency keys also lacked branch qualification.
+- Preserved the shared plan catalogue and tenant-bound plan references; branch-qualified billing, deferred revenue release, payments, voucher generation/status, webhook configuration/dispatch, ticket lifecycle, outage credits, utilisation and policy operations. Persisted branch/operation-scoped idempotency keys on ISP records and moved route permission checks to use the resolved branch.
+- Added cross-branch regression coverage in `tests/isp-fibre.test.ts` for branch-filtered operational bootstrap, preserved shared plan visibility, subscriber/CPE/billing/payment/voucher/webhook/ticket denials, deferred release isolation and outage-credit isolation.
+- Produce policy/grade scope tests and the complete CI pipeline passed in run #803. Newer ISP changes to persisted idempotency keys and shared plan references are awaiting full CI validation.
 - Open: review all linked resource checks and SQL placeholder/bind parity; run the new ISP branch test and full CI; only then update the resource-level matrix.
-- Current resource-level inventory remains **706/891 verified; 185 TODO**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
+- Current resource-level inventory remains **708/891 verified; 183 TODO**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
