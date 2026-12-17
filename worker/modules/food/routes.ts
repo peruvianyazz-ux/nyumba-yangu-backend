@@ -1809,9 +1809,9 @@ export const foodModule: WorkerModule = {
         let tableCode = cleanText(body.table_code, 24);
         if (tableId && !tableCode) {
           const tbl = await env.DB.prepare(
-            'SELECT table_code FROM food_tables WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT table_code FROM food_tables WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
           )
-            .bind(businessId, tableId)
+            .bind(businessId, branchId, tableId)
             .first<{ table_code: string }>()
             .catch(() => null);
           tableCode = tbl?.table_code || null;
@@ -2361,7 +2361,7 @@ export const foodModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE food_tables
                SET status = 'AVAILABLE', current_order_id = NULL, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(nowIso, businessId, order.table_id)
           );
         }
@@ -2425,8 +2425,8 @@ export const foodModule: WorkerModule = {
            WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(status, status, nowIso, status, nowIso, status, nowIso, actor, nowIso, businessId, branchId, ticketId),
         env.DB.prepare(
-          'UPDATE food_orders SET kds_status = ?, updated_at = ? WHERE business_id = ? AND id = ?'
-        ).bind(status, nowIso, businessId, ticket.order_id),
+          'UPDATE food_orders SET kds_status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?'
+        ).bind(status, nowIso, businessId, branchId, ticket.order_id),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'food_kitchen_tickets', ticketId, result, nowIso),
       ]);
 
@@ -2567,8 +2567,8 @@ export const foodModule: WorkerModule = {
         if (it.recipe_id) {
           stmts.push(
             env.DB.prepare(
-              'UPDATE food_recipes SET is_available = ?, updated_at = ? WHERE business_id = ? AND id = ?'
-            ).bind(it.is_86 ? 0 : 1, nowIso, businessId, it.recipe_id)
+              'UPDATE food_recipes SET is_available = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?'
+            ).bind(it.is_86 ? 0 : 1, nowIso, businessId, branchId, it.recipe_id)
           );
         }
       }
