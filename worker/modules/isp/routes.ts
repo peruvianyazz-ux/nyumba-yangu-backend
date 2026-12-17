@@ -960,7 +960,7 @@ export const ispModule: WorkerModule = {
 
         const [cpe, sub] = await Promise.all([
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
+            `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? LIMIT 1`
           )
             .bind(businessId, ctx.params.id)
             .first<IspCpeRecord>(),
@@ -1053,7 +1053,7 @@ export const ispModule: WorkerModule = {
         ]);
 
         const updated = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
         )
           .bind(businessId, cpe.id, branchId)
           .first<IspCpeRecord>();
