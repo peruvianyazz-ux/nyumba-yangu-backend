@@ -1713,10 +1713,7 @@ export const apparelFashionModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'sales.create', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const idempotencyKey = scopeFashionIdempotencyKey('repairs', branchId, requireIdempotencyKey(request, body));
 
         const customerName = cleanText(body.customer_name, 100);
         const itemDescription = cleanText(body.item_description, 160);
@@ -1730,10 +1727,13 @@ export const apparelFashionModule: WorkerModule = {
         }
 
         const actorUid = effectiveActorUid(ctx);
-        await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
+        const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+        const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+        const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+        if (!isBranchRestricted) await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
         const policyRows = (
-          await env.DB.prepare(`SELECT * FROM fashion_policy_rules WHERE business_id = ? LIMIT 60`)
-            .bind(businessId)
+          await env.DB.prepare(`SELECT * FROM fashion_policy_rules WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 60`)
+            .bind(businessId, branchId)
             .all<FashionPolicyRuleRecord>()
         ).results || [];
         const taxRule = resolveEffectiveFashionPolicy(policyRows, {
@@ -1772,6 +1772,15 @@ export const apparelFashionModule: WorkerModule = {
           ? (body.payment_method as FashionPaymentMethod)
           : 'mpesa';
         const id = cleanText(body.id, 80) || nextId('frep');
+        await assertFashionResourceBranch(env.DB, 'fashion_repair_orders', businessId, id, branchId);
+        const skuId = cleanText(body.sku_id, 80);
+        if (skuId) {
+          const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+            .bind(businessId, skuId).first<{ id: string }>();
+          if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Repair SKU not found in this business.');
+        }
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
         const repairNo = cleanText(body.repair_no, 36) || genDocNo('JRP');
         const nowIso = new Date().toISOString();
 
@@ -1783,7 +1792,7 @@ export const apparelFashionModule: WorkerModule = {
           customer_name: customerName,
           customer_phone: cleanText(body.customer_phone, 32),
           item_description: itemDescription,
-          sku_id: cleanText(body.sku_id, 80),
+          sku_id: skuId,
           service_type: serviceType,
           metal_weight_in_grams: Math.max(0, cleanNum(body.metal_weight_in_grams, 0)),
           metal_weight_out_grams: Math.max(
