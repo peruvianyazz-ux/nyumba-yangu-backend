@@ -25,7 +25,14 @@ import type {
   PartnerSettlementChannel,
   PartnerStatus,
 } from '../../../src/shared/partnerAffiliate/types.ts';
-import { createTenantRepository, GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
+import {
+  createTenantRepository,
+  GuardError,
+  jsonResponse,
+  requireBusiness,
+  requirePermission,
+  resolveConsolidatedOrBranchScope,
+} from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
   checkIdempotencyReplay,
@@ -691,6 +698,7 @@ export const partnerAffiliateModule: WorkerModule = {
         partnerId: partner.id,
         itemIds,
         maxImages: 5,
+        allowCanonicalMediaWrite: resolveConsolidatedOrBranchScope(ctx, null) === '__consolidated__',
         actorUid: effectiveActorUid(ctx),
       });
       return jsonResponse({ ok: true, ...syncRes });
