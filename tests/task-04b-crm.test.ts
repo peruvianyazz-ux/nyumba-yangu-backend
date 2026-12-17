@@ -1939,3 +1939,293 @@ test('TASK 04B-6 (CRM): Loyalty, Gift Cards, Layaways, Deposits, Support Tickets
   assert.equal(cbdDeposit.status, 'HELD');
   assert.equal(cbdDeposit.unapplied_minor, 150000);
 });
+
+// ---------------------------------------------------------------------------
+// 04B-6b: same-ID collision tests. Every CRM table uses a composite (business_id, id)
+// primary key, so two businesses can legitimately hold the same id. A write that
+// filters by id alone would then change the other business's row. Each case clones
+// Alpha's rows into Beta under the SAME ids, replays one Alpha write, and requires
+// Beta's data to stay byte-identical.
+// ---------------------------------------------------------------------------
+const COLLISION_TABLES = [
+  'ar_customers',
+  'ar_invoices',
+  'crm_leads',
+  'crm_opportunities',
+  'sales_quotations',
+  'sales_quotation_lines',
+  'sales_orders',
+  'sales_order_lines',
+  'customer_contracts',
+  'contract_payment_schedules',
+  'gift_cards',
+  'layaway_plans',
+  'customer_deposits',
+  'support_tickets',
+] as const;
+
+const UNIQUE_TEXT_COLUMN = /(_no|_key|code|number)$/;
+
+function cloneAlphaIntoBeta(sqlite: DatabaseSync): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const table of COLLISION_TABLES) {
+    const cols = (sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+    const rows = sqlite.prepare(`SELECT * FROM ${table} WHERE business_id = 'biz_a'`).all() as Array<Record<string, unknown>>;
+    let inserted = 0;
+    for (const row of rows) {
+      const copy: Record<string, unknown> = { ...row, business_id: 'biz_b' };
+      for (const c of cols) {
+        if (UNIQUE_TEXT_COLUMN.test(c) && typeof copy[c] === 'string') copy[c] = `${copy[c]}-B`;
+      }
+      const info = sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`
+        )
+        .run(...(cols.map((c) => copy[c] ?? null) as never[])) as { changes?: number };
+      inserted += Number(info.changes ?? 0);
+    }
+    counts[table] = inserted;
+    assert.equal(inserted, rows.length, `could not clone every ${table} row into Beta (${inserted}/${rows.length})`);
+  }
+  return counts;
+}
+
+function snapshotBeta(sqlite: DatabaseSync): string {
+  const out: Record<string, unknown> = {};
+  for (const table of [...COLLISION_TABLES, 'loyalty_accounts', 'loyalty_transactions', 'support_sla_policies']) {
+    out[table] = sqlite.prepare(`SELECT * FROM ${table} WHERE business_id = 'biz_b' ORDER BY rowid`).all();
+  }
+  return JSON.stringify(out);
+}
+
+const COLLISION_CASES: Array<{ name: string; path: string; body: Record<string, unknown>; pre?: string[] }> = [
+  { name: 'lead stage', path: '/api/v2/crm/leads/lead_a_west/stage', body: { stage: 'QUALIFIED' } },
+  {
+    name: 'lead convert',
+    path: '/api/v2/crm/leads/lead_a_west/convert-customer',
+    body: { create_opportunity: true, opportunity_title: 'Converted West Opp' },
+  },
+  { name: 'opportunity stage', path: '/api/v2/crm/opportunities/opp_a_west/stage', body: { stage: 'PROPOSAL' } },
+  { name: 'quotation status', path: '/api/v2/crm/quotations/quote_a_west/status', body: { status: 'ACCEPTED' } },
+  { name: 'quotation to order', path: '/api/v2/crm/quotations/quote_a_west/convert-order', body: { order_date: '__today__' } },
+  { name: 'quotation to invoice', path: '/api/v2/crm/quotations/quote_a_west/convert-invoice', body: { invoice_date: '__today__' } },
+  { name: 'order to invoice', path: '/api/v2/crm/orders/ord_a_west/convert-invoice', body: { invoice_date: '__today__' } },
+  {
+    name: 'contract schedule invoice',
+    path: '/api/v2/crm/contracts/ctr_a_west/schedules/sched_a_west/invoice',
+    body: { invoice_date: '__today__' },
+  },
+  { name: 'contract renew', path: '/api/v2/crm/contracts/ctr_a_west/renew', body: { term_months: 12, total_value_minor: 300000 } },
+  {
+    name: 'gift card top-up',
+    path: '/api/v2/crm/gift-cards/gc_a_west/topup',
+    body: { amount_minor: 50000, entry_date: '__today__', payment_method: 'cash' },
+  },
+  {
+    name: 'gift card redeem',
+    path: '/api/v2/crm/gift-cards/gc_a_west/redeem',
+    body: { amount_minor: 50000, invoice_id: 'inv_a_west', entry_date: '__today__' },
+  },
+  {
+    name: 'layaway payment',
+    path: '/api/v2/crm/layaways/lay_a_west/payments',
+    body: { amount_minor: 100000, deposit_date: '__today__', payment_method: 'cash' },
+  },
+  { name: 'layaway complete', path: '/api/v2/crm/layaways/lay_a_west/complete', body: { invoice_date: '__today__' } },
+  {
+    name: 'deposit apply',
+    path: '/api/v2/crm/deposits/dep_a_west/apply',
+    body: { invoice_id: 'inv_a_west', amount_minor: 50000, apply_date: '__today__' },
+  },
+  {
+    name: 'deposit refund',
+    path: '/api/v2/crm/deposits/dep_a_west/refund',
+    body: { refund_date: '__today__', payment_method: 'cash' },
+  },
+  {
+    name: 'ticket assign',
+    path: '/api/v2/crm/tickets/tkt_a_west/assign',
+    body: { assigned_to_uid: 'stf_west', assigned_to_name: 'West Manager' },
+  },
+  { name: 'ticket respond', path: '/api/v2/crm/tickets/tkt_a_west/respond', body: { body: 'Following up on your order.' } },
+  { name: 'ticket resolve', path: '/api/v2/crm/tickets/tkt_a_west/resolve', body: { resolution_summary: 'Resolved at West' } },
+  {
+    name: 'quotation create linking own opportunity',
+    path: '/api/v2/crm/quotations',
+    body: {
+      customer_id: 'cust_a_1',
+      opportunity_id: 'opp_a_west',
+      quote_date: '__today__',
+      lines: [{ description: 'Ref', qty: 1, unit_price_minor: 58000, tax_ty_cd: 'B', tax_inclusive: true }],
+    },
+  },
+  {
+    name: 'loyalty redeem against invoice',
+    path: '/api/v2/crm/loyalty/redeem',
+    body: { customer_id: 'cust_a_1', points: 50, invoice_id: 'inv_a_west', entry_date: '__today__' },
+  },
+  {
+    name: 'order to invoice with source quotation',
+    path: '/api/v2/crm/orders/ord_a_west/convert-invoice',
+    body: { invoice_date: '__today__' },
+    pre: ["UPDATE sales_orders SET quotation_id = 'quote_a_west' WHERE business_id = 'biz_a' AND id = 'ord_a_west'"],
+  },
+  {
+    name: 'deposit refund tied to layaway',
+    path: '/api/v2/crm/deposits/dep_a_west/refund',
+    body: { refund_date: '__today__', payment_method: 'cash' },
+    pre: ["UPDATE customer_deposits SET layaway_id = 'lay_a_west' WHERE business_id = 'biz_a' AND id = 'dep_a_west'"],
+  },
+  {
+    name: 'layaway complete with held deposit',
+    path: '/api/v2/crm/layaways/lay_a_west/complete',
+    body: { invoice_date: '__today__' },
+    pre: ["UPDATE customer_deposits SET layaway_id = 'lay_a_west' WHERE business_id = 'biz_a' AND id = 'dep_a_west'"],
+  },
+];
+
+for (const c of COLLISION_CASES) {
+  test(`TASK 04B-6b (CRM): same-id collision leaves the other business untouched: ${c.name}`, async () => {
+    const { sqlite, env, today } = setupCrmFixtures();
+    if (c.name === 'layaway payment') {
+      // The seeded layaway is fully paid; give it an open balance so a payment is valid.
+      sqlite
+        .prepare("UPDATE layaway_plans SET deposit_paid_minor = 0, balance_minor = total_minor WHERE business_id = 'biz_a' AND id = 'lay_a_west'")
+        .run();
+    }
+    for (const stmt of c.pre || []) sqlite.prepare(stmt).run();
+    cloneAlphaIntoBeta(sqlite);
+    const before = snapshotBeta(sqlite);
+    const body = JSON.parse(JSON.stringify(c.body).replaceAll('__today__', today));
+    const res = await reqJson(env, {
+      token: 'tok_a',
+      staffId: 'stf_west',
+      staffRole: 'manager',
+      method: 'POST',
+      path: c.path,
+      body,
+    });
+    assert.ok(res.status >= 200 && res.status < 300, `Alpha request must succeed so the check is meaningful, got ${res.status}: ${res.text.slice(0, 200)}`);
+    assert.equal(snapshotBeta(sqlite), before, 'Beta data changed after an Alpha write on the same id');
+  });
+}
+
+// 04B-6b (part 2): body ids that point at ANOTHER business's rows must be refused, never
+// read or linked. Each case first proves the request is valid with an own id (positive
+// control), then swaps in an id that exists only in Beta.
+const FOREIGN_REF_CASES: Array<{
+  name: string;
+  path: string;
+  table: string;
+  base: Record<string, unknown>;
+  field: string;
+  own: string;
+  foreign: string;
+}> = [
+  {
+    name: 'opportunity from foreign lead',
+    path: '/api/v2/crm/opportunities',
+    table: 'crm_opportunities',
+    base: { customer_id: 'cust_a_1', title: 'Ref Opp', expected_value_minor: 1000 },
+    field: 'lead_id',
+    own: 'lead_a_west',
+    foreign: 'lead_b_1',
+  },
+  {
+    name: 'quotation from foreign opportunity',
+    path: '/api/v2/crm/quotations',
+    table: 'sales_quotations',
+    base: {
+      customer_id: 'cust_a_1',
+      quote_date: '__today__',
+      lines: [{ description: 'Ref', qty: 1, unit_price_minor: 58000, tax_ty_cd: 'B', tax_inclusive: true }],
+    },
+    field: 'opportunity_id',
+    own: 'opp_a_west',
+    foreign: 'opp_b_1',
+  },
+  {
+    name: 'order from foreign quotation',
+    path: '/api/v2/crm/orders',
+    table: 'sales_orders',
+    base: {
+      customer_id: 'cust_a_1',
+      order_date: '__today__',
+      lines: [{ description: 'Ref', qty: 1, unit_price_minor: 58000, tax_ty_cd: 'B', tax_inclusive: true }],
+    },
+    field: 'quotation_id',
+    own: 'quote_a_west',
+    foreign: 'quote_b_1',
+  },
+  {
+    name: 'layaway from foreign order',
+    path: '/api/v2/crm/layaways',
+    table: 'layaway_plans',
+    base: { customer_id: 'cust_a_1', total_minor: 200000, initial_deposit_minor: 100000, due_date: '2027-06-01' },
+    field: 'order_id',
+    own: 'ord_a_west',
+    foreign: 'ord_b_1',
+  },
+  {
+    name: 'deposit linked to foreign layaway',
+    path: '/api/v2/crm/deposits',
+    table: 'customer_deposits',
+    base: { customer_id: 'cust_a_1', amount_minor: 100000, deposit_date: '__today__', payment_method: 'cash' },
+    field: 'layaway_id',
+    own: 'lay_a_west',
+    foreign: 'lay_b_1',
+  },
+  {
+    name: 'deposit linked to foreign order',
+    path: '/api/v2/crm/deposits',
+    table: 'customer_deposits',
+    base: { customer_id: 'cust_a_1', amount_minor: 100000, deposit_date: '__today__', payment_method: 'cash' },
+    field: 'order_id',
+    own: 'ord_a_west',
+    foreign: 'ord_b_1',
+  },
+  {
+    name: 'gift card redeemed against foreign invoice',
+    path: '/api/v2/crm/gift-cards/gc_a_west/redeem',
+    table: 'gift_cards',
+    base: { amount_minor: 50000, entry_date: '__today__' },
+    field: 'invoice_id',
+    own: 'inv_a_west',
+    foreign: 'inv_b_1',
+  },
+  {
+    name: 'deposit applied to foreign invoice',
+    path: '/api/v2/crm/deposits/dep_a_west/apply',
+    table: 'customer_deposits',
+    base: { amount_minor: 50000, apply_date: '__today__' },
+    field: 'invoice_id',
+    own: 'inv_a_west',
+    foreign: 'inv_b_1',
+  },
+];
+
+for (const c of FOREIGN_REF_CASES) {
+  test(`TASK 04B-6b (CRM): foreign reference refused: ${c.name}`, async () => {
+    const send = async (ref: string) => {
+      const fx = setupCrmFixtures();
+      const body = JSON.parse(JSON.stringify({ ...c.base, [c.field]: ref }).replaceAll('__today__', fx.today));
+      const countBefore = (fx.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${c.table}`).get() as { n: number }).n;
+      const res = await reqJson(fx.env, {
+        token: 'tok_a',
+        staffId: 'stf_west',
+        staffRole: 'manager',
+        method: 'POST',
+        path: c.path,
+        body,
+      });
+      const countAfter = (fx.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${c.table}`).get() as { n: number }).n;
+      return { res, countBefore, countAfter, fx };
+    };
+    const control = await send(c.own);
+    assert.ok(control.res.status >= 200 && control.res.status < 300, `positive control failed (${control.res.status}): ${control.res.text.slice(0, 200)}`);
+    const foreign = await send(c.foreign);
+    assert.ok(foreign.res.status >= 400 && foreign.res.status < 500, `foreign id was accepted (${foreign.res.status})`);
+    assert.equal(foreign.countAfter, foreign.countBefore, 'a row was created from a foreign reference');
+    assertNotDeniedLeak(foreign.res.text, 'SECRET-B');
+  });
+}
