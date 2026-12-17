@@ -31,7 +31,6 @@ import {
   nextId,
   readJsonBody,
   requireIdempotencyKey,
-  resolveBranchId,
   resolveBusinessId,
   rethrowDomainError,
   runBatches,
