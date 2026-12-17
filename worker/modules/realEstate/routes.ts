@@ -1256,10 +1256,10 @@ export const realEstateModule: WorkerModule = {
 
       const activeOnUnit = await env.DB.prepare(
         `SELECT id, lease_no FROM re_leases
-         WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE'
+         WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE'
          LIMIT 1`
       )
-        .bind(businessId, unitId)
+        .bind(businessId, branchId, unitId)
         .first<{ id: string; lease_no: string }>();
       if (activeOnUnit) {
         throw new GuardError(
@@ -2698,9 +2698,9 @@ export const realEstateModule: WorkerModule = {
       let leaseId = cleanText(body.lease_id, 64) ?? existing?.lease_id ?? null;
       if (!leaseId && unitId) {
         const activeLease = await env.DB.prepare(
-          `SELECT id FROM re_leases WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
+          `SELECT id FROM re_leases WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
         )
-          .bind(businessId, unitId)
+          .bind(businessId, branchId, unitId)
           .first<{ id: string }>();
         leaseId = activeLease?.id ?? null;
       }
