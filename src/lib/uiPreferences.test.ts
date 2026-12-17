@@ -56,6 +56,12 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
   try {
     assert.deepEqual(readMazeUiPreferences(), { theme: 'system', language: 'en' });
 
+    // Restricted webviews may not implement matchMedia; startup must still work.
+    Object.defineProperty(fakeWindow, 'matchMedia', { configurable: true, value: undefined });
+    assert.doesNotThrow(() => initializeMazeUiPreferences());
+    assert.equal(root.dataset.mazeTheme, 'light');
+
+    Object.defineProperty(fakeWindow, 'matchMedia', { configurable: true, value: () => systemQuery });
     initializeMazeUiPreferences();
     assert.equal(root.dataset.mazeTheme, 'dark');
     assert.equal(root.lang, 'en');
@@ -103,9 +109,6 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
     assert.deepEqual(readMazeUiPreferences(), { theme: 'system', language: 'en' });
     assert.equal(root.lang, 'en');
 
-    // Older/restricted webviews without matchMedia must not break startup.
-    Object.defineProperty(fakeWindow, 'matchMedia', { configurable: true, value: undefined });
-    assert.doesNotThrow(() => initializeMazeUiPreferences());
     saveMazeUiPreferences({ theme: 'system' });
     assert.equal(root.dataset.mazeTheme, 'light');
 
