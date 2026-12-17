@@ -323,6 +323,14 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Next: **04B-28 — Food ERP (16 routes)**. First finish the remaining Produce policy/grade scope tests, then secure and test Food routes in a separate batch.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
 
+## COMPLETED 04B-28 — Food ERP (16 routes)
+- Completed branch isolation across all 16 registered Food routes: bootstrap configuration and nested recipe/combo children are branch-filtered; policy/tax writes use validated branch/consolidated scope; recipe ingredients, modifier/combo recipes, reservation tables and order reservations are validated against the selected branch.
+- Order, split, settlement, KDS, reservation-status, daily-menu, shift and wastage operations validate stored parent ownership before replay or mutation. Idempotency is scoped by branch and operation; global defaults are seeded only from consolidated scope.
+- Regression coverage: `tests/produce-groceries.test.ts` covers bootstrap filtering, policy/tax/table ID collisions, linked recipe/modifier/combo/table/reservation ownership and foreign-branch reservation, order, split, settlement, KDS, daily-menu, shift and wastage actions. The test asserts rejected actions do not mutate foreign-branch records.
+- Full GitHub Actions run **#788** (`50001960908`) passed on head `89125190ab7f596a17d06c975ae919aa9b9c3612`: dependency install, security and dependency checks, migration check, Firestore rules lint, TypeScript, JavaScript/TypeScript tests, Python analytics tests, production frontend build and Cloudflare Worker dry run.
+- Resource-level inventory: **706/891 verified; 185 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
+
 ## IN PROGRESS 04B-28 — Food ERP (16 routes)
 - Audit found branch leakage in bootstrap configuration/recipe collections and linked child rows; global-seeming policy/tax writes accepted client-supplied branch IDs without validated scope; several linked table, recipe, order, reservation, split-bill, kitchen-ticket and shift operations lacked branch predicates.
 - Implemented branch-aware bootstrap filtering for policies, tax rules, recipes/ingredients, modifiers, combos/items; defaults are seeded only from consolidated scope. Food policy/tax writes now use validated consolidated-or-branch scope and branch/operation-prefixed idempotency keys.
