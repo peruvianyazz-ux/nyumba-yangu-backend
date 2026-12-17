@@ -761,6 +761,9 @@ export const budgetsCapitalModule: WorkerModule = {
       const lineRecords: BudgetLineRecord[] = rawLines.map((raw, idx) => {
         const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
         const lineBranch = assertBranchBelongsToBusiness(ctx, rec.branch_id || branchId);
+        if (lineBranch !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Budget lines must belong to the budget branch.');
+        }
         const lMode = normalizeBudgetMode(rec.budget_mode || budgetMode);
         const fixedMinor = toIntMinor(rec.fixed_amount_minor);
         const variableMinor = toIntMinor(rec.variable_amount_minor);
@@ -1155,7 +1158,10 @@ export const budgetsCapitalModule: WorkerModule = {
         throw new GuardError(404, 'BUDGET_NOT_FOUND', 'Budget not found.');
       }
 
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || budgetRow.branch_id);
+      const branchId = assertBranchBelongsToBusiness(ctx, budgetRow.branch_id);
+      if (body.branch_id && assertBranchBelongsToBusiness(ctx, body.branch_id) !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Budget event branch must match the budget branch.');
+      }
       requirePermission(ctx, 'ledger.post', branchId);
       const lineId = cleanText(body.budget_line_id, 64);
       if (lineId) {
