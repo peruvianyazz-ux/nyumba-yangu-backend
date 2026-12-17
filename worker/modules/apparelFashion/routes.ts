@@ -662,7 +662,10 @@ export const apparelFashionModule: WorkerModule = {
           .first<{ id: string }>();
         if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this business.');
         if (collectionId) {
-          await assertFashionResourceBranch(env.DB, 'fashion_collections', businessId, collectionId, branchId);
+          const collection = await env.DB.prepare(
+            'SELECT id FROM fashion_collections WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, branchId, collectionId).first<{ id: string }>();
+          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Collection not found in this branch.');
         }
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
@@ -805,10 +808,7 @@ export const apparelFashionModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'sales.discount', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const idempotencyKey = scopeFashionIdempotencyKey('markdowns', branchId, requireIdempotencyKey(request, body));
 
         const ruleName = cleanText(body.rule_name, 100);
         if (!ruleName) {
@@ -840,7 +840,7 @@ export const apparelFashionModule: WorkerModule = {
         const schedule: FashionMarkdownScheduleRecord = {
           id: cleanText(body.id, 80) || nextId('fmd'),
           business_id: businessId,
-          branch_id: cleanText(body.branch_id, 48) || '*',
+          branch_id: branchId,
           rule_name: ruleName,
           scope_type: scopeType,
           sku_id: cleanText(body.sku_id, 80),
@@ -860,6 +860,24 @@ export const apparelFashionModule: WorkerModule = {
           updated_at: new Date().toISOString(),
         };
 
+        await assertFashionResourceBranch(env.DB, 'fashion_markdown_schedules', businessId, schedule.id, branchId);
+        if (schedule.collection_id) {
+          const collection = await env.DB.prepare('SELECT id FROM fashion_collections WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, schedule.collection_id).first<{ id: string }>();
+          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Markdown collection not found in this branch.');
+        }
+        if (schedule.variant_id) {
+          const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, schedule.variant_id).first<{ id: string }>();
+          if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Markdown variant not found in this branch.');
+        }
+        if (schedule.sku_id) {
+          const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+            .bind(businessId, schedule.sku_id).first<{ id: string }>();
+          if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Markdown SKU not found in this business.');
+        }
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
         const nowIso = schedule.created_at!;
         const result = { ok: true, markdown: schedule };
         await runBatches(env.DB, [
