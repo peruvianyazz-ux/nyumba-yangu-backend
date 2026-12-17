@@ -549,7 +549,7 @@ export const equipmentRentalModule: WorkerModule = {
           .all<{ sku_id: string; branch_id: string; qty: number }>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT id, name, branch_code
+          `SELECT id, name, code AS branch_code
            FROM branches
            WHERE business_id = ? AND active = 1${branchFilter ? ' AND id = ?' : ''}
            LIMIT 30`
