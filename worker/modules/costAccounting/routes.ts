@@ -2276,7 +2276,7 @@ export const costAccountingModule: WorkerModule = {
         ok: true,
         business_id: businessId,
         period_ym: periodYm,
-        policies: (policiesRes.results || []).map(mapTpPolicyRow),
+        policies: branchScope === '__consolidated__' ? (policiesRes.results || []).map(mapTpPolicyRow) : [],
         transfers: transfersRes.results || [],
       });
     });
