@@ -746,6 +746,16 @@ export const budgetsCapitalModule: WorkerModule = {
       if (rawLines.length > 200) {
         throw new GuardError(400, 'TOO_MANY_LINES', 'Maximum 200 lines per budget.');
       }
+      for (const raw of rawLines) {
+        const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const lineBranch = assertBranchBelongsToBusiness(ctx, rec.branch_id || branchId);
+        await assertDepartmentBelongsToBranch(
+          env.DB,
+          businessId,
+          rec.department_id || body.department_id,
+          lineBranch
+        );
+      }
 
       let totalBudgetMinor = 0;
       const lineRecords: BudgetLineRecord[] = rawLines.map((raw, idx) => {
