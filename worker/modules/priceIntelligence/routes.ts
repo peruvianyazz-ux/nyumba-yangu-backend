@@ -428,21 +428,17 @@ export const priceIntelligenceModule: WorkerModule = {
     // 2. Effective-dated Rules (Upsert - admin or business manager)
     router.post('/api/v2/price-intelligence/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const requestedBiz = cleanText(body.business_id, 96);
       const businessId =
         requestedBiz === '*' && ctx.is_platform_admin
           ? '*'
           : resolveBusinessId(ctx, requestedBiz);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
       const branchId =
-        cleanText(body.branch_id, 48) === '*' && (ctx.is_platform_admin || businessId === ctx.business_id)
-          ? '*'
-          : resolveBranchId(ctx, body.branch_id);
-
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+        businessId === '*' || branchScope === '__consolidated__' ? '*' : branchScope;
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const ruleKey = String(body.rule_key || '').trim() as PriceIntelligenceRuleKey;
       if (!VALID_RULE_KEYS.has(ruleKey)) {
@@ -461,6 +457,14 @@ export const priceIntelligenceModule: WorkerModule = {
 
       const effectiveFrom = cleanText(body.effective_from, 16) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 16);
+      if (effectiveTo && effectiveTo < effectiveFrom) {
+        throw new GuardError(400, 'INVALID_EFFECTIVE_WINDOW', 'effective_to cannot precede effective_from.');
+      }
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const verStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === false || body.active === 0 ? 0 : 1;
