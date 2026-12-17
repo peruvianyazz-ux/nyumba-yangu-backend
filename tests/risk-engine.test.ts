@@ -821,7 +821,8 @@ test('Risk Engine Worker endpoints enforce tenancy, idempotency, rules, snapshot
     }),
     env
   );
-  assert.equal(branchScenarioList.status, 200);
+  const branchScenarioBody = await branchScenarioList.clone().text();
+  assert.equal(branchScenarioList.status, 200, branchScenarioBody);
   const branchScenarioJson = (await branchScenarioList.json()) as { scenarios: Array<{ branch_id: string; name: string }> };
   assert.equal(branchScenarioJson.scenarios.length, 1);
   assert.equal(branchScenarioJson.scenarios[0].branch_id, 'branch_b');
