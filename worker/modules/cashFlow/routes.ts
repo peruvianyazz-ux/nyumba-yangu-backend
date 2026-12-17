@@ -1347,20 +1347,13 @@ export const cashFlowModule: WorkerModule = {
       await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '__consolidated__'
-          ? resolveBranchId(ctx, undefined)
-          : rawBranch === '*'
-            ? (resolveScopeBranch(ctx, '*'), '*')
-            : resolveBranchId(ctx, rawBranch);
+      const branchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const category = String(body.category || '').trim() as CashFlowCommitmentCategory;
       if (!VALID_COMMITMENT_CATEGORIES.has(category)) {
@@ -1399,7 +1392,33 @@ export const cashFlowModule: WorkerModule = {
           : 'ACTIVE'
       ) as CashFlowCommitmentRecord['status'];
 
-      const commitmentId = cleanText(body.id, 64) || nextId('cfc');
+      const requestedCommitmentId = cleanText(body.id, 64);
+      const commitmentId = requestedCommitmentId || nextId('cfc');
+      if (requestedCommitmentId) {
+        const existing = await env.DB.prepare(
+          `SELECT branch_id FROM cash_flow_commitments
+           WHERE id = ? AND business_id = ? LIMIT 1`
+        )
+          .bind(requestedCommitmentId, businessId)
+          .first<{ branch_id: string }>();
+        if (existing && branchId !== '*' && existing.branch_id !== branchId) {
+          throw new GuardError(
+            403,
+            'FORBIDDEN',
+            'A branch-scoped actor may only update commitments owned by that branch.'
+          );
+        }
+      }
+      const idempotencyKey = await scopeCashFlowIdempotencyKey(
+        rawIdempotencyKey,
+        businessId,
+        branchId,
+        'commitments:upsert',
+        requestedCommitmentId || ''
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
+
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
       const counterpartyName = cleanText(body.counterparty_name, 120);
