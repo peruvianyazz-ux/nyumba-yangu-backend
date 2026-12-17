@@ -7,7 +7,7 @@ import workerApp from '../worker/index.ts';
 import { processAnalyticsAggregateJob } from '../worker/modules/analytics/aggregateJob.ts';
 import { handleAnalyticsWorkerMessage } from '../src/analytics/worker.ts';
 import type { JobRecord } from '../src/shared/jobs/types.ts';
-import { signStaffHeaders } from './helpers/staffHeaders.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -964,3 +964,221 @@ test('forecast calendar rules API and multi-granularity branch forecasts enforce
   assert.equal(Number(weekRows[0].stockout_days_corrected), 2);
 });
 
+
+test('analytics resource routes enforce branch scope and branch-qualified idempotency', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  const bizId = 'biz_analytics_branch_scope';
+  const token = 'tok_analytics_branch_scope';
+  const managerId = 'staff_analytics_branch_manager';
+  const ownerId = 'staff_analytics_branch_owner';
+  seedTenant(sqlite, { uid: bizId, username: 'analytics_branch_owner', token });
+
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO branches (business_id, id, legal_entity_id, code, name, active, created_at, updated_at)
+     VALUES (?, 'branch_b', ?, 'BR-B', 'Branch B', 1, ?, ?)`
+  ).run(bizId, `ent_${bizId}`, nowIso, nowIso);
+
+  const userRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get(bizId) as { vendor_profile: string };
+  const vendorProfile = JSON.parse(userRow.vendor_profile) as Record<string, unknown>;
+  vendorProfile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?').run(JSON.stringify(vendorProfile), bizId);
+
+  seedTestStaff(sqlite, { businessId: bizId, staffId: managerId, role: 'manager' });
+  sqlite.prepare(
+    `UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_b'
+     WHERE business_id = ? AND staff_id = ?`
+  ).run(bizId, managerId);
+
+  seedTestStaff(sqlite, { businessId: bizId, staffId: ownerId, role: 'manager' });
+  sqlite.prepare(
+    `UPDATE role_assignments
+     SET role_id = 'owner', scope_type = 'branch', scope_id = 'branch_b'
+     WHERE business_id = ? AND staff_id = ?`
+  ).run(bizId, ownerId);
+  sqlite.prepare(
+    `UPDATE shop_staff SET role = 'owner' WHERE business_id = ? AND id = ?`
+  ).run(bizId, ownerId);
+
+  const managerHeaders = {
+    Authorization: `Bearer ${token}`,
+    'x-staff-id': managerId,
+  };
+  const branchOwnerHeaders = {
+    Authorization: `Bearer ${token}`,
+    'x-staff-id': ownerId,
+  };
+  const ownerHeaders = { Authorization: `Bearer ${token}` };
+
+  for (const path of [
+    '/api/v2/analytics/aggregates?branch_id=main',
+    '/api/v2/analytics/forecasts?branch_id=main',
+    '/api/v2/analytics/models?branch_id=main',
+    '/api/v2/analytics/calendar-rules?branch_id=main',
+  ]) {
+    const denied = await apiReq(env, 'GET', path, managerHeaders);
+    assert.equal(denied.status, 403, `branch-B staff must not select main branch through ${path}`);
+  }
+
+  const branchAggregates = await apiReq(
+    env,
+    'GET',
+    '/api/v2/analytics/aggregates',
+    managerHeaders
+  );
+  assert.equal(branchAggregates.status, 200);
+
+  const mainKeyRes = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/api-keys',
+    { ...ownerHeaders, 'Idempotency-Key': 'analytics-key-same-raw-key' },
+    { name: 'Main branch ingest key', scopes: ['analytics:read', 'analytics:ingest'], branch_id: 'main' }
+  );
+  assert.equal(mainKeyRes.status, 201);
+  const mainKey = mainKeyRes.json.api_key as Record<string, unknown>;
+
+  const branchKeyRes = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/api-keys',
+    { ...branchOwnerHeaders, 'Idempotency-Key': 'analytics-key-same-raw-key' },
+    { name: 'Branch B ingest key', scopes: ['analytics:read', 'analytics:ingest'] }
+  );
+  assert.equal(branchKeyRes.status, 201);
+  const branchKey = branchKeyRes.json.api_key as Record<string, unknown>;
+  assert.equal(branchKey.branch_id, 'branch_b');
+  assert.notEqual(branchKey.id, mainKey.id);
+
+  const branchKeyList = await apiReq(
+    env,
+    'GET',
+    '/api/v2/analytics/api-keys',
+    branchOwnerHeaders
+  );
+  assert.equal(branchKeyList.status, 200);
+  const visibleKeys = branchKeyList.json.api_keys as Array<Record<string, unknown>>;
+  assert.ok(visibleKeys.some((key) => key.id === branchKey.id));
+  assert.ok(visibleKeys.every((key) => key.branch_id === 'branch_b'));
+
+  const forecastRow = (branchId: string) => ({
+    branch_id: branchId,
+    entity_type: 'branch',
+    entity_id: branchId,
+    granularity: 'day',
+    horizon: 1,
+    forecast_date: '2027-01-01',
+    p10: 100,
+    p50: 150,
+    p90: 200,
+    selected_model: 'holt_winters',
+    backtest_mape: 0.08,
+    backtest_wape: 0.07,
+    stockout_days_corrected: 0,
+  });
+  const mainIngest = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/ingest',
+    {
+      Authorization: `Bearer ${String(mainKeyRes.json.plaintext_token)}`,
+      'Idempotency-Key': 'analytics-shared-ingest-key',
+    },
+    { branch_id: 'main', forecasts: [forecastRow('main')] }
+  );
+  assert.equal(mainIngest.status, 201);
+  assert.equal(mainIngest.json.ingested_count, 1);
+
+  const branchIngest = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/ingest',
+    {
+      Authorization: `Bearer ${String(branchKeyRes.json.plaintext_token)}`,
+      'Idempotency-Key': 'analytics-shared-ingest-key',
+    },
+    { branch_id: 'branch_b', forecasts: [forecastRow('branch_b')] }
+  );
+  assert.equal(branchIngest.status, 201);
+  assert.equal(branchIngest.json.ingested_count, 1);
+
+  const branchForecasts = await apiReq(
+    env,
+    'GET',
+    '/api/v2/analytics/forecasts',
+    managerHeaders
+  );
+  assert.equal(branchForecasts.status, 200);
+  const visibleForecasts = branchForecasts.json.forecasts as Array<Record<string, unknown>>;
+  assert.ok(visibleForecasts.length >= 1);
+  assert.ok(visibleForecasts.every((row) => row.branch_id === 'branch_b'));
+
+  const mainRule = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/calendar-rules',
+    { ...ownerHeaders, 'Idempotency-Key': 'analytics-calendar-same-raw-key' },
+    {
+      event_type: 'school_term',
+      name: 'Main branch term',
+      effective_from: '2027-01-01',
+      effective_to: '2027-01-31',
+      branch_id: 'main',
+    }
+  );
+  assert.equal(mainRule.status, 201);
+
+  const branchRule = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/calendar-rules',
+    { ...branchOwnerHeaders, 'Idempotency-Key': 'analytics-calendar-same-raw-key' },
+    {
+      event_type: 'school_term',
+      name: 'Branch B term',
+      effective_from: '2027-02-01',
+      effective_to: '2027-02-28',
+    }
+  );
+  assert.equal(branchRule.status, 201);
+  assert.equal((branchRule.json.rule as Record<string, unknown>).branch_id, 'branch_b');
+
+  const branchRules = await apiReq(
+    env,
+    'GET',
+    '/api/v2/analytics/calendar-rules',
+    managerHeaders
+  );
+  assert.equal(branchRules.status, 200);
+  const visibleRules = branchRules.json.calendar_rules as Array<Record<string, unknown>>;
+  assert.ok(visibleRules.some((rule) => rule.name === 'Branch B term'));
+  assert.ok(!visibleRules.some((rule) => rule.name === 'Main branch term'));
+  assert.ok(visibleRules.every((rule) => rule.branch_id === 'branch_b' || rule.branch_id === '*'));
+
+  const refreshDenied = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/refresh',
+    managerHeaders,
+    {}
+  );
+  assert.equal(refreshDenied.status, 403);
+
+  const revokeForeignKey = await apiReq(
+    env,
+    'POST',
+    `/api/v2/analytics/api-keys/${String(mainKey.id)}/revoke`,
+    { ...branchOwnerHeaders, 'Idempotency-Key': 'revoke-foreign-main-key' },
+    {}
+  );
+  assert.equal(revokeForeignKey.status, 404);
+
+  const revokeBranchKey = await apiReq(
+    env,
+    'POST',
+    `/api/v2/analytics/api-keys/${String(branchKey.id)}/revoke`,
+    { ...branchOwnerHeaders, 'Idempotency-Key': 'revoke-own-branch-key' },
+    {}
+  );
+  assert.equal(revokeBranchKey.status, 200);
+});
