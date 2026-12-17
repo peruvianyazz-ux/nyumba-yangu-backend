@@ -568,3 +568,105 @@ test('04B resource authorization: Simulation Lab isolates rules, digital twins a
   );
   assert.equal(deleteOwnScenario.status, 200);
 });
+
+
+test('04B resource authorization: Price Intelligence alerts and deliveries are isolated by session owner', async () => {
+  const { sqlite, env } = await setup();
+  seedAccount(sqlite, { uid: 'usr_mx_other', username: 'mx_other', token: 'tok_mx_other', role: 'consumer' });
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO canonical_catalog (id, name, canonical_key, department, category, unit, ref_price)
+     VALUES ('can_alert_scope', 'Scope Test Sugar', 'scope_test_sugar', 'Food', 'Sugar', '1kg', 100)`
+  ).run();
+
+  const ownerHeaders = { Authorization: 'Bearer tok_mx_c', 'X-Requested-With': 'maze-web' };
+  const otherHeaders = { Authorization: 'Bearer tok_mx_other', 'X-Requested-With': 'maze-web' };
+  const create = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts`, {
+      method: 'POST',
+      headers: { ...ownerHeaders, 'Content-Type': 'application/json', 'Idempotency-Key': 'alert-owner-scope-create' },
+      body: JSON.stringify({
+        canonical_id: 'can_alert_scope',
+        product_name_snapshot: 'Scope Test Sugar',
+        alert_type: 'TARGET_PRICE',
+        target_price_minor: 9000,
+      }),
+    }),
+    env
+  );
+  assert.equal(create.status, 201);
+  const created = (await create.json()) as { alert: { id: string; owner_uid: string } };
+  assert.equal(created.alert.owner_uid, 'usr_mx_consumer');
+
+  const ownerList = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts`, { headers: ownerHeaders }),
+    env
+  );
+  assert.equal(ownerList.status, 200);
+  const ownerListJson = (await ownerList.json()) as { alerts: Array<{ id: string }> };
+  assert.ok(ownerListJson.alerts.some((row) => row.id === created.alert.id));
+
+  const otherList = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts`, { headers: otherHeaders }),
+    env
+  );
+  assert.equal(otherList.status, 200);
+  const otherListJson = (await otherList.json()) as { alerts: Array<{ id: string }> };
+  assert.ok(!otherListJson.alerts.some((row) => row.id === created.alert.id));
+
+  const otherPatch = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts/${created.alert.id}`, {
+      method: 'PATCH',
+      headers: { ...otherHeaders, 'Content-Type': 'application/json', 'Idempotency-Key': 'alert-other-owner-patch' },
+      body: JSON.stringify({ status: 'PAUSED' }),
+    }),
+    env
+  );
+  assert.equal(otherPatch.status, 404);
+
+  sqlite.prepare(
+    `INSERT INTO price_alert_deliveries (
+       id, alert_id, owner_uid, canonical_id, shop_name, triggered_price_minor,
+       message, idempotency_key, created_at
+     ) VALUES ('delivery_owner_scope', ?, 'usr_mx_consumer', 'can_alert_scope',
+               'Scope Test Shop', 8500, 'Test delivery', 'delivery-owner-scope', ?)`
+  ).run(created.alert.id, nowIso);
+
+  const otherRead = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts/deliveries/delivery_owner_scope/read`, {
+      method: 'POST',
+      headers: otherHeaders,
+    }),
+    env
+  );
+  assert.equal(otherRead.status, 200);
+  const stillUnread = sqlite.prepare(
+    'SELECT read_at FROM price_alert_deliveries WHERE id = ?'
+  ).get('delivery_owner_scope') as { read_at: string | null };
+  assert.equal(stillUnread.read_at, null);
+
+  const ownerRead = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts/deliveries/delivery_owner_scope/read`, {
+      method: 'POST',
+      headers: ownerHeaders,
+    }),
+    env
+  );
+  assert.equal(ownerRead.status, 200);
+  const markedRead = sqlite.prepare(
+    'SELECT read_at FROM price_alert_deliveries WHERE id = ?'
+  ).get('delivery_owner_scope') as { read_at: string | null };
+  assert.ok(markedRead.read_at);
+
+  const otherEvaluate = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts/evaluate`, {
+      method: 'POST',
+      headers: { ...otherHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonical_id: 'can_alert_scope' }),
+    }),
+    env
+  );
+  assert.equal(otherEvaluate.status, 200);
+  const evaluation = (await otherEvaluate.json()) as { evaluated_alerts: number };
+  assert.equal(evaluation.evaluated_alerts, 0);
+});
