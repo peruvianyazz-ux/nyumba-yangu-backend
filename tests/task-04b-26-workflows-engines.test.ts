@@ -169,7 +169,18 @@ test('workflow definition IDs cannot collide across businesses', async () => {
   try {
     seedBusiness(sqlite, 'biz_workflow_owner', 'token_workflow_owner');
     seedBusiness(sqlite, 'biz_workflow_foreign_id', 'token_workflow_foreign_id');
+    seedWorkflow(sqlite, 'biz_workflow_owner', 'workflow_owner', 'branch_a');
     seedWorkflow(sqlite, 'biz_workflow_foreign_id', 'workflow_shared', 'branch_b');
+
+    const identityChange = await call(env, 'token_workflow_owner', 'POST', '/api/v2/workflows/definitions', {
+      id: 'workflow_owner', workflow_code: 'REPLACEMENT_CODE', name: 'Changed identity',
+      entity_type: 'invoice', action_type: 'APPROVE', branch_id: 'branch_a',
+      effective_from: '2026-01-01',
+      steps: [{ step_no: 1, step_name: 'Manager', approver_type: 'ROLE', approver_role: 'manager' }],
+      idempotency_key: 'workflow-identity-change',
+    });
+    assert.equal(identityChange.status, 409);
+    assert.equal((sqlite.prepare('SELECT workflow_code FROM workflow_definitions WHERE id = ?').get('workflow_owner') as {workflow_code:string}).workflow_code, 'WF_workflow_owner');
 
     const collision = await call(env, 'token_workflow_owner', 'POST', '/api/v2/workflows/definitions', {
       id: 'workflow_shared', workflow_code: 'ATTACK_WORKFLOW', name: 'Overwrite workflow',
