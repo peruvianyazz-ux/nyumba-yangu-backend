@@ -610,7 +610,7 @@ test('Worker Cash Flow API enforces tenancy, seeds NEEDS_VERIFICATION rules, sup
       'POST',
       '/api/v2/cash-flow/snapshots',
       { forecast: msaWorkerRes.result },
-      { 'Idempotency-Key': 'cf_snap_msa_1' }
+      { 'Idempotency-Key': 'cf_snap_save_1' }
     );
     assert.equal(saveMsaSnapshot.status, 200);
   }
