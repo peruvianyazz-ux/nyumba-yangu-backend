@@ -1861,6 +1861,14 @@ export const foodModule: WorkerModule = {
           tax_inclusive: taxInclusive,
         });
 
+        const reservationId = cleanText(body.reservation_id, 64);
+        if (reservationId) {
+          const reservation = await env.DB.prepare(
+            'SELECT id FROM food_reservations WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, branchId, reservationId).first<{ id: string }>();
+          if (!reservation) throw new GuardError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found in this branch.');
+        }
+
         const tableId = cleanText(body.table_id, 64);
         let tableCode = cleanText(body.table_code, 24);
         if (tableId) {
@@ -1887,7 +1895,7 @@ export const foodModule: WorkerModule = {
           channel,
           table_id: tableId,
           table_code: tableCode,
-          reservation_id: cleanText(body.reservation_id, 64),
+          reservation_id: reservationId,
           guest_name: cleanText(body.guest_name, 100),
           guest_phone: cleanText(body.guest_phone, 32),
           delivery_address: cleanText(body.delivery_address, 200),
