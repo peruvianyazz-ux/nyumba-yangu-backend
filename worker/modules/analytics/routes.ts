@@ -172,7 +172,7 @@ async function resolveAnalyticsPrincipal(
   opts: {
     requiredScope: AnalyticsScope;
     requestedBusinessId?: unknown;
-    requestedBranchId?: unknown;
+    requestedBranchId?: string | null;
   }
 ): Promise<ResolvedAnalyticsPrincipal> {
   const apiKey = extractScopedApiKey(request);
