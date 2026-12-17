@@ -543,9 +543,9 @@ test('Agrovet resource authorization isolates branch-owned records, references, 
 
     const nowIso = new Date().toISOString();
     sqlite.prepare(
-      `INSERT INTO branches (id, business_id, legal_entity_id, code, name, active, is_system, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)`
-    ).run('branch_b', businessId, `ent_${businessId}`, 'BR-B', 'Branch B', nowIso, nowIso);
+      `INSERT INTO branches (business_id, id, legal_entity_id, code, name, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+    ).run(businessId, 'branch_b', `ent_${businessId}`, 'BR-B', 'Branch B', nowIso, nowIso);
 
     const userRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get(businessId) as { vendor_profile: string };
     const vendorProfile = JSON.parse(userRow.vendor_profile) as Record<string, unknown>;
