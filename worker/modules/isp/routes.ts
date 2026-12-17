@@ -2025,7 +2025,7 @@ export const ispModule: WorkerModule = {
         ]);
 
         const updated = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
           .bind(businessId, branchId, voucher.id)
           .first<IspHotspotVoucherRecord>();
@@ -2464,7 +2464,7 @@ export const ispModule: WorkerModule = {
         ]);
 
         const created = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_service_tickets WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_service_tickets WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
           .bind(businessId, branchId, ticketId)
           .first<IspServiceTicketRecord>();
