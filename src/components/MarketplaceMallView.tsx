@@ -1733,19 +1733,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             ) : (
               <>
                 <div className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden">
-                  {resolveRenderableMediaUrl(storeDetail.banner_image_url) && (
-                    <div className="h-44 sm:h-52 w-full bg-[#F6F6F4] overflow-hidden border-b border-[#E5E7EB]">
-                      <img
-                        src={resolveRenderableMediaUrl(storeDetail.banner_image_url)!}
-                        alt={storeDetail.shop_name}
-                        referrerPolicy="no-referrer"
-                        className="crisp-studio-img w-full h-full object-cover"
-                      />
-                    </div>
-                  )}
-                  <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+                  <div className="p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div className="flex items-start gap-4 min-w-0">
-                      <StoreAvatar name={storeDetail.shop_name} icon={storeDetail.icon} size="lg" />
+                      <StoreAvatar name={storeDetail.shop_name} icon={storeDetail.icon} size="md" />
                       <div className="min-w-0">
                         <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F5132]">
                           <BadgeCheck className="w-4 h-4" />
@@ -1755,7 +1745,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             {storeDetail.town}, {storeDetail.county}
                           </span>
                         </div>
-                        <h1 className="text-2xl sm:text-3xl font-semibold text-[#111827] tracking-tight mt-1">
+                        <h1 className="text-base sm:text-lg font-semibold text-[#111827] tracking-tight mt-1">
                           {storeDetail.shop_name}
                         </h1>
                         <p className="text-sm text-[#6B7280] mt-1">
