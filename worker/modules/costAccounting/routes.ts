@@ -444,6 +444,11 @@ export const costAccountingModule: WorkerModule = {
           ? 'VERIFIED'
           : 'NEEDS_VERIFICATION';
       const ruleId = cleanId(body.id, 'car');
+      const existingRule = await env.DB.prepare('SELECT business_id FROM cost_accounting_rules WHERE id = ? LIMIT 1')
+        .bind(ruleId).first<{ business_id: string }>();
+      if (existingRule && existingRule.business_id !== businessId) {
+        throw new GuardError(404, 'RULE_NOT_FOUND', 'Cost accounting rule not found.');
+      }
       const nowIso = new Date().toISOString();
 
       const ruleRecord: CostAccountingRuleRecord = {
@@ -1948,8 +1953,11 @@ export const costAccountingModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const effectiveFrom = cleanText(body.effective_from, 10) || nowIso.slice(0, 10);
 
-      const existingCard = await env.DB.prepare('SELECT branch_id FROM standard_cost_cards WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, cardId).first<{ branch_id: string }>();
+      const existingCard = await env.DB.prepare('SELECT business_id, branch_id FROM standard_cost_cards WHERE id = ? LIMIT 1')
+        .bind(cardId).first<{ business_id: string; branch_id: string }>();
+      if (existingCard && existingCard.business_id !== businessId) {
+        throw new GuardError(404, 'CARD_NOT_FOUND', 'Standard cost card not found.');
+      }
       if (existingCard) assertResourceBranch(branchId, existingCard.branch_id, 'Existing standard cost card');
       const cardCostCentreId = cleanText(body.cost_centre_id, 64);
       if (cardCostCentreId) {
