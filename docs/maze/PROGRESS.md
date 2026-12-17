@@ -219,3 +219,18 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-19-real-estate.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 - **Next: 04B-20 Events ERP (19 routes), subject to a fresh handler and linked-resource audit.**
+
+
+## COMPLETED 04B-20 — Events ERP resource authorization (19 routes)
+- Secured all **19 Events ERP routes** across bootstrap, policy rules, events, ticket categories, orders, revenue recognition, check-in manifest/sync, guests, sponsors/collections, vendors/payments, budget lines, expenses/settlement, refunds and promotion campaigns/boost linking.
+- The bootstrap now supports both branch-filtered and consolidated views. Branch-scoped callers receive only their branch's event collections, schedules, linked consumer events and branch metadata; broad-scope callers can request the consolidated view.
+- Added a fail-closed Events ERP resource guard with a tenant-scoped table allowlist and recursive branch checks for event, category, order, QR ticket, guest, sponsor, vendor, budget line, expense, refund, campaign and policy relationships.
+- Create/update handlers derive branch context from the stored event when the client omits `branch_id`. Direct-ID actions resolve the stored resource branch and validate linked parents before permission checks, replay or writes.
+- All **18 write routes** use branch- and operation-scoped idempotency keys. Linked resource references are validated before replay; check-in batches reject mixed/foreign branch events; deferred-revenue schedule operations are branch-qualified.
+- Consumer-event references are owner-UID checked, and consumer event updates cannot overwrite another user's record. Event policy reads use the active branch plus the main-branch fallback.
+- Regression coverage: `tests/task-04b-20-events-erp.test.ts` verifies branch-filtered/consolidated bootstrap, foreign event/category/ticket/sponsor/vendor/expense/refund denial with no writes, operation/branch idempotency isolation, all 19 gateway policies, branch permission enforcement and resource-check-before-replay ordering.
+- Resource-level route inventory updated: **614/891 verified; 277 TODO remain (~69%)**. Gateway authorization remains **908/908 protected routes**.
+- Full CI run **#625** (`49981387455`) passed on code/test commit `b7fdc8c9fa28c43c302cb1e67c16015e5dbe7d1c`: **645/645 JavaScript/TypeScript tests passed**, Python analytics **5/5 passed**, production frontend build passed, and Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration check and Firestore rules lint also passed.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-20-events-erp.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+- **Next: select the next highest-risk domain from the remaining 277 TODO routes.**
