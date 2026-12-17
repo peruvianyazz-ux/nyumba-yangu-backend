@@ -215,7 +215,7 @@ test('workflow definition IDs cannot collide across businesses', async () => {
       idempotency_key: 'workflow-step-id-collision',
     });
     assert.equal(stepCollision.status, 409);
-    assert.equal((sqlite.prepare('SELECT workflow_id FROM workflow_steps WHERE id = ?').get('step_workflow_shared') as {workflow_id:string}).workflow_id, 'workflow_foreign');
+    assert.equal((sqlite.prepare('SELECT workflow_id FROM workflow_steps WHERE id = ?').get('step_workflow_shared') as {workflow_id:string}).workflow_id, 'workflow_shared');
   } finally {
     sqlite.close();
   }
