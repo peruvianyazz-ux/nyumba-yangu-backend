@@ -325,9 +325,9 @@ export const ispModule: WorkerModule = {
     router.get('/api/v2/isp/bootstrap', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const businessId = resolveBusinessId(auth, ctx.url.searchParams.get('business_id'));
         const branchId = resolveBranchId(auth, ctx.url.searchParams.get('branch_id'));
+        requirePermission(auth, 'reports.view', branchId);
 
         await ensureIspCoaAndPolicySeeds(ctx.env.DB, businessId);
 
@@ -355,79 +355,79 @@ export const ispModule: WorkerModule = {
             .bind(businessId)
             .all<IspPlanRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_subscribers WHERE business_id = ? ORDER BY created_at DESC LIMIT 300`
+            `SELECT * FROM isp_subscribers WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspSubscriberRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_cpe_inventory WHERE business_id = ? ORDER BY created_at DESC LIMIT 300`
+            `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspCpeRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_cpe_movements WHERE business_id = ? ORDER BY created_at DESC LIMIT 200`
+            `SELECT * FROM isp_cpe_movements WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 200`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspCpeMovementRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_invoices WHERE business_id = ? ORDER BY issue_date DESC, created_at DESC LIMIT 300`
+            `SELECT * FROM isp_invoices WHERE business_id = ? AND branch_id = ? ORDER BY issue_date DESC, created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspInvoiceRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_deferred_schedules WHERE business_id = ? ORDER BY start_date DESC, created_at DESC LIMIT 200`
+            `SELECT * FROM isp_deferred_schedules WHERE business_id = ? AND branch_id = ? ORDER BY start_date DESC, created_at DESC LIMIT 200`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspDeferredScheduleRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_deferred_schedule_lines WHERE business_id = ? ORDER BY release_date ASC, line_seq ASC LIMIT 400`
+            `SELECT * FROM isp_deferred_schedule_lines WHERE business_id = ? AND branch_id = ? ORDER BY release_date ASC, line_seq ASC LIMIT 400`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspDeferredScheduleLineRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_payments WHERE business_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 300`
+            `SELECT * FROM isp_payments WHERE business_id = ? AND branch_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspPaymentRecord>(),
           ctx.env.DB.prepare(
             `SELECT id, business_id, branch_id, endpoint_name, webhook_url, target_protocol,
                     signing_secret_hint, active, last_dispatched_at, last_status_code, notes,
                     updated_by, created_at, updated_at
-             FROM isp_hotspot_webhooks WHERE business_id = ? ORDER BY updated_at DESC LIMIT 50`
+             FROM isp_hotspot_webhooks WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 50`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspHotspotWebhookPublicRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? ORDER BY created_at DESC LIMIT 300`
+            `SELECT * FROM isp_hotspot_vouchers WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspHotspotVoucherRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_hotspot_webhook_deliveries WHERE business_id = ? ORDER BY created_at DESC LIMIT 150`
+            `SELECT * FROM isp_hotspot_webhook_deliveries WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspHotspotWebhookDeliveryRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_service_tickets WHERE business_id = ? ORDER BY opened_at DESC LIMIT 250`
+            `SELECT * FROM isp_service_tickets WHERE business_id = ? AND branch_id = ? ORDER BY opened_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspServiceTicketRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_outages WHERE business_id = ? ORDER BY started_at DESC LIMIT 150`
+            `SELECT * FROM isp_outages WHERE business_id = ? AND branch_id = ? ORDER BY started_at DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspOutageRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_outage_credits WHERE business_id = ? ORDER BY created_at DESC LIMIT 300`
+            `SELECT * FROM isp_outage_credits WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspOutageCreditRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_network_utilisation_logs WHERE business_id = ? ORDER BY recorded_date DESC, created_at DESC LIMIT 200`
+            `SELECT * FROM isp_network_utilisation_logs WHERE business_id = ? AND branch_id = ? ORDER BY recorded_date DESC, created_at DESC LIMIT 200`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspNetworkUtilisationRecord>(),
-          loadIspPolicyRules(ctx.env.DB, businessId),
+          loadIspPolicyRules(ctx.env.DB, businessId, branchId),
         ]);
 
         const asOfDate = todayIsoDate();
