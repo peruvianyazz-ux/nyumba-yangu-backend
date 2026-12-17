@@ -1551,7 +1551,7 @@ export const schoolBookshopModule: WorkerModule = {
           .prepare(
             `UPDATE bookshop_consignment_batches
              SET qty_sold = ?, qty_returned = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND branch_id = ? AND id = `
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
           .bind(nextSold, nextReturned, nextMetrics.next_status, nowIso, businessId, branchId, batch.id)
       );
@@ -1709,7 +1709,7 @@ export const schoolBookshopModule: WorkerModule = {
             .prepare(
               `UPDATE bookshop_consignment_batches
                SET qty_settled = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND branch_id = ? AND id = `
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
             .bind(nextSettledQty, nextMetrics.next_status, nowIso, businessId, branchId, batch.id),
           buildIdempotencyStatement(env.DB, businessId, idemKey, 'bookshop_consignment_settlements', settlement.id, res, nowIso),
@@ -2032,7 +2032,7 @@ export const schoolBookshopModule: WorkerModule = {
               `UPDATE bookshop_school_orders
                SET deposit_paid_minor = ?, balance_due_minor = ?, status = 'DEPOSIT_PAID',
                    deposit_journal_id = COALESCE(deposit_journal_id, ?), updated_at = ?
-               WHERE business_id = ? AND branch_id = ? AND id = `
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
             .bind(nextDeposit, nextBalance, journal_id, nowIso, businessId, branchId, order.id),
           buildIdempotencyStatement(env.DB, businessId, idemKey, 'bookshop_school_orders', order.id, res, nowIso),
@@ -2105,7 +2105,7 @@ export const schoolBookshopModule: WorkerModule = {
               .prepare(
                 `UPDATE bookshop_stationery_items
                  SET stock_qty = MAX(0, stock_qty - ?), updated_at = ?
-                 WHERE business_id = ? AND branch_id = ? AND id = `
+                 WHERE business_id = ? AND branch_id = ? AND id = ?`
               )
               .bind(qtyOrdered, nowIso, businessId, order.branch_id, String(l.stationery_item_id))
           );
@@ -2152,7 +2152,7 @@ export const schoolBookshopModule: WorkerModule = {
             .prepare(
               `UPDATE bookshop_school_orders
                SET status = 'FULFILLED', balance_due_minor = ?, fulfillment_journal_id = ?, updated_at = ?
-               WHERE business_id = ? AND branch_id = ? AND id = `
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
             .bind(nextBalance, built.journal_id, nowIso, businessId, branchId, order.id),
           buildIdempotencyStatement(env.DB, businessId, idemKey, 'bookshop_school_orders', order.id, res, nowIso),
