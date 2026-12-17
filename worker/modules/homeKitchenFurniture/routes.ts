@@ -2697,22 +2697,34 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     });
 
     // 13. Advance Furniture Production Stage + Issue Materials to WIP (1345) & Log Labour/Overhead to WIP
-    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/stage', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/stage', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const raw = await env.DB
         .prepare('SELECT * FROM furniture_custom_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!raw) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found.');
-
       const order = mapFurnitureOrderRow(raw);
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      if (order.branch_id !== branchId) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found in this branch.');
+      if (order.production_order_id) {
+        const po = await env.DB.prepare('SELECT id FROM production_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, order.production_order_id, branchId).first<{ id: string }>();
+        if (!po) throw new GuardError(404, 'PRODUCTION_ORDER_NOT_FOUND', 'Linked production order not found in this branch.');
+      }
+      if (order.project_id) {
+        const project = await env.DB.prepare('SELECT id FROM projects WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, order.project_id, branchId).first<{ id: string }>();
+        if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Linked project not found in this branch.');
+      }
+      const scopedIdem = scopeHlkfIdempotencyKey(`furniture-stage:${params.id}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       if (order.stage === 'INSTALLED_COMPLETED' || order.stage === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_STAGE', `Cannot modify stage on ${order.stage} furniture order.`);
       }
@@ -2769,7 +2781,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 skuId,
                 qty,
                 issueDate: workDate,
-                issueId: `${order.id}:${idempotencyKey}`,
+                issueId: `${order.id}:${scopedIdem}`,
                 actorUid: actor,
                 nowIso,
               });
@@ -2791,7 +2803,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                        actual_unit_cost_minor = ?,
                        actual_total_minor = actual_total_minor + ?,
                        updated_at = ?
-                   WHERE business_id = ? AND production_order_id = ? AND material_sku_id = ?`
+                   WHERE business_id = ? AND production_order_id = ? AND branch_id = ? AND material_sku_id = ?`
                 )
                 .bind(
                   qty,
@@ -2800,6 +2812,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                   nowIso,
                   businessId,
                   order.production_order_id,
+                  branchId,
                   skuId
                 )
             );
@@ -2816,9 +2829,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    actual_total_minor = actual_total_minor + ?,
                    actual_unit_cost_minor = ROUND((actual_total_minor + ?) / CASE WHEN issued_qty > 0 THEN issued_qty ELSE required_qty END),
                    updated_at = ?
-               WHERE business_id = ? AND production_order_id = ?`
+               WHERE business_id = ? AND production_order_id = ? AND branch_id = ?`
             )
-            .bind(matCostMinor, matCostMinor, nowIso, businessId, order.production_order_id)
+            .bind(matCostMinor, matCostMinor, nowIso, businessId, order.production_order_id, branchId)
         );
       }
 
@@ -2838,7 +2851,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             plan.journal_input,
-            `${idempotencyKey}:fmat`
+            `${scopedIdem}:fmat`
           );
           stageJournalId = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -2864,7 +2877,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             plan.journal_input,
-            `${idempotencyKey}:flab`
+            `${scopedIdem}:flab`
           );
           stageJournalId = stageJournalId || jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -2900,7 +2913,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 stageJournalId,
                 cleanText(body.notes, 200),
                 actor,
-                `${idempotencyKey}:polab`,
+                `${scopedIdem}:polab`,
                 nowIso
               )
           );
@@ -2918,7 +2931,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    actual_overhead_minor = actual_overhead_minor + ?,
                    wip_balance_minor = wip_balance_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               matCostMinor,
@@ -2927,7 +2940,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               matCostMinor + labourCostMinor + overheadCostMinor,
               nowIso,
               businessId,
-              order.production_order_id
+              order.production_order_id,
+              branchId
             )
         );
       }
@@ -2956,7 +2970,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 `${nextStage} workshop materials`,
                 stageJournalId,
                 actor,
-                `${idempotencyKey}:pcem`,
+                `${scopedIdem}:pcem`,
                 nowIso
               )
           );
@@ -2985,7 +2999,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 `${nextStage} workshop labour (${assignedStaff})`,
                 stageJournalId,
                 actor,
-                `${idempotencyKey}:pcel`,
+                `${scopedIdem}:pcel`,
                 nowIso
               )
           );
@@ -3013,7 +3027,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 `${nextStage} workshop overhead`,
                 stageJournalId,
                 actor,
-                `${idempotencyKey}:pceo`,
+                `${scopedIdem}:pceo`,
                 nowIso
               )
           );
@@ -3036,7 +3050,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               matCostMinor + labourCostMinor + overheadCostMinor,
               nowIso,
               businessId,
-              order.project_id
+              order.project_id,
+              branchId
             )
         );
       }
@@ -3078,7 +3093,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             overheadCostMinor,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           ),
         env.DB
           .prepare(
@@ -3104,7 +3120,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             stageLog.notes,
             stageLog.journal_id,
             actor,
-            `${idempotencyKey}:stg`,
+            `${scopedIdem}:stg`,
             nowIso
           )
       );
@@ -3117,7 +3133,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         wip_added_minor: matCostMinor + labourCostMinor + overheadCostMinor,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'furniture_stage_logs', stageLog.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'furniture_stage_logs', stageLog.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result);
