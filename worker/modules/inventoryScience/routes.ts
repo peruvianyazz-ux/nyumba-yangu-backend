@@ -589,6 +589,7 @@ export const inventoryScienceModule: WorkerModule = {
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
+      const branchRestricted = isInventoryScienceBranchRestricted(ctx);
 
       try {
         const rules = await loadScienceRulesForBranch(env.DB, businessId, actorUid, branchId);
@@ -723,6 +724,10 @@ export const inventoryScienceModule: WorkerModule = {
                JOIN goods_received_notes grn ON grn.id = grnl.grn_id AND grn.business_id = grnl.business_id
                JOIN purchase_orders po ON po.id = grn.po_id AND po.business_id = grn.business_id
                WHERE grnl.business_id = ?
+                 AND grn.branch_id = ?
+                 AND grn.warehouse_id = ?
+                 AND po.branch_id = ?
+                 AND po.warehouse_id = ?
                  AND grn.status != 'VOID'
                  AND grn.received_date >= ?
                  AND grn.received_date <= ?
@@ -730,7 +735,10 @@ export const inventoryScienceModule: WorkerModule = {
                ORDER BY grn.received_date DESC
                LIMIT 300`
             )
-            .bind(businessId, addIsoDays(sampleEndDate, -180), sampleEndDate)
+            .bind(
+              businessId, branchId, warehouseId, branchId, warehouseId,
+              addIsoDays(sampleEndDate, -180), sampleEndDate
+            )
             .all<GrnLeadTimeSampleInput>(),
           env.DB
             .prepare(
@@ -765,7 +773,9 @@ export const inventoryScienceModule: WorkerModule = {
             )
             .bind(businessId, branchId, warehouseId, sampleStartDate, sampleEndDate)
             .all<InventoryAdjustmentLossInput>(),
-          env.DB
+          branchRestricted
+            ? Promise.resolve({ results: [] as SupplierReliabilityInput[] })
+            : env.DB
             .prepare(
               `SELECT supplier_id, supplier_name, grn_count, on_time_count,
                       total_delivered_qty, total_accepted_qty,
@@ -781,11 +791,11 @@ export const inventoryScienceModule: WorkerModule = {
             .prepare(
               `SELECT supplier_id, supplier_name, sku_id, unit_cost_minor, lead_time_days, effective_date
                FROM supplier_price_history
-               WHERE business_id = ?
+               WHERE business_id = ? AND branch_id = ?
                ORDER BY effective_date DESC, created_at DESC
                LIMIT 300`
             )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<SupplierQuoteOptionInput>(),
           env.DB
             .prepare('SELECT id, name FROM ap_suppliers WHERE business_id = ? LIMIT 100')
