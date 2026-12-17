@@ -469,3 +469,79 @@ test('04B-2: a branch-scoped manager cannot read or reverse another branch journ
     0
   );
 });
+
+
+test('04B-2: accounting COA, periods, suspense, recurring and integrity routes stay within verified business context', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const coaRead = await apiJson(env, token, '/api/v2/accounting/coa');
+    assert.equal(coaRead.status, 200);
+    assert.equal(coaRead.data.business_id, businessId);
+
+    const createAccount = await apiJson(env, token, '/api/v2/accounting/coa', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `coa-${businessId}` },
+      body: {
+        account_code: '98765',
+        name: `Tenant ${businessId} Account`,
+        account_type: 'ASSET',
+        normal_side: 'DEBIT',
+      },
+    });
+    assert.equal(createAccount.status, 201, JSON.stringify(createAccount.data));
+
+    const lock = await apiJson(env, token, '/api/v2/accounting/periods/lock', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `period-${businessId}` },
+      body: { period_ym: '2026-12', status: 'LOCKED', reason: `Close ${businessId}` },
+    });
+    assert.equal(lock.status, 200, JSON.stringify(lock.data));
+
+    const integrity = await apiJson(env, token, '/api/v2/accounting/integrity/check', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `integrity-${businessId}` },
+      body: { period_ym: '2026-12' },
+    });
+    assert.equal(integrity.status, 200, JSON.stringify(integrity.data));
+
+    for (const path of [
+      '/api/v2/accounting/periods',
+      '/api/v2/accounting/suspense',
+      '/api/v2/accounting/recurring',
+      '/api/v2/accounting/integrity/runs',
+    ]) {
+      const read = await apiJson(env, token, path);
+      assert.equal(read.status, 200, `${businessId} ${path}: ${JSON.stringify(read.data)}`);
+      assert.equal(read.data.business_id, businessId);
+    }
+  }
+
+  const accounts = sqlite.prepare(
+    'SELECT business_id, name FROM coa_accounts WHERE account_code = ? ORDER BY business_id'
+  ).all('98765') as Array<{ business_id: string; name: string }>;
+  assert.deepEqual(accounts.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', name: 'Tenant biz_a Account' },
+    { business_id: 'biz_b', name: 'Tenant biz_b Account' },
+  ]);
+
+  const periods = sqlite.prepare(
+    'SELECT business_id, status, lock_reason FROM accounting_periods WHERE period_ym = ? ORDER BY business_id'
+  ).all('2026-12') as Array<{ business_id: string; status: string; lock_reason: string }>;
+  assert.deepEqual(periods.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', status: 'LOCKED', lock_reason: 'Close biz_a' },
+    { business_id: 'biz_b', status: 'LOCKED', lock_reason: 'Close biz_b' },
+  ]);
+
+  const spoofedPeriod = await apiJson(env, 'tok_a', '/api/v2/accounting/periods/lock', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'period-cross-tenant' },
+    body: { business_id: 'biz_b', period_ym: '2027-01', status: 'LOCKED' },
+  });
+  assert.equal(spoofedPeriod.status, 403);
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM accounting_periods WHERE business_id = ? AND period_ym = ?')
+      .get('biz_b', '2027-01') as { c: number }).c,
+    0
+  );
+});
