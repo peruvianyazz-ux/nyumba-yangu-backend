@@ -1791,6 +1791,13 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
       const idempotencyKey = scopeRentalIdempotencyKey(
         `contract-dispatch:${contractId}`,
         branchId,
@@ -1806,13 +1813,6 @@ export const equipmentRentalModule: WorkerModule = {
         );
       }
 
-      const eq = await env.DB
-        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, branchId, contract.equipment_id)
-        .first<RentalEquipmentRecord>();
-      if (!eq) {
-        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found.');
-      }
       if (eq.status === 'RENTED_OUT' || eq.status === 'MAINTENANCE' || eq.status === 'RETIRED') {
         throw new GuardError(
           409,
@@ -1974,6 +1974,13 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
       const idempotencyKey = scopeRentalIdempotencyKey(
         `contract-extend:${contractId}`,
         branchId,
@@ -1985,11 +1992,7 @@ export const equipmentRentalModule: WorkerModule = {
         throw new GuardError(409, 'INVALID_STATUS', 'Cannot extend a closed or cancelled contract.');
       }
 
-      const [eq, otherContractsRes, maintRes, { taxRules }] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, branchId, contract.equipment_id)
-          .first<RentalEquipmentRecord>(),
+      const [otherContractsRes, maintRes, { taxRules }] = await Promise.all([
         env.DB
           .prepare(
             `SELECT * FROM rental_contracts
@@ -2130,6 +2133,13 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
       const idempotencyKey = scopeRentalIdempotencyKey(
         `contract-consumables:${contractId}`,
         branchId,
@@ -2360,6 +2370,13 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
       const idempotencyKey = scopeRentalIdempotencyKey(
         `contract-return:${contractId}`,
         branchId,
@@ -2376,11 +2393,7 @@ export const equipmentRentalModule: WorkerModule = {
       }
 
       await ensureRentalCoaAccounts(env.DB, businessId);
-      const [eq, consRes, otherActiveRes, { policies, taxRules }] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, branchId, contract.equipment_id)
-          .first<RentalEquipmentRecord>(),
+      const [consRes, otherActiveRes, { policies, taxRules }] = await Promise.all([
         env.DB
           .prepare(
             `SELECT * FROM rental_contract_consumables
@@ -2797,6 +2810,13 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
       const idempotencyKey = scopeRentalIdempotencyKey(
         `contract-cancel:${contractId}`,
         branchId,
