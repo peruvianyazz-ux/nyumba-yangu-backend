@@ -209,6 +209,16 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
   const { sqlite, env, r2Objects } = createMigratedTestEnv();
   seedPharmacyTenant(sqlite, { uid: 'biz_pharm_a', username: 'afyacare', token: 'tok_pharm_a' });
   seedPharmacyTenant(sqlite, { uid: 'biz_pharm_b', username: 'otherchem', token: 'tok_pharm_b' });
+  const ownerProfileRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('biz_pharm_a') as { vendor_profile: string };
+  const ownerProfile = JSON.parse(ownerProfileRow.vendor_profile) as Record<string, unknown>;
+  ownerProfile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(ownerProfile), 'biz_pharm_a');
+  const branchNow = new Date().toISOString();
+  sqlite.prepare(\`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'branch_b', ?, 'B', 'Branch B Dispensary', 0, 1, ?, ?)\`)
+    .run('biz_pharm_a', 'ent_biz_pharm_a', branchNow, branchNow);
   sqlite
     .prepare(
       `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
@@ -350,6 +360,101 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
     payment_method: 'cash',
   });
   assert.equal(batOtcRes.status, 201);
+
+  // 4b. Branch B inventory and patients remain isolated from the main dispensary.
+  const branchBBatchRes = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/batches?branch_id=branch_b', {
+    medicine_id: medCtrl.id,
+    batch_no: 'MOR-BR-CC-01',
+    expiry_date: '2027-09-01',
+    storage_condition: 'COLD_CHAIN_2_8C',
+    storage_unit_name: 'Branch B Fridge',
+    initial_qty: 7,
+    unit_cost_minor: 80000,
+    unit_price_minor: 120000,
+    payment_method: 'bank',
+  }, { idemKey: 'pharmacy-same-raw-idem' });
+  assert.equal(branchBBatchRes.status, 201);
+  const branchBBatch = branchBBatchRes.json.batch as { id: string; status: string };
+
+  const mainSameRawIdemBatch = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/batches?branch_id=main', {
+    medicine_id: medCtrl.id,
+    batch_no: 'MOR-MAIN-CC-02',
+    expiry_date: '2027-10-01',
+    initial_qty: 2,
+    unit_cost_minor: 80000,
+    unit_price_minor: 120000,
+    payment_method: 'bank',
+  }, { idemKey: 'pharmacy-same-raw-idem' });
+  assert.equal(mainSameRawIdemBatch.status, 201);
+  assert.notEqual((mainSameRawIdemBatch.json.batch as { id: string }).id, branchBBatch.id);
+
+  const branchBPatient = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/patients?branch_id=branch_b', {
+    id: 'patient_branch_b',
+    full_name: 'Branch B Patient',
+  }, { idemKey: 'pharmacy-branch-b-patient' });
+  assert.equal(branchBPatient.status, 201);
+  const crossBranchPatientOverwrite = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/patients?branch_id=main', {
+    id: 'patient_branch_b',
+    full_name: 'Attempted Main Branch Overwrite',
+  }, { idemKey: 'pharmacy-main-patient-collision' });
+  assert.equal(crossBranchPatientOverwrite.status, 404);
+
+  const mainPolicy = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/policies?branch_id=main', {
+    id: 'policy_branch_main',
+    rule_key: 'PHARMACY_NEAR_EXPIRY_ALERT_DAYS',
+    value_int: 45,
+  }, { idemKey: 'pharmacy-main-policy' });
+  assert.equal(mainPolicy.status, 201);
+  const crossBranchPolicyOverwrite = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/policies?branch_id=branch_b', {
+    id: 'policy_branch_main',
+    rule_key: 'PHARMACY_NEAR_EXPIRY_ALERT_DAYS',
+    value_int: 1,
+  }, { idemKey: 'pharmacy-branch-policy-collision' });
+  assert.equal(crossBranchPolicyOverwrite.status, 404);
+
+  const branchBColdChain = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/cold-chain?branch_id=branch_b', {
+    storage_unit_name: 'Branch B Fridge',
+    temperature_c: 12.4,
+    quarantine_affected_on_excursion: true,
+  }, { idemKey: 'pharmacy-branch-b-cold-chain' });
+  assert.equal(branchBColdChain.status, 201);
+  assert.deepEqual(branchBColdChain.json.affected_batch_ids, [branchBBatch.id]);
+  const branchBBatchAfterExcursion = sqlite.prepare(
+    'SELECT status FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ?'
+  ).get(branchBBatch.id, 'biz_pharm_a', 'branch_b') as { status: string };
+  assert.equal(branchBBatchAfterExcursion.status, 'QUARANTINED');
+  const mainBatchAfterBranchBExcursion = sqlite.prepare(
+    'SELECT status FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ?'
+  ).get(batCtrl.id, 'biz_pharm_a', 'main') as { status: string };
+  assert.equal(mainBatchAfterBranchBExcursion.status, 'ACTIVE');
+
+  const mainBootstrapBeforePatientRx = await apiCall(env, 'tok_pharm_a', 'GET', '/api/v2/pharmacy/bootstrap?branch_id=main');
+  assert.equal((mainBootstrapBeforePatientRx.json.batches as Array<{ id: string }>).some(x => x.id === branchBBatch.id), false);
+  assert.equal((mainBootstrapBeforePatientRx.json.patients as Array<{ id: string }>).some(x => x.id === 'patient_branch_b'), false);
+  assert.equal((mainBootstrapBeforePatientRx.json.policy_rules as Array<{ id: string; branch_id: string }>).some(x => x.id === 'policy_branch_main' && x.branch_id === 'branch_b'), false);
+
+  const foreignBatchStatus = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/batches/' + branchBBatch.id + '/status?branch_id=main', {
+    status: 'ACTIVE',
+  }, { idemKey: 'pharmacy-foreign-batch-status' });
+  assert.equal(foreignBatchStatus.status, 404);
+  const foreignBatchWriteoff = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/batches/' + branchBBatch.id + '/writeoff?branch_id=main', {
+    qty: 1,
+    reason_code: 'DAMAGED',
+  }, { idemKey: 'pharmacy-foreign-batch-writeoff' });
+  assert.equal(foreignBatchWriteoff.status, 404);
+
+  const foreignPatientPrescription = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/prescriptions?branch_id=main', {
+    patient_id: 'patient_branch_b',
+    prescriber_name: 'Dr. Branch B',
+    items: [{ medicine_id: medRx.id, prescribed_qty: 1 }],
+  }, { idemKey: 'pharmacy-foreign-patient-rx' });
+  assert.equal(foreignPatientPrescription.status, 404);
+  const foreignPatientDispense = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/dispense?branch_id=main', {
+    patient_id: 'patient_branch_b',
+    payment_method: 'cash',
+    items: [{ medicine_id: medOtc.id, qty: 1 }],
+  }, { idemKey: 'pharmacy-foreign-patient-dispense' });
+  assert.equal(foreignPatientDispense.status, 404);
 
   // 5. Patient with Penicillin Allergy + Prescription with R2 Attachment + Refills
   const patRes = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/patients', {
