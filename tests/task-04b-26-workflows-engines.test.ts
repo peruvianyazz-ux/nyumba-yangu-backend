@@ -159,6 +159,19 @@ test('workflow configuration and consolidated operations cannot be accessed by b
     }, 'staff_workflow_a');
     assert.equal(instanceWrite.status, 403);
     assert.notEqual(instanceWrite.json.secret, 'must-not-replay');
+
+    const definitionBody = {
+      workflow_code: 'IDEMPOTENT_WF', name: 'Idempotent workflow', entity_type: 'invoice',
+      action_type: 'APPROVE', branch_id: 'branch_a',
+      steps: [{ step_no: 1, step_name: 'Manager', approver_type: 'ROLE', approver_role: 'manager' }],
+      idempotency_key: 'definition-replay',
+    };
+    const definitionFirst = await call(env, 'token_workflow_scope', 'POST', '/api/v2/workflows/definitions', definitionBody);
+    assert.equal(definitionFirst.status, 200);
+    const definitionReplay = await call(env, 'token_workflow_scope', 'POST', '/api/v2/workflows/definitions', definitionBody);
+    assert.equal(definitionReplay.status, 200);
+    assert.equal(definitionReplay.json.idempotent_replay, true);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM workflow_definitions WHERE business_id = ? AND workflow_code = ?').get('biz_workflow_scope', 'IDEMPOTENT_WF') as {n:number}).n, 1);
   } finally {
     sqlite.close();
   }
