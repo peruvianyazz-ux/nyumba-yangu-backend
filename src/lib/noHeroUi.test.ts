@@ -23,6 +23,14 @@ test('consumer page photography is kept out of hero/banner presentation', () => 
     assert.ok(css.includes(`[alt="${alt}"]`), `${alt} has an explicit compact-panel treatment`);
   }
 
+  const erp = fs.readFileSync(
+    path.join(root, 'src/components/BusinessErpPanel.tsx'),
+    'utf8'
+  );
+  assert.match(erp, /Compact storefront identity/);
+  assert.match(erp, /Existing cover-image data is preserved/);
+  assert.doesNotMatch(erp, /alt="Storefront banner preview"/);
+
   const mall = fs.readFileSync(
     path.join(root, 'src/components/MarketplaceMallView.tsx'),
     'utf8'
