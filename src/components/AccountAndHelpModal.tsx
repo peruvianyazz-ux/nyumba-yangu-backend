@@ -272,8 +272,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
       setFeedback({
         type: 'ok',
         text: !session.msg_visible
-          ? 'Your username is now visible in Message Search'
-          : 'Your username is now hidden from Message Search',
+          ? 'Visibility turned on.'
+          : 'Visibility turned off.',
       });
     } catch (err) {
       setFeedback({
@@ -528,12 +528,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex bg-slate-900/50 p-0"
       role="dialog"
       aria-modal="true"
       aria-label="Account, Help & Admin Console"
     >
-      <div className="w-full max-w-3xl bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[92vh]">
+      <div className="w-full h-[100dvh] min-h-0 max-w-none rounded-none border-0 bg-white shadow-none flex flex-col overflow-hidden">
         {/* Modal Header & Tabs */}
         <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
           <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1 sm:gap-1.5 min-w-0 flex-1">
@@ -705,33 +705,40 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               )}
 
-              {/* Message Search Visibility */}
-              <div className="p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
+              {/* Account visibility */}
+              <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-4">
+                <div className="min-w-0">
                   <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <Eye className="w-4 h-4 text-[#1F5FCF]" />
-                    Visible in Message Search
+                    <Eye className="w-4 h-4 text-slate-700" />
+                    Visibility
                   </h4>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Allow other users to find your username in Messages or reply to your
-                    non-anonymous market price listings.
+                    Control whether people can find and contact you.
                   </p>
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={Boolean(session.msg_visible)}
+                  aria-label="Visibility"
                   disabled={busy}
                   onClick={handleVisibilityToggle}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold min-h-[40px] shrink-0 border ${
-                    session.msg_visible
-                      ? 'bg-[#16A34A] border-[#16A34A] text-white'
-                      : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
+                    session.msg_visible ? 'border-[#141414] bg-[#141414]' : 'border-slate-300 bg-slate-200'
                   }`}
                 >
-                  {session.msg_visible ? 'Visible: ON' : 'Visible: OFF'}
+                  <span className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                    session.msg_visible ? 'translate-x-6' : 'translate-x-1'
+                  }`} />
                 </button>
               </div>
 
-              {/* Rename Username with explicit release warning */}
+              <details className="rounded-xl border border-slate-200 bg-white p-4">
+                <summary className="cursor-pointer list-none text-sm font-bold text-slate-900">
+                  Username &amp; password
+                  <span className="ml-2 text-xs font-normal text-slate-500">Change your sign-in details</span>
+                </summary>
+                <div className="mt-4 space-y-4">
               <form
                 onSubmit={handleRename}
                 className="p-4 rounded-xl border border-slate-200 space-y-3"
@@ -760,8 +767,64 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </button>
                 </div>
               </form>
+              <form
+                onSubmit={handlePasswordChange}
+                className="p-4 rounded-xl border border-slate-200 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-[#1F5FCF]" />
+                    {hasLocalPassword ? 'Change Password' : 'Set Local Password (Optional)'}
+                  </h4>
+                  {!hasLocalPassword && (
+                    <span className="text-[11px] font-medium text-slate-500">
+                      Signed in with {session.auth_provider === 'phone' ? 'Phone SMS' : 'Google'}
+                    </span>
+                  )}
+                </div>
+                <div className={`grid grid-cols-1 ${hasLocalPassword ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
+                  {hasLocalPassword && (
+                    <input
+                      type="password"
+                      value={currPass}
+                      onChange={(e) => setCurrPass(e.target.value)}
+                      placeholder="Current password"
+                      className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  )}
+                  <input
+                    type="password"
+                    value={newPass}
+                    onChange={(e) => setNewPass(e.target.value)}
+                    placeholder="New password (min 8)"
+                    className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="password"
+                    value={newPass2}
+                    onChange={(e) => setNewPass2(e.target.value)}
+                    placeholder="Repeat new password"
+                    className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 min-h-[40px]"
+                  >
+                    {hasLocalPassword ? 'Save New Password' : 'Set Local Password'}
+                  </button>
+                </div>
+              </form>
+                </div>
+              </details>
 
-              {/* Active Signed-in Devices */}
+              <details className="rounded-xl border border-slate-200 bg-white p-4">
+                <summary className="cursor-pointer list-none text-sm font-bold text-slate-900">
+                  Signed-in devices <span className="text-xs font-medium text-slate-500">({activeSessions.length})</span>
+                </summary>
+                <div className="mt-3">
               <div className="p-4 rounded-xl border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -808,8 +871,15 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </div>
                 )}
               </div>
+                </div>
+              </details>
 
-              {/* Optional Zero-Knowledge Encrypted Vault & Binary R2 Attachments */}
+              <details className="rounded-xl border border-slate-200 bg-white p-4">
+                <summary className="cursor-pointer list-none text-sm font-bold text-slate-900">
+                  Encryption &amp; sync
+                  <span className="ml-2 text-xs font-normal text-slate-500">{hasVault ? 'Enhanced protection enabled' : 'Standard sync'}</span>
+                </summary>
+                <div className="mt-4">
               <div className="p-4 rounded-xl border border-slate-200 space-y-3 bg-slate-50/60">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -1047,58 +1117,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </div>
                 )}
               </div>
-
-              {/* Change Password or Set Local Password */}
-              <form
-                onSubmit={handlePasswordChange}
-                className="p-4 rounded-xl border border-slate-200 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-[#1F5FCF]" />
-                    {hasLocalPassword ? 'Change Password' : 'Set Local Password (Optional)'}
-                  </h4>
-                  {!hasLocalPassword && (
-                    <span className="text-[11px] font-medium text-slate-500">
-                      Signed in with {session.auth_provider === 'phone' ? 'Phone SMS' : 'Google'}
-                    </span>
-                  )}
                 </div>
-                <div className={`grid grid-cols-1 ${hasLocalPassword ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
-                  {hasLocalPassword && (
-                    <input
-                      type="password"
-                      value={currPass}
-                      onChange={(e) => setCurrPass(e.target.value)}
-                      placeholder="Current password"
-                      className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  )}
-                  <input
-                    type="password"
-                    value={newPass}
-                    onChange={(e) => setNewPass(e.target.value)}
-                    placeholder="New password (min 8)"
-                    className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="password"
-                    value={newPass2}
-                    onChange={(e) => setNewPass2(e.target.value)}
-                    placeholder="Repeat new password"
-                    className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 min-h-[40px]"
-                  >
-                    {hasLocalPassword ? 'Save New Password' : 'Set Local Password'}
-                  </button>
-                </div>
-              </form>
+              </details>
 
               {/* Danger Zone */}
               <div className="p-4 rounded-xl border border-red-200 bg-red-50/40 space-y-3">
