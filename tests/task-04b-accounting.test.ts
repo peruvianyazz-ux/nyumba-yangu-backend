@@ -646,3 +646,62 @@ test('04B-2: COA templates, details, roles, CSV import and export remain tenant-
     'B Exported Account'
   );
 });
+
+
+test('04B-2: accounting close read models and rules are isolated by business', async () => {
+  const { sqlite, env } = seedTwoTenants();
+  const readPaths = [
+    '/api/v2/accounting/close/overview?period_ym=2026-12',
+    '/api/v2/accounting/close/checklist?period_ym=2026-12',
+    '/api/v2/accounting/close/prior-period-adjustments',
+    '/api/v2/accounting/close/schedules',
+    '/api/v2/accounting/close/provisions',
+    '/api/v2/accounting/close/equity',
+  ];
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    for (const path of readPaths) {
+      const read = await apiJson(env, token, path);
+      assert.equal(read.status, 200, `${businessId} ${path}: ${JSON.stringify(read.data)}`);
+      assert.equal(read.data.business_id, businessId);
+    }
+
+    const rule = await apiJson(env, token, '/api/v2/accounting/close/rules', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `close-rule-${businessId}` },
+      body: {
+        rule_code: 'TEST_CASH_BUFFER',
+        rule_name: `Cash buffer ${businessId}`,
+        numeric_value: businessId === 'biz_a' ? 1000 : 2000,
+        effective_from: '2026-01-01',
+      },
+    });
+    assert.equal(rule.status, 200, JSON.stringify(rule.data));
+    assert.equal(rule.data.business_id, businessId);
+  }
+
+  const rules = sqlite.prepare(
+    'SELECT business_id, numeric_value FROM accounting_close_rules WHERE rule_code = ? ORDER BY business_id'
+  ).all('TEST_CASH_BUFFER') as Array<{ business_id: string; numeric_value: number }>;
+  assert.deepEqual(rules.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', numeric_value: 1000 },
+    { business_id: 'biz_b', numeric_value: 2000 },
+  ]);
+
+  const spoof = await apiJson(env, 'tok_a', '/api/v2/accounting/close/rules', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'close-rule-spoof' },
+    body: {
+      business_id: 'biz_b',
+      rule_code: 'FOREIGN_RULE',
+      rule_name: 'Foreign rule',
+      numeric_value: 1,
+    },
+  });
+  assert.equal(spoof.status, 403);
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM accounting_close_rules WHERE business_id = ? AND rule_code = ?')
+      .get('biz_b', 'FOREIGN_RULE') as { c: number }).c,
+    0
+  );
+});
