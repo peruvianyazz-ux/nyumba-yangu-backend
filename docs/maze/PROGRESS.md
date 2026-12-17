@@ -253,11 +253,18 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Full CI **#659** (`49981387455`) passed, including 649/649 JavaScript/TypeScript tests and 5/5 Python analytics tests.
 - Resource-level inventory: **641/891 verified; 250 TODO remain**.
 
-## IN PROGRESS 04B-23 — Apparel & Fashion
+## COMPLETED 04B-23 — Apparel & Fashion (17 routes)
 
-- The PR branch contains changes to `worker/modules/apparelFashion/routes.ts` and regression files `tests/task-04b-23-apparel-catalog.test.ts` and `tests/task-04b-23-apparel-operations.test.ts`.
-- The 17 Apparel/Fashion route rows in `docs/maze/authz-routes.md` remain TODO pending route-by-route verification and final inventory update. They are not counted in the completed total.
-- Full CI run #702 passed with the branch's current test files, but this is not by itself a substitute for completing the handler audit and documenting all 17 route results.
+- Completed the route-by-route handler audit for all 17 Apparel/Fashion routes in `worker/modules/apparelFashion/routes.ts`.
+- Branch-scoped bootstrap and operational data; business-shared catalogue references remain intentionally shared.
+- Validated branch ownership for collections, variants, markdowns, specs, valuations, custom orders, repairs, reservations, stock adjustments, policies and their linked documents/parents.
+- Direct-ID operations derive the stored parent branch before permission, replay or mutation. Branch/operation-scoped idempotency protects writes.
+- Added regression coverage for cross-branch document-upload denial before storage and metadata writes.
+- Regression coverage: `tests/task-04b-23-apparel-catalog.test.ts` and `tests/task-04b-23-apparel-operations.test.ts`.
+- Full CI **#734** (`49993269613`) passed on the combined branch state, including TypeScript, JavaScript/TypeScript tests, Python analytics, secret scan, dependency audit, migration check, Firestore rules lint, frontend build and Worker dry run.
+- Resource-level inventory increased from **650/891 to 667/891 verified; 224 TODO remain**.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-23-apparel.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 
 ## COMPLETED 04B-24 — Projects ERP (9 routes)
 
@@ -270,3 +277,27 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-24-projects.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 - **Next: finish the in-progress 04B-23 Apparel/Fashion audit, then continue through the remaining domains.**
+
+
+## COMPLETED 04B-25 — Franchise (8 routes)
+
+- Secured business-wide network and fee-schedule configuration against cross-tenant ID collisions; branch-restricted users cannot access consolidated configuration, overview or reports.
+- Franchisee creation checks branch permission, network ownership, contract-document branch and ID/code identity before replay.
+- Fee schedules verify network/franchisee relationships and retain stable schedule/network/code identity on upsert.
+- Invoice generation derives scope from the stored franchisee branch and validates the network before replay.
+- Invoice issue and payment load the invoice and linked franchisee, verify stored branch/network consistency, authorize the invoice branch, and only then check replay or post/update.
+- Idempotency keys are scoped by business/branch, resource and operation.
+- Regression coverage: `tests/task-04b-25-franchise.test.ts`.
+- Full CI **#734** (`49993269613`) passed, including the complete JavaScript/TypeScript and Python test suites, frontend build and Cloudflare Worker dry run.
+- Resource-level inventory increased from **667/891 to 675/891 verified; 216 TODO remain**.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-25-franchise.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+
+## IN PROGRESS 04B-26 — Workflows & Engine Switches (7 routes)
+
+- Branch-scope permissions are now evaluated against the resolved branch for workflow instance creation and engine-switch reads/writes.
+- Engine-switch reads filter to the assigned branch and explicit global rows in SQL before applying the result limit.
+- Workflow definition upserts reject cross-tenant ID collisions and enforce the database's business-wide workflow-code/effective-date uniqueness.
+- Workflow and engine idempotency keys are scoped by branch or business and operation.
+- Regression coverage is being added in `tests/task-04b-26-workflows-engines.test.ts`.
+- These 7 routes remain TODO in the authorization matrix until final CI validation and matrix update; the verified count remains **675/891**, with **216 TODO**.
