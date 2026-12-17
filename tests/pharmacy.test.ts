@@ -412,6 +412,12 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
     value_int: 1,
   }, { idemKey: 'pharmacy-branch-policy-collision' });
   assert.equal(crossBranchPolicyOverwrite.status, 404);
+  const branchBPolicy = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/policies?branch_id=branch_b', {
+    id: 'policy_branch_b',
+    rule_key: 'PHARMACY_NEAR_EXPIRY_ALERT_DAYS',
+    value_int: 15,
+  }, { idemKey: 'pharmacy-branch-b-policy' });
+  assert.equal(branchBPolicy.status, 201);
 
   const branchBColdChain = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/cold-chain?branch_id=branch_b', {
     storage_unit_name: 'Branch B Fridge',
@@ -452,7 +458,9 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
   const mainBootstrapBeforePatientRx = await apiCall(env, 'tok_pharm_a', 'GET', '/api/v2/pharmacy/bootstrap?branch_id=main');
   assert.equal((mainBootstrapBeforePatientRx.json.batches as Array<{ id: string }>).some(x => x.id === branchBBatch.id), false);
   assert.equal((mainBootstrapBeforePatientRx.json.patients as Array<{ id: string }>).some(x => x.id === 'patient_branch_b'), false);
-  assert.equal((mainBootstrapBeforePatientRx.json.policy_rules as Array<{ id: string; branch_id: string }>).some(x => x.id === 'policy_branch_main' && x.branch_id === 'branch_b'), false);
+  assert.equal((mainBootstrapBeforePatientRx.json.policy_rules as Array<{ id: string; branch_id: string }>).some(x => x.id === 'policy_branch_b' && x.branch_id === 'branch_b'), false);
+  const branchBBootstrapBeforePatientRx = await apiCall(env, 'tok_pharm_a', 'GET', '/api/v2/pharmacy/bootstrap?branch_id=branch_b');
+  assert.equal((branchBBootstrapBeforePatientRx.json.policy_rules as Array<{ id: string }>).some(x => x.id === 'policy_branch_b'), true);
 
   const foreignBatchStatus = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/batches/' + branchBBatch.id + '/status?branch_id=main', {
     status: 'ACTIVE',
