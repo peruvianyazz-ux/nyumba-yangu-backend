@@ -397,20 +397,55 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 ## IN PROGRESS 04B-36 — Analytics (10 routes)
 
 - Audited all 10 Analytics handlers: aggregate/stock reads, forecasts, model registry, ingest, refresh, API-key listing/creation/revocation, and forecast calendar rules.
-- Fixed branch-restricted aggregate stock reads to filter `vendor_stock_levels` by the authenticated branch; model-list requests now validate explicitly requested branch scope.
-- Namespaced Analytics idempotency by caller tenant, target business, branch/consolidated scope, operation, and (for revocation) key ID.
-- Added regression coverage for branch-local stock quantities, cross-operation replay, and platform-admin API-key creation across target businesses.
-- CI #1006 exposed two regression-test failures; corrected platform-admin target-business resolution and the branch-owner fixture. CI #1009 then exposed a helper type mismatch and a fixture role outside the staff-role union; both have been corrected.
-- Latest Analytics changes still require a fresh full CI pass. Do not mark the 10 routes verified until that passes.
+- Branch-restricted aggregate stock reads now filter `vendor_stock_levels`; model-list requests validate requested branch scope. Analytics read permissions are evaluated against the resolved branch rather than an unscoped permission target.
+- Namespaced Analytics idempotency by caller tenant, target business, branch/consolidated scope, operation, and resource identity where applicable.
+- Regression coverage includes branch-local stock quantities, cross-operation replay, tenant-boundary API-key denial, and platform-admin wildcard access.
+- Route policies now use consolidated-default scope resolution so unscoped owners retain consolidated access while branch-scoped actors resolve to their assigned branch.
+- Full CI validation is running on head `7c1923dc8492a3d5d1320eb743882e252fda317b` (run #1069). Do not mark these routes verified until the complete workflow passes.
 
 ## IN PROGRESS 04B-37 — Pricing & Customer Analytics (7 routes)
 
-- Audited all seven route handlers: rules read/write, refresh, inputs, human decisions, decisions read, and bundles read.
-- Added consolidated-versus-branch scope resolution. Branch-only actors now see only global fallback plus their assigned branch rules, inputs, decisions, and bundles; they cannot request consolidated scope.
-- Refresh remains consolidated-only because its bounded processing pipeline reads and writes business-wide sales and commerce orders.
-- Namespaced rule, refresh, and decision idempotency by business, branch, operation, and resource identity. Permission and resource ownership checks occur before replay.
-- Branch-qualified inputs now filter SKU, promotion, contract, invoice, bundle, and decision records. Pricing changes require the SKU to belong to the selected branch; bundle creation validates every linked SKU against the same business and branch.
-- Added two-branch regression coverage for branch-local rules, SKU inputs, bundles and decisions, consolidated refresh denial, global-rule write denial, and cross-branch SKU/bundle mutation denial.
-- Validation is pending. Do not mark these routes verified or change inventory counts until the complete required CI workflow passes.
+- Audited all seven handlers: rules read/write, refresh, inputs, human decisions, decisions read, and bundles read.
+- Rules, inputs, decisions and bundles are branch-filtered; branch reads include only the selected branch and the existing global fallback where applicable. Refresh remains consolidated-only because it processes business-wide sales and commerce orders.
+- Namespaced rule, refresh and decision idempotency by business, branch, operation and resource identity. Replay occurs after authorization and relevant target validation.
+- Price changes require the target SKU to belong to the selected branch. Bundle creation verifies every linked SKU belongs to the same business and branch.
+- Route policies now resolve consolidated scope for broad owners and assigned-branch scope for branch-restricted actors.
+- Regression coverage exercises branch-local rules, SKU inputs, bundles and decisions, consolidated refresh denial, global-rule write denial, and cross-branch SKU/bundle mutation denial.
+- Validation is pending in full CI run #1069.
+
+## IN PROGRESS 04B-38 — Inventory Science (6 routes)
+
+- Audited rules, inputs, snapshots and draft purchase-order creation.
+- Stock, reorder rules, demand, goods-received history and supplier price history are branch-filtered. Branch-restricted actors do not receive consolidated supplier-score snapshots.
+- Snapshot and draft-PO idempotency is namespaced by business, branch, operation and warehouse. Draft-PO replay occurs after selected SKU and line ownership/quantity validation.
+- Added branch-local stock, rules, supplier quote, snapshot and replay regression coverage, including denial of consolidated rule writes by branch-scoped actors.
+- Validation is pending in full CI run #1069.
+
+## IN PROGRESS 04B-39 — Cash Flow (8 routes)
+
+- Audited rules, inputs, snapshots, commitments and commitment settlement.
+- Branch inputs now limit branch metadata and treasury balances to the selected branch; consolidated GL cash fallback is not exposed in a branch view. Rules, snapshots and commitments are branch-filtered, with global commitments included only as shared obligations.
+- Fixed the default snapshot read scope for branch-restricted actors. Scoped snapshot, rule, commitment and settlement idempotency by business, branch, operation and resource.
+- Commitment updates now preflight tenant/branch ownership and use a branch-qualified upsert guard. Branch actors cannot edit global/other-branch commitments or settle consolidated commitments.
+- Regression coverage includes branch-only cash balances, same-key cross-branch commitments/snapshots, cross-branch ID collisions, global commitment protections and branch-filtered snapshots.
+- Validation is pending in full CI run #1069.
+
+## IN PROGRESS 04B-40 — Risk Management (8 routes)
+
+- Audited rules, inputs, snapshots, scenarios and ECL provision posting.
+- Risk rules, snapshots and scenarios now resolve the authenticated branch when no explicit branch is supplied; branch inputs limit branch metadata and operational records.
+- Scoped rule, snapshot, scenario and ECL idempotency by business, branch, operation and relevant resource/date identity. Branch rules are read with only global fallback plus the selected branch.
+- Added two-branch regression coverage for branch-local customers/invoices, rules, snapshots and scenarios, same-key cross-scope writes, and consolidated-rule denial.
+- Validation is pending in full CI run #1069.
+
+## IN PROGRESS 04B-41 — Simulation Lab (7 routes)
+
+- Audited rules, inputs, digital-twin reads/writes, scenarios and scenario deletion.
+- Branch rules, input metadata, saved twins and scenario history are filtered to the resolved scope. Fixed the default scenario-list scope for branch-restricted actors.
+- Scoped twin, scenario and rule idempotency by business, branch, operation and resource identity. Scenario creation now validates that the supplied twin snapshot belongs to the selected business and branch; deletion preflights the scenario's branch and deletes with a branch-qualified predicate.
+- Added regression coverage for branch-local rules, input metadata, twin persistence with shared raw keys across scopes, scenario filtering and cross-branch deletion denial.
+- Validation is pending in full CI run #1069.
+
+Resource-level inventory remains **811/891 verified; 80 TODO remain** until the latest full workflow succeeds. Gateway authorization remains **908/908 protected routes**.
 
 No migrations/schema changes or production data changes. PR #21 remains open as a draft; do not merge or deploy.
