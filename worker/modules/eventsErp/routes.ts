@@ -59,6 +59,7 @@ import {
   requireIdempotencyKey,
   resolveBranchId,
   resolveBusinessId,
+  resolveConsolidatedOrBranchScope,
   resolveLegalEntityId,
   rethrowDomainError,
   runBatches,
