@@ -2539,14 +2539,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/policies', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'branches.manage', branchId);
 
         const ruleKey = String(body.rule_key || '').trim().toUpperCase() as AgrovetPolicyRuleKey;
         if (!VALID_POLICY_KEYS.has(ruleKey)) {
@@ -2565,20 +2562,33 @@ export const agrovetModule: WorkerModule = {
         const actorUid = effectiveActorUid(auth);
 
         const requestedId = cleanText(body.id, 64);
-        const policyId = requestedId || nextId('agpol');
-
-        const existing = requestedId
+        const existingRaw = requestedId
           ? await ctx.env.DB.prepare(
-              `SELECT id, created_at FROM agrovet_policy_rules WHERE business_id = ? AND id = ? LIMIT 1`
+              `SELECT id, business_id, branch_id, created_at FROM agrovet_policy_rules WHERE id = ? LIMIT 1`
             )
-              .bind(businessId, requestedId)
-              .first<{ id: string; created_at: string }>()
+              .bind(requestedId)
+              .first<{ id: string; business_id: string; branch_id: string; created_at: string }>()
           : null;
+        if (existingRaw && existingRaw.business_id !== businessId) {
+          throw new GuardError(404, 'POLICY_NOT_FOUND', 'Agrovet policy rule not found.');
+        }
+        if (existingRaw) {
+          assertAgrovetBranchMatch(auth, existingRaw.branch_id, branchId, 'Agrovet policy');
+        }
+        const existing = existingRaw;
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          `policy:${ruleKey}:${effectiveFrom}:${requestedId || 'new'}`,
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+        const policyId = requestedId || nextId('agpol');
 
         const record: AgrovetPolicyRuleRecord = {
           id: existing ? existing.id : policyId,
           business_id: businessId,
-          branch_id: branchId,
+          branch_id: existing?.branch_id || branchId,
           rule_key: ruleKey,
           value_int: valueInt,
           text_value: textValue,
@@ -2597,11 +2607,10 @@ export const agrovetModule: WorkerModule = {
         const stmt = existing
           ? ctx.env.DB.prepare(
               `UPDATE agrovet_policy_rules
-               SET branch_id = ?, rule_key = ?, value_int = ?, text_value = ?, effective_from = ?,
+               SET rule_key = ?, value_int = ?, text_value = ?, effective_from = ?,
                    effective_to = ?, verification_status = ?, active = ?, notes = ?, updated_by = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
-              record.branch_id,
               record.rule_key,
               record.value_int,
               record.text_value,
@@ -2613,6 +2622,7 @@ export const agrovetModule: WorkerModule = {
               record.updated_by,
               record.updated_at,
               businessId,
+              branchId,
               record.id
             )
           : ctx.env.DB.prepare(
