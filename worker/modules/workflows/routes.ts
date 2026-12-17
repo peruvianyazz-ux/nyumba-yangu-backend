@@ -178,6 +178,20 @@ export const workflowsModule: WorkerModule = {
         };
       });
 
+      const seenStepNumbers = new Set<number>();
+      for (const step of parsedSteps) {
+        if (seenStepNumbers.has(step.step_no)) {
+          throw new GuardError(400, 'DUPLICATE_STEP_NUMBER', 'Workflow step numbers must be unique.');
+        }
+        seenStepNumbers.add(step.step_no);
+        const existingStep = await env.DB.prepare(
+          'SELECT business_id, workflow_id FROM workflow_steps WHERE id = ? LIMIT 1'
+        ).bind(step.id).first<{ business_id: string; workflow_id: string }>();
+        if (existingStep && (existingStep.business_id !== businessId || existingStep.workflow_id !== workflowId)) {
+          throw new GuardError(409, 'WORKFLOW_STEP_ID_CONFLICT', 'Workflow step ID already belongs to another workflow or business.');
+        }
+      }
+
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
