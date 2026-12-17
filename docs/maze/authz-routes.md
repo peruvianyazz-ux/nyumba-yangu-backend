@@ -11,7 +11,7 @@ Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source i
 
 - Registered policy entries: **923** (public 15, session 32, business 859, platform_admin 17)
 - Gateway-level coverage: **908 of 908** protected routes
-- Resource-level coverage: **860 of 891** business/session routes verified; **31** still TODO
+- Resource-level coverage: **863 of 891** business/session routes verified; **28** still TODO
 
 | Route | Policy kind | Permission | Declared scope | Gateway test | Resource-level test |
 |---|---|---|---|---|---|
@@ -825,11 +825,11 @@ Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source i
 | `GET /api/v2/canonical-catalog/offers` | public | — | public | N/A | N/A — public route |
 | `GET /api/v2/canonical-catalog/regulatory-classes` | public | — | public | N/A | N/A — public route |
 | `POST /api/v2/canonical-catalog/regulatory-classes` | platform_admin | — | platform admin | `tests/wp04b-route-matrix.test.ts` — anonymous 401; tenant owner 403 | N/A — platform-wide by design |
-| `GET /api/v2/canonical-catalog/items` | business | sales.read | none | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
+| `GET /api/v2/canonical-catalog/items` | business | sales.read | none | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/canonical-catalog.test.ts` — shared catalogue, alias, and synonym reads; branch queue read isolation tested separately |
 | `POST /api/v2/canonical-catalog/items` | platform_admin | — | platform admin | `tests/wp04b-route-matrix.test.ts` — anonymous 401; tenant owner 403 | N/A — platform-wide by design |
-| `GET /api/v2/canonical-catalog/aliases` | business | sales.read | none | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
+| `GET /api/v2/canonical-catalog/aliases` | business | sales.read | none | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/canonical-catalog.test.ts` — shared catalogue, alias, and synonym reads; branch queue read isolation tested separately |
 | `POST /api/v2/canonical-catalog/aliases` | platform_admin | — | platform admin | `tests/wp04b-route-matrix.test.ts` — anonymous 401; tenant owner 403 | N/A — platform-wide by design |
-| `GET /api/v2/canonical-catalog/synonyms` | business | sales.read | none | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
+| `GET /api/v2/canonical-catalog/synonyms` | business | sales.read | none | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/canonical-catalog.test.ts` — shared catalogue, alias, and synonym reads; branch queue read isolation tested separately |
 | `POST /api/v2/canonical-catalog/synonyms` | platform_admin | — | platform admin | `tests/wp04b-route-matrix.test.ts` — anonymous 401; tenant owner 403 | N/A — platform-wide by design |
 | `GET /api/v2/canonical-catalog/seller-mappings` | business | sales.read | branch | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/canonical-catalog.test.ts` — tenant and branch-scoped seller mapping reads |
 | `POST /api/v2/canonical-catalog/seller-mappings` | business | inventory.adjust | branch | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/canonical-catalog.test.ts` — cross-branch mapping mutation denied; tenant/branch mapping creation verified |
