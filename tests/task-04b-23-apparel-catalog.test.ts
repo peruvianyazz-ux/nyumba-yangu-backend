@@ -164,7 +164,9 @@ test('apparel-fashion catalog, markdowns, valuations, and bootstrap are branch-i
     }, 'staff_apparel_branch_a')).status, 403);
     assert.equal((await call(env, 'token_apparel_scope', 'POST', '/api/v2/apparel-fashion/markdowns/fashion_markdown_global/apply', {
       idempotency_key: 'apply-global-markdown',
-    }, 'staff_apparel_branch_a')).status, 403);
+    }, 'staff_apparel_branch_a')).status, 200);
+    const branchBPriceAfterGlobalApply = sqlite.prepare('SELECT price_override_minor FROM item_variants WHERE business_id = ? AND id = ?').get('biz_apparel_scope', variantB) as {price_override_minor:number|null};
+    assert.equal(branchBPriceAfterGlobalApply.price_override_minor, null);
     assert.equal((await call(env, 'token_apparel_scope', 'POST', '/api/v2/apparel-fashion/collections', {
       id: 'fashion_collection_b', branch_id: 'branch_a', collection_code: 'COL-FOREIGN', name: 'Overwrite',
       year: 2026, idempotency_key: 'foreign-collection-id',
