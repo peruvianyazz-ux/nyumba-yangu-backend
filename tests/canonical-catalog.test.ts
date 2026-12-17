@@ -586,7 +586,7 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   const branchObservationRow = sqlite.prepare(
     `SELECT branch_id, listing_id FROM canonical_price_history
      WHERE id = ? LIMIT 1`
-  ).get((branchObservation.json.observation as Record<string, unknown>).id) as {
+  ).get(String((branchObservation.json.observation as Record<string, unknown>).id)) as {
     branch_id: string; listing_id: string;
   };
   assert.equal(branchObservationRow.branch_id, 'branch_b');
