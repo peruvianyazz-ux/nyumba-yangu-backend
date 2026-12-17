@@ -5,16 +5,16 @@ import {
   searchMazeNavigationCommands,
 } from './globalSearch.ts';
 
-test('global search finds exact section names and puts the best match first', () => {
-  const results = searchMazeNavigationCommands('Quick POS');
-  assert.equal(results[0]?.id, 'business.sales');
-  assert.equal(results[0]?.target, 'business:sales');
+test('global search finds exact consumer section names and puts the best match first', () => {
+  const results = searchMazeNavigationCommands('Market Prices', ['consumer']);
+  assert.equal(results[0]?.id, 'consumer.prices');
+  assert.equal(results[0]?.target, 'consumer:prices');
 });
 
-test('global search matches multiple keywords across navigation commands', () => {
-  const results = searchMazeNavigationCommands('supplier restock', ['business']);
-  assert.ok(results.some((item) => item.id === 'business.purchases'));
-  assert.equal(results.some((item) => item.portal === 'consumer'), false);
+test('global search matches all query terms across names and aliases', () => {
+  const results = searchMazeNavigationCommands('shopping trip', ['consumer']);
+  assert.ok(results.some((item) => item.id === 'consumer.planner'));
+  assert.equal(results.some((item) => item.portal === 'business'), false);
 });
 
 test('global search respects portal availability and includes shared actions only when allowed', () => {
@@ -35,5 +35,5 @@ test('global search handles aliases, accents and empty queries deterministically
 test('global search applies safe result limits', () => {
   assert.equal(searchMazeNavigationCommands('', undefined, 3).length, 3);
   assert.equal(searchMazeNavigationCommands('', undefined, -5).length, 0);
-  assert.equal(searchMazeNavigationCommands('', undefined, 999).length, 24);
+  assert.equal(searchMazeNavigationCommands('', undefined, 999).length, 15);
 });
