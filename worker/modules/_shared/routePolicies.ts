@@ -598,7 +598,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/home-kitchen-furniture/furniture-orders/:id/stage": {"kind":"business","permission":"inventory.adjust","branchScope":"none"},
   "POST /api/v2/home-kitchen-furniture/furniture-orders/:id/schedule-delivery": {"kind":"business","permission":"sales.create","branchScope":"none"},
   "POST /api/v2/home-kitchen-furniture/furniture-orders/:id/complete": {"kind":"business","permission":"inventory.adjust","branchScope":"none"},
-  "GET /api/v2/school-bookshop/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"none"},
+  "GET /api/v2/school-bookshop/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"branch"},
   "POST /api/v2/school-bookshop/policies": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "POST /api/v2/school-bookshop/isbn/import": {"kind":"business","permission":"inventory.adjust","branchScope":"consolidated"},
   "POST /api/v2/school-bookshop/isbn/entry": {"kind":"business","permission":"inventory.adjust","branchScope":"consolidated"},
