@@ -2152,11 +2152,7 @@ export const apparelFashionModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        requirePermission(ctx, 'sales.create');
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
         const existing = await env.DB.prepare(
           `SELECT * FROM fashion_reservations WHERE id = ? AND business_id = ? LIMIT 1`
@@ -2166,6 +2162,16 @@ export const apparelFashionModule: WorkerModule = {
         if (!existing) {
           throw new GuardError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found.');
         }
+        const branchId = resolveBranchId(ctx, existing.branch_id);
+        requirePermission(ctx, 'sales.create', branchId);
+        if (existing.variant_id) {
+          const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, existing.sku_id, existing.variant_id).first<{ id: string }>();
+          if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Reservation variant no longer belongs to this branch.');
+        }
+        const idempotencyKey = scopeFashionIdempotencyKey('reservation-status', branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
 
         const nextStatus = cleanText(body.status, 24) as FashionReservationStatus;
         if (!VALID_RES_STATUS.has(nextStatus)) {
@@ -2178,14 +2184,14 @@ export const apparelFashionModule: WorkerModule = {
           stmts.push(
             env.DB.prepare(
               `UPDATE item_variants SET reserved_qty = MAX(0, reserved_qty - ?), updated_at = ?
-               WHERE id = ? AND business_id = ?`
-            ).bind(existing.qty, nowIso, existing.variant_id, businessId)
+               WHERE id = ? AND business_id = ? AND branch_id = ? AND sku_id = ?`
+            ).bind(existing.qty, nowIso, existing.variant_id, businessId, branchId, existing.sku_id)
           );
         }
         stmts.push(
           env.DB.prepare(
-            `UPDATE fashion_reservations SET status = ?, updated_at = ? WHERE id = ? AND business_id = ?`
-          ).bind(nextStatus, nowIso, existing.id, businessId)
+            `UPDATE fashion_reservations SET status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(nextStatus, nowIso, existing.id, businessId, branchId)
         );
 
         const result = { ok: true, reservation: { ...existing, status: nextStatus, updated_at: nowIso } };
