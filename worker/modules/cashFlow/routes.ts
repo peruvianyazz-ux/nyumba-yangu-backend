@@ -1074,11 +1074,8 @@ export const cashFlowModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const rawBranch = url.searchParams.get('branch_id');
-      const branchScope = rawBranch
-        ? resolveScopeBranch(ctx, rawBranch)
-        : resolveScopeBranch(ctx, null) === '__consolidated__'
-          ? null
-          : null;
+      const resolvedScope = resolveScopeBranch(ctx, rawBranch);
+      const branchScope = resolvedScope === '__consolidated__' ? null : resolvedScope;
       requirePermission(
         ctx,
         'reports.view',
