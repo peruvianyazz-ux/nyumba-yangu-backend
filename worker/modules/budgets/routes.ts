@@ -22,6 +22,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -535,6 +536,7 @@ export const budgetsCapitalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      resolveConsolidatedOrBranchScope(ctx, '__consolidated__');
 
       const [branchRes, deptRes, rules, coa] = await Promise.all([
         env.DB.prepare(
@@ -654,7 +656,8 @@ export const budgetsCapitalModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const fiscalYear = url.searchParams.get('fiscal_year');
       const budgetType = url.searchParams.get('budget_type');
-      const branchId = url.searchParams.get('branch_id');
+      const requestedBranch = url.searchParams.get('branch_id');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, requestedBranch);
 
       const clauses = ['business_id = ?'];
       const binds: unknown[] = [businessId];
@@ -666,10 +669,9 @@ export const budgetsCapitalModule: WorkerModule = {
         clauses.push('budget_type = ?');
         binds.push(normalizeBudgetType(budgetType));
       }
-      if (branchId) {
-        assertBranchBelongsToBusiness(ctx, branchId);
+      if (branchScope !== '__consolidated__') {
         clauses.push('branch_id = ?');
-        binds.push(branchId);
+        binds.push(branchScope);
       }
 
       const res = await env.DB.prepare(
@@ -704,7 +706,6 @@ export const budgetsCapitalModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_BUDGET', 'Budget name is required.');
       }
 
-      const budgetId = cleanId(body.id, 'bud');
       const budgetType = normalizeBudgetType(body.budget_type);
       const budgetMode = normalizeBudgetMode(body.budget_mode);
       const fiscalYear = Math.max(2020, Math.min(2100, toIntMinor(body.fiscal_year, new Date().getUTCFullYear())));
@@ -931,9 +932,9 @@ export const budgetsCapitalModule: WorkerModule = {
 
       const [linesRes, rules, journalLinksRes] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM budget_lines WHERE business_id = ? AND budget_id = ? ORDER BY period_ym ASC, line_code ASC LIMIT 200'
+          'SELECT * FROM budget_lines WHERE business_id = ? AND budget_id = ? AND branch_id = ? ORDER BY period_ym ASC, line_code ASC LIMIT 200'
         )
-          .bind(businessId, budget.id)
+          .bind(businessId, budget.id, budget.branch_id)
           .all<Record<string, unknown>>(),
         loadBudgetRules(env.DB, businessId),
         env.DB.prepare(
@@ -1227,11 +1228,14 @@ export const budgetsCapitalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
-
+      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
+      const budgetId = cleanId(body.id, 'bud');
+      const existingBudget = await env.DB.prepare('SELECT business_id, branch_id FROM budgets WHERE id = ? LIMIT 1').bind(budgetId).first<{ business_id: string; branch_id: string }>();
+      if (existingBudget && existingBudget.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Budget ID is already in use.');
+      if (existingBudget) assertBranchBelongsToBusiness(ctx, existingBudget.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       const name = cleanText(body.name, 160);
       if (!name) {
         throw new GuardError(400, 'INVALID_PROJECT', 'Project name is required.');
