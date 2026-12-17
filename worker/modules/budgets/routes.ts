@@ -694,10 +694,10 @@ export const budgetsCapitalModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
-      const id = cleanId(body.id, 'cap');
-      const existingProject = await env.DB.prepare('SELECT business_id, branch_id FROM capital_projects WHERE id = ? LIMIT 1').bind(id).first<{ business_id: string; branch_id: string }>();
-      if (existingProject && existingProject.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Capital project ID is already in use.');
-      if (existingProject) assertBranchBelongsToBusiness(ctx, existingProject.branch_id);
+      const budgetId = cleanId(body.id, 'bud');
+      const existingBudget = await env.DB.prepare('SELECT business_id, branch_id FROM budgets WHERE id = ? LIMIT 1').bind(budgetId).first<{ business_id: string; branch_id: string }>();
+      if (existingBudget && existingBudget.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Budget ID is already in use.');
+      if (existingBudget) assertBranchBelongsToBusiness(ctx, existingBudget.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1229,10 +1229,10 @@ export const budgetsCapitalModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
-      const budgetId = cleanId(body.id, 'bud');
-      const existingBudget = await env.DB.prepare('SELECT business_id, branch_id FROM budgets WHERE id = ? LIMIT 1').bind(budgetId).first<{ business_id: string; branch_id: string }>();
-      if (existingBudget && existingBudget.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Budget ID is already in use.');
-      if (existingBudget) assertBranchBelongsToBusiness(ctx, existingBudget.branch_id);
+      const id = cleanId(body.id, 'cap');
+      const existingProject = await env.DB.prepare('SELECT business_id, branch_id FROM capital_projects WHERE id = ? LIMIT 1').bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingProject && existingProject.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Capital project ID is already in use.');
+      if (existingProject) assertBranchBelongsToBusiness(ctx, existingProject.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
