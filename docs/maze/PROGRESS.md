@@ -484,3 +484,13 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - GitHub Actions run **#1168** (`50058879945`) passed: 715 JavaScript/TypeScript tests, zero failures; TypeScript; Python analytics; secret/dependency/migration/Firestore checks; production frontend build; Cloudflare Worker dry run.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-42-through-44-final-authorization.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains an open draft; `main` is untouched.
+
+
+## UI-1 — Theme and language preference reliability (Phase 1 checkpoint)
+- Branch: `feat/ui-foundation-2026-12-17`; draft PR #25. No merge or deployment.
+- Done: added the compact Appearance & language controls to the existing Account & Help settings surface; saved light/dark/system and English/Kiswahili preferences; applies document theme/language before React renders.
+- Reliability: system theme changes now apply from app startup; unavailable/throwing `matchMedia` is handled without blocking startup; storage events refresh the local cache, document theme/language and subscribed React views across tabs; invalid stored values are normalized.
+- Tests: added `src/lib/uiPreferences.test.ts` for defaults, persistence, unsupported `matchMedia`, system-theme changes, cross-tab storage events, invalid values and subscriber notifications.
+- Files: `src/lib/uiPreferences.ts`, `src/lib/uiPreferences.test.ts`, `src/components/UiPreferencesPanel.tsx`, `src/components/AccountAndHelpModal.tsx`, `src/main.tsx`, `src/index.css`.
+- Validation: GitHub Actions PR workflow #1176 was running at checkpoint time. Do not mark this batch verified until typecheck, full test suite, build and remaining CI jobs complete successfully.
+- Design constraints: no hero banners or promotional header panels added; existing account/settings flow and component design retained.
