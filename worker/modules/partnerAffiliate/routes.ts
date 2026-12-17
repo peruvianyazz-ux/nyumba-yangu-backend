@@ -637,9 +637,9 @@ export const partnerAffiliateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('feed:enqueue', branchId, rawIdemKey);
       const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
       assertPartnerBranch(partner, branchId);
+      const idemKey = scopePartnerIdempotencyKey(`feed:enqueue:${partner.id}`, branchId, rawIdemKey);
       const bus = new D1JobBus(env.DB);
       const enq = await bus.enqueue({
         business_id: businessId,
