@@ -1781,9 +1781,9 @@ export const pharmacyModule: WorkerModule = {
       }
 
       const patient = await ctx.env.DB.prepare(
-        'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(patientId, businessId)
+        .bind(patientId, businessId, branchId)
         .first<PharmacyPatientRecord>();
       if (!patient) {
         throw new GuardError(404, 'PATIENT_NOT_FOUND', 'Patient record not found.');
@@ -2054,7 +2054,7 @@ export const pharmacyModule: WorkerModule = {
             .bind(businessId)
             .all<PharmacyMedicineRecord>(),
           ctx.env.DB.prepare(
-            'SELECT * FROM pharmacy_batches WHERE business_id = ? ORDER BY expiry_date ASC LIMIT 300'
+            'SELECT * FROM pharmacy_batches WHERE business_id = ? AND branch_id = ? ORDER BY expiry_date ASC LIMIT 300'
           )
             .bind(businessId)
             .all<PharmacyBatchRecord>(),
@@ -2065,9 +2065,9 @@ export const pharmacyModule: WorkerModule = {
             .all<PharmacyDrugInteractionRecord>(),
           body.patient_id
             ? ctx.env.DB.prepare(
-                'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? LIMIT 1'
+                'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
               )
-                .bind(body.patient_id, businessId)
+                .bind(body.patient_id, businessId, branchId)
                 .first<PharmacyPatientRecord>()
             : Promise.resolve(null),
         ]);
@@ -2202,9 +2202,9 @@ export const pharmacyModule: WorkerModule = {
           .bind(businessId)
           .all<PharmacyMedicineRecord>(),
         ctx.env.DB.prepare(
-          'SELECT * FROM pharmacy_batches WHERE business_id = ? ORDER BY expiry_date ASC, received_date ASC LIMIT 300'
+          'SELECT * FROM pharmacy_batches WHERE business_id = ? AND branch_id = ? ORDER BY expiry_date ASC, received_date ASC LIMIT 300'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyBatchRecord>(),
         ctx.env.DB.prepare(
           'SELECT * FROM pharmacy_practitioners WHERE business_id = ? AND active = 1 LIMIT 100'
@@ -2218,16 +2218,16 @@ export const pharmacyModule: WorkerModule = {
           .all<PharmacyDrugInteractionRecord>(),
         body.patient_id
           ? ctx.env.DB.prepare(
-              'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? LIMIT 1'
+              'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
             )
-              .bind(body.patient_id, businessId)
+              .bind(body.patient_id, businessId, branchId)
               .first<PharmacyPatientRecord>()
           : Promise.resolve(null),
         body.prescription_id
           ? ctx.env.DB.prepare(
-              'SELECT * FROM pharmacy_prescriptions WHERE id = ? AND business_id = ? LIMIT 1'
+              'SELECT * FROM pharmacy_prescriptions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
             )
-              .bind(body.prescription_id, businessId)
+              .bind(body.prescription_id, businessId, branchId)
               .first<PharmacyPrescriptionRecord>()
           : Promise.resolve(null),
       ]);
@@ -2517,8 +2517,8 @@ export const pharmacyModule: WorkerModule = {
         ),
         ...Array.from(mutatedBatches.values()).map((bat) =>
           ctx.env.DB.prepare(
-            'UPDATE pharmacy_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-          ).bind(bat.remaining_qty, bat.status, nowIso, bat.id, businessId)
+            'UPDATE pharmacy_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?'
+          ).bind(bat.remaining_qty, bat.status, nowIso, bat.id, businessId, branchId)
         ),
       ];
 
@@ -2581,8 +2581,8 @@ export const pharmacyModule: WorkerModule = {
             ctx.env.DB.prepare(
               `UPDATE pharmacy_prescription_items
                SET dispensed_qty = dispensed_qty + ?, updated_at = ?
-               WHERE prescription_id = ? AND business_id = ? AND medicine_id = ?`
-            ).bind(addQty, nowIso, rxRow.id, businessId, medId)
+               WHERE prescription_id = ? AND business_id = ? AND branch_id = ? AND medicine_id = ?`
+            ).bind(addQty, nowIso, rxRow.id, businessId, branchId, medId)
           );
         }
         const nextStatus =
@@ -2595,7 +2595,7 @@ export const pharmacyModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE pharmacy_prescriptions
              SET refills_used = ?, next_refill_date = COALESCE(?, next_refill_date), status = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             refillNumber,
             cleanText(body.next_refill_date, 20) || null,
