@@ -1223,10 +1223,9 @@ export const salonModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const packageId = cleanText(body.id, 64) || nextId('spkg');
+      const idempotencyKey = scopeSalonIdempotencyKey('packages', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_packages', businessId, packageId, branchId);
 
       const name = cleanText(body.name, 120);
       if (!name) {
@@ -1244,14 +1243,20 @@ export const salonModule: WorkerModule = {
       const serviceId = cleanText(body.service_id, 64);
       if (serviceId && !serviceName) {
         const svc = await env.DB
-          .prepare('SELECT name FROM salon_services WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, serviceId)
+          .prepare('SELECT name FROM salon_services WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, serviceId)
           .first<{ name: string }>();
-        serviceName = svc?.name || null;
+        if (!svc) throw new GuardError(404, 'SERVICE_NOT_FOUND', 'Package service not found in this branch.');
+        serviceName = svc.name;
+      } else if (serviceId) {
+        const svc = await env.DB.prepare('SELECT id FROM salon_services WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1').bind(businessId, branchId, serviceId).first<{ id: string }>();
+        if (!svc) throw new GuardError(404, 'SERVICE_NOT_FOUND', 'Package service not found in this branch.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const pkg: SalonPackageRecord = {
-        id: cleanText(body.id, 64) || nextId('spkg'),
+        id: packageId,
         business_id: businessId,
         branch_id: branchId,
         package_code: cleanText(body.package_code, 32) || genSalonNo('PKG'),
@@ -1325,10 +1330,7 @@ export const salonModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const idempotencyKey = scopeSalonIdempotencyKey('customer-packages', branchId, requireIdempotencyKey(request, body));
 
       const packageId = cleanText(body.package_id, 64);
       const customerName = cleanText(body.customer_name, 100);
@@ -1343,12 +1345,14 @@ export const salonModule: WorkerModule = {
       }
 
       const pkgRow = await env.DB
-        .prepare('SELECT * FROM salon_packages WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-        .bind(businessId, packageId)
+        .prepare('SELECT * FROM salon_packages WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+        .bind(businessId, branchId, packageId)
         .first<SalonPackageRecord>();
       if (!pkgRow) {
-        throw new GuardError(404, 'PACKAGE_NOT_FOUND', 'Salon package/membership not found.');
+        throw new GuardError(404, 'PACKAGE_NOT_FOUND', 'Salon package/membership not found in this branch.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const saleDate = cleanIsoDate(body.purchase_date, todayIsoDate());
       const actor = effectiveActorUid(ctx);
