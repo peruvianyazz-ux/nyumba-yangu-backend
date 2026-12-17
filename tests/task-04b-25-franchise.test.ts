@@ -143,6 +143,7 @@ test('franchise invoice operations authorize the stored franchisee branch before
     assert.equal((sqlite.prepare('SELECT status FROM franchise_royalty_invoices WHERE id = ?').get('invoice_issue_b') as {status:string}).status, 'DRAFT');
     assert.equal((sqlite.prepare('SELECT paid_minor FROM franchise_royalty_invoices WHERE id = ?').get('invoice_pay_b') as {paid_minor:number}).paid_minor, 0);
     assert.equal((await call(env, 'token_franchise_scope', 'GET', '/api/v2/franchise/overview', undefined, 'staff_franchise_a')).status, 403);
+    assert.equal((await call(env, 'token_franchise_scope', 'GET', '/api/v2/franchise/reports/consolidated', undefined, 'staff_franchise_a')).status, 403);
   } finally {
     sqlite.close();
   }
@@ -201,6 +202,10 @@ test('franchise resource IDs and linked schedule/document references cannot cros
       idempotency_key: 'foreign-invoice-id',
     });
     assert.equal(foreignInvoice.status, 404);
+    const foreignPayment = await call(env, 'token_franchise_owner', 'POST', '/api/v2/franchise/invoices/invoice_foreign/pay', {
+      paid_minor: 100, idempotency_key: 'foreign-invoice-payment-id',
+    });
+    assert.equal(foreignPayment.status, 404);
   } finally {
     sqlite.close();
   }
