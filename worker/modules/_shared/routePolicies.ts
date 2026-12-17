@@ -780,7 +780,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/simulation-lab/twin": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "GET /api/v2/simulation-lab/scenarios": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/simulation-lab/scenarios": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
-  "DELETE /api/v2/simulation-lab/scenarios/:id": {"kind":"business","permission":"reports.view","branchScope":"none"},
+  "DELETE /api/v2/simulation-lab/scenarios/:id": {"kind":"business","permission":"reports.view","branchScope":"branch"},
   "GET /api/v2/fraud/rules": {"kind":"business","permission":"reports.view","branchScope":"consolidated","allowStarBranch":true},
   "POST /api/v2/fraud/rules": {"kind":"business","permission":"branches.manage","branchScope":"consolidated","allowStarBranch":true},
   "GET /api/v2/fraud/inputs": {"kind":"business","permission":"reports.view","branchScope":"consolidated","allowStarBranch":true},
