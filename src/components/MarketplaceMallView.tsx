@@ -376,7 +376,7 @@ const ProductCardMedia: React.FC<{
   }
 
   return (
-    <div className="relative h-28 sm:h-32 w-full bg-white p-2 border-b border-gray-100 flex items-center justify-center overflow-hidden">
+    <div className="maze-mall-card-media relative h-28 sm:h-32 w-full bg-[#F0F0F2] p-2 border-b border-[#E5E5E7] flex items-center justify-center overflow-hidden">
       <span
         className={`absolute top-1.5 left-1.5 z-10 text-[10px] px-2 py-0.5 font-semibold rounded-full truncate max-w-[75%] ${badgeClass}`}
       >
@@ -443,6 +443,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   >('recommended');
   const [mallMobileMenuOpen, setMallMobileMenuOpen] = useState(false);
   const [mallMoreOpen, setMallMoreOpen] = useState(false);
+  const [verifiedStoresOpen, setVerifiedStoresOpen] = useState(false);
+  const [verifiedStoreSearch, setVerifiedStoreSearch] = useState('');
+  const [verifiedStoreResults, setVerifiedStoreResults] = useState<MarketplaceStoreDirectoryEntry[]>([]);
   const [justAddedListingId, setJustAddedListingId] = useState<string | null>(null);
 
   const isSearchOrFilterActive = Boolean(
@@ -554,6 +557,24 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     }
   }, [query, selectedCategory, selectedCounty, selectedTown, dealsOnly]);
 
+  useEffect(() => {
+    if (!verifiedStoresOpen) return;
+    const term = verifiedStoreSearch.trim();
+    if (!term) {
+      setVerifiedStoreResults(stores);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void api.fetchMarketplaceStorefront({
+        q: term,
+        county: selectedCounty !== 'All' ? selectedCounty : undefined,
+        town: selectedTown.trim() || undefined,
+      }).then((res) => setVerifiedStoreResults(res.stores || []))
+        .catch(() => setVerifiedStoreResults([]));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [verifiedStoresOpen, verifiedStoreSearch, selectedCounty, selectedTown, stores]);
+
   const loadStoreMiniPage = useCallback(async (slug: string) => {
     setLoading(true);
     setError('');
@@ -611,6 +632,25 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     } catch {
       onNotify?.('Copy unavailable in this browser', 'err');
     }
+  };
+
+  const messageVerifiedStore = async (store: MarketplaceStoreDirectoryEntry) => {
+    let listing =
+      listings.find((item) => item.store_slug === store.store_slug || item.vendor_uid === store.business_id) ||
+      flashDeals.find((item) => item.store_slug === store.store_slug || item.vendor_uid === store.business_id);
+    if (!listing) {
+      try {
+        const detail = await api.fetchMarketplaceStore(store.store_slug);
+        listing = detail.listings?.[0];
+      } catch {
+        listing = undefined;
+      }
+    }
+    if (!listing) {
+      onNotify?.('This shop has not published a product you can message about yet.', 'err');
+      return;
+    }
+    onMessageStore?.(listing);
   };
 
   const handleAddToBag = (listing: VendorListing) => {
@@ -723,6 +763,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     return Array.from(map.values());
   }, [cart, storeByUid]);
 
+  const canUseLocalDelivery = bagGroups.length > 0 && bagGroups.every((group) => group.local_delivery_enabled);
+
+  useEffect(() => {
+    if (!canUseLocalDelivery && fulfillmentMode === 'LOCAL_DELIVERY') {
+      setFulfillmentMode('CLICK_COLLECT');
+    }
+  }, [canUseLocalDelivery, fulfillmentMode]);
+
   const totalBagCount = useMemo(
     () => cart.reduce((sum, item) => sum + (item.qty >= 1 ? Math.round(item.qty) : 1), 0),
     [cart]
@@ -731,11 +779,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const bagTotals = useMemo(() => {
     const itemsTotal = bagGroups.reduce((sum, g) => sum + g.itemsSubtotalKes, 0);
     const deliveryTotal =
-      fulfillmentMode === 'LOCAL_DELIVERY'
-        ? bagGroups.reduce(
-            (sum, g) => sum + (g.local_delivery_enabled ? g.local_delivery_fee_kes : 0),
-            0
-          )
+      fulfillmentMode === 'LOCAL_DELIVERY' && canUseLocalDelivery
+        ? bagGroups.reduce((sum, g) => sum + g.local_delivery_fee_kes, 0)
         : 0;
     const anyStkSupported = bagGroups.some((g) => g.has_daraja_stk);
     return {
@@ -744,7 +789,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       grandTotal: Math.round((itemsTotal + deliveryTotal) * 100) / 100,
       anyStkSupported,
     };
-  }, [bagGroups, fulfillmentMode]);
+  }, [bagGroups, canUseLocalDelivery, fulfillmentMode]);
 
   useEffect(() => {
     if (!bagTotals.anyStkSupported && paymentMethod === 'VENDOR_MPESA_STK') {
@@ -762,6 +807,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     const cleanPhone = shopperPhone.trim();
     if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 9) {
       setCheckoutError('Enter a valid Kenya mobile number for order tracking / M-Pesa STK.');
+      return;
+    }
+    if (fulfillmentMode === 'LOCAL_DELIVERY' && !canUseLocalDelivery) {
+      setFulfillmentMode('CLICK_COLLECT');
+      setCheckoutError('Local delivery is not available from every shop in your bag. Choose Click & Collect.');
       return;
     }
     if (fulfillmentMode === 'LOCAL_DELIVERY' && !deliveryAddress.trim()) {
@@ -1136,7 +1186,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-[#F4F5F7] text-[#0F172A]">
+    <div className="maze-mall-scandinavian min-h-screen bg-[#F8F8F8] text-[#141414]">
       {/* ADAPTIVE HEADER: Mobile (<768px) compact bar + drawer + stacked search/filters; Desktop (>=768px) clean 2-tier header */}
       <header className="sticky top-0 z-30 bg-white border-b border-gray-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         {/* Tier 1: Brand + Primary Nav (>=768px) OR Brand + Bag + Hamburger (<768px) */}
@@ -1892,7 +1942,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                   <article
                                     key={item.id}
                                     onClick={() => openClaimModal(item, 'voucher')}
-                                    className="group rounded-xl border border-[#E5E7EB] bg-white overflow-hidden flex flex-col cursor-pointer hover:shadow-md hover:border-gray-300 transition-all min-w-0"
+                                    className="maze-mall-card group rounded-[20px] border border-[#E5E5E7] bg-[#F0F0F2] overflow-hidden flex flex-col cursor-pointer hover:border-[#C4C4C7] transition-all min-w-0"
                                   >
                                     <ProductCardMedia
                                       imageUrl={item.image_url}
@@ -2513,60 +2563,82 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               onSelectStoreSlug={openStore}
             />
 
-            {/* Verified Kenyan Stores Directory */}
+            {/* Verified Storefronts — collapsed by default, searchable at scale */}
             {stores.length > 0 && (
-              <section id="mall-stores-directory" className="space-y-4 pt-5 border-t border-[#EAE4DA]">
-                <div className="flex items-baseline justify-between gap-4">
-                  <div>
-                    <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#0F172A]">
-                      Verified Storefronts
-                    </h2>
-                    <p className="text-xs text-[#64748B] mt-0.5">
-                      Open a store shelf for M-Pesa Till &amp; pickup hours
-                    </p>
+              <section id="mall-stores-directory" className="maze-mall-card space-y-3 p-3 sm:p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-bold tracking-tight text-[#141414]">Verified Storefronts</h2>
+                    <p className="text-xs text-[#7A7A7E] mt-0.5">Find a verified shop and browse its products.</p>
                   </div>
-                  <span className="text-xs font-bold text-[#0F5132] font-mono tabular-nums">
-                    {stores.length} shops
-                  </span>
+                  <button
+                    type="button"
+                    aria-expanded={verifiedStoresOpen}
+                    aria-controls="mall-verified-store-list"
+                    onClick={() => setVerifiedStoresOpen((open) => !open)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#141414] px-3 py-2 text-xs font-semibold text-white hover:bg-black shrink-0"
+                  >
+                    <Store className="h-3.5 w-3.5" />
+                    {stores.length.toLocaleString()} shops
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${verifiedStoresOpen ? 'rotate-180' : ''}`} />
+                  </button>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {stores.slice(0, 9).map((st, stIdx) => {
-                    const stCardTint = [
-                      'bg-[#FFFFFF] border-[#E6DFD3] hover:border-[#0F5132]',
-                      'bg-[#F8FDF9] border-[#CBEBD8] hover:border-[#15803D]',
-                      'bg-[#FFFDF8] border-[#FDE2C8] hover:border-[#E85D04]',
-                    ][stIdx % 3];
-                    return (
-                      <button
-                        key={st.business_id}
-                        type="button"
-                        onClick={() => openStore(st.store_slug)}
-                        className={`text-left rounded-[12px] border p-4 hover:shadow-sm transition-all flex items-start gap-3.5 ${stCardTint}`}
-                      >
-                        <StoreAvatar name={st.shop_name} icon={st.icon} size="md" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <h3 className="text-sm font-bold text-[#0F172A] truncate">
-                              {st.shop_name}
-                            </h3>
-                            <BadgeCheck className="w-3.5 h-3.5 text-[#0F5132] shrink-0" />
+                {verifiedStoresOpen && (
+                  <div id="mall-verified-store-list" className="space-y-3">
+                    <label className="flex min-w-0 items-center gap-2 rounded-xl border border-[#E5E5E7] bg-white px-3 py-2.5">
+                      <Search className="h-4 w-4 shrink-0 text-[#7A7A7E]" />
+                      <input
+                        type="search"
+                        value={verifiedStoreSearch}
+                        onChange={(event) => setVerifiedStoreSearch(event.target.value)}
+                        placeholder="Search verified shops"
+                        aria-label="Search verified shops"
+                        className="min-w-0 flex-1 bg-transparent text-sm text-[#141414] outline-none placeholder:text-[#A1A1AA]"
+                      />
+                      {verifiedStoreSearch && (
+                        <button type="button" onClick={() => setVerifiedStoreSearch('')} aria-label="Clear shop search" className="rounded-md p-1 text-[#7A7A7E] hover:bg-[#F0F0F2]">
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </label>
+                    <div className="max-h-[min(60vh,520px)] overflow-y-auto overscroll-contain divide-y divide-[#E5E5E7] rounded-xl border border-[#E5E5E7] bg-white">
+                      {verifiedStoreResults.length === 0 && verifiedStoreSearch.trim() ? (
+                        <p className="px-4 py-8 text-center text-sm text-[#7A7A7E]">No verified shops match that search.</p>
+                      ) : (
+                        (verifiedStoreSearch.trim() ? verifiedStoreResults : stores).map((store) => (
+                          <div key={store.business_id} className="flex min-w-0 items-center gap-2 p-3">
+                            <button
+                              type="button"
+                              onClick={() => { setVerifiedStoresOpen(false); openStore(store.store_slug); }}
+                              className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left hover:bg-[#F8F8F8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141414]"
+                            >
+                              <StoreAvatar name={store.shop_name} icon={store.icon} size="md" />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <span className="truncate text-sm font-semibold text-[#141414]">{store.shop_name}</span>
+                                  <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-[#22C55E]" />
+                                </span>
+                                <span className="block truncate text-xs text-[#7A7A7E]">{store.business_type} · {store.town}, {store.county}</span>
+                                <span className="mt-1 block text-[11px] font-medium text-[#52525B] tabular-nums">{store.listing_count} products</span>
+                              </span>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-[#7A7A7E]" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void messageVerifiedStore(store)}
+                              disabled={!onMessageStore}
+                              aria-label={`Message ${store.shop_name}`}
+                              title={`Message ${store.shop_name}`}
+                              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E5E5E7] bg-[#F8F8F8] text-[#141414] transition-colors hover:bg-[#F0F0F2] disabled:opacity-40"
+                            >
+                              <MessageCircle className="h-4 w-4" />
+                            </button>
                           </div>
-                          <p className="text-xs text-[#64748B] truncate mt-0.5">
-                            {st.business_type} · {st.town}, {st.county}
-                          </p>
-                          <p className="text-xs font-semibold text-[#0F172A] mt-2 font-mono tabular-nums">
-                            {st.listing_count} items
-                            {st.flash_deal_count > 0 ? ` · ${st.flash_deal_count} promos` : ''}
-                            {st.local_delivery_enabled
-                              ? ` · Delivery ${formatKesAmount(st.local_delivery_fee_kes)}`
-                              : ' · Click & Collect'}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </section>
             )}
           </>
@@ -2755,7 +2827,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <label className="block text-xs font-semibold text-[#111827]">
                         Fulfillment Option
                       </label>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className={canUseLocalDelivery ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"}>
                         <button
                           type="button"
                           onClick={() => setFulfillmentMode('CLICK_COLLECT')}
@@ -2768,6 +2840,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           <Store className="w-3.5 h-3.5" />
                           Click &amp; Collect
                         </button>
+                        {canUseLocalDelivery && (
                         <button
                           type="button"
                           onClick={() => setFulfillmentMode('LOCAL_DELIVERY')}
@@ -2780,6 +2853,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           <Truck className="w-3.5 h-3.5" />
                           Local Delivery
                         </button>
+                        )}
                       </div>
                     </div>
 

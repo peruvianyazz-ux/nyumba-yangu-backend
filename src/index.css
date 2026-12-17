@@ -698,3 +698,40 @@ html[data-maze-theme="dark"] [class*="border-indigo-"] {
 }
 
 
+
+
+/* Scandinavian Maze Mall treatment — scoped to Mall only, never the Business workspace. */
+.maze-mall-scandinavian {
+  background: #f8f8f8;
+  color: #141414;
+}
+.maze-mall-scandinavian .maze-mall-card {
+  background: #f0f0f2;
+  border: 1px solid #e5e5e7;
+  border-radius: 20px;
+  box-shadow: none !important;
+}
+.maze-mall-scandinavian .maze-mall-card-media {
+  background: #f0f0f2 !important;
+  border-color: #e5e5e7 !important;
+}
+.maze-mall-scandinavian article.group {
+  background: #f0f0f2 !important;
+  border-color: #e5e5e7 !important;
+  border-radius: 20px !important;
+  box-shadow: none !important;
+}
+.maze-mall-scandinavian [class*="bg-[#E03A26]"] {
+  background-color: #141414 !important;
+  color: #ffffff !important;
+}
+.maze-mall-scandinavian [class*="text-[#E03A26]"] {
+  color: #141414 !important;
+}
+.maze-mall-scandinavian [class*="border-[#E03A26]"] {
+  border-color: #141414 !important;
+}
+.maze-mall-scandinavian [class*="hover:shadow-"]:hover,
+.maze-mall-scandinavian [class*="shadow-"] {
+  box-shadow: none !important;
+}
