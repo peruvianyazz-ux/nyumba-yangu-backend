@@ -350,9 +350,9 @@ export const ispModule: WorkerModule = {
           policies,
         ] = await Promise.all([
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_plans WHERE business_id = ? AND branch_id = ? ORDER BY active DESC, recurring_fee_minor ASC LIMIT 100`
+            `SELECT * FROM isp_plans WHERE business_id = ? ORDER BY active DESC, recurring_fee_minor ASC LIMIT 100`
           )
-            .bind(businessId, branchId)
+            .bind(businessId)
             .all<IspPlanRecord>(),
           ctx.env.DB.prepare(
             `SELECT * FROM isp_subscribers WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 300`
