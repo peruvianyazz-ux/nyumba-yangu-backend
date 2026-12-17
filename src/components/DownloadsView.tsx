@@ -11,7 +11,6 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { api, resolveApiUrl, type ReleasesInfo } from '../lib/api.ts';
-import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import {
   APP_VERSION,
@@ -176,40 +175,13 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-            <div className="relative rounded-2xl overflow-hidden min-h-[124px] flex items-end border border-[#C9DCF8]">
-              <img
-                src={VISUAL_BANNERS.homePantry}
-                alt="Maze Household Pantry & Budget workspace"
-                className="absolute inset-0 w-full h-full object-cover"
-                referrerPolicy="no-referrer"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0F172A]/90 via-[#0F172A]/45 to-transparent" />
-              <div className="relative z-10 p-4 text-white">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
-                  Maze® Household
-                </p>
-                <p className="text-sm font-bold leading-snug">
-                  Track groceries, bills &amp; Kenyan market prices
-                </p>
-              </div>
+            <div className="rounded-[8px] border border-[#C9DCF8] bg-white p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#1F5FCF]">Maze® Household</p>
+              <p className="mt-1 text-sm font-semibold leading-snug text-[#111827]">Track groceries, bills &amp; Kenyan market prices</p>
             </div>
-
-            <div className="relative rounded-2xl overflow-hidden min-h-[124px] flex items-end border border-[#BCE6C6]">
-              <img
-                src={VISUAL_BANNERS.posCounter}
-                alt="Maze Business POS and Inventory workspace"
-                className="absolute inset-0 w-full h-full object-cover"
-                referrerPolicy="no-referrer"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0B2315]/90 via-[#0B2315]/45 to-transparent" />
-              <div className="relative z-10 p-4 text-white">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">
-                  Maze® Business
-                </p>
-                <p className="text-sm font-bold leading-snug">
-                  Quick POS till, cashier PINs &amp; stock velocity
-                </p>
-              </div>
+            <div className="rounded-[8px] border border-[#BCE6C6] bg-white p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#0F5132]">Maze® Business</p>
+              <p className="mt-1 text-sm font-semibold leading-snug text-[#111827]">Quick POS till, cashier PINs &amp; stock velocity</p>
             </div>
           </div>
 

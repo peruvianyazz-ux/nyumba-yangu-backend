@@ -48,6 +48,10 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   const impressedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    if (slot === 'hero_banner') {
+      setItems([]);
+      return;
+    }
     let cancelled = false;
     fetchSponsoredPlacements({
       slot,
@@ -73,6 +77,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   }, [slot, county, town, vertical, query, lat, lng, limit]);
 
   useEffect(() => {
+    if (slot === 'hero_banner') return;
     for (const item of items) {
       if (impressedIdsRef.current.has(item.campaign_id)) continue;
       impressedIdsRef.current.add(item.campaign_id);
@@ -84,21 +89,19 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     }
   }, [items, surface]);
 
-  if (items.length === 0) {
+  if (slot === 'hero_banner' || items.length === 0) {
     return null;
   }
 
   const sectionTitle =
     heading ||
-    (slot === 'hero_banner'
-      ? 'Sponsored Campaigns'
-      : slot === 'featured_store_row'
-        ? 'Featured Kenyan Stores'
-        : slot === 'featured_event_slot'
-          ? 'Promoted Events'
-          : slot === 'geo_spotlight'
-            ? 'Nearby Local Promotions'
-            : 'Sponsored Offers');
+    (slot === 'featured_store_row'
+      ? 'Featured Kenyan Stores'
+      : slot === 'featured_event_slot'
+        ? 'Promoted Events'
+        : slot === 'geo_spotlight'
+          ? 'Nearby Local Promotions'
+          : 'Sponsored Offers');
 
   const handleCardClick = (item: SponsoredSlotItem) => {
     logAdClick({
@@ -140,11 +143,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
       </div>
 
       <div
-        className={
-          slot === 'hero_banner'
-            ? 'grid grid-cols-1 md:grid-cols-2 gap-3'
-            : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5'
-        }
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
       >
         {items.map((item) => {
           const hasPromoPrice =
@@ -178,7 +177,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
                   )}
                 </div>
 
-                {item.creative_image_url && slot === 'hero_banner' && (
+                {item.creative_image_url && (
                   <img
                     src={item.creative_image_url}
                     alt={item.creative_title}

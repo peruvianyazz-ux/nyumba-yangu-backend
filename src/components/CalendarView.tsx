@@ -41,11 +41,7 @@ import type {
 import { EventsSection } from './EventsSection.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
-import {
-  CONSUMER_GALLERY_BANNERS,
-  SHOWCASE_CATEGORY_TILES,
-  VISUAL_BANNERS,
-} from '../lib/visualAssets.ts';
+import { SHOWCASE_CATEGORY_TILES } from '../lib/visualAssets.ts';
 
 type CalendarPanelTab = 'calendar' | 'products' | 'habits' | 'events';
 type ShareChoice = 'private' | 'username' | 'anonymous';
@@ -719,106 +715,42 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Editorial Pantry Showcase Hero & Quick Controls */}
-      <div className="relative overflow-hidden rounded-3xl border border-[#194EB0]/25 bg-[#0F172A] shadow-md shadow-[#1F5FCF]/10">
-        <img
-          src={VISUAL_BANNERS.homePantry}
-          alt="Organized East African home pantry with fresh produce and kitchen staples"
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-80"
-          referrerPolicy="no-referrer"
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/94 via-[#152B56]/84 to-[#152B56]/35" />
-
-        <div className="relative z-10 p-4 sm:p-5 flex flex-col gap-4">
+      {/* Compact household ledger controls */}
+      <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-3 sm:p-4">
+        <div className="flex flex-col gap-3">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-200">
-                Pantry &amp; Household Ledger
-              </p>
-              <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-white tracking-tight">
-                {MONTH_NAMES[viewMonth]} {viewYear} Household Overview
-              </h2>
-              <p className="mt-0.5 text-xs text-blue-100/90 tabular-nums">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#64748B]">Pantry &amp; Household Ledger</p>
+              <h2 className="mt-1 text-base sm:text-lg font-semibold text-[#111827] tracking-tight">{MONTH_NAMES[viewMonth]} {viewYear} Household Overview</h2>
+              <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
                 {data.products.length} tracked items · {data.purchases.length} purchases logged ·{' '}
                 {(data.subscriptions || []).length} recurring bills · {dailyHabitsDone}/{dailyHabitsTotal} habits today
               </p>
             </div>
-
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { id: 'calendar' as const, label: 'Calendar', icon: <CalendarDays className="w-3.5 h-3.5" /> },
                   { id: 'products' as const, label: 'Product', icon: <Package className="w-3.5 h-3.5" /> },
                   { id: 'habits' as const, label: 'Habits', icon: <Check className="w-3.5 h-3.5" /> },
-                  { id: 'events' as const, label: 'Events', icon: <CalendarDays className="w-3.5 h-3.5 text-amber-300" /> },
+                  { id: 'events' as const, label: 'Events', icon: <CalendarDays className="w-3.5 h-3.5 text-amber-600" /> },
                 ] as const
               ).map((btn) => (
-                <button
-                  key={btn.id}
-                  type="button"
-                  onClick={() => handleSelectPanelTab(btn.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold min-h-[38px] transition-colors ${
-                    panelTab === btn.id
-                      ? 'bg-[#1F5FCF] border-blue-300/60 text-white shadow-sm'
-                      : 'bg-white/12 border-white/25 text-white hover:bg-white/20 backdrop-blur-sm'
-                  }`}
-                >
-                  {btn.icon}
-                  {btn.label}
-                  {btn.id === 'events' && events.length > 0 && (
-                    <span className="ml-0.5 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-bold">
-                      {events.length}
-                    </span>
-                  )}
+                <button key={btn.id} type="button" onClick={() => handleSelectPanelTab(btn.id)} className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] border text-xs font-semibold min-h-[36px] transition-colors ${
+                  panelTab === btn.id ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white shadow-sm' : 'bg-white border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}>
+                  {btn.icon}{btn.label}
+                  {btn.id === 'events' && events.length > 0 && <span className="ml-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">{events.length}</span>}
                 </button>
               ))}
             </div>
           </div>
-
           {!readOnly && (
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/15">
-              <button
-                type="button"
-                onClick={() => openPurchaseModal()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-sm min-h-[38px]"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Record Purchase
-              </button>
-              <button
-                type="button"
-                onClick={openSubscriptionModal}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/30 bg-white/95 text-[#1F5FCF] text-xs font-semibold hover:bg-white min-h-[38px]"
-              >
-                <CreditCard className="w-3.5 h-3.5" />
-                Record Subscription
-              </button>
-              <button
-                type="button"
-                onClick={openDepleteModal}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200/80 bg-white/95 text-[#D92B2B] text-xs font-semibold hover:bg-red-50 min-h-[38px]"
-              >
-                Mark Depleted
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setProductModal({
-                    open: true,
-                    editingName: null,
-                    name: '',
-                    brand: '',
-                    category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
-                    cadence: allCadences[0] || 'Monthly',
-                    image_url: '',
-                    error: '',
-                  })
-                }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/30 bg-white/15 text-white text-xs font-semibold hover:bg-white/25 backdrop-blur-sm min-h-[38px]"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                New Product
-              </button>
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E2E8F0]">
+              <button type="button" onClick={() => openPurchaseModal()} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-sm min-h-[38px]"><Plus className="w-3.5 h-3.5" />Record Purchase</button>
+              <button type="button" onClick={openSubscriptionModal} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white text-[#1F5FCF] text-xs font-semibold hover:bg-[#F8FAFC] min-h-[38px]"><CreditCard className="w-3.5 h-3.5" />Record Subscription</button>
+              <button type="button" onClick={openDepleteModal} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-red-200 bg-white text-[#D92B2B] text-xs font-semibold hover:bg-red-50 min-h-[38px]">Mark Depleted</button>
+              <button type="button" onClick={() => setProductModal({ open: true, editingName: null, name: '', brand: '', category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen', cadence: allCadences[0] || 'Monthly', image_url: '', error: '' })} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white text-[#334155] text-xs font-semibold hover:bg-[#F8FAFC] min-h-[38px]"><Plus className="w-3.5 h-3.5" />New Product</button>
             </div>
           )}
         </div>
@@ -846,60 +778,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 : 'hidden lg:flex lg:col-span-5'
             } bento-glass p-4 sm:p-5 flex-col`}
           >
-            {/* Vibrant Grocery Aisle Showcase Header */}
-            <div className="relative overflow-hidden rounded-2xl bg-[#0F172A] text-white p-4 shadow-sm border border-blue-400/20">
-              <img
-                src={CONSUMER_GALLERY_BANNERS.freshGroceryAisles}
-                alt="Fresh grocery aisles and organized household shelves"
-                className="absolute inset-0 w-full h-full object-cover object-center opacity-75"
-                referrerPolicy="no-referrer"
-              />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45" />
-              <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+            {/* Compact product catalogue controls */}
+            <div className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-sky-300">
-                    Pantry Aisles &amp; Stock
-                  </p>
-                  <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight mt-0.5">
-                    Product Catalog
-                  </h2>
-                  <p className="text-xs text-blue-100/90 mt-0.5 tabular-nums">
-                    {filteredProducts.length} of {data.products.length} items · Active date:{' '}
-                    {formatDisplayDate(selectedIso)}
-                  </p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#64748B]">Pantry Aisles &amp; Stock</p>
+                  <h2 className="text-sm sm:text-base font-semibold text-[#111827] tracking-tight mt-0.5">Product Catalog</h2>
+                  <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">{filteredProducts.length} of {data.products.length} items · Active date: {formatDisplayDate(selectedIso)}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/25 backdrop-blur-md px-3 py-1 text-[11px] font-semibold text-white">
+                  <label className="inline-flex items-center gap-1.5 rounded-[6px] bg-white border border-[#E2E8F0] px-3 py-1.5 text-[11px] font-semibold text-[#475569]">
                     <span>Date:</span>
-                    <input
-                      type="date"
-                      aria-label="Product action date"
-                      value={selectedIso}
-                      onChange={(e) => setDateFromIso(e.target.value)}
-                      className="bg-transparent text-xs font-mono text-white focus:outline-none [color-scheme:dark]"
-                    />
+                    <input type="date" aria-label="Product action date" value={selectedIso} onChange={(e) => setDateFromIso(e.target.value)} className="bg-transparent text-xs font-mono text-[#111827] focus:outline-none" />
                   </label>
-                  {!readOnly && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setProductModal({
-                          open: true,
-                          editingName: null,
-                          name: '',
-                          brand: '',
-                          category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
-                          cadence: allCadences[0] || 'Monthly',
-                          image_url: '',
-                          error: '',
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0 min-h-[36px] shadow-sm border border-blue-300/40"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      New Product
-                    </button>
-                  )}
+                  {!readOnly && <button type="button" onClick={() => setProductModal({ open: true, editingName: null, name: '', brand: '', category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen', cadence: allCadences[0] || 'Monthly', image_url: '', error: '' })} className="inline-flex items-center gap-1 px-3.5 py-2 rounded-[6px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0 min-h-[36px]"><Plus className="w-3.5 h-3.5" />New Product</button>}
                 </div>
               </div>
             </div>

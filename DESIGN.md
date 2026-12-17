@@ -3,6 +3,9 @@
 > **Scope:** Authoritative UI, visual-language, token, layout, and component specification across the entire Maze® platform — **Consumer App ("Maze® — Nyumba Yangu")**, **Maze® Mall (`/marketplace`, `/store/:slug`)**, **Maze® Business (21 Verticals POS + ERP)**, **Personal Finance**, **Executive Admin Console**, **Auth / Onboarding**, **Dual-Mode Messenger & EnergyOrb**, and **Print / Thermal Receipts**.
 >
 > **Core Rule:** Maze intentionally uses **four coordinated visual idioms** tailored to user context rather than forcing one flat style everywhere. Always follow the exact surface rules below when creating or modifying components.
+>
+ 
+> **Owner UI constraint:** No hero banners, splash headers, oversized promotional panels, or banner-style page introductions anywhere in Maze. Keep page entry points compact and functional. Preserve existing workflows, advertising data, and portal-specific navigation; do not turn sponsored placements into page headers.
 
 ---
 
@@ -12,7 +15,7 @@ Maze builds from a single React 19 + Tailwind CSS v4 codebase driven by `VITE_AP
 
 | Surface / Route | App Branding | Visual Idiom | Primary Accent | Page Canvas |
 | :--- | :--- | :--- | :--- | :--- |
-| **Consumer Shell** (`Calendar`, `Purchases`, `Planner`, `Summary`, `Downloads`) | **Maze® — Nyumba Yangu** | **Editorial Photo Hero + Bento** | `#1F5FCF` (Consumer Blue) / `#E03A26` (Nav underline) | `#F4F5F7` (`.warm-bento-canvas`) |
+| **Consumer Shell** (`Calendar`, `Purchases`, `Planner`, `Summary`, `Downloads`) | **Maze® — Nyumba Yangu** | **Compact Editorial Header + Bento** | `#1F5FCF` (Consumer Blue) / `#E03A26` (Nav underline) | `#F4F5F7` (`.warm-bento-canvas`) |
 | **Maze® Mall** (`/marketplace`, `/store/:slug`, `Prices -> Vendors`) | **Maze® Mall** | **Supermarket Red Retail Grid** | `#E03A26` (Hover `#C8321F`) | `#F4F5F7` / `#F6F6F4` |
 | **Community Price Directory** (`Prices` non-vendor subtabs) | **Maze® Prices** | **Warm Parchment Directory** | `#0F5132` (Forest Green) | `#FAF8F4` (`border-[#E6DFD3]`) |
 | **Business Counter & Ledger** (`BusinessApp`, `ERP`, `Personal Finance`, `More`, `Admin`) | **Maze® Business** (or Vertical `appTitle`) | **Actuarial Flat Merchant** | `#0F5132` / `#2EAB48` / `vertical.theme.primaryHex` | `#F4F5F7` / `#F6F7F5` |
@@ -90,7 +93,7 @@ Defined via Google Fonts in `index.html` and mapped in `src/index.css` `@theme`:
 
 ## 4. Complete 21 Business Verticals Theme Registry
 
-Defined in `src/shared/businessVerticals.ts` (`BUSINESS_VERTICALS`). `BusinessApp` dynamically injects `vertical.theme` for active tabs, mobile bottom dock top-indicators, hero gradients, quick actions, and vertical badges.
+Defined in `src/shared/businessVerticals.ts` (`BUSINESS_VERTICALS`). `BusinessApp` injects `vertical.theme` primary/tint tokens for active tabs, mobile bottom dock indicators, quick actions, and vertical badges. Legacy hero-image/gradient fields are retained as catalogue metadata; do not use them for page banners or oversized workspace headers.
 
 | # | Vertical `id` | `gridLabel` | `appTitle` | `primaryHex` | `primaryHoverHex` | `tintTextHex` | `heroDarkHex` | `activeShadowCss` | `purchaseMode` |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -135,7 +138,7 @@ Defined in `src/shared/businessVerticals.ts` (`BUSINESS_VERTICALS`). `BusinessAp
 | **`rounded-[6px]`** | `SyncBadge`, `.maze-action-pill` controls, quick-action tiles (`BusinessApp`), Mall Bag checkout CTA buttons. |
 | **`rounded-[8px]`** | Merchant flat workspace panels, KPI strip container, flat action buttons (`Quick POS`, `Purchases`, `Vendor Market`), Consumer `More` hub cards (`min-h-[92px]`), Claim/Message modals, Booting splash icon (`56x56`). |
 | **`rounded-[10px]` / `rounded-xl` (`12px`)** | `.bento-glass` cards (`10px`), Toast notifications (`rounded-[10px]`), Maze Mall product cards (`rounded-xl`), Mall flyer promo cards (`rounded-[12px]`), POS quick-tap & receipt panels (`rounded-xl`). |
-| **`rounded-2xl` (`16px`) / `rounded-3xl` (`24px`)** | Consumer Photo Hero banners (`rounded-3xl`), Account & Help Modal (`rounded-3xl`), Auth Legal Modal (`rounded-3xl`). |
+| **`rounded-2xl` (`16px`) / `rounded-3xl` (`24px`)** | Consumer compact feature panels (`rounded-[10px]`), Account & Help Modal (`rounded-3xl`), Auth Legal Modal (`rounded-3xl`). |
 | **`rounded-[24px]` / `rounded-[26px]` / `rounded-[28px]`** | `AuthScreen` frosted glass card (`24px` Business, `28px` Consumer); `SupportChatModal` dual-pane obsidian modal (`rounded-[26px]`). |
 | **`rounded-full`** | **Permitted only on:** Consumer Mall category filter chips, Product Card top-left stock/deal pills & quick-add `+` (`w-7 h-7 sm:w-8 sm:h-8`), Consumer mobile `Trip` pill (`bg-[#E03A26]`), `AuthScreen` top-right `Household`/`Business` toggle & primary Auth pill buttons, `EnergyOrb`, `.maze-ig-ring` avatars, Messenger chat bubbles. **Never** use `rounded-full` on Merchant Business rectangular workspace buttons. |
 
@@ -182,7 +185,7 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
   - Container: `rounded-xl border border-[#E5E7EB] bg-white overflow-hidden flex flex-col`.
   - Media Stage: Compact `h-28 sm:h-32` studio container with optional `StoreAvatar` + verified badge, top-left `rounded-full` status pill, and bottom-right `w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#E03A26] text-white` quick-add `+` button (turns `bg-[#15803D]` check when added to Bag).
   - Details: Bold `font-mono tabular-nums` price (`KES`), muted strikethrough `line-through` original price on promos, concise 2-line product title, single-line muted store/location subtitle, and short `"Message"` button (`rounded-[6px]`).
-- **Store Mini-Page (`/store/:slug`) & Bag Drawer:** Flat white/Forest Green (`#0F5132`) store banner with `StoreAvatar`, copyable share link, QR modal (`QrSvgGraphic`), right slide-over Bag drawer with fulfillment/payment selectors (`M-Pesa`, `Cash`, `Pay on Delivery`), and Claim/Message modal (`rounded-[8px]`, `#0F5132` buttons).
+- **Store Mini-Page (`/store/:slug`) & Bag Drawer:** Compact white/Forest Green (`#0F5132`) store identity header with `StoreAvatar` (no oversized cover-image header), copyable share link, QR modal (`QrSvgGraphic`), right slide-over Bag drawer with fulfillment/payment selectors (`M-Pesa`, `Cash`, `Pay on Delivery`), and Claim/Message modal (`rounded-[8px]`, `#0F5132` buttons).
 
 ### B. Sponsored Placements (`SponsoredAdBanner.tsx`, `SponsoredSlotStrip.tsx`)
 - **`row_break` Banner Cadence:** Injected every **18 product cards** in Mall/Vendor feeds. Warm card surface (`#FFFBF7 → #FFF3EB`), top header bar cycling 4 saturated accent headers (`#E03A26`, `#0284C7`, `#15803D`, `#7E22CE`).
@@ -198,7 +201,7 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
 - **Purchases 5-Subtab Workflow:** Dedicated operational tabs covering Restock/Receiving, Supplier Ledger/Credit, Shifts & Z-Reports, Expenses/Supplies, and Vertical-specific Intake (e.g., Fleet Dispatch, Ingredients, Events Ops).
 
 ### D. Consumer Analytical Views (`CalendarView`, `PlannerView`, `PurchasesView`, `SummaryView`, `DownloadsView`, `PersonalFinanceConsole`)
-- **Editorial Photo Hero (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`):** `rounded-3xl bg-[#0F172A] overflow-hidden relative` with full-bleed photo and directional navy gradient overlay `from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45`, crisp white headline, `#1F5FCF` blue CTAs, and `.bento-glass` cards below.
+- **Consumer analytical views (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`):** compact functional section headings and restrained flat panels. No full-bleed hero photos, oversized promotional headers, or banner-style page introductions. Preserve the existing blue Consumer actions and `.bento-glass` data panels.
 - **`PersonalFinanceConsole.tsx`:** Clean clinical slate (`bg-white border border-slate-200 rounded-lg`), 5-column KPI strip, `#0F5132` Export Excel button, `#E03A26` Export PDF button, `tabular-nums` currency tables, and Monte Carlo budget overrun horizontal progress bars.
 
 ### E. Auth Screen (`AuthScreen.tsx`)
