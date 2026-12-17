@@ -293,7 +293,7 @@ test('Events ERP route source keeps resource checks ahead of replay and branch-f
   ];
   for (const route of expected) {
     assert.ok(policies.includes(`"${route}"`), `missing gateway policy: ${route}`);
-    const policyLine = policies.split('\\n').find((line) => line.includes(`"${route}"`));
+    const policyLine = policies.split('\n').find((line) => line.includes(`"${route}"`));
     assert.ok(policyLine?.includes('"branchScope":"none"'), `branch scope must be resolved by the resource handler: ${route}`);
     assert.ok(source.includes(route.slice(route.indexOf('/api/v2/'))), `missing handler: ${route}`);
     if (route.startsWith('POST ')) {
