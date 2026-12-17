@@ -21,6 +21,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import {
@@ -31,7 +32,6 @@ import {
   readJsonBody,
   requireIdempotencyKey,
   resolveBranchId,
-  resolveConsolidatedOrBranchScope,
   resolveBusinessId,
   rethrowDomainError,
   runBatches,
