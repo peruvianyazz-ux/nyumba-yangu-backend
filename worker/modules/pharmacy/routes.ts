@@ -1094,9 +1094,9 @@ export const pharmacyModule: WorkerModule = {
         const prevCtrlRow = await ctx.env.DB.prepare(
           `SELECT COALESCE(SUM(remaining_qty), 0) AS total_bal
            FROM pharmacy_batches
-           WHERE business_id = ? AND medicine_id = ?`
+           WHERE business_id = ? AND branch_id = ? AND medicine_id = ?`
         )
-          .bind(businessId, med.id)
+          .bind(businessId, branchId, med.id)
           .first<{ total_bal: number }>();
         const newBal = Math.max(0, Number(prevCtrlRow?.total_bal || 0)) + initialQty;
         stmts.push(
@@ -1185,9 +1185,9 @@ export const pharmacyModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
 
       const batch = await ctx.env.DB.prepare(
-        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(batchId, businessId)
+        .bind(batchId, businessId, branchId)
         .first<PharmacyBatchRecord>();
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
@@ -1220,8 +1220,8 @@ export const pharmacyModule: WorkerModule = {
 
       await runBatches(ctx.env.DB, [
         ctx.env.DB.prepare(
-          'UPDATE pharmacy_batches SET status = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-        ).bind(nextStatus, nowIso, batch.id, businessId),
+          'UPDATE pharmacy_batches SET status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?'
+        ).bind(nextStatus, nowIso, batch.id, businessId, branchId),
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
@@ -1256,9 +1256,9 @@ export const pharmacyModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
 
       const batch = await ctx.env.DB.prepare(
-        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(batchId, businessId)
+        .bind(batchId, businessId, branchId)
         .first<PharmacyBatchRecord>();
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
@@ -1337,17 +1337,17 @@ export const pharmacyModule: WorkerModule = {
           writeoff.created_at
         ),
         ctx.env.DB.prepare(
-          'UPDATE pharmacy_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-        ).bind(newRemaining, nextStatus, nowIso, batch.id, businessId),
+          'UPDATE pharmacy_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?'
+        ).bind(newRemaining, nextStatus, nowIso, batch.id, businessId, branchId),
       ];
 
       if (med?.dispense_schedule === 'CONTROLLED') {
         const ctrlSumRow = await ctx.env.DB.prepare(
           `SELECT COALESCE(SUM(remaining_qty), 0) AS total_bal
            FROM pharmacy_batches
-           WHERE business_id = ? AND medicine_id = ?`
+           WHERE business_id = ? AND branch_id = ? AND medicine_id = ?`
         )
-          .bind(businessId, med.id)
+          .bind(businessId, branchId, med.id)
           .first<{ total_bal: number }>();
         const balAfter = Math.max(0, Number(ctrlSumRow?.total_bal || 0) - qty);
         stmts.push(
@@ -2715,11 +2715,11 @@ export const pharmacyModule: WorkerModule = {
 
       const coldBatchesRes = await ctx.env.DB.prepare(
         `SELECT id FROM pharmacy_batches
-         WHERE business_id = ? AND storage_condition = 'COLD_CHAIN_2_8C'
+         WHERE business_id = ? AND branch_id = ? AND storage_condition = 'COLD_CHAIN_2_8C'
            AND remaining_qty > 0 AND status IN ('ACTIVE', 'NEAR_EXPIRY')
          LIMIT 100`
       )
-        .bind(businessId)
+        .bind(businessId, branchId)
         .all<{ id: string }>();
       const affectedBatchIds = evalRes.out_of_range
         ? (coldBatchesRes.results || []).map((b) => b.id)
@@ -2781,8 +2781,8 @@ export const pharmacyModule: WorkerModule = {
             ctx.env.DB.prepare(
               `UPDATE pharmacy_batches
                SET status = 'QUARANTINED', updated_at = ?
-               WHERE id = ? AND business_id = ? AND status != 'RECALLED'`
-            ).bind(nowIso, bId, businessId)
+               WHERE id = ? AND business_id = ? AND branch_id = ? AND status != 'RECALLED'`
+            ).bind(nowIso, bId, businessId, branchId)
           );
         }
       }
@@ -2884,9 +2884,9 @@ export const pharmacyModule: WorkerModule = {
       }
 
       const batch = await ctx.env.DB.prepare(
-        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(batchId, businessId)
+        .bind(batchId, businessId, branchId)
         .first<PharmacyBatchRecord>();
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
@@ -2898,11 +2898,11 @@ export const pharmacyModule: WorkerModule = {
          FROM pharmacy_dispense_lines dl
          JOIN pharmacy_dispense_records dr
            ON dr.id = dl.dispense_id AND dr.business_id = dl.business_id
-         WHERE dl.business_id = ? AND dl.batch_id = ?
+         WHERE dl.business_id = ? AND dl.branch_id = ? AND dl.batch_id = ?
          ORDER BY dl.created_at DESC
          LIMIT 250`
       )
-        .bind(businessId, batch.id)
+        .bind(businessId, branchId, batch.id)
         .all<{
           line_id: string;
           dispense_id: string;
@@ -2987,7 +2987,7 @@ export const pharmacyModule: WorkerModule = {
           `UPDATE pharmacy_batches
            SET status = 'RECALLED', recall_id = ?, updated_at = ?
            WHERE id = ? AND business_id = ?`
-        ).bind(recall.id, nowIso, batch.id, businessId),
+        ).bind(recall.id, nowIso, batch.id, businessId, branchId),
         ...notifications.map((n) =>
           ctx.env.DB.prepare(
             `INSERT INTO pharmacy_recall_notifications (
