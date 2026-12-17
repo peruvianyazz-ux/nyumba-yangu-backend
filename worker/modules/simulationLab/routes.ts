@@ -1264,7 +1264,7 @@ export const simulationLabModule: WorkerModule = {
       await ensureSimulationLabSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawTwin = body.twin as BusinessDigitalTwin | undefined;
@@ -1279,9 +1279,12 @@ export const simulationLabModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, body.branch_id ?? rawTwin.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
+      const sanitized = sanitizeDigitalTwin(rawTwin, businessId, branchScope);
+      const idempotencyKey = await scopeSimulationIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'twin:save'
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
-      const sanitized = sanitizeDigitalTwin(rawTwin, businessId, branchScope);
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
       const twinId = `twin_${businessId}_${branchScope}`;
@@ -1350,9 +1353,8 @@ export const simulationLabModule: WorkerModule = {
     router.get('/api/v2/simulation-lab/scenarios', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchScope = url.searchParams.get('branch_id')
-        ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
-        : (resolveScopeBranch(ctx, null), null);
+      const resolvedScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      const branchScope = resolvedScope === '__consolidated__' ? null : resolvedScope;
       requirePermission(ctx, 'reports.view', branchScope && branchScope !== '__consolidated__' ? branchScope : undefined);
       await ensureSimulationLabSchema(env.DB, env);
 
@@ -1425,7 +1427,7 @@ export const simulationLabModule: WorkerModule = {
       await ensureSimulationLabSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const name = cleanText(body.name, 120);
@@ -1440,6 +1442,9 @@ export const simulationLabModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
+      const idempotencyKey = await scopeSimulationIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'scenarios:create'
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
       const seed = Math.trunc(Number(body.seed ?? 20260401)) || 20260401;
@@ -1571,15 +1576,17 @@ export const simulationLabModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'NOT_FOUND', 'Simulation scenario not found.');
       }
+      const branchScope = resolveScopeBranch(ctx, existing.branch_id);
       requirePermission(
         ctx,
         'reports.view',
-        existing.branch_id && existing.branch_id !== '*' && existing.branch_id !== '__consolidated__'
-          ? existing.branch_id
-          : undefined
+        branchScope === '__consolidated__' ? undefined : branchScope
       );
 
-      const idemKey = extractIdempotencyKey(request, {});
+      const rawIdemKey = extractIdempotencyKey(request, {});
+      const idemKey = rawIdemKey
+        ? await scopeSimulationIdempotencyKey(rawIdemKey, businessId, branchScope, 'scenarios:delete', scenarioId)
+        : null;
       if (idemKey) {
         const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
         if (replay) return jsonResponse(replay, 200);
@@ -1588,10 +1595,9 @@ export const simulationLabModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const responsePayload = { ok: true, deleted_id: scenarioId };
       const stmts: D1Statement[] = [
-        env.DB.prepare(`DELETE FROM simulation_scenarios WHERE id = ? AND business_id = ?`).bind(
-          scenarioId,
-          businessId
-        ),
+        env.DB.prepare(
+          `DELETE FROM simulation_scenarios WHERE id = ? AND business_id = ? AND branch_id = ?`
+        ).bind(scenarioId, businessId, existing.branch_id),
       ];
       if (idemKey) {
         stmts.push(
