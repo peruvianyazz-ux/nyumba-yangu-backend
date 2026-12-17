@@ -91,6 +91,13 @@ function assertResourceBranch(authorizedBranchId: string, resourceBranchId: unkn
   }
 }
 
+async function assertCostAccountingSkuBranch(db: Env['DB'], businessId: string, skuId: string | null, branchId: string): Promise<void> {
+  if (!skuId) return;
+  const row = await db.prepare('SELECT branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, skuId).first<{ branch_id: string | null }>();
+  if (row) assertResourceBranch(branchId, row.branch_id, 'SKU');
+}
+
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text();
   if (!text.trim()) return {};
@@ -1392,6 +1399,13 @@ export const costAccountingModule: WorkerModule = {
       const existingJob = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND job_code = ? LIMIT 1')
         .bind(businessId, jobCode.toUpperCase()).first<{ branch_id: string }>();
       if (existingJob) assertResourceBranch(branchId, existingJob.branch_id, 'Existing cost job');
+      const customerId = cleanText(body.customer_id, 64);
+      if (customerId) {
+        const customer = await env.DB.prepare('SELECT branch_id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, customerId).first<{ branch_id: string | null }>();
+        if (!customer) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.');
+        assertResourceBranch(branchId, customer.branch_id, 'Customer');
+      }
       const costCentreId = cleanText(body.cost_centre_id, 64);
       if (costCentreId) {
         const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1410,7 +1424,7 @@ export const costAccountingModule: WorkerModule = {
         cost_centre_id: costCentreId,
         job_code: jobCode.toUpperCase(),
         name,
-        customer_id: cleanText(body.customer_id, 64),
+        customer_id: customerId,
         status,
         contract_price_minor: Math.max(0, toInt(body.contract_price_minor)),
         budget_material_minor: Math.max(0, toInt(body.budget_material_minor)),
@@ -1787,6 +1801,13 @@ export const costAccountingModule: WorkerModule = {
             .bind(businessId, target.target_id).first<{ branch_id: string }>();
           if (!job) throw new GuardError(404, 'JOB_NOT_FOUND', 'ABC allocation job target not found.');
           assertResourceBranch(branchId, job.branch_id, 'ABC allocation job target');
+        } else if (target.target_type === 'PRODUCT') {
+          await assertCostAccountingSkuBranch(env.DB, businessId, target.target_id, branchId);
+        } else if (target.target_type === 'CUSTOMER') {
+          const customer = await env.DB.prepare('SELECT branch_id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, target.target_id).first<{ branch_id: string | null }>();
+          if (!customer) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'ABC allocation customer target not found.');
+          assertResourceBranch(branchId, customer.branch_id, 'ABC allocation customer target');
         } else if (target.target_type === 'DEPARTMENT') {
           const department = await env.DB.prepare('SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1')
             .bind(businessId, target.target_id).first<{ branch_id: string | null }>();
@@ -1949,6 +1970,7 @@ export const costAccountingModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_CARD', 'sku_id and sku_name are required.');
       }
 
+      await assertCostAccountingSkuBranch(env.DB, businessId, skuId, branchId);
       const cardId = cleanId(body.id, 'scc');
       const nowIso = new Date().toISOString();
       const effectiveFrom = cleanText(body.effective_from, 10) || nowIso.slice(0, 10);
@@ -2488,6 +2510,7 @@ export const costAccountingModule: WorkerModule = {
         tax_rate_bps: taxRateBps,
       });
 
+      await assertCostAccountingSkuBranch(env.DB, businessId, cleanText(body.sku_id, 64), fromBranchId);
       const transferId = cleanId(body.id, 'btp');
       const description =
         cleanText(body.description, 200) || `Inter-branch transfer ${fromBranchId} -> ${toBranchId}`;
