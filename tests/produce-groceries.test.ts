@@ -639,6 +639,12 @@ test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions rejec
     ) VALUES ('recipe_branch_b', ?, 'branch_b', 'bom_branch_b', 'dish_sku_b', 'DISH-B', 'Branch B Pilau',
       'recipe-branch-b', ?, ?)`).run('biz_food_actions', now, now);
 
+    sqlite.prepare(`INSERT INTO food_recipes (
+      id, business_id, branch_id, bom_id, dish_sku_id, dish_code, dish_name,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('recipe_main', ?, 'main', 'bom_main', 'dish_sku_main', 'DISH-M', 'Main Branch Pilau',
+      'recipe-main', ?, ?)`).run('biz_food_actions', now, now);
+
     sqlite.prepare(`INSERT INTO food_orders (
       id, business_id, branch_id, order_no, order_date, idempotency_key, created_at, updated_at
     ) VALUES ('order_branch_b', ?, 'branch_b', 'ORD-B-001', '2026-12-17', 'order-b', ?, ?)`)
@@ -709,6 +715,18 @@ test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions rejec
       qty_milli: 1000, unit_cost_minor: 10000,
     }, 'food-foreign-wastage');
     assert.equal(foreignWastage.status, 404);
+
+    const foreignRecipe = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/recipes', {
+      branch_id: 'main', dish_name: 'Foreign Ingredient Recipe',
+      ingredients: [{ material_sku_id: 'ingredient_branch_b', qty_per_batch_milli: 1000 }],
+    }, 'food-foreign-recipe');
+    assert.equal(foreignRecipe.status, 404);
+
+    const foreignOrder = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/orders', {
+      branch_id: 'main', reservation_id: 'reservation_branch_b',
+      lines: [{ item_type: 'RECIPE', recipe_id: 'recipe_main', qty: 1 }],
+    }, 'food-foreign-order');
+    assert.equal(foreignOrder.status, 404);
 
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM food_wastage_events WHERE business_id = ?')
       .get('biz_food_actions') as { count: number }).count, 0);
