@@ -103,7 +103,7 @@ function seedEquipmentRentalTenant(
 ) {
   const nowIso = new Date().toISOString();
   const nowSec = Math.floor(Date.now() / 1000);
-  const shopName = `${opts.username} Chemist`;
+  const shopName = `${opts.username} Tool Rental`;
   const vendorProfile = JSON.stringify({
     shop_name: shopName,
     county: 'Nairobi',
@@ -210,16 +210,22 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
   const env = createMigratedTestEnv();
   const sqlite = env.DB as unknown as DatabaseSync;
   try {
-    const { token, businessId } = seedEquipmentRentalTenant(sqlite);
+    const token = 'tok_equipment_rental_authz';
+    const businessId = 'biz_equipment_rental_authz';
+    seedEquipmentRentalTenant(sqlite, { uid: businessId, username: 'equipment_rental_authz', token });
     const now = new Date().toISOString();
     const today = now.slice(0, 10);
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     sqlite.prepare(`
-      INSERT INTO branches (id, business_id, name, branch_code, active, created_at, updated_at)
-      VALUES (?, ?, ?, ?, 1, ?, ?)
-    `).run('branch_b', businessId, 'Branch B', 'BR-B', now, now);
-    sqlite.prepare('UPDATE vendor_profiles SET branch_ids_json = ? WHERE business_id = ?')
-      .run(JSON.stringify(['main', 'branch_b']), businessId);
+      INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?)
+    `).run(businessId, 'branch_b', `ent_${businessId}`, 'BR-B', 'Branch B', now, now);
+    const userProfile = JSON.parse(
+      (sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get(businessId) as { vendor_profile: string }).vendor_profile
+    ) as Record<string, unknown>;
+    userProfile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(userProfile), businessId);
 
     const mainEquipment = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/equipment', {
       id: 'eq_main',
