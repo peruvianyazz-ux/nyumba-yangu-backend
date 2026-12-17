@@ -55,6 +55,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -76,6 +77,11 @@ import {
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
+
+function scopeHlkfIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const scope = cleanText(branchId, 64) || 'main';
+  return `hlkf:${operation}:${scope}:${rawKey}`;
+}
 
 function genCode(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
@@ -323,10 +329,17 @@ async function loadSnapshotData(
   branchFilter: string | null,
   actorUid: string
 ) {
-  const policies = await ensureHlkfPolicySeeds(db, businessId, actorUid);
+  const allPolicies = await ensureHlkfPolicySeeds(db, businessId, actorUid);
+  const policies = branchFilter
+    ? allPolicies.filter((rule) => rule.branch_id === branchFilter || rule.branch_id === 'main' || rule.branch_id === '*')
+    : allPolicies;
   const asOf = todayIsoDate();
   const branchClause = branchFilter ? 'AND branch_id = ?' : '';
   const branchParams = branchFilter ? [businessId, branchFilter] : [businessId];
+  const componentBranchClause = branchFilter ? 'AND s.branch_id = ?' : '';
+  const componentParams = branchFilter ? [businessId, branchFilter] : [businessId];
+  const stockBranchClause = branchFilter ? 'AND l.branch_id = ?' : '';
+  const skuParams = branchFilter ? [branchFilter, businessId] : [businessId];
 
   const [
     rollsRes,
@@ -381,9 +394,11 @@ async function loadSnapshotData(
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT * FROM kitchen_set_components WHERE business_id = ? ORDER BY line_no ASC LIMIT 400`
+        `SELECT c.* FROM kitchen_set_components c
+         JOIN kitchen_set_definitions s ON s.id = c.set_id AND s.business_id = c.business_id
+         WHERE c.business_id = ? ${componentBranchClause} ORDER BY c.line_no ASC LIMIT 400`
       )
-      .bind(businessId)
+      .bind(...componentParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] })),
     db
@@ -409,42 +424,42 @@ async function loadSnapshotData(
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT * FROM production_orders WHERE business_id = ? ORDER BY order_date DESC, created_at DESC LIMIT 120`
+        `SELECT * FROM production_orders WHERE business_id = ? ${branchClause} ORDER BY order_date DESC, created_at DESC LIMIT 120`
       )
-      .bind(businessId)
+      .bind(...branchParams)
       .all<ProductionOrderRecord>()
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT * FROM production_cost_variances WHERE business_id = ? ORDER BY entry_date DESC LIMIT 120`
+        `SELECT * FROM production_cost_variances WHERE business_id = ? ${branchClause} ORDER BY entry_date DESC LIMIT 120`
       )
-      .bind(businessId)
+      .bind(...branchParams)
       .all<ProductionCostVarianceRecord>()
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT * FROM projects WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100`
+        `SELECT * FROM projects WHERE business_id = ? ${branchClause} ORDER BY updated_at DESC LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...branchParams)
       .all<ProjectRecord>()
       .catch(() => ({ results: [] })),
     db
       .prepare(
         `SELECT s.id, s.sku_code, s.name, s.category, s.unit, s.sell_price_minor, s.cost_price_minor,
-                COALESCE((SELECT SUM(qty) FROM vendor_stock_levels l WHERE l.business_id = s.business_id AND l.sku_id = s.id AND l.deleted_at IS NULL), 0) AS total_stock_qty
+                COALESCE((SELECT SUM(qty) FROM vendor_stock_levels l WHERE l.business_id = s.business_id AND l.sku_id = s.id AND l.deleted_at IS NULL ${stockBranchClause}), 0) AS total_stock_qty
          FROM vendor_skus s
          WHERE s.business_id = ? AND s.deleted_at IS NULL
          ORDER BY s.updated_at DESC
          LIMIT 200`
       )
-      .bind(businessId)
+      .bind(...skuParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT id, name, branch_code FROM branches WHERE business_id = ? ORDER BY created_at ASC LIMIT 40`
+        `SELECT id, name, branch_code FROM branches WHERE business_id = ? ${branchFilter ? 'AND id = ?' : ''} ORDER BY created_at ASC LIMIT 40`
       )
-      .bind(businessId)
+      .bind(...branchParams)
       .all<{ id: string; name: string; branch_code?: string }>()
       .catch(() => ({ results: [] })),
   ]);
