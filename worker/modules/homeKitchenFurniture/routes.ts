@@ -623,9 +623,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     // 1. Bootstrap full snapshot
     router.get('/api/v2/home-kitchen-furniture/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchScope === '__consolidated__' ? null : branchScope;
       const actorUid = effectiveActorUid(ctx);
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const data = await loadSnapshotData(env.DB, businessId, branchFilter, actorUid);
@@ -635,9 +636,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     // 2. Reports endpoint (Profitability + Manufacturing Variances + Yield + Breakage)
     router.get('/api/v2/home-kitchen-furniture/reports', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchScope === '__consolidated__' ? null : branchScope;
       const data = await loadSnapshotData(env.DB, businessId, branchFilter, effectiveActorUid(ctx));
       return jsonResponse({ ok: true, business_id: businessId, report: data.report });
     });
