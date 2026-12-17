@@ -84,10 +84,7 @@ export const workflowsModule: WorkerModule = {
       requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
 
       const workflowCode = cleanText(body.workflow_code, 64)?.toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
       const name = cleanText(body.name, 140);
@@ -111,6 +108,7 @@ export const workflowsModule: WorkerModule = {
       }
 
       const branchId = cleanText(body.branch_id, 48) || '*';
+      if (branchId !== '*') resolveBranchId(ctx, branchId);
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
@@ -123,6 +121,19 @@ export const workflowsModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const workflowId = cleanText(body.id, 64) || nextId('wf');
+      const existingWorkflow = await env.DB.prepare(
+        'SELECT business_id FROM workflow_definitions WHERE id = ? LIMIT 1'
+      ).bind(workflowId).first<{ business_id: string }>();
+      if (existingWorkflow && existingWorkflow.business_id !== businessId) {
+        throw new GuardError(409, 'WORKFLOW_ID_CONFLICT', 'Workflow ID already belongs to another business.');
+      }
+      const workflowCodeConflict = await env.DB.prepare(
+        'SELECT id FROM workflow_definitions WHERE business_id = ? AND workflow_code = ? AND branch_id = ? AND effective_from = ? LIMIT 1'
+      ).bind(businessId, workflowCode, branchId, effectiveFrom).first<{ id: string }>();
+      if (workflowCodeConflict && workflowCodeConflict.id !== workflowId) {
+        throw new GuardError(409, 'WORKFLOW_CODE_CONFLICT', 'Workflow code already exists for this branch and effective date.');
+      }
+      const idempotencyKey = `${branchId}:workflows:definitions:${clientIdempotencyKey}`;
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === false || body.active === 0 ? 0 : 1;
@@ -166,6 +177,9 @@ export const workflowsModule: WorkerModule = {
           updated_at: nowIso,
         };
       });
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const defRecord: WorkflowDefinitionRecord = {
         id: workflowId,
@@ -343,11 +357,11 @@ export const workflowsModule: WorkerModule = {
 
     router.post('/api/v2/workflows/instances', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = `${branchId}:workflows:instances:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
@@ -420,7 +434,10 @@ export const workflowsModule: WorkerModule = {
       requirePermission(ctx, 'purchases.approve');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = extractIdempotencyKey(request, body);
+      const rawIdempotencyKey = extractIdempotencyKey(request, body);
+      const idempotencyKey = rawIdempotencyKey
+        ? `${businessId}:workflows:escalate-due:${rawIdempotencyKey}`
+        : '';
       if (idempotencyKey) {
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
