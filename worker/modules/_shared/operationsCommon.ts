@@ -855,8 +855,16 @@ export const engineSwitchesModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 16) || todayIsoDate();
-      const allRows = await loadBusinessSwitches(env.DB, businessId);
-      const rows = allRows.filter((row) => row.branch_id === '*' || row.branch_id === branchId);
+      await loadBusinessSwitches(env.DB, businessId);
+      const rowsRes = await env.DB.prepare(
+        `SELECT id, business_id, branch_id, engine_key, vertical_id, enabled,
+                effective_from, effective_to, verification_status, config_json, notes,
+                updated_by, created_at, updated_at
+         FROM engine_feature_switches
+         WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')
+         ORDER BY effective_from DESC LIMIT 60`
+      ).bind(businessId, branchId).all<EngineFeatureSwitchRecord>();
+      const rows = rowsRes.results || [];
       const keys: ReusableEngineKey[] = ['FULFILLMENT', 'BOM_PRODUCTION', 'PROJECTS'];
       const effective: Record<ReusableEngineKey, ResolvedEngineState> = {
         FULFILLMENT: resolveEffectiveEngineSwitch(rows, {
