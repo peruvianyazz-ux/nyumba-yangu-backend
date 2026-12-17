@@ -700,20 +700,53 @@ export const priceIntelligenceModule: WorkerModule = {
     // 4. Record Price Observation (Seller / Business POS or Listing update; triggers price_alert_eval job)
     router.post('/api/v2/price-intelligence/observations', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const actorScope = resolveConsolidatedOrBranchScope(ctx, null);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const canonicalId = cleanText(body.canonical_id, 96);
       const shopName = cleanText(body.shop_name, 120) || ctx.username;
       if (!canonicalId) {
         throw new GuardError(400, 'MISSING_CANONICAL_ID', 'canonical_id is required.');
       }
+      const canonical = await env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1')
+        .bind(canonicalId)
+        .first<{ id: string }>();
+      if (!canonical) throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
+
+      const listingId = cleanText(body.listing_id, 96);
+      if (listingId) {
+        const [networkListing, legacyListing] = await Promise.all([
+          env.DB.prepare(
+            `SELECT business_id, branch_id, canonical_id FROM commerce_network_listings
+             WHERE id = ? AND business_id = ? LIMIT 1`
+          ).bind(listingId, businessId).first<{ business_id: string; branch_id: string; canonical_id: string }>(),
+          env.DB.prepare(
+            `SELECT id FROM vendor_listings WHERE id = ? AND vendor_uid = ? LIMIT 1`
+          ).bind(listingId, businessId).first<{ id: string }>(),
+        ]);
+        if (!networkListing && !legacyListing) {
+          throw new GuardError(404, 'LISTING_NOT_FOUND', 'Listing does not exist for this business.');
+        }
+        if (networkListing && networkListing.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Listing belongs to another branch.');
+        }
+        if (networkListing && networkListing.canonical_id !== canonicalId) {
+          throw new GuardError(400, 'LISTING_CANONICAL_MISMATCH', 'Observation canonical_id does not match the listing.');
+        }
+        if (legacyListing && actorScope !== '__consolidated__') {
+          throw new GuardError(403, 'FORBIDDEN', 'Legacy business-wide listings can only be updated by an unscoped business owner.');
+        }
+      }
+
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'observations:create', listingId || canonicalId
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const priceMinor = Math.trunc(Number(body.price_minor));
       if (!Number.isFinite(priceMinor) || priceMinor < 0) {
@@ -746,7 +779,6 @@ export const priceIntelligenceModule: WorkerModule = {
         ? sourceRaw
         : 'LISTING_UPDATE';
 
-      const listingId = cleanText(body.listing_id, 96);
       const county = cleanText(body.county, 64);
       const town = cleanText(body.town, 64);
       const reportedQty =
@@ -799,8 +831,8 @@ export const priceIntelligenceModule: WorkerModule = {
                  reported_available_qty = COALESCE(?, reported_available_qty),
                  last_price_verified_at = ?,
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(priceMinor, promoPriceMinor, reportedQty, observedAt, nowIso, listingId, businessId)
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(priceMinor, promoPriceMinor, reportedQty, observedAt, nowIso, listingId, businessId, branchId)
         );
         stmts.push(
           env.DB.prepare(
