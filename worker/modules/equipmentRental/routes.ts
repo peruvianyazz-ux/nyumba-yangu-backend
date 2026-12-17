@@ -1051,10 +1051,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const equipmentId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, equipmentId)
@@ -1062,12 +1058,23 @@ export const equipmentRentalModule: WorkerModule = {
       if (!eq) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
       }
-      requirePermission(ctx, 'ledger.post', eq.branch_id);
+      const branchId = resolveBranchId(ctx, eq.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `equipment-link-fixed-asset:${eq.id}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
-      const requestedFaId = cleanText(body.fixed_asset_id, 64);
+      const requestedFaId = cleanText(body.fixed_asset_id, 64) || eq.fixed_asset_id;
+      if (eq.fixed_asset_id && requestedFaId && eq.fixed_asset_id !== requestedFaId) {
+        throw new GuardError(409, 'FIXED_ASSET_ALREADY_LINKED', 'Equipment is already linked to a different Fixed Asset.');
+      }
 
       const statements: D1Statement[] = [];
       let fixedAssetSummary: RentalFixedAssetSummary | null = null;
@@ -1081,15 +1088,23 @@ export const equipmentRentalModule: WorkerModule = {
         if (!existingFa) {
           throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Selected Fixed Asset record not found.');
         }
+        if (String(existingFa.branch_id || 'main') !== branchId) {
+          try {
+            resolveBranchId(ctx, String(existingFa.branch_id || 'main'));
+          } catch {
+            throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Selected Fixed Asset record not found in this branch.');
+          }
+          throw new GuardError(409, 'FIXED_ASSET_BRANCH_CONFLICT', 'Rental equipment and its Fixed Asset must belong to the same branch.');
+        }
         fixedAssetSummary = normalizeFixedAssetSummary(existingFa);
         statements.push(
           env.DB
             .prepare(
               `UPDATE fixed_assets
                SET serial_no = COALESCE(serial_no, ?), updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(eq.serial_no, nowIso, businessId, requestedFaId)
+            .bind(eq.serial_no, nowIso, businessId, branchId, requestedFaId)
         );
       } else {
         const costMinor = Math.max(
@@ -1161,13 +1176,14 @@ export const equipmentRentalModule: WorkerModule = {
              SET fixed_asset_id = ?,
                  purchase_cost_minor = CASE WHEN purchase_cost_minor <= 0 THEN ? ELSE purchase_cost_minor END,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
           .bind(
             linkedFaId,
             fixedAssetSummary?.cost_minor ?? eq.purchase_cost_minor,
             nowIso,
             businessId,
+            branchId,
             eq.id
           )
       );
