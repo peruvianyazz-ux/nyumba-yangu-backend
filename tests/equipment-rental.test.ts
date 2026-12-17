@@ -399,14 +399,14 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
     assert.equal(branchBMeterLog.status, 201, 'same raw meter idempotency key must be isolated by branch');
 
     const localMaintenance = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/maintenance', {
-      id: 'maint_main',
       equipment_id: mainEquipmentId, maintenance_type: 'PREVENTIVE', status: 'SCHEDULED',
       description: 'Routine branch maintenance', parts_cost_minor: 0, labor_cost_minor: 0,
     }, { idemKey: 'local-maintenance', staffId: 'stf_rental_manager_main', staffRole: 'manager' });
     assert.equal(localMaintenance.status, 201);
+    const localMaintenanceId = (localMaintenance.json.maintenance as { id: string }).id;
 
     const crossBranchMaintenanceIdReuse = await apiCall(env, token, 'POST', '/api/v2/equipment-rental/maintenance', {
-      id: 'maint_main',
+      id: localMaintenanceId,
       equipment_id: branchBEquipmentId,
       maintenance_type: 'PREVENTIVE',
       status: 'SCHEDULED',
