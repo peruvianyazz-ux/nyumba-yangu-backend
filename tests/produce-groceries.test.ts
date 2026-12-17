@@ -759,7 +759,7 @@ test('Produce policy IDs and grade configuration enforce branch versus consolida
       WHERE business_id = ? AND staff_id = ?`).run('biz_produce_scope', 'stf_produce_branch');
 
     const branchPolicy = await apiCall(env, 'tok_produce_scope', 'POST', '/api/v2/produce/policies', {
-      id: 'policy_branch_b', branch_id: 'branch_b', rule_key: 'MIN_GRADE_PRICE_BPS', value_int: 100,
+      id: 'policy_branch_b', branch_id: 'branch_b', rule_key: 'DEFAULT_SHELF_LIFE_DAYS', value_int: 100,
     }, 'produce-policy-branch-b');
     assert.equal(branchPolicy.status, 200);
 
@@ -773,7 +773,7 @@ test('Produce policy IDs and grade configuration enforce branch versus consolida
       method: 'POST',
       headers: staffHeaders,
       body: JSON.stringify({
-        id: 'policy_branch_b', branch_id: 'main', rule_key: 'MIN_GRADE_PRICE_BPS', value_int: 999,
+        id: 'policy_branch_b', branch_id: 'main', rule_key: 'DEFAULT_SHELF_LIFE_DAYS', value_int: 999,
       }),
     }), env);
     assert.equal(staffPolicyResponse.status, 404);
@@ -792,7 +792,7 @@ test('Produce policy IDs and grade configuration enforce branch versus consolida
       method: 'POST',
       headers: globalPolicyHeaders,
       body: JSON.stringify({
-        branch_id: '*', rule_key: 'MIN_GRADE_PRICE_BPS', value_int: 200,
+        branch_id: '*', rule_key: 'DEFAULT_SHELF_LIFE_DAYS', value_int: 200,
       }),
     }), env);
     assert.equal(globalPolicyResponse.status, 403);
