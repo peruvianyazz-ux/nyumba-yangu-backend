@@ -1179,7 +1179,7 @@ export const pharmacyModule: WorkerModule = {
       const batchId = cleanText(ctx.params.id, 64);
       const body = (await readJsonBody(ctx.request)) as { status?: 'QUARANTINED' | 'ACTIVE' };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-      const scopedIdem = scopePharmacyIdempotencyKey('batch-status:${batchId}', branchId, idempotencyKey);
+      const scopedIdem = scopePharmacyIdempotencyKey(`batch-status:${batchId}`, branchId, idempotencyKey);
 
       const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
@@ -1250,7 +1250,7 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-      const scopedIdem = scopePharmacyIdempotencyKey('batch-writeoff:${batchId}', branchId, idempotencyKey);
+      const scopedIdem = scopePharmacyIdempotencyKey(`batch-writeoff:${batchId}`, branchId, idempotencyKey);
 
       const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
@@ -2821,7 +2821,7 @@ export const pharmacyModule: WorkerModule = {
       }
       const body = (await readJsonBody(ctx.request)) as { corrective_action?: string };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-      const scopedIdem = scopePharmacyIdempotencyKey('cold-chain-ack:${logId}', branchId, idempotencyKey);
+      const scopedIdem = scopePharmacyIdempotencyKey(`cold-chain-ack:${logId}`, branchId, idempotencyKey);
 
       const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
@@ -2847,7 +2847,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_cold_chain_logs',
           logId,
           resp,
@@ -3021,7 +3021,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_recalls',
           recall.id,
           resp,
@@ -3051,7 +3051,7 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-      const scopedIdem = scopePharmacyIdempotencyKey('recall-notification:${recallId}:${notifId}', branchId, idempotencyKey);
+      const scopedIdem = scopePharmacyIdempotencyKey(`recall-notification:${recallId}:${notifId}`, branchId, idempotencyKey);
 
       const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
