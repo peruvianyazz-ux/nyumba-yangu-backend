@@ -23,6 +23,13 @@ test('consumer page photography is kept out of hero/banner presentation', () => 
     assert.ok(css.includes(`[alt="${alt}"]`), `${alt} has an explicit compact-panel treatment`);
   }
 
+  const mall = fs.readFileSync(
+    path.join(root, 'src/components/MarketplaceMallView.tsx'),
+    'utf8'
+  );
+  assert.match(mall, /storeDetail\.banner_image_url/);
+  assert.ok(css.includes('> div[class~="h-44"]'), 'shop cover image is not rendered as a page header');
+
   const sponsoredSlot = fs.readFileSync(
     path.join(root, 'src/components/adMarketplace/SponsoredSlotStrip.tsx'),
     'utf8'
