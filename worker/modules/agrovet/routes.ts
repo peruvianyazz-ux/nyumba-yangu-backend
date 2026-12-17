@@ -2025,14 +2025,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/farmers', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'sales.create');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'sales.create', branchId);
 
         const fullName = cleanText(body.full_name, 100);
         if (!fullName) {
@@ -2050,7 +2047,16 @@ export const agrovetModule: WorkerModule = {
           if (!existing) {
             throw new GuardError(404, 'FARMER_NOT_FOUND', 'Farmer record not found.');
           }
+          assertAgrovetBranchMatch(auth, existing.branch_id, branchId, 'Farmer');
         }
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          existing ? `farmer:${existing.id}` : 'farmer:create',
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         const nowIso = new Date().toISOString();
         const farmerId = existing ? existing.id : nextId('agfrm');
@@ -2077,7 +2083,7 @@ export const agrovetModule: WorkerModule = {
         const farmerRecord: AgrovetFarmerRecord = {
           id: farmerId,
           business_id: businessId,
-          branch_id: branchId,
+          branch_id: existing?.branch_id || branchId,
           farmer_no: farmerNo,
           full_name: fullName,
           phone,
@@ -2105,7 +2111,7 @@ export const agrovetModule: WorkerModule = {
                 full_name = ?, phone = ?, national_id_or_ref = ?, ward_location = ?,
                 farm_size_acres_x100 = ?, primary_crops = ?, preferred_season = ?,
                 expected_harvest_date = ?, credit_limit_minor = ?, status = ?, notes = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               farmerRecord.full_name,
               farmerRecord.phone,
@@ -2120,6 +2126,7 @@ export const agrovetModule: WorkerModule = {
               farmerRecord.notes,
               farmerRecord.updated_at,
               businessId,
+              branchId,
               farmerRecord.id
             )
           : ctx.env.DB.prepare(
