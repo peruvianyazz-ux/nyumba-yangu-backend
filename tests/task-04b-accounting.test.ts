@@ -846,3 +846,40 @@ test('04B-2: daily, monthly and annual closes are recorded only for the authenti
     { business_id: 'biz_b', status: 'LOCKED' },
   ]);
 });
+
+
+test('04B-2: inter-branch journals require authorization for both participating branches', async () => {
+  const { sqlite, env } = seedTwoTenants();
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+     VALUES ('biz_a', 'br_west', 'ent_biz_a', 'WEST', 'West', 0, 1, ?, ?)`
+  ).run(nowIso, nowIso);
+
+  seedTestStaff(sqlite, { businessId: 'biz_a', staffId: 'stf_west_interbranch', role: 'manager' });
+  sqlite.prepare(
+    "UPDATE role_assignments SET scope_type = 'branch', scope_id = 'br_west' WHERE staff_id = ?"
+  ).run('stf_west_interbranch');
+  const headers = await signStaffHeaders(env, {
+    Authorization: 'Bearer tok_a',
+    'x-staff-id': 'stf_west_interbranch',
+  });
+  const beforeA = snapshot(sqlite, 'biz_a');
+  const beforeB = snapshot(sqlite, 'biz_b');
+
+  const denied = await apiJson(env, 'tok_a', '/api/v2/accounting/journals/inter-branch', {
+    method: 'POST',
+    headers: { ...headers, 'Idempotency-Key': 'interbranch-cross-scope' },
+    body: {
+      from_branch_id: 'br_west',
+      to_branch_id: 'main',
+      transfer_id: 'transfer-cross-scope',
+      amount_minor: 5000,
+      from_account_code: '1010',
+      to_account_code: '1010',
+    },
+  });
+  assert.equal(denied.status, 403, JSON.stringify(denied.data));
+  assert.deepEqual(snapshot(sqlite, 'biz_a'), beforeA);
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), beforeB);
+});
