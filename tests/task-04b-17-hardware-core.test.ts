@@ -577,7 +577,7 @@ test('Hardware core routes keep branch-scoped policies, queries, and idempotency
   assert.match(source, /INNER JOIN hw_quotations q ON q\.business_id = l\.business_id AND q\.id = l\.quotation_id WHERE l\.business_id = \? AND q\.branch_id = \?/);
   assert.match(source, /WHERE business_id = \? AND branch_id = \? AND contractor_id = \? AND status IN \('OPEN', 'PARTIAL'\)/);
   assert.match(source, /WHERE business_id = \? AND branch_id = \? AND id = \?/);
-  assert.match(source, /checkHardwareBranchReplay\(env\.DB, businessId, requestKey, 'hw_stock_pieces', branchId\)/);
+  assert.match(source, /checkHardwareBranchReplay\(env\.DB, businessId, requestKey, 'hw_stock_pieces', branchId, 'stock-piece-create'\)/);
   assert.match(source, /resolveConsolidatedOrBranchScope\(ctx, null\)/);
   assert.match(source, /parentPieceId/);
   assert.match(source, /reservedProjectId/);
