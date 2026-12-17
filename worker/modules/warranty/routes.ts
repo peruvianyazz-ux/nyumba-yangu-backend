@@ -1878,9 +1878,7 @@ export const warrantyModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const repairId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const requestKey = requireIdempotencyKey(request, body);
 
       const existing = await env.DB
         .prepare('SELECT * FROM repair_orders WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1890,9 +1888,17 @@ export const warrantyModule: WorkerModule = {
         throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', `Repair order ${repairId} not found.`);
       }
 
-      const branchId = String(existing.branch_id || 'main');
+      const branchId = resolveBranchId(ctx, existing.branch_id);
       const legalEntityId = String(existing.legal_entity_id || resolveLegalEntityId(ctx, branchId));
       requirePermission(ctx, 'inventory.adjust', branchId);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requestKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      if (existing.serial_unit_id) {
+        await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(existing.serial_unit_id), branchId);
+      }
+      const existingProvisionId = cleanText(existing.provision_id, 64) || cleanText(body.provision_id, 64);
+      if (existingProvisionId) await assertWarrantyResourceBranch(env.DB, businessId, 'provisions', existingProvisionId, branchId);
 
       const nextStatus = String(body.status || existing.status).trim().toUpperCase() as RepairOrderStatus;
       if (!VALID_REPAIR_STATUSES.has(nextStatus)) {
@@ -1951,6 +1957,10 @@ export const warrantyModule: WorkerModule = {
           unit_price_minor: Math.max(0, cleanInt(ln.unit_price_minor, 0)),
           deduct_stock: Boolean(ln.deduct_stock ?? (lType === 'PART')),
         });
+      }
+
+      for (const ln of allLineInputs) {
+        await assertWarrantySkuBranchIfExists(env.DB, businessId, ln.sku_id, branchId);
       }
 
       const isWarrantyCovered =
@@ -2013,8 +2023,8 @@ export const warrantyModule: WorkerModule = {
         for (const ln of allLineInputs) {
           if (ln.line_type === 'PART' && ln.deduct_stock && ln.sku_id && ln.qty > 0) {
             const skuExists = await env.DB
-              .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
-              .bind(businessId, ln.sku_id)
+              .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, branchId, ln.sku_id)
               .first<{ id: string }>()
               .catch(() => null);
             if (skuExists) {
@@ -2169,7 +2179,7 @@ export const warrantyModule: WorkerModule = {
                revenue_journal_id = COALESCE(?, revenue_journal_id),
                provision_movement_id = COALESCE(?, provision_movement_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextStatus,
           cleanText(body.diagnosis_notes, 300),
@@ -2190,6 +2200,7 @@ export const warrantyModule: WorkerModule = {
           provisionMovementId,
           nowIso,
           businessId,
+          branchId,
           repairId
         )
       );
@@ -2200,8 +2211,8 @@ export const warrantyModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE item_serial_units
              SET status = CASE WHEN sale_id IS NOT NULL THEN 'SOLD' ELSE ? END, updated_at = ?
-             WHERE business_id = ? AND id = ? AND status = 'MAINTENANCE'`
-          ).bind(restoreStatus, nowIso, businessId, String(existing.serial_unit_id))
+             WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'MAINTENANCE'`
+          ).bind(restoreStatus, nowIso, businessId, branchId, String(existing.serial_unit_id))
         );
       }
 
