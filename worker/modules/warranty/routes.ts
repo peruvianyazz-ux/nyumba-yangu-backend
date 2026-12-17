@@ -2808,9 +2808,7 @@ export const warrantyModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const claimId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const requestKey = requireIdempotencyKey(request, body);
 
       const claim = await env.DB
         .prepare('SELECT * FROM supplier_warranty_claims WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2824,9 +2822,16 @@ export const warrantyModule: WorkerModule = {
         throw new GuardError(409, 'CLAIM_CLOSED', `Claim ${claim.rma_no} is already ${curStatus}.`);
       }
 
-      const branchId = String(claim.branch_id || 'main');
+      const branchId = resolveBranchId(ctx, claim.branch_id);
       const legalEntityId = String(claim.legal_entity_id || resolveLegalEntityId(ctx, branchId));
       requirePermission(ctx, 'ledger.post', branchId);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requestKey);
+      if (claim.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(claim.serial_unit_id), branchId);
+      if (claim.warranty_registration_id) await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', String(claim.warranty_registration_id), branchId);
+      if (claim.repair_order_id) await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', String(claim.repair_order_id), branchId);
+      if (claim.supplier_id) await assertWarrantySupplierBranchIfExists(env.DB, businessId, String(claim.supplier_id), branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const method = String(body.settlement_method || 'CREDIT_NOTE').trim().toUpperCase() as SupplierClaimSettlementMethod;
       if (!['CREDIT_NOTE', 'CASH_REFUND', 'REPLACEMENT_UNIT'].includes(method)) {
@@ -2903,7 +2908,7 @@ export const warrantyModule: WorkerModule = {
                status = ?,
                settlement_journal_id = COALESCE(?, settlement_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           totalRecovered,
           totalWrittenOff,
@@ -2915,6 +2920,7 @@ export const warrantyModule: WorkerModule = {
           settlementJournalId,
           nowIso,
           businessId,
+          branchId,
           claimId
         )
       );
