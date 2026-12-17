@@ -843,16 +843,12 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/batches', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        requirePermission(auth, 'ledger.post', branchId);
 
         const productId = cleanText(body.product_id, 64);
         if (!productId) {
@@ -867,6 +863,13 @@ export const agrovetModule: WorkerModule = {
         if (!product) {
           throw new GuardError(404, 'PRODUCT_NOT_FOUND', 'Agricultural product not found.');
         }
+        assertAgrovetBranchMatch(auth, product.branch_id, branchId, 'Agricultural product');
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`batch:${product.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const batchNo = cleanText(body.batch_no, 64)?.toUpperCase();
         const lotNo = cleanText(body.lot_no, 64)?.toUpperCase() || '';
