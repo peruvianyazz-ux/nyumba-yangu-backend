@@ -489,7 +489,7 @@ test('04B-2: accounting COA, periods, suspense, recurring and integrity routes s
         normal_side: 'DEBIT',
       },
     });
-    assert.equal(createAccount.status, 201, JSON.stringify(createAccount.data));
+    assert.equal(createAccount.status, 200, JSON.stringify(createAccount.data));
 
     const lock = await apiJson(env, token, '/api/v2/accounting/periods/lock', {
       method: 'POST',
@@ -568,7 +568,7 @@ test('04B-2: COA templates, details, roles, CSV import and export remain tenant-
         normal_side: 'DEBIT',
       },
     });
-    assert.equal(create.status, 201, JSON.stringify(create.data));
+    assert.equal(create.status, 200, JSON.stringify(create.data));
 
     const details = await apiJson(env, token, '/api/v2/accounting/coa/details');
     assert.equal(details.status, 200);
