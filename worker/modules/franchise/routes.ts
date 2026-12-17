@@ -514,13 +514,16 @@ export const franchiseModule: WorkerModule = {
       const scheduleId = cleanText(body.id, 64);
       if (scheduleId) {
         const existingSchedule = await env.DB.prepare(
-          'SELECT business_id, network_id FROM franchise_fee_schedules WHERE id = ? LIMIT 1'
-        ).bind(scheduleId).first<{ business_id: string; network_id: string }>();
+          'SELECT business_id, network_id, schedule_code FROM franchise_fee_schedules WHERE id = ? LIMIT 1'
+        ).bind(scheduleId).first<{ business_id: string; network_id: string; schedule_code: string }>();
         if (existingSchedule && existingSchedule.business_id !== businessId) {
           throw new GuardError(409, 'FEE_SCHEDULE_ID_CONFLICT', 'Fee schedule ID already belongs to another business.');
         }
         if (existingSchedule && existingSchedule.network_id !== networkId) {
           throw new GuardError(409, 'FEE_SCHEDULE_NETWORK_CONFLICT', 'Fee schedule ID is already assigned to a different network.');
+        }
+        if (existingSchedule && existingSchedule.schedule_code !== scheduleCode) {
+          throw new GuardError(409, 'FEE_SCHEDULE_CODE_CONFLICT', 'Fee schedule ID is already assigned to a different schedule code.');
         }
       }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
