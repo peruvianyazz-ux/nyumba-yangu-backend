@@ -684,4 +684,169 @@ test('Risk Engine Worker endpoints enforce tenancy, idempotency, rules, snapshot
   const eclPostJson = (await eclPostRes.json()) as { ok: boolean; journal_id: string };
   assert.equal(eclPostJson.ok, true);
   assert.ok(eclPostJson.journal_id);
+
+  // Branch B has its own risk resources and cannot read consolidated or Main
+  // snapshots/scenarios by omitting branch_id.
+  sqlite.prepare(
+    `INSERT INTO branches (
+       business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at
+     ) VALUES ('biz_risk_a', 'branch_b', 'le_biz_risk_a', 'BR-B', 'Branch B', 0, 1, ?, ?)`
+  ).run(nowIso, nowIso);
+  const userRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('biz_risk_a') as { vendor_profile: string };
+  const vendorProfile = JSON.parse(userRow.vendor_profile) as Record<string, unknown>;
+  vendorProfile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(vendorProfile), 'biz_risk_a');
+
+  sqlite.prepare(
+    `INSERT INTO ar_customers (
+       id, business_id, branch_id, name, credit_limit_minor, credit_limit_enforced,
+       payment_terms_days, receivable_account_code, status, created_at, updated_at
+     ) VALUES ('cust_branch_b', 'biz_risk_a', 'branch_b', 'Branch B Hardware',
+               200000, 1, 30, '1100', 'ACTIVE', ?, ?)`
+  ).run(nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO ar_invoices (
+       id, business_id, branch_id, customer_id, invoice_no, invoice_date, due_date,
+       currency, fx_rate, total_minor, paid_minor, credited_minor, debited_minor,
+       written_off_minor, balance_minor, status, source_kind, idempotency_key, created_at, updated_at
+     ) VALUES ('inv_branch_b', 'biz_risk_a', 'branch_b', 'cust_branch_b', 'INV-B1',
+               '2026-03-01', '2026-03-31', 'KES', 1, 40000, 0, 0, 0, 0, 40000,
+               'OPEN', 'AR_INVOICE', 'idem_inv_branch_b', ?, ?)`
+  ).run(nowIso, nowIso);
+
+  sqlite.prepare(
+    `INSERT INTO risk_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('risk_main_rule_test', 'biz_risk_a', 'main', 'PD_PRIOR_CURRENT_BPS',
+               350, 'bps', '2025-01-01', 'VERIFIED', 1, 'biz_risk_a', ?, ?)`
+  ).run(nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO risk_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('risk_branch_b_rule_test', 'biz_risk_a', 'branch_b', 'PD_PRIOR_CURRENT_BPS',
+               450, 'bps', '2025-01-01', 'VERIFIED', 1, 'biz_risk_a', ?, ?)`
+  ).run(nowIso, nowIso);
+
+  const branchResult = { ...workerOut.result, branch_id: 'branch_b' };
+  const branchSnapSave = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/snapshots', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer tok_risk_a',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'snap_a_1',
+      },
+      body: JSON.stringify({ result: branchResult }),
+    }),
+    env
+  );
+  assert.equal(branchSnapSave.status, 200);
+
+  const branchScenarioSave = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/scenarios', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer tok_risk_a',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'scen_a_1',
+      },
+      body: JSON.stringify({
+        branch_id: 'branch_b',
+        name: 'Branch B Stress',
+        shocks: workerOut.result.stress_test.shocks,
+        comparison: workerOut.result.stress_test,
+      }),
+    }),
+    env
+  );
+  assert.equal(branchScenarioSave.status, 201);
+
+  sqlite.prepare(
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_risk_branch_owner', 'biz_risk_a', 'biz_risk_a', 'user', NULL,
+               'owner', 'branch', 'branch_b', 1, 'biz_risk_a', ?, ?)`
+  ).run(nowIso, nowIso);
+
+  const branchRulesRes = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/rules', {
+      headers: { Authorization: 'Bearer tok_risk_a' },
+    }),
+    env
+  );
+  assert.equal(branchRulesRes.status, 200);
+  const branchRulesJson = (await branchRulesRes.json()) as { rules: RiskRuleRecord[] };
+  assert.ok(branchRulesJson.rules.every((rule) => rule.branch_id === '*' || rule.branch_id === 'branch_b'));
+  assert.ok(!branchRulesJson.rules.some((rule) => rule.branch_id === 'main'));
+
+  const branchInputsRes = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/inputs?as_of_date=2026-04-01', {
+      headers: { Authorization: 'Bearer tok_risk_a' },
+    }),
+    env
+  );
+  assert.equal(branchInputsRes.status, 200);
+  const branchInputsJson = (await branchInputsRes.json()) as { dataset: RiskDatasetPayload };
+  assert.equal(branchInputsJson.dataset.branches.length, 1);
+  assert.equal(branchInputsJson.dataset.branches[0].id, 'branch_b');
+  assert.equal(branchInputsJson.dataset.ar_customers.length, 1);
+  assert.equal(branchInputsJson.dataset.ar_customers[0].id, 'cust_branch_b');
+  assert.equal(branchInputsJson.dataset.ar_invoices.length, 1);
+  assert.equal(branchInputsJson.dataset.ar_invoices[0].id, 'inv_branch_b');
+
+  const branchSnapList = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/snapshots', {
+      headers: { Authorization: 'Bearer tok_risk_a' },
+    }),
+    env
+  );
+  assert.equal(branchSnapList.status, 200);
+  const branchSnapJson = (await branchSnapList.json()) as { snapshots: Array<{ branch_id: string }> };
+  assert.equal(branchSnapJson.snapshots.length, 1);
+  assert.equal(branchSnapJson.snapshots[0].branch_id, 'branch_b');
+
+  const branchScenarioList = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/scenarios', {
+      headers: { Authorization: 'Bearer tok_risk_a' },
+    }),
+    env
+  );
+  assert.equal(branchScenarioList.status, 200);
+  const branchScenarioJson = (await branchScenarioList.json()) as { scenarios: Array<{ branch_id: string; name: string }> };
+  assert.equal(branchScenarioJson.scenarios.length, 1);
+  assert.equal(branchScenarioJson.scenarios[0].branch_id, 'branch_b');
+  assert.equal(branchScenarioJson.scenarios[0].name, 'Branch B Stress');
+
+  const deniedMainInputs = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/inputs?branch_id=main', {
+      headers: { Authorization: 'Bearer tok_risk_a' },
+    }),
+    env
+  );
+  assert.equal(deniedMainInputs.status, 403);
+  const deniedMainSnapshots = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/snapshots?branch_id=main', {
+      headers: { Authorization: 'Bearer tok_risk_a' },
+    }),
+    env
+  );
+  assert.equal(deniedMainSnapshots.status, 403);
+  const deniedGlobalRule = await workerApp.fetch(
+    new Request('http://localhost/api/v2/risk/rules', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer tok_risk_a',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'risk-global-rule-denied',
+      },
+      body: JSON.stringify({ rule_key: 'PD_PRIOR_CURRENT_BPS', value_int: 500, branch_id: '*' }),
+    }),
+    env
+  );
+  assert.equal(deniedGlobalRule.status, 403);
 });
