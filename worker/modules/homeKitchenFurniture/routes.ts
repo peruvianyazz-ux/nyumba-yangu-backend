@@ -745,9 +745,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('roll-create', branchId, idempotencyKey);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
       const itemName = cleanText(body.item_name, 140);
       const fabricType = cleanText(body.fabric_type, 80) || 'Cotton / Polyester';
       const initialLengthCm = Math.round(Number(body.initial_length_cm || 0));
@@ -760,6 +757,16 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         sellModeRaw === 'ROLL' || sellModeRaw === 'BOTH' ? sellModeRaw : 'METRE';
       const id = nextId('froll');
       const rollCode = cleanText(body.roll_code, 48) || genCode('ROLL');
+      const existingRoll = await env.DB.prepare(
+        'SELECT id, branch_id FROM linen_fabric_rolls WHERE business_id = ? AND roll_code = ? LIMIT 1'
+      ).bind(businessId, rollCode).first<{ id: string; branch_id: string }>();
+      if (existingRoll) {
+        throw new GuardError(409, 'ROLL_CODE_EXISTS', existingRoll.branch_id === branchId
+          ? 'Roll code already exists in this branch.'
+          : 'Roll code is already in use by another branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
 
@@ -1103,9 +1110,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('bedding-set', branchId, idempotencyKey);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
       const name = cleanText(body.name, 140);
       const bedSize = cleanText(body.bed_size, 40) || '5x6 Queen';
       const material = cleanText(body.material, 80) || '100% Cotton';
@@ -1117,6 +1121,19 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const id = cleanText(body.id, 64) || nextId('bset');
       const setCode = cleanText(body.set_code, 48) || genCode('BED');
+      const [existingSet, existingSetId] = await Promise.all([
+        env.DB.prepare('SELECT id, branch_id FROM linen_bedding_sets WHERE business_id = ? AND set_code = ? LIMIT 1')
+          .bind(businessId, setCode).first<{ id: string; branch_id: string }>(),
+        body.id
+          ? env.DB.prepare('SELECT id, branch_id FROM linen_bedding_sets WHERE business_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, id).first<{ id: string; branch_id: string }>()
+          : Promise.resolve(null),
+      ]);
+      if ((existingSet && existingSet.branch_id !== branchId) || (existingSetId && existingSetId.branch_id !== branchId)) {
+        throw new GuardError(404, 'BEDDING_SET_NOT_FOUND', 'Bedding set not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
 
