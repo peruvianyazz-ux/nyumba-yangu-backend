@@ -1897,11 +1897,7 @@ export const apparelFashionModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        requirePermission(ctx, 'sales.create');
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
         const existing = await env.DB.prepare(
           `SELECT * FROM fashion_repair_orders WHERE id = ? AND business_id = ? LIMIT 1`
@@ -1911,6 +1907,11 @@ export const apparelFashionModule: WorkerModule = {
         if (!existing) {
           throw new GuardError(404, 'REPAIR_NOT_FOUND', 'Repair order not found.');
         }
+        const branchId = resolveBranchId(ctx, existing.branch_id);
+        requirePermission(ctx, 'sales.create', branchId);
+        const idempotencyKey = scopeFashionIdempotencyKey('repair-complete', branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
 
         const weightOut =
           body.metal_weight_out_grams !== undefined
@@ -1949,8 +1950,8 @@ export const apparelFashionModule: WorkerModule = {
             `UPDATE fashion_repair_orders
              SET status = 'COMPLETED', metal_weight_out_grams = ?, payment_method = ?,
                  journal_id = COALESCE(?, journal_id), updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(weightOut, payMethod, journalId, nowIso, existing.id, businessId)
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(weightOut, payMethod, journalId, nowIso, existing.id, businessId, branchId)
         );
 
         const updated: FashionRepairOrderRecord = {
