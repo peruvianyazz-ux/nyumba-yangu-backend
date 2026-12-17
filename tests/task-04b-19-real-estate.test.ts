@@ -201,20 +201,6 @@ test('Real Estate resource access is branch-filtered and cross-branch references
     assert.equal(sameBranchReplay.status, 200);
     assert.equal((sameBranchReplay.data.landlord as { id: string }).id, (mainCreate.data.landlord as { id: string }).id);
 
-    const mainCreate = await call(env, token, 'POST', '/api/v2/real-estate/landlords', {
-      branch_id: 'main', full_name: 'Main replay scope landlord', landlord_code: 'LL-MAIN-IDEM',
-    }, undefined, 'same-real-estate-idempotency-key');
-    const branchCreate = await call(env, token, 'POST', '/api/v2/real-estate/landlords', {
-      branch_id: 'branch_b', full_name: 'Branch B replay scope landlord', landlord_code: 'LL-B-IDEM',
-    }, undefined, 'same-real-estate-idempotency-key');
-    assert.equal(mainCreate.status, 201);
-    assert.equal(branchCreate.status, 201);
-    assert.notEqual((mainCreate.data.landlord as { id: string }).id, (branchCreate.data.landlord as { id: string }).id);
-    const sameBranchReplay = await call(env, token, 'POST', '/api/v2/real-estate/landlords', {
-      branch_id: 'main', full_name: 'Main replay scope landlord', landlord_code: 'LL-MAIN-IDEM',
-    }, undefined, 'same-real-estate-idempotency-key');
-    assert.equal(sameBranchReplay.status, 200);
-    assert.equal((sameBranchReplay.data.landlord as { id: string }).id, (mainCreate.data.landlord as { id: string }).id);
   } finally {
     sqlite.close();
   }
