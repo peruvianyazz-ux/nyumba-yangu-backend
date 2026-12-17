@@ -96,6 +96,34 @@ function handleDomainError(err: unknown): never {
   rethrowDomainError(err);
 }
 
+const REAL_ESTATE_BRANCH_TABLES = new Set([
+  're_landlords', 're_properties', 're_units', 're_tenants', 're_leases',
+  're_deposit_movements', 're_invoices', 're_payments', 're_meter_readings',
+  're_service_charge_pools', 're_arrears_reminders', 're_maintenance_requests',
+  're_landlord_statements', 're_tax_assessments', 're_policy_rules', 'jobs',
+]);
+
+async function assertRealEstateResourceBranch(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  resourceId: string | null | undefined,
+  branchId: string,
+  label: string
+): Promise<void> {
+  if (!resourceId) return;
+  if (!REAL_ESTATE_BRANCH_TABLES.has(table)) {
+    throw new GuardError(500, 'INVALID_RESOURCE_TABLE', 'Unsupported Real Estate resource table.');
+  }
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<{ branch_id: string | null }>();
+  if (row && String(row.branch_id || 'main') !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', `${label} belongs to another branch.`);
+  }
+}
+
 const VALID_PAY_METHODS = new Set<RealEstatePaymentMethod>(['mpesa', 'cash', 'bank']);
 function parsePaymentMethod(val: unknown, fallback: RealEstatePaymentMethod = 'mpesa'): RealEstatePaymentMethod {
   const s = String(val || fallback).trim().toLowerCase() as RealEstatePaymentMethod;
@@ -261,18 +289,19 @@ async function ensureRealEstateCoaAccounts(db: Env['DB'], businessId: string): P
 
 async function loadRealEstatePolicyRules(
   db: Env['DB'],
-  businessId: string
+  businessId: string,
+  branchId = 'main'
 ): Promise<RealEstatePolicyRuleRecord[]> {
   const res = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
               effective_to, verification_status, active, notes, updated_by, created_at, updated_at
        FROM re_policy_rules
-       WHERE business_id IN (?, '*')
+       WHERE business_id IN (?, '*') AND branch_id IN (?, '*')
        ORDER BY effective_from DESC
        LIMIT 100`
     )
-    .bind(businessId)
+    .bind(businessId, branchId)
     .all<RealEstatePolicyRuleRecord>()
     .catch(() => ({ results: [] as RealEstatePolicyRuleRecord[] }));
   return res.results || [];
@@ -347,18 +376,18 @@ export async function runRealEstateMonthlyRentInvoicing(
           .bind(opts.businessId, periodEnd, periodStart, periodYm)
           .all<RealEstateLeaseRecord>(),
     db
-      .prepare('SELECT * FROM re_properties WHERE business_id = ? LIMIT 200')
+      .prepare('SELECT * FROM re_properties WHERE business_id = ? AND branch_id = ? LIMIT 200')
       .bind(opts.businessId)
       .all<RealEstatePropertyRecord>(),
     db
-      .prepare('SELECT * FROM re_units WHERE business_id = ? LIMIT 400')
+      .prepare('SELECT * FROM re_units WHERE business_id = ? AND branch_id = ? LIMIT 400')
       .bind(opts.businessId)
       .all<RealEstateUnitRecord>(),
     db
-      .prepare('SELECT * FROM re_tenants WHERE business_id = ? LIMIT 400')
+      .prepare('SELECT * FROM re_tenants WHERE business_id = ? AND branch_id = ? LIMIT 400')
       .bind(opts.businessId)
       .all<RealEstateTenantRecord>(),
-    loadRealEstatePolicyRules(db, opts.businessId),
+    loadRealEstatePolicyRules(db, opts.businessId, opts.branchId || 'main'),
     loadTaxRateRules(db),
   ]);
 
@@ -562,57 +591,57 @@ export const realEstateModule: WorkerModule = {
         taxAssessRes,
         jobsRes,
       ] = await Promise.all([
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
         loadTaxRateRules(env.DB),
-        env.DB.prepare('SELECT * FROM re_landlords WHERE business_id = ? ORDER BY full_name ASC LIMIT 200')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_landlords WHERE business_id = ? AND branch_id = ? ORDER BY full_name ASC LIMIT 200')
+          .bind(businessId, branchId)
           .all<RealEstateLandlordRecord>(),
-        env.DB.prepare('SELECT * FROM re_properties WHERE business_id = ? ORDER BY created_at DESC LIMIT 200')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_properties WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 200')
+          .bind(businessId, branchId)
           .all<RealEstatePropertyRecord>(),
-        env.DB.prepare('SELECT * FROM re_units WHERE business_id = ? ORDER BY unit_code ASC LIMIT 400')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_units WHERE business_id = ? AND branch_id = ? ORDER BY unit_code ASC LIMIT 400')
+          .bind(businessId, branchId)
           .all<RealEstateUnitRecord>(),
-        env.DB.prepare('SELECT * FROM re_tenants WHERE business_id = ? ORDER BY full_name ASC LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_tenants WHERE business_id = ? AND branch_id = ? ORDER BY full_name ASC LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstateTenantRecord>(),
-        env.DB.prepare('SELECT * FROM re_leases WHERE business_id = ? ORDER BY end_date ASC LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_leases WHERE business_id = ? AND branch_id = ? ORDER BY end_date ASC LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstateLeaseRecord>(),
-        env.DB.prepare('SELECT * FROM re_deposit_movements WHERE business_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 200')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_deposit_movements WHERE business_id = ? AND branch_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 200')
+          .bind(businessId, branchId)
           .all<RealEstateDepositMovementRecord>(),
-        env.DB.prepare('SELECT * FROM re_invoices WHERE business_id = ? ORDER BY issue_date DESC, created_at DESC LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_invoices WHERE business_id = ? AND branch_id = ? ORDER BY issue_date DESC, created_at DESC LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstateInvoiceRecord>(),
-        env.DB.prepare('SELECT * FROM re_payments WHERE business_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_payments WHERE business_id = ? AND branch_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstatePaymentRecord>(),
-        env.DB.prepare('SELECT * FROM re_meter_readings WHERE business_id = ? ORDER BY reading_date DESC, created_at DESC LIMIT 250')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_meter_readings WHERE business_id = ? AND branch_id = ? ORDER BY reading_date DESC, created_at DESC LIMIT 250')
+          .bind(businessId, branchId)
           .all<RealEstateMeterReadingRecord>(),
-        env.DB.prepare('SELECT * FROM re_service_charge_pools WHERE business_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 150')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_service_charge_pools WHERE business_id = ? AND branch_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 150')
+          .bind(businessId, branchId)
           .all<RealEstateServiceChargePoolRecord>(),
-        env.DB.prepare('SELECT * FROM re_arrears_reminders WHERE business_id = ? ORDER BY sent_at DESC LIMIT 150')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_arrears_reminders WHERE business_id = ? AND branch_id = ? ORDER BY sent_at DESC LIMIT 150')
+          .bind(businessId, branchId)
           .all<RealEstateArrearsReminderRecord>(),
-        env.DB.prepare('SELECT * FROM re_maintenance_requests WHERE business_id = ? ORDER BY reported_date DESC, created_at DESC LIMIT 200')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_maintenance_requests WHERE business_id = ? AND branch_id = ? ORDER BY reported_date DESC, created_at DESC LIMIT 200')
+          .bind(businessId, branchId)
           .all<RealEstateMaintenanceRequestRecord>(),
-        env.DB.prepare('SELECT * FROM re_landlord_statements WHERE business_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 150')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_landlord_statements WHERE business_id = ? AND branch_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 150')
+          .bind(businessId, branchId)
           .all<RealEstateLandlordStatementRecord>(),
-        env.DB.prepare('SELECT * FROM re_tax_assessments WHERE business_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 60')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_tax_assessments WHERE business_id = ? AND branch_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 60')
+          .bind(businessId, branchId)
           .all<RealEstateTaxAssessmentRecord>(),
         env.DB.prepare(
           `SELECT * FROM jobs
-           WHERE business_id = ? AND type = 'real_estate_rent_invoicing'
+           WHERE business_id = ? AND branch_id = ? AND type = 'real_estate_rent_invoicing'
            ORDER BY created_at DESC
            LIMIT 30`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<JobRecord>(),
       ]);
 
@@ -1220,7 +1249,7 @@ export const realEstateModule: WorkerModule = {
       const escalationBps = Math.max(0, Math.trunc(Number(body.escalation_pct_bps || 0)));
 
       await ensureRealEstateCoaAccounts(env.DB, businessId);
-      const policyRules = await loadRealEstatePolicyRules(env.DB, businessId);
+      const policyRules = await loadRealEstatePolicyRules(env.DB, businessId, branchId);
       const policy = resolveEffectiveRealEstatePolicy(policyRules, businessId, branchId, startDate);
 
       const statements: D1Statement[] = [
@@ -1437,7 +1466,7 @@ export const realEstateModule: WorkerModule = {
       const moveId = nextId('redep');
 
       await ensureRealEstateCoaAccounts(env.DB, businessId);
-      const policyRules = await loadRealEstatePolicyRules(env.DB, businessId);
+      const policyRules = await loadRealEstatePolicyRules(env.DB, businessId, branchId);
       const policy = resolveEffectiveRealEstatePolicy(policyRules, businessId, branchId, entryDate);
 
       const statements: D1Statement[] = [];
@@ -1671,7 +1700,7 @@ export const realEstateModule: WorkerModule = {
           .bind(lease.tenant_id, businessId)
           .first<RealEstateTenantRecord>(),
         loadTaxRateRules(env.DB),
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
       ]);
 
       const issueDate = (cleanText(body.issue_date, 10) || todayIsoDate()).slice(0, 10);
@@ -1941,7 +1970,7 @@ export const realEstateModule: WorkerModule = {
       const periodYm = (cleanText(body.period_ym, 7) || periodYmFromDate(readingDate)).slice(0, 7);
 
       const [policyRules, activeLease] = await Promise.all([
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
         env.DB.prepare(
           `SELECT * FROM re_leases
            WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE'
@@ -2145,7 +2174,7 @@ export const realEstateModule: WorkerModule = {
             .bind(reading.lease_id, businessId)
             .first<RealEstateLeaseRecord>()
         : await env.DB.prepare(
-            `SELECT * FROM re_leases WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
+            `SELECT * FROM re_leases WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
           )
             .bind(businessId, reading.unit_id)
             .first<RealEstateLeaseRecord>();
@@ -2301,7 +2330,7 @@ export const realEstateModule: WorkerModule = {
         )
           .bind(businessId, propertyId)
           .all<RealEstateLeaseRecord>(),
-        env.DB.prepare('SELECT * FROM re_tenants WHERE business_id = ? LIMIT 300')
+        env.DB.prepare('SELECT * FROM re_tenants WHERE business_id = ? AND branch_id = ? LIMIT 300')
           .bind(businessId)
           .all<RealEstateTenantRecord>(),
       ]);
@@ -2889,7 +2918,7 @@ export const realEstateModule: WorkerModule = {
       if (!landlord) throw new GuardError(404, 'LANDLORD_NOT_FOUND', 'Landlord not found.');
 
       const [policyRules, invRes, payRes, maintRes] = await Promise.all([
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
         env.DB.prepare(
           `SELECT * FROM re_invoices
            WHERE business_id = ? AND property_id = ? AND period_ym = ? AND status != 'VOID'
@@ -3171,7 +3200,7 @@ export const realEstateModule: WorkerModule = {
       const periodYm = (cleanText(body.period_ym, 7) || periodYmFromDate(entryDate)).slice(0, 7);
 
       const [policyRules, propsRes, invRes] = await Promise.all([
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
         env.DB.prepare('SELECT id, property_type FROM re_properties WHERE business_id = ? LIMIT 200')
           .bind(businessId)
           .all<{ id: string; property_type: string }>(),
