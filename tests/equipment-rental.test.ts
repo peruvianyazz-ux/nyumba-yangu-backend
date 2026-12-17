@@ -284,7 +284,10 @@ test('equipment rental routes enforce branch ownership, linked resources and sco
     const storedBranchBEquipmentBeforeContract = sqlite.prepare(
       'SELECT id, business_id, branch_id, status FROM rental_equipment WHERE id = ?'
     ).get(branchBEquipmentId) as { id: string; business_id: string; branch_id: string; status: string } | undefined;
-    assert.ok(storedBranchBEquipmentBeforeContract, 'Branch B equipment must exist before contract creation');
+    assert.ok(
+      storedBranchBEquipmentBeforeContract,
+      `Branch B equipment must exist before contract creation; response=${JSON.stringify(branchBEquipment.json)}; id=${String(branchBEquipmentId)}; rows=${JSON.stringify(sqlite.prepare('SELECT id, business_id, branch_id, serial_no FROM rental_equipment').all())}`
+    );
     assert.equal(storedBranchBEquipmentBeforeContract.business_id, businessId);
     assert.equal(storedBranchBEquipmentBeforeContract.branch_id, 'branch_b');
 
