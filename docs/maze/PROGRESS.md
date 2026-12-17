@@ -411,7 +411,7 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Price changes require the target SKU to belong to the selected branch. Bundle creation verifies every linked SKU belongs to the same business and branch.
 - Route policies now resolve consolidated scope for broad owners and assigned-branch scope for branch-restricted actors.
 - Regression coverage exercises branch-local rules, SKU inputs, bundles and decisions, consolidated refresh denial, global-rule write denial, and cross-branch SKU/bundle mutation denial.
-- Validation passed in full CI workflow run ID `50057256572` on the current PR head.
+- Validation passed in full CI workflow run ID `50057256572` on validated code/test head `7517915b15a6f637d5b39b8172f70f551fd14c89`.
 
 ## COMPLETED 04B-38 — Inventory Science (6 routes)
 
