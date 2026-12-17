@@ -1167,17 +1167,21 @@ export const partnerAffiliateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('reconciliation:import', branchId, rawIdemKey);
       const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
       assertPartnerBranch(partner, branchId);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay, 200);
       const periodYm = cleanText(body.period_ym, 7) || todayIsoDate().slice(0, 7);
       if (!/^\d{4}-\d{2}$/.test(periodYm)) {
         throw new GuardError(400, 'INVALID_PERIOD_YM', 'period_ym must be YYYY-MM.');
       }
       const statementRef = cleanText(body.statement_ref, 64) || `STMT_${periodYm}`;
       const format = cleanText(body.format, 8)?.toUpperCase() === 'JSON' ? 'JSON' : 'CSV';
+      const idemKey = scopePartnerIdempotencyKey(
+        `reconciliation:import:${partner.id}:${periodYm}:${statementRef}`,
+        branchId,
+        rawIdemKey
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay, 200);
       const rawText = typeof body.payload === 'string' ? body.payload : '';
 
       let parsedStmt;
