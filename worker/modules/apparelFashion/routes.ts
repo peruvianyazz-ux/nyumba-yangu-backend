@@ -806,9 +806,10 @@ export const apparelFashionModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const branchId = resolveBranchId(ctx, body.branch_id);
-        requirePermission(ctx, 'sales.discount', branchId);
-        const idempotencyKey = scopeFashionIdempotencyKey('markdowns', branchId, requireIdempotencyKey(request, body));
+        const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+        const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
+        requirePermission(ctx, 'sales.discount', branchId === '*' ? undefined : branchId);
+        const idempotencyKey = scopeFashionIdempotencyKey('markdowns', branchScope, requireIdempotencyKey(request, body));
 
         const ruleName = cleanText(body.rule_name, 100);
         if (!ruleName) {
