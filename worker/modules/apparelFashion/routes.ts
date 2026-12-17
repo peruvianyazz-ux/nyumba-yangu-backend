@@ -375,6 +375,8 @@ export const apparelFashionModule: WorkerModule = {
 
       const branchClause = branchId ? 'AND branch_id = ?' : '';
       const branchParams = branchId ? [businessId, branchId] : [businessId];
+      const markdownBranchClause = branchId ? "AND (branch_id = ? OR branch_id = '*')" : '';
+      const markdownBranchParams = branchId ? [businessId, branchId] : [businessId];
 
       const [
         collectionsRes,
@@ -398,9 +400,9 @@ export const apparelFashionModule: WorkerModule = {
           .all<FashionCollectionRecord>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT * FROM fashion_markdown_schedules WHERE business_id = ? ${branchClause} ORDER BY effective_from DESC, created_at DESC LIMIT 120`
+          `SELECT * FROM fashion_markdown_schedules WHERE business_id = ? ${markdownBranchClause} ORDER BY effective_from DESC, created_at DESC LIMIT 120`
         )
-          .bind(...branchParams)
+          .bind(...markdownBranchParams)
           .all<FashionMarkdownScheduleRecord>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
