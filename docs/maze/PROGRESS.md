@@ -185,3 +185,25 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Full CI run **#504** (`49969582193`) passed on code/test commit `d075a9d5c31bbe4dd3fc27b5b56a8623ea92b18a`: **633/633 JavaScript/TypeScript tests passed**, Python analytics tests passed (5/5), production frontend build passed, and Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration check and Firestore rules lint also passed.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 - **Next: inspect the remaining 348 TODO routes and select the next highest-risk domain batch from the updated inventory.**
+
+
+## COMPLETED 04B-18A — Cost Accounting resource authorization (17 routes)
+- Secured all **17 Cost Accounting routes** in `worker/modules/costAccounting/routes.ts` and aligned gateway policy scope in `worker/modules/_shared/routePolicies.ts`.
+- Branch-owned reads for jobs/job entries, ABC pools/allocations, standard-cost cards/variances and transfer-pricing transactions are filtered by the authorized branch. Consolidated metadata and profitability endpoints remain consolidated-only until their source queries can be fully branch-filtered; branch-only staff receive 403 rather than unfiltered data.
+- Cost-centre writes validate linked departments and existing centre branch ownership. Job creation validates existing job, cost centre and customer. Job-entry writes validate the stored job branch before replay.
+- ABC pool creation/allocation validates pool, cost centre, job, department, product SKU and customer branch ownership before replay or writes. Standard-cost cards validate SKU, cost centre, stored card branch and cross-tenant global ID collisions; variance writes validate card/job branch and entity-scoped alert rules.
+- Transfer-pricing reads are branch-filtered. Policy configuration is consolidated-only. Transfer posting validates both participating branches, policy legal-entity scope, applicable rules and source SKU before replay or journal writes.
+- Cost-rule and standard-cost-card global ID upserts now reject IDs owned by another business. Idempotency replay is moved behind linked-resource and branch checks.
+- Regression coverage: `tests/task-04b-18-cost-accounting.test.ts` includes cross-branch denial, branch-filtered reads, no-write preservation, cross-tenant ID collisions, foreign customer/SKU targets and replay-order guards.
+
+## COMPLETED 04B-18B — Warranty resource authorization (15 routes)
+- Secured all **15 Warranty routes** across bootstrap/reports, rules, serial capture, registrations, accessories, repairs, refurbishments, replacements, supplier claims/settlement and provision sync.
+- Direct-ID mutations authorize the stored serial, registration, accessory link, repair order, supplier claim or provision branch before mutation. Bootstrap, reports and accessory listings exclude foreign-branch rows.
+- Warranty SKU/supplier ownership helpers now bind the correct business/resource identifiers and fail closed on lookup errors. Branch-specific rule IDs and wildcard/global rule scope are protected; serial replay keys remain branch-scoped.
+- Regression coverage: `tests/task-04b-18-warranty.test.ts` exercises all direct-resource workflows, foreign-branch denial and preservation of underlying records after rejected actions.
+
+- Resource-level route inventory updated: **575/891 verified; 316 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Full CI run **#567** (`49975224263`) passed on code/test commit `b55f277e0d6db3239045b8fff1abd57aaa615394`: **639/639 JavaScript/TypeScript tests passed**, Python analytics **5/5 passed**, production frontend build passed, and Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration check and Firestore rules lint also passed.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-18.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+- **Next: select the next highest-risk domain from the remaining 316 TODO routes.**
