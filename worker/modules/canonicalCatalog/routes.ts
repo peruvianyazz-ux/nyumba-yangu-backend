@@ -850,9 +850,7 @@ export const canonicalCatalogModule: WorkerModule = {
             ref_price_minor = excluded.ref_price_minor,
             verification_status = excluded.verification_status,
             status = excluded.status,
-            updated_at = excluded.updated_at
-          WHERE commerce_network_listings.vendor_uid = excluded.vendor_uid
-            AND commerce_network_listings.branch_id = excluded.branch_id`
+            updated_at = excluded.updated_at`
         ).bind(
           item.id,
           item.name,
@@ -1874,9 +1872,9 @@ export const canonicalCatalogModule: WorkerModule = {
 
       const id = cleanText(body.id, 64) || nextId('nlst');
       const existingListing = await env.DB.prepare(
-        `SELECT vendor_uid, branch_id FROM commerce_network_listings WHERE id = ? LIMIT 1`
-      ).bind(id).first<{ vendor_uid: string; branch_id: string }>();
-      if (existingListing && existingListing.vendor_uid !== businessId) {
+        `SELECT business_id, branch_id FROM commerce_network_listings WHERE id = ? LIMIT 1`
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingListing && existingListing.business_id !== businessId) {
         throw new GuardError(404, 'LISTING_NOT_FOUND', 'Listing does not exist for this business.');
       }
       if (existingListing && existingListing.branch_id !== branchId) {
@@ -1983,7 +1981,9 @@ export const canonicalCatalogModule: WorkerModule = {
             disclosure_text = excluded.disclosure_text,
             attributes_json = excluded.attributes_json,
             status = excluded.status,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE commerce_network_listings.business_id = excluded.business_id
+            AND commerce_network_listings.branch_id = excluded.branch_id`
         ).bind(
           id,
           businessId,
