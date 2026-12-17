@@ -1454,7 +1454,9 @@ export const cashFlowModule: WorkerModule = {
           probability_bps = excluded.probability_bps,
           status = excluded.status,
           notes = excluded.notes,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at
+        WHERE cash_flow_commitments.business_id = excluded.business_id
+          AND (cash_flow_commitments.branch_id = excluded.branch_id OR excluded.branch_id = '*')`
       )
         .bind(
           commitmentId,
@@ -1488,11 +1490,18 @@ export const cashFlowModule: WorkerModule = {
                 expense_or_liability_account_code, cash_account_code, probability_bps,
                 status, last_settled_date, last_journal_id, notes, created_at, updated_at
          FROM cash_flow_commitments
-         WHERE id = ? AND business_id = ? LIMIT 1`
+         WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1`
       )
-        .bind(commitmentId, businessId)
+        .bind(commitmentId, businessId, branchId)
         .first<CashFlowCommitmentRecord>();
 
+      if (!saved) {
+        throw new GuardError(
+          branchId === '*' ? 404 : 403,
+          branchId === '*' ? 'NOT_FOUND' : 'FORBIDDEN',
+          'Cash-flow commitment is not available in the selected scope.'
+        );
+      }
       const responsePayload = { commitment: saved };
       await runBatches(env.DB, [
         buildIdempotencyStatement(
