@@ -859,6 +859,16 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
       { branch_id: 'branch_b', value_int: 180 },
       { branch_id: 'main', value_int: 60 },
     ]);
+    const mainRulesRead = await callApi(env, 'GET', '/api/v2/partners/rules?branch_id=main', {
+      token: 'tok_partner_branch',
+    });
+    const branchBRulesRead = await callApi(env, 'GET', '/api/v2/partners/rules?branch_id=branch_b', {
+      token: 'tok_partner_branch',
+    });
+    assert.equal(mainRulesRead.status, 200);
+    assert.equal(branchBRulesRead.status, 200);
+    assert.equal((mainRulesRead.json.config as { default_freshness_ttl_minutes: number }).default_freshness_ttl_minutes, 60);
+    assert.equal((branchBRulesRead.json.config as { default_freshness_ttl_minutes: number }).default_freshness_ttl_minutes, 180);
 
     const wrongSchedule = await callApi(env, 'POST', '/api/v2/partners/schedules', {
       token: 'tok_partner_branch',
