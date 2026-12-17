@@ -422,3 +422,72 @@ test('Worker routes: bounded twin hydration, NEEDS_VERIFICATION rules, save/comp
   );
   assert.equal(alphaDelete.status, 200);
 });
+
+
+test('Simulation Lab rules enforce branch-scoped reads, writes, and idempotency scope', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  const token = 'sim-rules-scope-token';
+  seedVendorTenant(sqlite, { uid: 'biz_sim_rules', username: 'sim_rules', token });
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO branches (
+       business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at
+     ) VALUES ('biz_sim_rules', 'branch_b', 'le_biz_sim_rules', 'BR-B', 'Branch B', 0, 1, ?, ?)`
+  ).run(nowIso, nowIso);
+  const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('biz_sim_rules') as { vendor_profile: string };
+  const profile = JSON.parse(user.vendor_profile) as Record<string, unknown>;
+  profile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(profile), 'biz_sim_rules');
+
+  const request = (method: 'GET' | 'POST', path: string, body?: Record<string, unknown>, key?: string) =>
+    new Request(`https://example.test${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(key ? { 'Idempotency-Key': key } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+
+  for (const [branchId, value] of [['main', 90], ['branch_b', 45]] as const) {
+    const write = await workerApp.fetch(
+      request('POST', '/api/v2/simulation-lab/rules', {
+        branch_id: branchId,
+        rule_key: 'SIM_DEFAULT_HORIZON_DAYS',
+        value_int: value,
+        effective_from: '2026-01-01',
+      }, `sim-rule-${branchId}`),
+      env
+    );
+    assert.equal(write.status, 200);
+  }
+
+  const mainRead = await workerApp.fetch(
+    request('GET', '/api/v2/simulation-lab/rules?branch_id=main'),
+    env
+  );
+  assert.equal(mainRead.status, 200);
+  const mainJson = (await mainRead.json()) as { rules: Array<{ branch_id: string; rule_key: string; value_int: number }> };
+  assert.ok(mainJson.rules.some((r) => r.branch_id === 'main' && r.rule_key === 'SIM_DEFAULT_HORIZON_DAYS' && r.value_int === 90));
+  assert.ok(!mainJson.rules.some((r) => r.branch_id === 'branch_b'));
+
+  const branchRead = await workerApp.fetch(
+    request('GET', '/api/v2/simulation-lab/rules?branch_id=branch_b'),
+    env
+  );
+  assert.equal(branchRead.status, 200);
+  const branchJson = (await branchRead.json()) as { rules: Array<{ branch_id: string; rule_key: string; value_int: number }> };
+  assert.ok(branchJson.rules.some((r) => r.branch_id === 'branch_b' && r.rule_key === 'SIM_DEFAULT_HORIZON_DAYS' && r.value_int === 45));
+  assert.ok(!branchJson.rules.some((r) => r.branch_id === 'main'));
+
+  const rows = sqlite.prepare(
+    'SELECT branch_id, value_int FROM simulation_lab_rules WHERE business_id = ? AND rule_key = ? ORDER BY branch_id'
+  ).all('biz_sim_rules', 'SIM_DEFAULT_HORIZON_DAYS') as Array<{ branch_id: string; value_int: number }>;
+  assert.deepEqual(rows.map((r) => ({ ...r })), [
+    { branch_id: 'branch_b', value_int: 45 },
+    { branch_id: 'main', value_int: 90 },
+  ]);
+});
