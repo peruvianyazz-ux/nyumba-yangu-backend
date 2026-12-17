@@ -510,9 +510,6 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const code = cleanText(body.code, 32);
       const name = cleanText(body.name, 120);
       if (!code || !name) {
@@ -1354,9 +1351,6 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const jobCode = cleanText(body.job_code, 32);
       const name = cleanText(body.name, 140);
       if (!jobCode || !name) {
@@ -1635,9 +1629,6 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const code = cleanText(body.code, 32);
       const name = cleanText(body.name, 120);
       const driverName = cleanText(body.driver_name, 80);
@@ -1904,9 +1895,6 @@ export const costAccountingModule: WorkerModule = {
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const skuId = cleanText(body.sku_id, 64);
       const skuName = cleanText(body.sku_name, 140);
