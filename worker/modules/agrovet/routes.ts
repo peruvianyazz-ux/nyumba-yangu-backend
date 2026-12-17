@@ -2438,14 +2438,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/planting-plans', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'inventory.adjust', branchId);
 
         const productId = cleanText(body.product_id, 64);
         const cropName = cleanText(body.crop_name, 80);
@@ -2454,16 +2451,24 @@ export const agrovetModule: WorkerModule = {
         }
 
         const prod = await ctx.env.DB.prepare(
-          `SELECT id FROM agrovet_products WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM agrovet_products WHERE business_id = ? AND id = ? LIMIT 1`
         )
           .bind(businessId, productId)
-          .first<{ id: string }>();
+          .first<AgrovetProductRecord>();
         if (!prod) {
           throw new GuardError(404, 'PRODUCT_NOT_FOUND', 'Selected agricultural product not found.');
         }
+        assertAgrovetBranchMatch(auth, prod.branch_id, branchId, 'Agricultural product');
 
         const seasonWindow = parseSeason(body.season_window, 'LONG_RAINS_MAM');
         const seasonCode = cleanText(body.season_code, 32) || `${seasonWindow}_${todayIsoDate().slice(0, 4)}`;
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          `planting-plan:${prod.id}:${seasonCode}`,
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
         const targetAcresX100 = clampNonNegInt(body.target_acres_x100, 0);
         const plannedQty = clampNonNegInt(body.planned_qty, 0);
         const notes = cleanText(body.notes, 240);
