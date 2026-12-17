@@ -339,3 +339,11 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Validation: pending on the latest Food changes. Do not count Food routes as resource-verified until CI and route-level regression coverage pass.
 - Open: finish checking SQL placeholder/bind parity and direct-ID collision handling; complete branch predicates and parent/child ownership across all 16 handlers; add coverage for order settlement/splits, KDS, daily menus, shifts and wastage; run full CI.
 - Current resource-level inventory remains **690/891 verified; 201 TODO**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
+
+## IN PROGRESS 04B-29 — ISP & Fibre ERP (17 routes)
+- Route audit found business-wide plan bootstrap reads, cross-branch plan/subscriber/invoice lookups, deferred schedule release/update paths without branch predicates, and outage-credit calculations that loaded subscribers, plans and invoices across the whole business. Voucher/webhook/ticket direct-ID operations and several idempotency keys also lacked branch qualification.
+- Implemented branch filtering for plans and linked plan lookups; branch-qualified billing, deferred revenue release, payments, voucher generation/status, webhook configuration/dispatch, ticket lifecycle, outage credits, utilisation and policy operations. Added branch/operation-scoped idempotency and moved route permission checks to use the resolved branch.
+- Added cross-branch regression coverage in `tests/isp-fibre.test.ts` for branch-filtered bootstrap, subscriber/CPE/billing/payment/voucher/webhook/ticket denials, deferred release isolation and outage-credit isolation.
+- Produce policy/grade scope tests are being corrected after the first test run exposed an unsupported fixture rule key; the permission-order typecheck issue from the first ISP patch was corrected. Latest full validation is still pending.
+- Open: review all linked resource checks and SQL placeholder/bind parity; run the new ISP branch test and full CI; only then update the resource-level matrix.
+- Current resource-level inventory remains **706/891 verified; 185 TODO**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
