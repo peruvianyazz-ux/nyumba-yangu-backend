@@ -894,7 +894,7 @@ export const ispModule: WorkerModule = {
           unitCostMinor,
           warrantyExpiry,
           notes,
-          idemKey,
+          scopedIdem,
           actorUid,
           nowIso,
           nowIso
@@ -913,7 +913,7 @@ export const ispModule: WorkerModule = {
           unitCostMinor,
           journalId,
           notes || `Serial ${serialNo} stocked in`,
-          `${idemKey}:stockin`,
+          `${scopedIdem}:stockin`,
           actorUid,
           nowIso
         );
@@ -1029,8 +1029,8 @@ export const ispModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE isp_cpe_inventory
              SET status = 'ASSIGNED', subscriber_id = ?, assigned_at = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(sub.id, nowIso, nowIso, businessId, cpe.id),
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
+          ).bind(sub.id, nowIso, nowIso, businessId, cpe.id, branchId),
           ctx.env.DB.prepare(
             `INSERT INTO isp_cpe_movements (
               id, business_id, branch_id, cpe_id, subscriber_id, movement_type, unit_cost_minor,
@@ -1045,7 +1045,7 @@ export const ispModule: WorkerModule = {
             cpe.unit_cost_minor,
             journalId,
             cleanText(body.notes, 300) || `Assigned to ${sub.account_no} (${sub.full_name})`,
-            idemKey,
+            scopedIdem,
             actorUid,
             nowIso
           ),
@@ -1161,14 +1161,15 @@ export const ispModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE isp_cpe_inventory
              SET status = ?, subscriber_id = ?, assigned_at = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             nextStatus,
             nextStatus === 'IN_STOCK' || nextStatus === 'RETIRED' ? null : cpe.subscriber_id || null,
             nextStatus === 'IN_STOCK' ? null : cpe.assigned_at || null,
             nowIso,
             businessId,
-            cpe.id
+            cpe.id,
+            branchId
           ),
           ctx.env.DB.prepare(
             `INSERT INTO isp_cpe_movements (
@@ -1185,7 +1186,7 @@ export const ispModule: WorkerModule = {
             cpe.unit_cost_minor,
             journalId,
             cleanText(body.notes, 300) || `Status changed from ${cpe.status} to ${nextStatus}`,
-            idemKey,
+            scopedIdem,
             actorUid,
             nowIso
           ),
