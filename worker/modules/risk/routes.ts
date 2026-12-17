@@ -818,9 +818,8 @@ export const riskModule: WorkerModule = {
     router.get('/api/v2/risk/snapshots', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchScope = url.searchParams.get('branch_id')
-        ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
-        : (resolveScopeBranch(ctx, null), null);
+      const resolvedScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      const branchScope = resolvedScope === '__consolidated__' ? null : resolvedScope;
       requirePermission(ctx, 'reports.view', branchScope && branchScope !== '__consolidated__' ? branchScope : undefined);
       await ensureRiskSchema(env.DB, env);
 
@@ -903,7 +902,7 @@ export const riskModule: WorkerModule = {
       await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const resultInput = body.result as RiskEngineResult | undefined;
@@ -914,9 +913,12 @@ export const riskModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, resultInput.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
+      const asOfDate = cleanText(resultInput.as_of_date, 10) || todayIsoDate();
+      const idempotencyKey = await scopeRiskIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'snapshots:save', asOfDate
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
-      const asOfDate = cleanText(resultInput.as_of_date, 10) || todayIsoDate();
       const horizonDays = Math.max(30, Math.min(180, Math.round(Number(resultInput.horizon_days || 90))));
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1130,14 +1132,11 @@ export const riskModule: WorkerModule = {
       await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const branchScope = resolveScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const name = cleanText(body.name, 120);
       if (!name) {
@@ -1148,6 +1147,11 @@ export const riskModule: WorkerModule = {
       if (!shocks || !comparison || !comparison.stressed) {
         throw new GuardError(400, 'INVALID_SCENARIO', 'Shocks and computed comparison payload are required.');
       }
+      const idempotencyKey = await scopeRiskIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'scenarios:create'
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
 
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
