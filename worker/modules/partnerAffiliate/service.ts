@@ -1015,11 +1015,11 @@ export async function syncPartnerImagesToR2(opts: {
     const res = await env.DB.prepare(
       `SELECT id, canonical_id, external_item_id, image_source_url
        FROM partner_catalog_items
-       WHERE business_id = ? AND partner_id = ? AND id IN (${ph})
+       WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND id IN (${ph})
          AND image_source_url IS NOT NULL
        LIMIT ?`
     )
-      .bind(businessId, partnerId, ...cleanIds, limit)
+      .bind(businessId, partnerId, branchId, ...cleanIds, limit)
       .all<{
         id: string;
         canonical_id: string | null;
@@ -1031,12 +1031,12 @@ export async function syncPartnerImagesToR2(opts: {
     const res = await env.DB.prepare(
       `SELECT id, canonical_id, external_item_id, image_source_url
        FROM partner_catalog_items
-       WHERE business_id = ? AND partner_id = ? AND image_sync_status = 'PENDING'
+       WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND image_sync_status = 'PENDING'
          AND image_source_url IS NOT NULL
        ORDER BY updated_at ASC
        LIMIT ?`
     )
-      .bind(businessId, partnerId, limit)
+      .bind(businessId, partnerId, branchId, limit)
       .all<{
         id: string;
         canonical_id: string | null;
@@ -1056,9 +1056,9 @@ export async function syncPartnerImagesToR2(opts: {
     if (!safeUrl) {
       failed += 1;
       await env.DB.prepare(
-        `UPDATE partner_catalog_items SET image_sync_status = 'FAILED', updated_at = ? WHERE id = ? AND business_id = ?`
+        `UPDATE partner_catalog_items SET image_sync_status = 'FAILED', updated_at = ? WHERE id = ? AND business_id = ? AND partner_id = ? AND branch_id = ?`
       )
-        .bind(nowIso, row.id, businessId)
+        .bind(nowIso, row.id, businessId, partnerId, branchId)
         .run();
       results.push({ item_id: row.id, status: 'FAILED', error: 'Invalid or unsafe image URL' });
       continue;
@@ -1127,9 +1127,9 @@ export async function syncPartnerImagesToR2(opts: {
       await env.DB.prepare(
         `UPDATE partner_catalog_items
          SET r2_document_id = ?, r2_key = ?, canonical_media_id = ?, image_sync_status = 'SYNCED', updated_at = ?
-         WHERE id = ? AND business_id = ? AND branch_id = ?`
+         WHERE id = ? AND business_id = ? AND partner_id = ? AND branch_id = ?`
       )
-        .bind(stored.document.id, stored.document.r2_key, canonicalMediaId, nowIso, row.id, businessId, branchId)
+        .bind(stored.document.id, stored.document.r2_key, canonicalMediaId, nowIso, row.id, businessId, partnerId, branchId)
         .run();
 
       synced += 1;
@@ -1137,9 +1137,9 @@ export async function syncPartnerImagesToR2(opts: {
     } catch (err) {
       failed += 1;
       await env.DB.prepare(
-        `UPDATE partner_catalog_items SET image_sync_status = 'FAILED', updated_at = ? WHERE id = ? AND business_id = ?`
+        `UPDATE partner_catalog_items SET image_sync_status = 'FAILED', updated_at = ? WHERE id = ? AND business_id = ? AND partner_id = ? AND branch_id = ?`
       )
-        .bind(nowIso, row.id, businessId)
+        .bind(nowIso, row.id, businessId, partnerId, branchId)
         .run();
       results.push({
         item_id: row.id,
