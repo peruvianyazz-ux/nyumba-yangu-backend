@@ -678,12 +678,12 @@ export const budgetsCapitalModule: WorkerModule = {
     // 3. List budgets
     router.get('/api/v2/budgets', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const fiscalYear = url.searchParams.get('fiscal_year');
       const budgetType = url.searchParams.get('budget_type');
       const requestedBranch = url.searchParams.get('branch_id');
       const branchScope = resolveConsolidatedOrBranchScope(ctx, requestedBranch);
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const clauses = ['business_id = ?'];
       const binds: unknown[] = [businessId];
@@ -715,11 +715,11 @@ export const budgetsCapitalModule: WorkerModule = {
     // 4. Create / update budget + lines
     router.post('/api/v2/budgets', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const legalEntityId = resolveLegalEntityForBranch(ctx, branchId, body.legal_entity_id);
       await assertDepartmentBelongsToBranch(env.DB, businessId, body.department_id, branchId);
       const budgetId = cleanId(body.id, 'bud');
@@ -950,7 +950,6 @@ export const budgetsCapitalModule: WorkerModule = {
     // 5. Compute budget variance (actual - budget), favourable/unfavourable, % variance, year-end forecast
     router.get('/api/v2/budgets/:id/variance', async ({ request, env, url, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const budgetId = String(params.id || '').trim();
       const asOfPeriodYm =
@@ -966,7 +965,8 @@ export const budgetsCapitalModule: WorkerModule = {
       }
 
       const budget = mapBudgetHeader(headerRow);
-      assertBranchBelongsToBusiness(ctx, budget.branch_id);
+      const branchId = assertBranchBelongsToBusiness(ctx, budget.branch_id);
+      requirePermission(ctx, 'reports.view', branchId);
 
       const [linesRes, rules, journalLinksRes] = await Promise.all([
         env.DB.prepare(
@@ -1019,7 +1019,6 @@ export const budgetsCapitalModule: WorkerModule = {
     // 6. Save management commentary, root cause, corrective action, forecast override, or workflow status
     router.post('/api/v2/budgets/:id/commentary', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
@@ -1034,6 +1033,7 @@ export const budgetsCapitalModule: WorkerModule = {
         throw new GuardError(404, 'BUDGET_NOT_FOUND', 'Budget not found.');
       }
       const branchId = assertBranchBelongsToBusiness(ctx, existing.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const lineId = cleanText(body.budget_line_id, 64);
       if (lineId) {
         const line = await env.DB.prepare('SELECT branch_id FROM budget_lines WHERE business_id = ? AND budget_id = ? AND id = ? LIMIT 1').bind(businessId, budgetId, lineId).first<{ branch_id: string }>();
@@ -1141,7 +1141,6 @@ export const budgetsCapitalModule: WorkerModule = {
     // 7. Post a balanced financial journal tied to a budget/capex event via src/shared/erpAccounting.ts
     router.post('/api/v2/budgets/:id/post-event', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
@@ -1157,6 +1156,7 @@ export const budgetsCapitalModule: WorkerModule = {
       }
 
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || budgetRow.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const lineId = cleanText(body.budget_line_id, 64);
       if (lineId) {
         const line = await env.DB.prepare('SELECT branch_id FROM budget_lines WHERE business_id = ? AND budget_id = ? AND id = ? LIMIT 1').bind(businessId, budgetId, lineId).first<{ branch_id: string }>();
@@ -1239,9 +1239,9 @@ export const budgetsCapitalModule: WorkerModule = {
     // 8. List capital investment projects (heavy NPV/IRR/sensitivity/scenario math runs client-side)
     router.get('/api/v2/capital/projects', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const projectQuery = branchScope === '__consolidated__'
         ? env.DB.prepare('SELECT * FROM capital_projects WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100').bind(businessId)
         : env.DB.prepare('SELECT * FROM capital_projects WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 100').bind(businessId, branchScope);
@@ -1262,11 +1262,11 @@ export const budgetsCapitalModule: WorkerModule = {
     // 9. Create / update capital project
     router.post('/api/v2/capital/projects', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       const legalEntityId = resolveLegalEntityForBranch(ctx, branchId, body.legal_entity_id);
       await assertDepartmentBelongsToBranch(env.DB, businessId, body.department_id, branchId);
       const linkedBudgetId = cleanText(body.budget_id, 64);
@@ -1410,7 +1410,6 @@ export const budgetsCapitalModule: WorkerModule = {
     // 10. Approve capital project & optionally post initial capex capitalisation journal
     router.post('/api/v2/capital/projects/:id/approve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
@@ -1425,6 +1424,7 @@ export const budgetsCapitalModule: WorkerModule = {
       }
 
       const branchId = assertBranchBelongsToBusiness(ctx, row.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
       if (row.budget_id) {
         const linkedBudget = await env.DB.prepare('SELECT branch_id FROM budgets WHERE business_id = ? AND id = ? LIMIT 1').bind(businessId, row.budget_id).first<{ branch_id: string }>();
         if (!linkedBudget) throw new GuardError(409, 'INVALID_PROJECT_BUDGET', 'Linked budget is not available in this business.');
