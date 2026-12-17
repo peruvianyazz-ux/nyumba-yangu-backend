@@ -1947,7 +1947,7 @@ export const agrovetModule: WorkerModule = {
                 ctx.env.DB.prepare(
                   `UPDATE agrovet_farmers
                    SET outstanding_credit_minor = MAX(0, outstanding_credit_minor - ?), updated_at = ?
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND branch_id = ? AND id = ?`
                 ).bind(applyCredit, nowIso, businessId, branchId, cred.farmer_id)
               );
             }
