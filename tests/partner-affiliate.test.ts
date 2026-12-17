@@ -295,6 +295,22 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   assert.equal(pAffRes.status, 201);
   const partnerAff = pAffRes.json.partner as { id: string };
 
+  const partnerBRes = await callApi(env, 'POST', '/api/v2/partners', {
+    token: 'tok_b',
+    body: {
+      partner_code: 'BIZB_SHOP',
+      name: 'Business B Partner',
+      listing_type: 'direct_vendor',
+      status: 'ACTIVE',
+      feed_format: 'JSON',
+      deep_link_base_url: 'https://bizb.example.com/go',
+      settlement_channel: 'bank',
+      idempotency_key: 'idem_create_partner_b',
+    },
+  });
+  assert.equal(partnerBRes.status, 201);
+  const partnerB = partnerBRes.json.partner as { id: string };
+
   // Tenancy isolation: biz_b cannot read biz_a business_id or access partnerA
   const crossTenantList = await callApi(env, 'GET', '/api/v2/partners?business_id=biz_a', {
     token: 'tok_b',
@@ -535,6 +551,48 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
     assert.equal(syncedRow.image_sync_status, 'SYNCED');
     assert.ok(syncedRow.r2_key && r2.objects.has(syncedRow.r2_key));
     assert.ok(syncedRow.canonical_media_id);
+
+    const canonicalMediaBefore = sqlite.prepare(
+      'SELECT media_id, business_id, content_hash, r2_key FROM canonical_media WHERE canonical_id = ?'
+    ).get('canon_a15') as {
+      media_id: string; business_id: string; content_hash: string; r2_key: string;
+    };
+    assert.equal(canonicalMediaBefore.business_id, 'biz_a');
+
+    const partnerBItemId = 'bizb_item_a15';
+    sqlite.prepare(
+      `INSERT INTO partner_catalog_items (
+         id, business_id, branch_id, partner_id, external_item_id, gtin, title,
+         brand, category, unit, price_minor, currency, reported_stock_qty,
+         external_url, image_source_url, canonical_id, mapping_status,
+         feed_synced_at, status, created_at, updated_at
+       ) VALUES (?, 'biz_b', 'main', ?, 'SKU-B15', '6901234567890',
+                 'Samsung Galaxy A15 128GB', 'Samsung', 'Electronics', 'unit',
+                 2399900, 'KES', 10, 'https://bizb.example.com/a15',
+                 'https://cdn.example.com/a15.jpg', 'canon_a15', 'MATCHED',
+                 ?, 'ACTIVE', ?, ?)`
+    ).run(partnerBItemId, partnerB.id, nowIso, nowIso, nowIso);
+
+    const partnerBImageSync = await callApi(env, 'POST', `/api/v2/partners/${partnerB.id}/images/sync`, {
+      token: 'tok_b',
+      body: { item_ids: [partnerBItemId] },
+    });
+    assert.equal(partnerBImageSync.status, 200);
+    const partnerBImage = sqlite.prepare(
+      'SELECT image_sync_status, r2_key, canonical_media_id FROM partner_catalog_items WHERE id = ?'
+    ).get(partnerBItemId) as {
+      image_sync_status: string; r2_key: string | null; canonical_media_id: string | null;
+    };
+    assert.equal(partnerBImage.image_sync_status, 'SYNCED');
+    assert.ok(partnerBImage.r2_key && r2.objects.has(partnerBImage.r2_key));
+    assert.equal(partnerBImage.canonical_media_id, null);
+
+    const canonicalMediaAfter = sqlite.prepare(
+      'SELECT media_id, business_id, content_hash, r2_key FROM canonical_media WHERE canonical_id = ?'
+    ).get('canon_a15') as {
+      media_id: string; business_id: string; content_hash: string; r2_key: string;
+    };
+    assert.deepEqual(canonicalMediaAfter, canonicalMediaBefore);
   } finally {
     globalThis.fetch = origFetch;
   }
