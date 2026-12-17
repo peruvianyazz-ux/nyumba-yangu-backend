@@ -642,10 +642,7 @@ export const apparelFashionModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const idempotencyKey = scopeFashionIdempotencyKey('variants-bulk-grid', branchId, requireIdempotencyKey(request, body));
 
         const skuId = cleanText(body.sku_id, 80);
         if (!skuId) {
@@ -660,6 +657,15 @@ export const apparelFashionModule: WorkerModule = {
         const style = cleanText(body.style, 60);
         const season = cleanText(body.season, 60);
         const collectionId = cleanText(body.collection_id, 80);
+        const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+          .bind(businessId, skuId)
+          .first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this business.');
+        if (collectionId) {
+          await assertFashionResourceBranch(env.DB, 'fashion_collections', businessId, collectionId, branchId);
+        }
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
 
         const existingRes = await env.DB.prepare(
           `SELECT * FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? LIMIT 200`
