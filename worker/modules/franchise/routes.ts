@@ -52,7 +52,8 @@ const VALID_FEE_CYCLES = new Set<FranchiseFeeCycle>(['WEEKLY', 'MONTHLY', 'QUART
 async function ensureFranchiseCoaAndSeed(
   db: Env['DB'],
   businessId: string,
-  actorUid: string
+  actorUid: string,
+  seedDefaults = true
 ): Promise<void> {
   // Seed standard COA first so custom franchise accounts do not prevent core template seeding
   await ensureBusinessCoa(db, businessId).catch(() => undefined);
@@ -77,6 +78,8 @@ async function ensureFranchiseCoaAndSeed(
         .bind(businessId, code, name, acctType, side, side, parentCode, subtype, tagsJson, nowIso, nowIso)
     )
   ).catch(() => undefined);
+
+  if (!seedDefaults) return;
 
   // Ensure default network exists if none configured yet
   const existingNet = await db
@@ -207,7 +210,7 @@ export const franchiseModule: WorkerModule = {
       requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${businessId}:franchise:networks:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
@@ -224,6 +227,13 @@ export const franchiseModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const networkId = cleanText(body.id, 64) || nextId('fnet');
+      const existingNetwork = await env.DB
+        .prepare('SELECT business_id FROM franchise_networks WHERE id = ? LIMIT 1')
+        .bind(networkId)
+        .first<{ business_id: string }>();
+      if (existingNetwork && existingNetwork.business_id !== businessId) {
+        throw new GuardError(409, 'NETWORK_ID_CONFLICT', 'Network ID already belongs to another business.');
+      }
 
       const network: FranchiseNetworkRecord = {
         id: networkId,
@@ -281,16 +291,11 @@ export const franchiseModule: WorkerModule = {
 
     router.post('/api/v2/franchise/franchisees', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
-      await ensureFranchiseCoaAndSeed(env.DB, businessId, effectiveActorUid(ctx));
+      requirePermission(ctx, 'branches.manage', branchId);
+      const idempotencyKey = `${branchId}:franchise:franchisees:${requireIdempotencyKey(request, body)}`;
 
       const franchiseeCode =
         cleanText(body.franchisee_code, 48)?.toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
@@ -326,10 +331,10 @@ export const franchiseModule: WorkerModule = {
       const contractDocumentId = cleanText(body.contract_document_id, 64);
       if (contractDocumentId) {
         const doc = await env.DB.prepare(
-          'SELECT id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
+          'SELECT id, branch_id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
         )
           .bind(businessId, contractDocumentId)
-          .first<{ id: string }>();
+          .first<{ id: string; branch_id?: string | null }>();
         if (!doc) {
           throw new GuardError(
             404,
@@ -337,11 +342,27 @@ export const franchiseModule: WorkerModule = {
             'Linked contract document does not exist for this business.'
           );
         }
+        if (doc.branch_id && doc.branch_id !== branchId) {
+          throw new GuardError(404, 'CONTRACT_DOCUMENT_NOT_FOUND', 'Contract document is not available in this branch.');
+        }
       }
+
+      const franchiseeId = cleanText(body.id, 64) || nextId('frn');
+      const existingFranchisee = await env.DB
+        .prepare('SELECT business_id, branch_id FROM franchisees WHERE id = ? LIMIT 1')
+        .bind(franchiseeId)
+        .first<{ business_id: string; branch_id: string }>();
+      if (existingFranchisee && existingFranchisee.business_id !== businessId) {
+        throw new GuardError(409, 'FRANCHISEE_ID_CONFLICT', 'Franchisee ID already belongs to another business.');
+      }
+      if (existingFranchisee && existingFranchisee.branch_id !== branchId) {
+        throw new GuardError(409, 'FRANCHISEE_BRANCH_CONFLICT', 'Franchisee ID already belongs to another branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
-      const franchiseeId = cleanText(body.id, 64) || nextId('frn');
       const statusRaw = String(body.status || 'ACTIVE').trim().toUpperCase();
       const status: FranchiseeRecord['status'] =
         statusRaw === 'ONBOARDING' || statusRaw === 'SUSPENDED' || statusRaw === 'TERMINATED'
@@ -437,7 +458,7 @@ export const franchiseModule: WorkerModule = {
       requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${businessId}:franchise:fee-schedules:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
@@ -466,15 +487,31 @@ export const franchiseModule: WorkerModule = {
         networkId = net?.id || null;
       }
       if (!networkId) throw new GuardError(404, 'NETWORK_NOT_FOUND', 'Franchise network not found.');
+      const network = await env.DB.prepare(
+        'SELECT id FROM franchise_networks WHERE business_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, networkId).first<{ id: string }>();
+      if (!network) throw new GuardError(404, 'NETWORK_NOT_FOUND', 'Franchise network not found.');
 
       const franchiseeId = cleanText(body.franchisee_id, 64);
       if (franchiseeId) {
         const fr = await env.DB.prepare(
-          'SELECT id FROM franchisees WHERE business_id = ? AND id = ? LIMIT 1'
+          'SELECT id, network_id FROM franchisees WHERE business_id = ? AND id = ? LIMIT 1'
         )
           .bind(businessId, franchiseeId)
-          .first<{ id: string }>();
+          .first<{ id: string; network_id: string }>();
         if (!fr) throw new GuardError(404, 'FRANCHISEE_NOT_FOUND', 'Franchisee not found.');
+        if (fr.network_id !== networkId) {
+          throw new GuardError(409, 'FRANCHISEE_NETWORK_MISMATCH', 'Franchisee does not belong to the selected network.');
+        }
+      }
+      const scheduleId = cleanText(body.id, 64);
+      if (scheduleId) {
+        const existingSchedule = await env.DB.prepare(
+          'SELECT business_id FROM franchise_fee_schedules WHERE id = ? LIMIT 1'
+        ).bind(scheduleId).first<{ business_id: string }>();
+        if (existingSchedule && existingSchedule.business_id !== businessId) {
+          throw new GuardError(409, 'FEE_SCHEDULE_ID_CONFLICT', 'Fee schedule ID already belongs to another business.');
+        }
       }
 
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
