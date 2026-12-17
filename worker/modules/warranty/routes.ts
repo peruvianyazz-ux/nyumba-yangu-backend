@@ -124,8 +124,7 @@ async function assertWarrantySkuBranchIfExists(
   const row = await db
     .prepare('SELECT branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
     .bind(businessId, skuId)
-    .first<{ branch_id: string | null }>()
-    .catch(() => null);
+    .first<{ branch_id: string | null }>();
   if (row && String(row.branch_id || 'main') !== branchId) {
     throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
   }
@@ -141,8 +140,7 @@ async function assertWarrantySupplierBranchIfExists(
   const row = await db
     .prepare('SELECT branch_id FROM ap_suppliers WHERE business_id = ? AND id = ? LIMIT 1')
     .bind(businessId, supplierId)
-    .first<{ branch_id: string | null }>()
-    .catch(() => null);
+    .first<{ branch_id: string | null }>();
   if (row && String(row.branch_id || 'main') !== branchId) {
     throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found in this branch.');
   }
