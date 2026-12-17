@@ -1,4 +1,13 @@
 export type MazeSearchPortal = 'consumer' | 'business' | 'shared' | 'cross-portal';
+export type MazeBusinessTab =
+  | 'inventory'
+  | 'sales'
+  | 'purchases'
+  | 'market'
+  | 'b2b_inbox'
+  | 'summary'
+  | 'erp'
+  | 'more';
 
 export interface MazeNavigationCommand {
   id: string;
@@ -18,6 +27,15 @@ export const MAZE_NAVIGATION_COMMANDS: readonly MazeNavigationCommand[] = [
   { id: 'consumer.summary', label: 'Summary and Reports', detail: 'Household activity and reports', keywords: ['analytics', 'overview', 'insights'], portal: 'consumer', target: 'consumer:summary' },
   { id: 'consumer.more', label: 'Shortcuts and Tools', detail: 'Open the household tools hub', keywords: ['more', 'tools', 'shortcuts', 'hub'], portal: 'consumer', target: 'consumer:more' },
   { id: 'consumer.mall', label: 'Maze Mall', detail: 'Browse stores and marketplace listings', keywords: ['marketplace', 'shop', 'storefront', 'products'], portal: 'consumer', target: 'shared:mall' },
+
+  { id: 'business.inventory', label: 'Inventory', detail: 'Stock, SKUs and catalogue', keywords: ['stock', 'products', 'items', 'catalogue', 'catalog'], portal: 'business', target: 'business:inventory' },
+  { id: 'business.sales', label: 'Quick POS', detail: 'Sales counter and checkout', keywords: ['pos', 'till', 'cashier', 'checkout', 'sale'], portal: 'business', target: 'business:sales' },
+  { id: 'business.purchases', label: 'Purchases and Restocking', detail: 'Supplier purchases and stock intake', keywords: ['restock', 'receiving', 'suppliers', 'buying'], portal: 'business', target: 'business:purchases' },
+  { id: 'business.market', label: 'Market and Storefront', detail: 'Business listings and market prices', keywords: ['marketplace', 'shop', 'store', 'prices', 'offers'], portal: 'business', target: 'business:market' },
+  { id: 'business.b2b', label: 'B2B Orders', detail: 'Wholesale orders and business inbox', keywords: ['wholesale', 'bulk', 'orders', 'inbox'], portal: 'business', target: 'business:b2b_inbox' },
+  { id: 'business.summary', label: 'Business Summary', detail: 'Business performance and reports', keywords: ['analytics', 'overview', 'performance', 'reports'], portal: 'business', target: 'business:summary' },
+  { id: 'business.erp', label: 'ERP and Accounting', detail: 'Ledgers, operations, compliance and planning', keywords: ['accounting', 'finance', 'ledger', 'tax', 'payroll', 'warehouse', 'procurement', 'analytics'], portal: 'business', target: 'business:erp' },
+  { id: 'business.more', label: 'Business Tools', detail: 'Open additional business tools', keywords: ['more', 'tools', 'shortcuts', 'hub'], portal: 'business', target: 'business:more' },
 
   { id: 'shared.messages', label: 'Messages and Support', detail: 'Open chats and support', keywords: ['chat', 'message', 'inbox', 'helpdesk'], portal: 'shared', target: 'shared:messages' },
   { id: 'shared.account', label: 'Account and Settings', detail: 'Profile, preferences and security', keywords: ['profile', 'settings', 'appearance', 'language', 'theme', 'account'], portal: 'shared', target: 'shared:account' },

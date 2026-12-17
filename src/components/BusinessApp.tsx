@@ -376,6 +376,7 @@ import {
 import { TenantStorageModal } from './storage/TenantStoragePanel.tsx';
 import type { ApprovalRecord } from '../shared/governance/approvals.ts';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
+import type { MazeBusinessTab } from '../lib/globalSearch.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT } from '../lib/staffSession.ts';
 
@@ -395,6 +396,8 @@ interface BusinessAppProps {
   onRefreshVendorMarket: () => Promise<void>;
   onOpenChat: (target?: { uid: string; username: string; topic?: string }) => void;
   onOpenAccount: (tab?: 'account' | 'help' | 'admin') => void;
+  onOpenGlobalSearch?: () => void;
+  requestedSearchTab?: { tab: MazeBusinessTab; nonce: number } | null;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
@@ -594,6 +597,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   onRefreshVendorMarket,
   onOpenChat,
   onOpenAccount,
+  onOpenGlobalSearch,
+  requestedSearchTab,
   onNotify,
 }) => {
   const [tab, setTab] = useState<BizTab>('inventory');
@@ -1042,6 +1047,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const isReadOnlyFinanceRole = Boolean(
     activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
   );
+
+  useEffect(() => {
+    if (!requestedSearchTab) return;
+    if (isCashierLocked && requestedSearchTab.tab !== 'sales') return;
+    selectTab(requestedSearchTab.tab);
+  }, [requestedSearchTab?.nonce, selectTab, isCashierLocked]);
+
 
   // POS Loyalty Customer Lookup & Quick Enrollment (available to Cashiers & Managers)
   const [posLoyaltyCustomers, setPosLoyaltyCustomers] = useState<
@@ -7596,6 +7608,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
           {/* Zone 3: Crisp Action Buttons */}
           <div className="maze-header-right">
+            {onOpenGlobalSearch && (
+              <button
+                type="button"
+                onClick={onOpenGlobalSearch}
+                aria-label="Search Maze"
+                title="Search Maze (Ctrl+K)"
+                data-maze-tooltip="Search Maze · Ctrl+K"
+                className="maze-tooltip-trigger maze-action-pill inline-flex items-center rounded-[6px] border border-[#E2E8F0] bg-white font-medium text-[#334155] hover:bg-[#F8FAFC] min-h-[36px] transition-colors"
+              >
+                <Search className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden 2xl:inline">Search</span>
+              </button>
+            )}
             <SyncBadge
               status={syncStatus}
               isOnline={isOnline}

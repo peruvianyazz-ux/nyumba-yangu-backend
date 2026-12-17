@@ -5,6 +5,14 @@ import {
   searchMazeNavigationCommands,
 } from './globalSearch.ts';
 
+test('global search finds Business workspace tabs and filters by active portal', () => {
+  const results = searchMazeNavigationCommands('POS checkout', ['business']);
+  assert.equal(results[0]?.id, 'business.sales');
+  assert.equal(results[0]?.target, 'business:sales');
+  assert.equal(results.some((item) => item.portal === 'consumer'), false);
+  assert.ok(searchMazeNavigationCommands('wholesale orders', ['business']).some((item) => item.id === 'business.b2b'));
+});
+
 test('global search finds exact consumer section names and puts the best match first', () => {
   const results = searchMazeNavigationCommands('Market Prices', ['consumer']);
   assert.equal(results[0]?.id, 'consumer.prices');
@@ -35,5 +43,5 @@ test('global search handles aliases, accents and empty queries deterministically
 test('global search applies safe result limits', () => {
   assert.equal(searchMazeNavigationCommands('', undefined, 3).length, 3);
   assert.equal(searchMazeNavigationCommands('', undefined, -5).length, 0);
-  assert.equal(searchMazeNavigationCommands('', undefined, 999).length, 15);
+  assert.equal(searchMazeNavigationCommands('', undefined, 999).length, 23);
 });

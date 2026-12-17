@@ -39,7 +39,7 @@ import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { PermissionsHardwareModal } from './components/PermissionsHardwareModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { ApiHttpError, api } from './lib/api.ts';
-import type { MazeSearchPortal } from './lib/globalSearch.ts';
+import type { MazeBusinessTab, MazeSearchPortal } from './lib/globalSearch.ts';
 import {
   clearDecryptedFileCacheForUser,
   createClientVaultBundle,
@@ -237,6 +237,10 @@ export default function App() {
   const [events, setEvents] = useState<LocalEvent[]>([]);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [requestedBusinessSearchTab, setRequestedBusinessSearchTab] = useState<{
+    tab: MazeBusinessTab;
+    nonce: number;
+  } | null>(null);
 
   // Strictly in-memory Vault Data Encryption Key (never persisted in localStorage)
   const [vaultDek, setVaultDek] = useState<Uint8Array | null>(null);
@@ -1064,6 +1068,15 @@ export default function App() {
         selectMainTab(tab);
         return;
       }
+      if (target.startsWith('business:')) {
+        const tab = target.slice('business:'.length) as MazeBusinessTab;
+        if (IS_UNIFIED_FLAVOR) navigatePortal('vendor');
+        setRequestedBusinessSearchTab((current) => ({
+          tab,
+          nonce: (current?.nonce || 0) + 1,
+        }));
+        return;
+      }
 
       switch (target) {
         case 'portal:consumer':
@@ -1323,11 +1336,18 @@ export default function App() {
 
   const moreDropdownActive =
     desktopMoreOpen || activeTab === 'calendar' || activeTab === 'summary' || activeTab === 'more';
-  const availableSearchPortals: readonly MazeSearchPortal[] = IS_UNIFIED_FLAVOR
-    ? ['consumer', 'shared', 'cross-portal']
-    : IS_BUSINESS_FLAVOR
-      ? ['shared']
-      : ['consumer', 'shared'];
+  const businessAccountGateActive =
+    portal === 'vendor' &&
+    IS_BUSINESS_FLAVOR &&
+    Boolean(session) &&
+    session.role !== 'vendor' &&
+    !session.admin;
+  const availableSearchPortals: readonly MazeSearchPortal[] =
+    portal === 'vendor'
+      ? businessAccountGateActive
+        ? ['shared']
+        : ['business', 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])]
+      : ['consumer', 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])];
 
   return (
     <>
@@ -1378,6 +1398,8 @@ export default function App() {
               isOnline={isOnline}
               mediaStorageMode={policies.storage_mode || 'd1_inline_webp'}
               onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
+              onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
+              requestedSearchTab={requestedBusinessSearchTab}
               onUpdateSessionProfile={(next) =>
                 setSession((cur) => (cur ? { ...cur, ...next } : cur))
               }
