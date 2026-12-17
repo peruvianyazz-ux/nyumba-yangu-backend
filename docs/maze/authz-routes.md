@@ -11,7 +11,7 @@ Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source i
 
 - Registered policy entries: **923** (public 15, session 32, business 859, platform_admin 17)
 - Gateway-level coverage: **908 of 908** protected routes
-- Resource-level coverage: **783 of 891** business/session routes verified; **108** still TODO
+- Resource-level coverage: **788 of 891** business/session routes verified; **103** still TODO
 
 | Route | Policy kind | Permission | Declared scope | Gateway test | Resource-level test |
 |---|---|---|---|---|---|
@@ -865,11 +865,11 @@ Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source i
 | `POST /api/v2/price-intelligence/observations` | business | inventory.adjust | branch | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
 | `GET /api/v2/price-intelligence/substitutes` | public | — | public | N/A | N/A — public route |
 | `POST /api/v2/price-intelligence/substitutes` | business | inventory.adjust | none | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
-| `GET /api/v2/price-intelligence/alerts` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | TODO — per-user ownership of handler queries |
-| `POST /api/v2/price-intelligence/alerts` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | TODO — per-user ownership of handler queries |
-| `PATCH /api/v2/price-intelligence/alerts/:id` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | TODO — per-user ownership of handler queries |
-| `POST /api/v2/price-intelligence/alerts/deliveries/:id/read` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | TODO — per-user ownership of handler queries |
-| `POST /api/v2/price-intelligence/alerts/evaluate` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | TODO — per-user ownership of handler queries |
+| `GET /api/v2/price-intelligence/alerts` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | `tests/wp04b-route-matrix.test.ts` — cross-user alert listing, update denial, delivery read isolation, and evaluation owner scope |
+| `POST /api/v2/price-intelligence/alerts` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | `tests/wp04b-route-matrix.test.ts` — cross-user alert listing, update denial, delivery read isolation, and evaluation owner scope |
+| `PATCH /api/v2/price-intelligence/alerts/:id` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | `tests/wp04b-route-matrix.test.ts` — cross-user alert listing, update denial, delivery read isolation, and evaluation owner scope |
+| `POST /api/v2/price-intelligence/alerts/deliveries/:id/read` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | `tests/wp04b-route-matrix.test.ts` — cross-user alert listing, update denial, delivery read isolation, and evaluation owner scope |
+| `POST /api/v2/price-intelligence/alerts/evaluate` | session | — | session user | `tests/wp04b-route-matrix.test.ts` — anonymous denied (401) | `tests/wp04b-route-matrix.test.ts` — cross-user alert listing, update denial, delivery read isolation, and evaluation owner scope |
 | `POST /api/v2/price-intelligence/basket-optimize` | public | — | public | N/A | N/A — public route |
 | `GET /api/v2/partners/rules` | business | reports.view | branch | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
 | `POST /api/v2/partners/rules` | business | branches.manage | branch | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
