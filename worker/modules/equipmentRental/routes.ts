@@ -3040,36 +3040,62 @@ export const equipmentRentalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      await ensureRentalCoaAccounts(env.DB, businessId);
       const existingId = cleanText(body.id, 64);
       const existingMaint = existingId
         ? await env.DB
-            .prepare('SELECT * FROM rental_maintenance_logs WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, existingId)
+            .prepare('SELECT * FROM rental_maintenance_logs WHERE id = ? LIMIT 1')
+            .bind(existingId)
             .first<RentalMaintenanceLogRecord>()
             .catch(() => null)
         : null;
+      if (existingMaint && existingMaint.business_id !== businessId) {
+        throw new GuardError(404, 'MAINTENANCE_NOT_FOUND', 'Maintenance record not found.');
+      }
 
       const equipmentId = cleanText(body.equipment_id, 64) || existingMaint?.equipment_id || '';
       if (!equipmentId) {
         throw new GuardError(400, 'MISSING_EQUIPMENT', 'equipment_id is required.');
       }
 
-      const [eq, { taxRules }] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, equipmentId)
-          .first<RentalEquipmentRecord>(),
-        loadPolicyAndTax(env.DB, businessId),
-      ]);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, equipmentId)
+        .first<RentalEquipmentRecord>();
       if (!eq) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found.');
       }
-      requirePermission(ctx, 'inventory.manage', eq.branch_id);
+      const branchId = resolveBranchId(ctx, eq.branch_id);
+      if (existingMaint && existingMaint.branch_id !== branchId) {
+        try {
+          resolveBranchId(ctx, existingMaint.branch_id);
+        } catch {
+          throw new GuardError(404, 'MAINTENANCE_NOT_FOUND', 'Maintenance record not found in this branch.');
+        }
+        throw new GuardError(409, 'MAINTENANCE_BRANCH_CONFLICT', 'Maintenance records cannot be reassigned between branches.');
+      }
+      if (existingMaint && existingMaint.equipment_id !== eq.id) {
+        throw new GuardError(409, 'MAINTENANCE_EQUIPMENT_CONFLICT', 'Maintenance record must remain linked to its original equipment unit.');
+      }
+      requirePermission(ctx, 'inventory.adjust', branchId);
+
+      const contractId = cleanText(body.contract_id, 64) ?? existingMaint?.contract_id ?? null;
+      if (contractId) {
+        const contract = await env.DB.prepare(
+          'SELECT id FROM rental_contracts WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, equipmentId, contractId).first<{ id: string }>();
+        if (!contract) throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Linked rental contract not found in this branch.');
+      }
+
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `maintenance:${existingId || equipmentId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
+      await ensureRentalCoaAccounts(env.DB, businessId);
+      const { taxRules } = await loadPolicyAndTax(env.DB, businessId, branchId, false);
 
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
@@ -3216,7 +3242,7 @@ export const equipmentRentalModule: WorkerModule = {
         business_id: businessId,
         branch_id: eq.branch_id,
         equipment_id: eq.id,
-        contract_id: cleanText(body.contract_id, 64) ?? existingMaint?.contract_id ?? null,
+        contract_id: contractId,
         maintenance_type: maintenanceType,
         description,
         vendor_name: vendorName,
@@ -3306,7 +3332,7 @@ export const equipmentRentalModule: WorkerModule = {
                next_maintenance_meter = COALESCE(?, next_maintenance_meter),
                next_maintenance_date = COALESCE(?, next_maintenance_date),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextEqStatus,
           nextStatus,
@@ -3315,6 +3341,7 @@ export const equipmentRentalModule: WorkerModule = {
           nextStatus === 'COMPLETED' ? nextDueDate : null,
           nowIso,
           businessId,
+          branchId,
           eq.id
         ),
         buildIdempotencyStatement(
