@@ -705,3 +705,88 @@ test('04B-2: accounting close read models and rules are isolated by business', a
     0
   );
 });
+
+
+test('04B-2: accounting schedules, provisions and equity writes stay tenant-bound', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const coa = await apiJson(env, token, '/api/v2/accounting/coa');
+    assert.equal(coa.status, 200);
+
+    const schedule = await apiJson(env, token, '/api/v2/accounting/close/schedules', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `schedule-${businessId}` },
+      body: {
+        schedule_type: 'ACCRUAL',
+        title: `Accrual ${businessId}`,
+        total_minor: 12000,
+        start_period_ym: '2026-12',
+        periods_total: 2,
+        cadence: 'monthly',
+        release_day: 28,
+      },
+    });
+    assert.equal(schedule.status, 201, JSON.stringify(schedule.data));
+    assert.equal(schedule.data.business_id, businessId);
+
+    const release = await apiJson(env, token, '/api/v2/accounting/close/schedules/release-due', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `release-${businessId}` },
+      body: { as_of_date: '2026-12-01' },
+    });
+    assert.equal(release.status, 200, JSON.stringify(release.data));
+    assert.equal(release.data.business_id, businessId);
+
+    const provision = await apiJson(env, token, '/api/v2/accounting/close/provisions', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `provision-${businessId}` },
+      body: {
+        kind: 'CONTINGENT_ASSET',
+        title: `Contingent asset ${businessId}`,
+        amount_minor: 50000,
+        probability_bps: 1000,
+        effective_date: '2026-12-01',
+      },
+    });
+    assert.equal(provision.status, 201, JSON.stringify(provision.data));
+    assert.equal(provision.data.business_id, businessId);
+
+    const equity = await apiJson(env, token, '/api/v2/accounting/close/equity', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `equity-${businessId}` },
+      body: {
+        tx_type: 'CAPITAL_CONTRIBUTION',
+        amount_minor: 10000,
+        tx_date: '2026-12-16',
+        stakeholder_name: businessId,
+      },
+    });
+    assert.equal(equity.status, 201, JSON.stringify(equity.data));
+    assert.equal(equity.data.business_id, businessId);
+  }
+
+  for (const [token, businessId, foreignId] of [
+    ['tok_a', 'biz_a', 'biz_b'],
+    ['tok_b', 'biz_b', 'biz_a'],
+  ] as const) {
+    const schedules = await apiJson(env, token, '/api/v2/accounting/close/schedules');
+    const provisions = await apiJson(env, token, '/api/v2/accounting/close/provisions');
+    const equity = await apiJson(env, token, '/api/v2/accounting/close/equity');
+    assert.equal(schedules.data.business_id, businessId);
+    assert.equal(provisions.data.business_id, businessId);
+    assert.equal(equity.data.business_id, businessId);
+    assert.ok(!(schedules.data.schedules as Array<{ title: string }>).some((r) => r.title.includes(foreignId)));
+    assert.ok(!(provisions.data.provisions as Array<{ title: string }>).some((r) => r.title.includes(foreignId)));
+    assert.ok(!(equity.data.transactions as Array<{ stakeholder_name: string }>).some((r) => r.stakeholder_name === foreignId));
+  }
+
+  for (const table of ['accounting_schedules', 'provisions', 'equity_transactions']) {
+    const rows = sqlite.prepare(`SELECT business_id, COUNT(*) AS c FROM ${table} GROUP BY business_id ORDER BY business_id`)
+      .all() as Array<{ business_id: string; c: number }>;
+    assert.deepEqual(rows.map((r) => ({ ...r })), [
+      { business_id: 'biz_a', c: 1 },
+      { business_id: 'biz_b', c: 1 },
+    ], table);
+  }
+});
