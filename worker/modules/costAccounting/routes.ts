@@ -38,6 +38,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -732,6 +733,10 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (branchScope !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Profitability reporting requires business, entity, or organisation scope until all source ledgers can be branch-filtered.');
+      }
       const datePrefix = `${periodYm}%`;
 
       const [
