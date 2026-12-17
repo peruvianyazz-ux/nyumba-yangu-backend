@@ -460,11 +460,6 @@ export const franchiseModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = `${businessId}:franchise:fee-schedules:${requireIdempotencyKey(request, body)}`;
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
-      await ensureFranchiseCoaAndSeed(env.DB, businessId, effectiveActorUid(ctx));
-
       const scheduleCode =
         cleanText(body.schedule_code, 48)?.toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
       const name = cleanText(body.name, 140);
@@ -479,11 +474,19 @@ export const franchiseModule: WorkerModule = {
 
       let networkId = cleanText(body.network_id, 64);
       if (!networkId) {
-        const net = await env.DB.prepare(
+        let net = await env.DB.prepare(
           'SELECT id FROM franchise_networks WHERE business_id = ? ORDER BY created_at ASC LIMIT 1'
         )
           .bind(businessId)
           .first<{ id: string }>();
+        if (!net) {
+          await ensureFranchiseCoaAndSeed(env.DB, businessId, effectiveActorUid(ctx));
+          net = await env.DB.prepare(
+            'SELECT id FROM franchise_networks WHERE business_id = ? ORDER BY created_at ASC LIMIT 1'
+          )
+            .bind(businessId)
+            .first<{ id: string }>();
+        }
         networkId = net?.id || null;
       }
       if (!networkId) throw new GuardError(404, 'NETWORK_NOT_FOUND', 'Franchise network not found.');
@@ -513,6 +516,8 @@ export const franchiseModule: WorkerModule = {
           throw new GuardError(409, 'FEE_SCHEDULE_ID_CONFLICT', 'Fee schedule ID already belongs to another business.');
         }
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 10);
