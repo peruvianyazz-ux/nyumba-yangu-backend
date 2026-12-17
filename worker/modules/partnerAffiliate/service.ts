@@ -1127,7 +1127,7 @@ export async function syncPartnerImagesToR2(opts: {
       await env.DB.prepare(
         `UPDATE partner_catalog_items
          SET r2_document_id = ?, r2_key = ?, canonical_media_id = ?, image_sync_status = 'SYNCED', updated_at = ?
-         WHERE id = ? AND business_id = ?`
+         WHERE id = ? AND business_id = ? AND branch_id = ?`
       )
         .bind(stored.document.id, stored.document.r2_key, canonicalMediaId, nowIso, row.id, businessId)
         .run();
