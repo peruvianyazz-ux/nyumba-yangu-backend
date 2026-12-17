@@ -1158,14 +1158,18 @@ export const apparelFashionModule: WorkerModule = {
             .bind(businessId, branchId, variantId).first<{ id: string }>();
           if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Jewellery variant not found in this branch.');
         }
-        const specId = cleanText(body.id, 80) || nextId('fspec');
-        await assertFashionResourceBranch(env.DB, 'fashion_jewellery_specs', businessId, specId, branchId);
+        const requestedSpecId = cleanText(body.id, 80);
         const existingSpec = await env.DB.prepare(
-          'SELECT branch_id FROM fashion_jewellery_specs WHERE business_id = ? AND sku_id = ? AND variant_id = ? LIMIT 1'
-        ).bind(businessId, skuId, variantId).first<{ branch_id: string }>();
+          'SELECT id, branch_id FROM fashion_jewellery_specs WHERE business_id = ? AND sku_id = ? AND variant_id = ? LIMIT 1'
+        ).bind(businessId, skuId, variantId).first<{ id: string; branch_id: string }>();
         if (existingSpec && existingSpec.branch_id !== branchId) {
           throw new GuardError(403, 'FORBIDDEN', 'Jewellery specification is owned by another branch.');
         }
+        if (existingSpec && requestedSpecId && requestedSpecId !== existingSpec.id) {
+          throw new GuardError(409, 'SPEC_ID_CONFLICT', 'A specification already exists for this SKU/variant in the branch.');
+        }
+        const specId = requestedSpecId || existingSpec?.id || nextId('fspec');
+        await assertFashionResourceBranch(env.DB, 'fashion_jewellery_specs', businessId, specId, branchId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
 
