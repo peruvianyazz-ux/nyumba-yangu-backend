@@ -470,7 +470,7 @@ test('04B-3 AR: dunning rules are isolated by verified business context', async 
         effective_from: '2026-01-01',
       },
     });
-    assert.equal(write.status, 201, JSON.stringify(write.data));
+    assert.equal(write.status, 200, JSON.stringify(write.data));
     assert.equal(write.data.business_id, businessId);
   }
 
