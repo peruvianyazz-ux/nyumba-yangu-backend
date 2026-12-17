@@ -34,6 +34,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolvePlatformTargetBusinessId,
 } from '../_shared/guards.ts';
 import {
@@ -1474,45 +1475,53 @@ export const canonicalCatalogModule: WorkerModule = {
     // 7. Moderation Queue Read & Resolution
     router.get('/api/v2/canonical-catalog/moderation-queue', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const requestedBiz = url.searchParams.get('business_id');
       const status = (cleanText(url.searchParams.get('status'), 24) || 'PENDING').toUpperCase();
       const limit = Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '50', 10) || 50));
 
       if (!ctx.is_platform_admin) {
         const businessId = resolveBusinessId(ctx, requestedBiz);
+        const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+        requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+        const branchClause = branchScope === '__consolidated__' ? '' : ' AND branch_id = ?';
+        const binds: unknown[] = [businessId, status, status];
+        if (branchScope !== '__consolidated__') binds.push(branchScope);
+        binds.push(limit);
         const res = await env.DB.prepare(
           `SELECT * FROM canonical_moderation_queue
-           WHERE business_id = ? AND (? = 'ALL' OR status = ?)
+           WHERE business_id = ? AND (? = 'ALL' OR status = ?)${branchClause}
            ORDER BY created_at DESC
            LIMIT ?`
         )
-          .bind(businessId, status, status, limit)
+          .bind(...binds)
           .all<RawModerationQueueRow>();
         return jsonResponse({
           ok: true,
           business_id: businessId,
+          branch_id: branchScope,
           queue: (res.results || []).map(hydrateQueueRow),
         });
       }
 
-      const res = requestedBiz
-        ? await env.DB.prepare(
-            `SELECT * FROM canonical_moderation_queue
-             WHERE business_id = ? AND (? = 'ALL' OR status = ?)
-             ORDER BY created_at DESC
-             LIMIT ?`
-          )
-            .bind(requestedBiz.trim(), status, status, limit)
-            .all<RawModerationQueueRow>()
-        : await env.DB.prepare(
-            `SELECT * FROM canonical_moderation_queue
-             WHERE (? = 'ALL' OR status = ?)
-             ORDER BY created_at DESC
-             LIMIT ?`
-          )
-            .bind(status, status, limit)
-            .all<RawModerationQueueRow>();
+      requirePermission(ctx, 'sales.read');
+      const requestedBranch = cleanText(url.searchParams.get('branch_id'), 48);
+      const where: string[] = ["(? = 'ALL' OR status = ?)"];
+      const binds: unknown[] = [status, status];
+      if (requestedBiz) {
+        where.unshift('business_id = ?');
+        binds.unshift(requestedBiz.trim());
+      }
+      if (requestedBranch) {
+        where.push('branch_id = ?');
+        binds.push(requestedBranch);
+      }
+      binds.push(limit);
+      const res = await env.DB.prepare(
+        `SELECT * FROM canonical_moderation_queue
+         WHERE ${where.join(' AND ')}
+         ORDER BY created_at DESC
+         LIMIT ?`
+      ).bind(...binds).all<RawModerationQueueRow>();
 
       return jsonResponse({
         ok: true,
