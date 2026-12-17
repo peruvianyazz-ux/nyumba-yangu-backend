@@ -106,11 +106,7 @@ export const partnerAffiliateModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('rules:upsert', branchId, rawIdemKey);
       requirePermission(ctx, 'branches.manage', branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as PartnerRuleKey;
       if (!VALID_RULE_KEYS.has(ruleKey)) {
@@ -126,6 +122,16 @@ export const partnerAffiliateModule: WorkerModule = {
       const valueInt = Math.max(0, Math.round(Number(body.value_int ?? 0)));
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 10);
+      if (effectiveTo && effectiveTo < effectiveFrom) {
+        throw new GuardError(400, 'INVALID_EFFECTIVE_WINDOW', 'effective_to cannot precede effective_from.');
+      }
+      const idemKey = scopePartnerIdempotencyKey(
+        `rules:upsert:${ruleKey}:${effectiveFrom}`,
+        branchId,
+        rawIdemKey
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay, 200);
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const nowIso = new Date().toISOString();
