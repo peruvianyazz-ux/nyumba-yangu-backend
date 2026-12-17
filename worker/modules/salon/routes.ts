@@ -48,6 +48,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
@@ -111,6 +112,44 @@ function genSalonNo(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, '');
   return `${prefix}-${stamp}-${rand}`;
+}
+
+function resolveSalonWriteBranch(ctx: Parameters<typeof resolveBranchId>[0], requested: unknown): string {
+  if (requested === '*') {
+    resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
+    return '*';
+  }
+  return resolveBranchId(ctx, requested);
+}
+
+function scopeSalonIdempotencyKey(operation: string, branchId: string, key: string): string {
+  return `salon:${operation}:${branchId}:${key}`;
+}
+
+async function assertSalonResourceBranch(
+  db: Env['DB'],
+  table:
+    | 'salon_policy_rules'
+    | 'salon_tax_rules'
+    | 'salon_services'
+    | 'salon_staff'
+    | 'salon_stations'
+    | 'salon_staff_schedules'
+    | 'salon_commission_rules'
+    | 'salon_packages'
+    | 'salon_customer_packages',
+  businessId: string,
+  resourceId: string,
+  branchId: string
+): Promise<void> {
+  if (!resourceId) return;
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<{ branch_id: string }>();
+  if (row && row.branch_id !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Salon resource is outside the selected branch.');
+  }
 }
 
 async function ensureSalonCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
@@ -288,9 +327,9 @@ async function loadSalonPricingContext(
   });
 
   return {
-    policies,
-    taxRules,
-    commissionRules,
+    policies: policies.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*'),
+    taxRules: taxRules.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*'),
+    commissionRules: commissionRules.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*'),
     taxCode,
     taxRateBps: Math.max(0, Math.round(Number(taxRule?.rate_bps ?? 0))),
     taxInclusive: Number(taxRule?.tax_inclusive ?? 1) === 1,
@@ -400,8 +439,10 @@ export const salonModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<SalonServiceRecord>(),
         env.DB
-          .prepare('SELECT * FROM salon_service_consumables WHERE business_id = ? LIMIT 300')
-          .bind(businessId)
+          .prepare(`SELECT c.* FROM salon_service_consumables c
+            INNER JOIN salon_services s ON s.business_id = c.business_id AND s.id = c.service_id
+            WHERE c.business_id = ? AND s.branch_id = ? LIMIT 300`)
+          .bind(businessId, branchId)
           .all<SalonServiceConsumableRecord>(),
         env.DB
           .prepare('SELECT * FROM salon_staff WHERE business_id = ? AND branch_id = ? ORDER BY staff_name ASC LIMIT 80')
