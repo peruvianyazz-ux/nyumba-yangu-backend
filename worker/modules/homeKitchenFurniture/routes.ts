@@ -831,24 +831,37 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     });
 
     // 5. Cut from fabric roll, track offcuts/scrap, calculate yield, optional counter-sale/scrap GL
-    router.post('/api/v2/home-kitchen-furniture/rolls/:id/cut', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/rolls/:id/cut', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      await ensureHlkfCoaAccounts(env.DB, businessId);
-      const actor = effectiveActorUid(ctx);
-      const policies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
-
       const roll = await env.DB
         .prepare('SELECT * FROM linen_fabric_rolls WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<LinenFabricRollRecord>();
       if (!roll) throw new GuardError(404, 'ROLL_NOT_FOUND', 'Fabric roll not found.');
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || roll.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      if (roll.branch_id !== branchId) {
+        throw new GuardError(404, 'ROLL_NOT_FOUND', 'Fabric roll not found in this branch.');
+      }
+      const scopedIdem = scopeHlkfIdempotencyKey(`roll-cut:${params.id}`, branchId, idempotencyKey);
+      const customOrderId = cleanText(body.custom_order_id, 64);
+      if (customOrderId) {
+        const order = await env.DB.prepare(
+          'SELECT id FROM linen_custom_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+        ).bind(businessId, customOrderId, branchId).first<{ id: string }>();
+        if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Custom linen order not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
+      await ensureHlkfCoaAccounts(env.DB, businessId);
+      const actor = effectiveActorUid(ctx);
+      const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
       const asOf = cleanText(body.cut_date, 16) || todayIsoDate();
       const minOffcutRule = resolveEffectiveHlkfPolicy(policies, {
@@ -879,7 +892,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const cutId = nextId('fcut');
       const offcutRollId = evalRes.offcut_generated_cm > 0 ? nextId('foff') : null;
-      const customOrderId = cleanText(body.custom_order_id, 64);
       const recordCounterSale = Boolean(body.record_counter_sale);
       const paymentMethod = parsePaymentMethod(body.payment_method);
 
@@ -906,7 +918,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:lcut`
+            `${scopedIdem}:lcut`
           );
           journalId = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -921,9 +933,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           .prepare(
             `UPDATE linen_fabric_rolls
              SET remaining_length_cm = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(evalRes.remaining_after_cm, evalRes.roll_next_status, nowIso, businessId, roll.id)
+          .bind(evalRes.remaining_after_cm, evalRes.roll_next_status, nowIso, businessId, roll.id, branchId)
       );
 
       let createdOffcutRoll: LinenFabricRollRecord | null = null;
@@ -984,7 +996,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               createdOffcutRoll.bin_location,
               createdOffcutRoll.notes,
               actor,
-              `${idempotencyKey}:offcut`,
+              `${scopedIdem}:offcut`,
               nowIso,
               nowIso
             )
@@ -1042,7 +1054,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             cutLog.journal_id,
             cutLog.notes,
             actor,
-            `${idempotencyKey}:cut_log`,
+            `${scopedIdem}:cut_log`,
             nowIso
           )
       );
@@ -1055,14 +1067,15 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                SET actual_material_cost_minor = actual_material_cost_minor + ?,
                    actual_scrap_cost_minor = actual_scrap_cost_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               evalRes.material_cost_minor,
               evalRes.scrap_loss_minor,
               nowIso,
               businessId,
-              customOrderId
+              customOrderId,
+              branchId
             )
         );
       }
@@ -1075,7 +1088,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         journal_id: journalId,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_cut_logs', cutId, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_cut_logs', cutId, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
