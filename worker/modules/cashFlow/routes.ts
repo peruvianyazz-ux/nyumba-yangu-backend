@@ -374,7 +374,7 @@ async function ensureDefaultCashFlowRulesSeeded(
 }
 
 function resolveScopeBranch(ctx: BusinessContext, requestedBranch: unknown): string {
-  return resolveConsolidatedOrBranchScope(ctx, requestedBranch);
+  return resolveConsolidatedOrBranchScope(ctx, requestedBranch, { allowStar: true });
 }
 
 async function scopeCashFlowIdempotencyKey(
