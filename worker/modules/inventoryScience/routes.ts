@@ -456,17 +456,18 @@ export const inventoryScienceModule: WorkerModule = {
     // 1. Effective-dated Inventory Science Rules
     router.get('/api/v2/inventory-science/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
       try {
-        const rules = await ensureDefaultScienceRulesSeeded(
+        const rules = await loadScienceRulesForBranch(
           env.DB,
           businessId,
-          effectiveActorUid(ctx)
+          effectiveActorUid(ctx),
+          branchId
         );
         const policy = resolveInventorySciencePolicyBundle(rules, {
           business_id: businessId,
@@ -485,13 +486,13 @@ export const inventoryScienceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const requestedBranch = cleanText(body.branch_id, 48);
       const branchId =
-        requestedBranch === '*' ? '*' : resolveBranchId(ctx, requestedBranch);
+        requestedBranch === '*'
+          ? (resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true }) === '__consolidated__' ? '*' : resolveBranchId(ctx, undefined))
+          : resolveBranchId(ctx, requestedBranch);
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
       await ensureInventoryScienceSchema(env.DB, env);
 
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const ruleKey = String(body.rule_key || '').trim().toUpperCase() as InventoryScienceRuleKey;
@@ -504,6 +505,11 @@ export const inventoryScienceModule: WorkerModule = {
         }
 
         const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
+        const idempotencyKey = await scopeInventoryScienceIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+        );
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         const effectiveTo = cleanText(body.effective_to, 10);
         const verStatus =
           body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -546,7 +552,10 @@ export const inventoryScienceModule: WorkerModule = {
             ),
         ]);
 
-        const rules = await ensureDefaultScienceRulesSeeded(env.DB, businessId, actorUid);
+        const allRules = await ensureDefaultScienceRulesSeeded(env.DB, businessId, actorUid);
+        const rules = branchId === '*'
+          ? allRules
+          : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
         const policy = resolveInventorySciencePolicyBundle(rules, {
           business_id: businessId,
           branch_id: branchId === '*' ? 'main' : branchId,
@@ -573,16 +582,16 @@ export const inventoryScienceModule: WorkerModule = {
     // 2. Bounded Inputs for Client Web Worker (ZERO heavy math inside Cloudflare Worker)
     router.get('/api/v2/inventory-science/inputs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
 
       try {
-        const rules = await ensureDefaultScienceRulesSeeded(env.DB, businessId, actorUid);
+        const rules = await loadScienceRulesForBranch(env.DB, businessId, actorUid, branchId);
         const policy = resolveInventorySciencePolicyBundle(rules, {
           business_id: businessId,
           branch_id: branchId,
