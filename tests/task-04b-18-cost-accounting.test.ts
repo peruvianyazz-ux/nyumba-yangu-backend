@@ -81,3 +81,17 @@ test('Cost Accounting route policies retain gateway authorization for all 17 rou
   for (const path of paths) assert.ok(policies.includes(`"${path}"`), `missing gateway policy: ${path}`);
   assert.match(source, /function assertResourceBranch\([\s\S]*?throw new GuardError\(403, 'FORBIDDEN'/);
 });
+
+test('Cost Accounting branch-owned read endpoints do not return other branches data', () => {
+  const jobs = route('jobs');
+  assert.match(source, /cost_jobs WHERE business_id = \\\?\$\{branchScope === '__consolidated__' \? '' : ' AND branch_id = \\\?'} /);
+  assert.match(source, /cost_job_entries[\\s\\S]*?AND branch_id = \\\?/);
+  assert.match(source, /abc_activity_pools[\\s\\S]*?AND branch_id = \\\?/);
+  assert.match(source, /abc_allocations[\\s\\S]*?AND branch_id = \\\?/);
+  assert.match(source, /standard_cost_cards[\\s\\S]*?AND branch_id = \\\?/);
+  assert.match(source, /standard_cost_variances[\\s\\S]*?AND branch_id = \\\?/);
+  assert.match(source, /from_branch_id = \\\? OR to_branch_id = \\\?/);
+  assert.match(source, /Profitability reporting requires business, entity, or organisation scope/);
+  assert.match(source, /Cost accounting metadata requires business, entity, or organisation scope/);
+  assert.match(jobs, /resolveConsolidatedOrBranchScope\(ctx, url\.searchParams\.get\('branch_id'\)\)/);
+});
