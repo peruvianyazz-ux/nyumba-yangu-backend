@@ -1629,6 +1629,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const setId = nextId('kset');
       const setCode = cleanText(body.set_code, 48) || genCode('KSET');
+      const existingSetCode = await env.DB.prepare(
+        'SELECT id, branch_id FROM kitchen_set_definitions WHERE business_id = ? AND set_code = ? LIMIT 1'
+      ).bind(businessId, setCode).first<{ id: string; branch_id: string }>();
+      if (existingSetCode) {
+        throw new GuardError(409, 'SET_CODE_EXISTS', existingSetCode.branch_id === branchId
+          ? 'Kitchen set code already exists in this branch.'
+          : 'Kitchen set code is already in use by another branch.');
+      }
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
 
@@ -1762,20 +1770,25 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     });
 
     // 10. Assemble or Disassemble Kitchen Set from/to component SKUs
-    router.post('/api/v2/home-kitchen-furniture/kitchen-sets/:id/assemble', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/kitchen-sets/:id/assemble', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const setRow = await env.DB
         .prepare('SELECT * FROM kitchen_set_definitions WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!setRow) throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found.');
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || String(setRow.branch_id || 'main');
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      if (String(setRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
+      }
+      const scopedIdem = scopeHlkfIdempotencyKey(`kitchen-set-assemble:${params.id}:${action}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
 
       const compsRes = await env.DB
         .prepare('SELECT * FROM kitchen_set_components WHERE business_id = ? AND set_id = ? ORDER BY line_no ASC LIMIT 80')
@@ -1789,7 +1802,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const action = String(body.action || 'ASSEMBLE').toUpperCase() === 'DISASSEMBLE' ? 'DISASSEMBLE' : 'ASSEMBLE';
       const qty = Math.max(1, Math.trunc(Number(body.qty || 1)));
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
-      const branchId = String(setRow.branch_id || 'main');
       const opDate = cleanText(body.date, 16) || todayIsoDate();
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1814,7 +1826,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               skuId,
               qty: compQty,
               issueDate: opDate,
-              issueId: `${params.id}:${idempotencyKey}`,
+              issueId: `${params.id}:${scopedIdem}`,
               actorUid: actor,
               nowIso,
             });
@@ -1829,7 +1841,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               qty: compQty,
               unitCostMinor: unitCost,
               receiptDate: opDate,
-              receiptId: `${params.id}:${idempotencyKey}`,
+              receiptId: `${params.id}:${scopedIdem}`,
               sourceType: 'KIT_DISASSEMBLY',
               actorUid: actor,
               nowIso,
@@ -1849,9 +1861,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           .prepare(
             `UPDATE kitchen_set_definitions
              SET assembled_stock_qty = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(nextAssembled, nowIso, businessId, params.id)
+          .bind(nextAssembled, nowIso, businessId, params.id, branchId)
       );
 
       const result = {
@@ -1863,7 +1875,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         component_value_minor: totalComponentValueMinor,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'kitchen_set_definitions', params.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'kitchen_set_definitions', params.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result);
@@ -1883,8 +1895,16 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
-      const policies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
+      const setId = cleanText(body.set_id, 64);
+      if (setId) {
+        const setRow = await env.DB.prepare(
+          'SELECT id FROM kitchen_set_definitions WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+        ).bind(businessId, setId, branchId).first<{ id: string }>();
+        if (!setRow) throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
+      }
       const componentSkuId = cleanText(body.component_sku_id, 64);
       const itemName = cleanText(body.item_name, 140);
       const qtyBroken = Number(body.qty_broken || 0);
@@ -2034,7 +2054,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         branch_id: branchId,
         warehouse_id: warehouseId,
         log_no: logNo,
-        set_id: cleanText(body.set_id, 64),
+        set_id: setId,
         component_sku_id: componentSkuId,
         item_name: itemName,
         qty_broken: qtyBroken,
