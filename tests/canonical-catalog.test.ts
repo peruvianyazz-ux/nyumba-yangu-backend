@@ -839,7 +839,15 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
     path: '/api/v2/price-intelligence/alerts',
     token: 'tok_partner_2',
   });
-  assert.equal(partnerAlertsRead.status, 200);
+  assert.equal(
+    partnerAlertsRead.status,
+    200,
+    `Partner alerts read failed: ${JSON.stringify(partnerAlertsRead.json)}; session=${JSON.stringify(
+      sqlite.prepare('SELECT uid, expires FROM sessions WHERE digest = ?').get(sha256Hex('tok_partner_2'))
+    )}; user=${JSON.stringify(
+      sqlite.prepare('SELECT uid, approved, pending FROM users WHERE uid = ?').get('biz_partner_2')
+    )}`
+  );
   const partnerAlerts = partnerAlertsRead.json.alerts as Array<Record<string, unknown>>;
   assert.equal(partnerAlerts.length, 1);
   assert.equal(partnerAlerts[0].id, partnerAlert.id);
