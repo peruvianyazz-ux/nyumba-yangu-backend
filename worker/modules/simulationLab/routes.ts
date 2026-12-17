@@ -457,10 +457,8 @@ export const simulationLabModule: WorkerModule = {
       await ensureSimulationLabSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
-      const rules = await ensureDefaultSimulationRulesSeeded(
-        env.DB,
-        businessId,
-        effectiveActorUid(ctx)
+      const rules = await loadSimulationRulesForScope(
+        env.DB, businessId, effectiveActorUid(ctx), branchScope
       );
       const policy = resolveSimulationPolicyBundle(rules, {
         business_id: businessId,
@@ -476,18 +474,13 @@ export const simulationLabModule: WorkerModule = {
       await ensureSimulationLabSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? (resolveScopeBranch(ctx, rawBranch), '*')
-          : resolveBranchId(ctx, rawBranch);
+      const branchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as SimulationRuleKey;
       if (!(ruleKey in RULE_UNIT_MAP)) {
@@ -504,6 +497,11 @@ export const simulationLabModule: WorkerModule = {
           ? Math.max(-30000, Math.min(0, rawVal))
           : Math.max(0, rawVal);
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
+      const idempotencyKey = await scopeSimulationIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
       const effectiveTo = cleanText(body.effective_to, 10);
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -542,7 +540,10 @@ export const simulationLabModule: WorkerModule = {
       );
 
       await runBatches(env.DB, [stmt]);
-      const rules = await ensureDefaultSimulationRulesSeeded(env.DB, businessId, actor);
+      const allRules = await ensureDefaultSimulationRulesSeeded(env.DB, businessId, actor);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
       const policy = resolveSimulationPolicyBundle(rules, {
         business_id: businessId,
         branch_id: branchId === '*' ? 'main' : branchId,
@@ -589,7 +590,7 @@ export const simulationLabModule: WorkerModule = {
       const historyFrom = addDaysIso(asOfDate, -90);
       const actor = effectiveActorUid(ctx);
 
-      const rules = await ensureDefaultSimulationRulesSeeded(env.DB, businessId, actor);
+      const rules = await loadSimulationRulesForScope(env.DB, businessId, actor, branchScope);
       const policy = resolveSimulationPolicyBundle(rules, {
         business_id: businessId,
         branch_id: singleBranch || 'main',
@@ -635,12 +636,17 @@ export const simulationLabModule: WorkerModule = {
           .first<{ presentation_currency: string }>()
           .catch(() => null),
 
-        env.DB.prepare(
-          `SELECT id, code, name, is_default FROM branches
-           WHERE business_id = ? AND active = 1
-           ORDER BY is_default DESC, name ASC LIMIT 50`
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1`
+            ).bind(businessId, singleBranch)
+          : env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND active = 1
+               ORDER BY is_default DESC, name ASC LIMIT 50`
+            ).bind(businessId)
         )
-          .bind(businessId)
           .all<{ id: string; code: string; name: string; is_default: number }>()
           .catch(() => ({ results: [] })),
 
