@@ -276,7 +276,7 @@ async function loadBookshopPolicyRules(
       `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
               effective_to, verification_status, notes, created_by, created_at, updated_at
        FROM bookshop_policy_rules
-       WHERE business_id = ? AND branch_id IN (?, '*')
+       WHERE business_id = ? AND branch_id IN (?, 'main', '*')
        ORDER BY effective_from DESC
        LIMIT 120`
     )
