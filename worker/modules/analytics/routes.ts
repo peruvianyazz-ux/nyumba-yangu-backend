@@ -22,6 +22,7 @@ import {
   requireBusiness,
   requirePermission,
   resolveConsolidatedOrBranchScope,
+  resolvePlatformTargetBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import {
@@ -719,7 +720,9 @@ export const analyticsModule: WorkerModule = {
         }
         targetBusinessId = '*';
       } else {
-        targetBusinessId = resolveBusinessId(ctx, requestedBiz);
+        targetBusinessId = ctx.is_platform_admin
+          ? resolvePlatformTargetBusinessId(ctx, requestedBiz)
+          : resolveBusinessId(ctx, requestedBiz);
       }
 
       const requestedBranchId = cleanText(body.branch_id, 48);
