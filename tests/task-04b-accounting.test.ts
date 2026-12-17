@@ -934,4 +934,9 @@ test('04B-2: prior-period adjustment journals are posted only to the authenticat
   });
   assert.equal(spoofed.status, 403);
   assert.deepEqual(snapshot(sqlite, 'biz_b'), beforeB);
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM prior_period_adjustments WHERE business_id = ? AND description = ?')
+      .get('biz_b', 'Foreign tenant correction') as { c: number }).c,
+    0
+  );
 });
