@@ -2299,6 +2299,7 @@ export const eventsErpModule: WorkerModule = {
       const batchIdemKey = scopeEventsIdempotencyKey(branchId, 'checkin-sync', rawIdempotencyKey);
       const rawScans: OfflineCheckInScanItem[] = parsedScans.map((scan) => ({
         ...scan,
+        event_id: cleanText(scan.event_id, 64) as string,
         idempotency_key: scopeEventsIdempotencyKey(branchId, 'checkin-scan', scan.idempotency_key || rawIdempotencyKey),
       }));
       const replay = await checkIdempotencyReplay(env.DB, businessId, batchIdemKey);
@@ -4083,6 +4084,14 @@ export const eventsErpModule: WorkerModule = {
       const branchId = resolveEventsBranchId(ctx, storedBranchId, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
       await assertEventsResourceBranch(env.DB, businessId, 'event_promo_campaigns', params.id, branchId, 'Promotion campaign', new Set(), true);
+      const campaignConsumerLink = await env.DB.prepare(
+        'SELECT consumer_event_id FROM event_promo_campaigns WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, branchId, params.id).first<{ consumer_event_id: string | null }>();
+      await assertConsumerEventOwnership(
+        env.DB,
+        ctx.uid,
+        cleanText(body.consumer_event_id, 64) || campaignConsumerLink?.consumer_event_id
+      );
       
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'campaign-link-boost', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
