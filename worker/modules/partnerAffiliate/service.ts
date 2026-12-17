@@ -1129,7 +1129,7 @@ export async function syncPartnerImagesToR2(opts: {
          SET r2_document_id = ?, r2_key = ?, canonical_media_id = ?, image_sync_status = 'SYNCED', updated_at = ?
          WHERE id = ? AND business_id = ? AND branch_id = ?`
       )
-        .bind(stored.document.id, stored.document.r2_key, canonicalMediaId, nowIso, row.id, businessId)
+        .bind(stored.document.id, stored.document.r2_key, canonicalMediaId, nowIso, row.id, businessId, branchId)
         .run();
 
       synced += 1;
@@ -1583,7 +1583,7 @@ export async function reversePartnerConversionRecord(opts: {
          reversal_journal_id = COALESCE(?, reversal_journal_id),
          reversed_at = ?,
          updated_at = ?
-     WHERE id = ? AND business_id = ?`
+     WHERE id = ? AND business_id = ? AND branch_id = ?`
   ).bind(
     revCalc.new_reversed_commission_minor,
     revCalc.new_reversed_tax_minor,
