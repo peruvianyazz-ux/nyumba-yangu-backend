@@ -43,6 +43,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
@@ -64,6 +65,88 @@ import {
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
+
+const WARRANTY_RESOURCE_TABLES = new Set([
+  'item_serial_units',
+  'warranty_registrations',
+  'accessory_compatibility_links',
+  'repair_orders',
+  'refurbished_gradings',
+  'warranty_replacements',
+  'supplier_warranty_claims',
+  'provisions',
+  'ap_suppliers',
+]);
+
+function warrantyIdempotencyKey(branchId: string, key: string): string {
+  return `${branchId}:${key}`;
+}
+
+async function loadWarrantyResource(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  id: string
+): Promise<Record<string, unknown>> {
+  if (!WARRANTY_RESOURCE_TABLES.has(table)) {
+    throw new GuardError(500, 'INVALID_RESOURCE_TABLE', 'Unsupported warranty resource table.');
+  }
+  const row = await db
+    .prepare(`SELECT * FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<Record<string, unknown>>();
+  if (!row) throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Related warranty resource not found.');
+  return row;
+}
+
+async function assertWarrantyResourceBranch(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  id: string,
+  branchId: string
+): Promise<Record<string, unknown>> {
+  const row = await loadWarrantyResource(db, businessId, table, id);
+  const resourceBranch = String(row.branch_id || 'main');
+  if (resourceBranch !== branchId && resourceBranch !== '*') {
+    throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Related warranty resource not found in this branch.');
+  }
+  return row;
+}
+
+async function assertWarrantySkuBranchIfExists(
+  db: Env['DB'],
+  businessId: string,
+  skuId: string | null,
+  branchId: string
+): Promise<void> {
+  if (!skuId) return;
+  const row = await db
+    .prepare('SELECT branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, skuId)
+    .first<{ branch_id: string | null }>()
+    .catch(() => null);
+  if (row && String(row.branch_id || 'main') !== branchId) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+  }
+}
+
+async function assertWarrantySupplierBranchIfExists(
+  db: Env['DB'],
+  businessId: string,
+  supplierId: string | null,
+  branchId: string
+): Promise<void> {
+  if (!supplierId) return;
+  const row = await db
+    .prepare('SELECT branch_id FROM ap_suppliers WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, supplierId)
+    .first<{ branch_id: string | null }>()
+    .catch(() => null);
+  if (row && String(row.branch_id || 'main') !== branchId) {
+    throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found in this branch.');
+  }
+}
 
 const VALID_RULE_KEYS = new Set<WarrantyPolicyRuleKey>([
   'DEFAULT_WARRANTY_MONTHS',
@@ -237,16 +320,19 @@ async function ensureWarrantyDefaultsSeeded(
 
 async function fetchWarrantyRules(
   db: Env['DB'],
-  businessId: string
+  businessId: string,
+  branchId: string
 ): Promise<WarrantyPolicyRuleRecord[]> {
+  const branchFilter = branchId === '__consolidated__' ? '' : " AND branch_id IN ('*', ?)";
+  const values = branchId === '__consolidated__' ? [businessId] : [businessId, branchId];
   const res = await db
     .prepare(
       `SELECT * FROM warranty_policy_rules
-       WHERE business_id = ?
+       WHERE business_id = ?${branchFilter}
        ORDER BY effective_from DESC, updated_at DESC
        LIMIT 60`
     )
-    .bind(businessId)
+    .bind(...values)
     .all<WarrantyPolicyRuleRecord>()
     .catch(() => ({ results: [] as WarrantyPolicyRuleRecord[] }));
   return res.results || [];
@@ -357,6 +443,9 @@ async function fetchWarrantyDataset(
   branchId: string,
   asOfDate: string
 ) {
+  const branchFilter = branchId === '__consolidated__' ? '' : ' AND branch_id = ?';
+  const bindBranch = branchId === '__consolidated__' ? [businessId] : [businessId, branchId];
+  const lineBranchFilter = branchId === '__consolidated__' ? '' : ' AND r.branch_id = ?';
   const [
     rules,
     serialsRes,
@@ -369,31 +458,31 @@ async function fetchWarrantyDataset(
     claimsRes,
     provisionsRes,
   ] = await Promise.all([
-    fetchWarrantyRules(db, businessId),
+    fetchWarrantyRules(db, businessId, branchId),
     db
       .prepare(
         `SELECT * FROM item_serial_units
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY updated_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM warranty_registrations
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY warranty_expiry_date ASC, updated_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM accessory_compatibility_links
-         WHERE business_id = ? AND active = 1
+         WHERE business_id = ? AND active = 1${branchFilter}
          ORDER BY primary_sku_name ASC, accessory_sku_name ASC
          LIMIT 100`
       )
@@ -403,7 +492,7 @@ async function fetchWarrantyDataset(
     db
       .prepare(
         `SELECT * FROM repair_orders
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY opened_date DESC, updated_at DESC
          LIMIT 100`
       )
@@ -412,9 +501,10 @@ async function fetchWarrantyDataset(
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
-        `SELECT * FROM repair_order_lines
-         WHERE business_id = ?
-         ORDER BY created_at ASC
+        `SELECT l.* FROM repair_order_lines l
+         INNER JOIN repair_orders r ON r.business_id = l.business_id AND r.id = l.repair_order_id
+         WHERE l.business_id = ?${lineBranchFilter}
+         ORDER BY l.created_at ASC
          LIMIT 250`
       )
       .bind(businessId)
@@ -423,7 +513,7 @@ async function fetchWarrantyDataset(
     db
       .prepare(
         `SELECT * FROM refurbished_gradings
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY grading_date DESC, created_at DESC
          LIMIT 100`
       )
@@ -433,7 +523,7 @@ async function fetchWarrantyDataset(
     db
       .prepare(
         `SELECT * FROM warranty_replacements
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY replacement_date DESC, created_at DESC
          LIMIT 100`
       )
@@ -443,7 +533,7 @@ async function fetchWarrantyDataset(
     db
       .prepare(
         `SELECT * FROM supplier_warranty_claims
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY claim_date DESC, updated_at DESC
          LIMIT 100`
       )
@@ -453,11 +543,11 @@ async function fetchWarrantyDataset(
     db
       .prepare(
         `SELECT * FROM provisions
-         WHERE business_id = ? AND (LOWER(category) LIKE '%warranty%' OR LOWER(title) LIKE '%warranty%')
+         WHERE business_id = ?${branchFilter} AND (LOWER(category) LIKE '%warranty%' OR LOWER(title) LIKE '%warranty%')
          ORDER BY updated_at DESC
          LIMIT 50`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<ProvisionDbRow>()
       .catch(() => ({ results: [] as ProvisionDbRow[] })),
   ]);
