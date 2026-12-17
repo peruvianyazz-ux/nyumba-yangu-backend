@@ -452,7 +452,7 @@ export const cashFlowModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, rawBranch, { allowStar: true });
       const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
 
@@ -1351,7 +1351,7 @@ export const cashFlowModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, rawBranch, { allowStar: true });
       const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
 
