@@ -75,10 +75,15 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
     canvas.style.width = `${px}px`;
     canvas.style.height = `${px}px`;
 
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let reduceMotion = false;
+    try {
+      reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch {
+      // Restricted webviews can expose matchMedia but throw for media queries.
+    }
 
     let rafId = 0;
     let phase = 0.6;
