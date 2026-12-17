@@ -1482,11 +1482,11 @@ export const warrantyModule: WorkerModule = {
         ? await env.DB
             .prepare(
               `SELECT * FROM accessory_compatibility_links
-               WHERE business_id = ? AND primary_sku_id = ? AND active = 1
+               WHERE business_id = ? AND branch_id = ? AND primary_sku_id = ? AND active = 1
                ORDER BY compatibility_type ASC, accessory_sku_name ASC
                LIMIT 50`
             )
-            .bind(businessId, skuId)
+            .bind(businessId, branchId, skuId)
             .all<Record<string, unknown>>()
         : await env.DB
             .prepare(
@@ -1507,9 +1507,7 @@ export const warrantyModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const primarySkuId = cleanText(body.primary_sku_id, 64);
       const primarySkuName = cleanText(body.primary_sku_name, 140) || primarySkuId || '';
@@ -1522,6 +1520,17 @@ export const warrantyModule: WorkerModule = {
           'Distinct primary_sku_id and accessory_sku_id are required.'
         );
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, primarySkuId, branchId);
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, accessorySkuId, branchId);
+      const existingLink = await env.DB
+        .prepare('SELECT branch_id FROM accessory_compatibility_links WHERE business_id = ? AND primary_sku_id = ? AND accessory_sku_id = ? LIMIT 1')
+        .bind(businessId, primarySkuId, accessorySkuId)
+        .first<{ branch_id: string | null }>();
+      if (existingLink && String(existingLink.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'ACCESSORY_LINK_NOT_FOUND', 'Accessory compatibility link not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const compatType = String(body.compatibility_type || 'RECOMMENDED').trim().toUpperCase() as AccessoryCompatibilityType;
       if (!VALID_ACCESSORY_TYPES.has(compatType)) {
@@ -1579,21 +1588,23 @@ export const warrantyModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'inventory.adjust');
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
-
       const linkId = cleanText(body.id, 64);
       if (!linkId) {
         throw new GuardError(400, 'MISSING_ID', 'Accessory link id is required.');
       }
+      const existing = await loadWarrantyResource(env.DB, businessId, 'accessory_compatibility_links', linkId);
+      const branchId = resolveBranchId(ctx, existing.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+
       const nowIso = new Date().toISOString();
       await runBatches(env.DB, [
         env.DB.prepare(
           `UPDATE accessory_compatibility_links SET active = 0, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nowIso, businessId, linkId),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nowIso, businessId, branchId, linkId),
         buildIdempotencyStatement(
           env.DB,
           businessId,
