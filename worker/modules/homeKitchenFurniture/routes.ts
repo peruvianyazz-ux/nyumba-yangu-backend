@@ -1810,6 +1810,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       if (String(setRow.branch_id || 'main') !== branchId) {
         throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
       }
+      const action = String(body.action || 'ASSEMBLE').toUpperCase() === 'DISASSEMBLE' ? 'DISASSEMBLE' : 'ASSEMBLE';
       const scopedIdem = scopeHlkfIdempotencyKey(`kitchen-set-assemble:${params.id}:${action}`, branchId, idempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
