@@ -60,6 +60,12 @@ function notify(): void {
   listeners.forEach((listener) => listener());
 }
 
+export function initializeMazeUiPreferences(): void {
+  if (typeof window === 'undefined') return;
+  mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  applyPreferences(readMazeUiPreferences());
+}
+
 export function saveMazeUiPreferences(
   update: Partial<MazeUiPreferences>
 ): MazeUiPreferences {
