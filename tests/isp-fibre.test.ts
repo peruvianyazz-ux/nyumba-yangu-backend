@@ -5,6 +5,7 @@ import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import { signHotspotWebhookPayload } from '../src/shared/isp/engine.ts';
 import workerApp from '../worker/index.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -521,4 +522,204 @@ test('E2E ISP & Fibre ERP: plans, subscribers, CPE serials, deferred billing, si
     subscriber_id: sub1Id,
   });
   assert.equal(crossAssign.status, 404);
+});
+
+test('ISP & Fibre branch isolation protects plans, subscribers, billing, CPE, deferred revenue, vouchers, webhooks, tickets, outages and reports', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  const token = 'tok_isp_branch_scope';
+  try {
+    seedIspTenant(sqlite, { uid: 'biz_isp_branch', username: 'branchfibre', token });
+    const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get('biz_isp_branch') as { vendor_profile: string };
+    const profile = JSON.parse(user.vendor_profile) as Record<string, unknown>;
+    profile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(profile), 'biz_isp_branch');
+    const now = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+      VALUES (?, 'branch_b', ?, 'B', 'Branch B NOC', 0, 1, ?, ?)`)
+      .run('biz_isp_branch', 'ent_biz_isp_branch', now, now);
+
+    seedTestStaff(sqlite, { businessId: 'biz_isp_branch', staffId: 'stf_isp_main', role: 'manager' });
+    sqlite.prepare(`UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main'
+      WHERE business_id = ? AND staff_id = ?`).run('biz_isp_branch', 'stf_isp_main');
+
+    const planBRes = await apiCall(env, token, 'POST', '/api/v2/isp/plans', {
+      branch_id: 'branch_b', plan_code: 'B50', name: 'Branch B Fibre 50',
+      connection_type: 'FIBER', download_mbps: 50, upload_mbps: 50,
+      recurring_fee_minor: 432000, billing_cycle_days: 30,
+    }, 'isp-branch-b-plan');
+    assert.equal(planBRes.status, 201);
+    const planB = (planBRes.data.plan as { id: string }).id;
+
+    const subBRes = await apiCall(env, token, 'POST', '/api/v2/isp/subscribers', {
+      branch_id: 'branch_b', account_no: 'BRB-1001', full_name: 'Branch B Subscriber',
+      plan_id: planB, estate_zone: 'Branch B', status: 'ACTIVE',
+    }, 'isp-branch-b-subscriber');
+    assert.equal(subBRes.status, 201);
+    const subB = (subBRes.data.subscriber as { id: string }).id;
+
+    const cpeBRes = await apiCall(env, token, 'POST', '/api/v2/isp/cpe', {
+      branch_id: 'branch_b', serial_no: 'BRB-CPE-001', vendor_model: 'Branch B ONT',
+      device_type: 'ONT', unit_cost_minor: 0,
+    }, 'isp-branch-b-cpe');
+    assert.equal(cpeBRes.status, 201);
+    const cpeB = (cpeBRes.data.cpe as { id: string }).id;
+    const assignBRes = await apiCall(env, token, 'POST', `/api/v2/isp/cpe/${cpeB}/assign`, {
+      branch_id: 'branch_b', subscriber_id: subB,
+    }, 'isp-branch-b-cpe-assign');
+    assert.equal(assignBRes.status, 200);
+
+    const invoiceBRes = await apiCall(env, token, 'POST', '/api/v2/isp/billing/generate', {
+      branch_id: 'branch_b', subscriber_id: subB, issue_date: '2026-12-17',
+      due_date: '2026-12-24', period_ym: '2026-12',
+      include_recurring: true, defer_revenue: true, period_count: 2,
+    }, 'isp-branch-b-invoice');
+    assert.equal(invoiceBRes.status, 201);
+    const invoiceB = (invoiceBRes.data.invoice as { id: string; balance_minor: number }).id;
+    const scheduleB = String(invoiceBRes.data.deferred_schedule_id);
+
+    const webhookBRes = await apiCall(env, token, 'POST', '/api/v2/isp/webhooks/config', {
+      branch_id: 'branch_b', endpoint_name: 'Branch B RADIUS',
+      webhook_url: 'https://radius-branch-b.example.com/hooks',
+      target_protocol: 'RADIUS_BRIDGE', signing_secret: 'whsec_branch_b_secret',
+    }, 'isp-branch-b-webhook');
+    assert.equal(webhookBRes.status, 200);
+    const webhookB = (webhookBRes.data.webhook as { id: string }).id;
+
+    const voucherBRes = await apiCall(env, token, 'POST', '/api/v2/isp/vouchers/generate', {
+      branch_id: 'branch_b', quantity: 1, profile_name: 'B-1HR',
+      duration_minutes: 60, price_minor: 5000, plan_id: planB, webhook_id: webhookB,
+    }, 'isp-branch-b-voucher');
+    assert.equal(voucherBRes.status, 201);
+    const voucherB = ((voucherBRes.data.vouchers as Array<{ id: string }>)[0]).id;
+
+    const ticketBRes = await apiCall(env, token, 'POST', '/api/v2/isp/tickets', {
+      branch_id: 'branch_b', subscriber_id: subB, subject: 'Branch B connectivity fault',
+      category: 'SLOW_SPEED', priority: 'HIGH',
+    }, 'isp-branch-b-ticket');
+    assert.equal(ticketBRes.status, 201);
+    const ticketB = (ticketBRes.data.ticket as { id: string }).id;
+
+    const planMainRes = await apiCall(env, token, 'POST', '/api/v2/isp/plans', {
+      branch_id: 'main', plan_code: 'M50', name: 'Main Fibre 50',
+      connection_type: 'FIBER', download_mbps: 50, upload_mbps: 50,
+      recurring_fee_minor: 432000, billing_cycle_days: 30,
+    }, 'isp-main-plan');
+    assert.equal(planMainRes.status, 201);
+    const planMain = (planMainRes.data.plan as { id: string }).id;
+
+    const subMainRes = await apiCall(env, token, 'POST', '/api/v2/isp/subscribers', {
+      branch_id: 'main', account_no: 'MAIN-1001', full_name: 'Main Branch Subscriber',
+      plan_id: planMain, estate_zone: 'Main', status: 'ACTIVE',
+    }, 'isp-main-subscriber');
+    assert.equal(subMainRes.status, 201);
+    const subMain = (subMainRes.data.subscriber as { id: string }).id;
+
+    const invoiceMainRes = await apiCall(env, token, 'POST', '/api/v2/isp/billing/generate', {
+      branch_id: 'main', subscriber_id: subMain, issue_date: '2026-12-17',
+      due_date: '2026-12-24', period_ym: '2026-12', include_recurring: true,
+    }, 'isp-main-invoice');
+    assert.equal(invoiceMainRes.status, 201);
+
+    const staffCall = async (method: 'GET' | 'POST', path: string, body?: unknown, key = crypto.randomUUID()) => {
+      const headers = await signStaffHeaders(env, {
+        Authorization: `Bearer ${token}`,
+        'x-staff-id': 'stf_isp_main',
+        ...(method === 'POST' ? {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        } : {}),
+      });
+      const res = await workerApp.fetch(new Request(`https://maze.local${path}`, {
+        method, headers, ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}),
+      }), env);
+      return { status: res.status, data: await res.json().catch(() => ({})) as Record<string, unknown> };
+    };
+
+    const bootstrapMain = await staffCall('GET', '/api/v2/isp/bootstrap?branch_id=main');
+    assert.equal(bootstrapMain.status, 200);
+    assert.deepEqual(new Set((bootstrapMain.data.plans as Array<{ id: string }>).map(x => x.id)), new Set([planMain, planB]));
+    assert.deepEqual((bootstrapMain.data.subscribers as Array<{ id: string }>).map(x => x.id), [subMain]);
+    assert.equal((bootstrapMain.data.cpe_inventory as Array<{ id: string }>).some(x => x.id === cpeB), false);
+    assert.equal((bootstrapMain.data.invoices as Array<{ id: string }>).some(x => x.id === invoiceB), false);
+    assert.equal((bootstrapMain.data.vouchers as Array<{ id: string }>).some(x => x.id === voucherB), false);
+    assert.equal((bootstrapMain.data.tickets as Array<{ id: string }>).some(x => x.id === ticketB), false);
+
+    const foreignSubscriberUpdate = await staffCall('POST', '/api/v2/isp/subscribers', {
+      branch_id: 'main', id: subB, status: 'SUSPENDED',
+    });
+    assert.equal(foreignSubscriberUpdate.status, 403);
+
+    const foreignBilling = await staffCall('POST', '/api/v2/isp/billing/generate', {
+      branch_id: 'main', subscriber_id: subB,
+    });
+    assert.equal(foreignBilling.status, 404);
+
+    const foreignCpeAssign = await staffCall('POST', `/api/v2/isp/cpe/${cpeB}/assign`, {
+      branch_id: 'main', subscriber_id: subB,
+    });
+    assert.equal(foreignCpeAssign.status, 403);
+
+    const foreignCpeStatus = await staffCall('POST', `/api/v2/isp/cpe/${cpeB}/status`, {
+      branch_id: 'main', status: 'RETIRED',
+    });
+    assert.equal(foreignCpeStatus.status, 403);
+
+    const foreignPayment = await staffCall('POST', '/api/v2/isp/payments', {
+      branch_id: 'main', invoice_id: invoiceB, amount_minor: 100,
+    });
+    assert.equal(foreignPayment.status, 404);
+
+    const foreignVoucherStatus = await staffCall('POST', `/api/v2/isp/vouchers/${voucherB}/status`, {
+      branch_id: 'main', status: 'REVOKED',
+    });
+    assert.equal(foreignVoucherStatus.status, 404);
+
+    const foreignWebhookDispatch = await staffCall('POST', '/api/v2/isp/webhooks/dispatch', {
+      branch_id: 'main', webhook_id: webhookB, event_type: 'subscriber.suspend',
+    });
+    assert.equal(foreignWebhookDispatch.status, 404);
+
+    const foreignTicketUpdate = await staffCall('POST', '/api/v2/isp/tickets', {
+      branch_id: 'main', id: ticketB, status: 'CLOSED',
+    });
+    assert.equal(foreignTicketUpdate.status, 404);
+
+    const releaseMain = await staffCall('POST', '/api/v2/isp/deferred/release', {
+      branch_id: 'main', as_of_date: '2027-01-31',
+    });
+    assert.equal(releaseMain.status, 200);
+    assert.equal((sqlite.prepare(`SELECT COUNT(*) AS count FROM isp_deferred_schedule_lines
+      WHERE business_id = ? AND branch_id = 'branch_b' AND schedule_id = ? AND status = 'PENDING'`)
+      .get('biz_isp_branch', scheduleB) as { count: number }).count, 2);
+
+    const outageMain = await staffCall('POST', '/api/v2/isp/outages', {
+      branch_id: 'main', node_zone: 'ALL', title: 'Main Branch outage',
+      started_at: '2026-12-17T08:00:00.000Z', ended_at: '2026-12-17T10:00:00.000Z',
+      duration_minutes: 120,
+    });
+    assert.equal(outageMain.status, 201);
+    const outageCredits = outageMain.data.credits as Array<{ subscriber_id: string; invoice_id: string | null }>;
+    assert.equal(outageCredits.length, 1);
+    assert.equal(outageCredits[0].subscriber_id, subMain);
+    const branchBInvoiceAfter = sqlite.prepare('SELECT balance_minor FROM isp_invoices WHERE business_id = ? AND id = ?')
+      .get('biz_isp_branch', invoiceB) as { balance_minor: number };
+    assert.equal(branchBInvoiceAfter.balance_minor, 432000);
+
+    const utilMain = await staffCall('POST', '/api/v2/isp/utilisation', {
+      branch_id: 'main', recorded_date: '2026-12-17', pop_node: 'Main-POP',
+      capacity_mbps: 1000, peak_throughput_mbps: 500,
+    });
+    assert.equal(utilMain.status, 201);
+
+    const policyMain = await apiCall(env, token, 'POST', '/api/v2/isp/policies', {
+      branch_id: 'main', rule_key: 'DEFAULT_SLA_RESPONSE_MINS', value_int: 30,
+    }, 'isp-main-policy');
+    assert.equal(policyMain.status, 200);
+    const branchBPolicyCount = (sqlite.prepare(`SELECT COUNT(*) AS count FROM isp_policy_rules
+      WHERE business_id = ? AND branch_id = 'branch_b'`).get('biz_isp_branch') as { count: number }).count;
+    assert.equal(branchBPolicyCount, 0);
+  } finally {
+    sqlite.close();
+  }
 });

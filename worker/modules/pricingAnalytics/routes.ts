@@ -27,6 +27,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -61,6 +62,27 @@ const VALID_SUGGESTION_TYPES = new Set<PricingSuggestionType>([
   'BUNDLE_CREATE',
   'CUSTOMER_ACTION',
 ]);
+
+function resolvePricingBranchScope(ctx: Parameters<typeof resolveConsolidatedOrBranchScope>[0], requested: unknown): string {
+  const scope = resolveConsolidatedOrBranchScope(
+    ctx,
+    typeof requested === 'string' ? requested : undefined,
+    { allowStar: true }
+  );
+  return scope === '__consolidated__' ? '*' : scope;
+}
+
+async function scopePricingIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchId: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchId}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 async function ensurePricingAnalyticsSchema(
   db: Env['DB'],
@@ -364,16 +386,35 @@ export const pricingAnalyticsModule: WorkerModule = {
     router.get('/api/v2/pricing-analytics/rules', async ({ request, env, url }) => {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = (url.searchParams.get('branch_id') || '*').trim() || '*';
+      const branchId = resolvePricingBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
       const asOfDate = sanitizeIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
 
-      const rules = await ensureDefaultPricingAnalyticsRulesSeeded(
-        env.DB,
-        businessId,
-        effectiveActorUid(ctx)
-      );
+      const rulesRes = branchId === '*'
+        ? await env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, note,
+                    created_by, created_at, updated_at
+             FROM pricing_analytics_rules
+             WHERE business_id = ?
+             ORDER BY effective_from DESC, rule_key ASC
+             LIMIT 100`
+          ).bind(businessId).all<PricingAnalyticsRuleRecord>()
+        : await env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, note,
+                    created_by, created_at, updated_at
+             FROM pricing_analytics_rules
+             WHERE business_id = ? AND branch_id IN ('*', ?)
+             ORDER BY effective_from DESC, rule_key ASC
+             LIMIT 100`
+          ).bind(businessId, branchId).all<PricingAnalyticsRuleRecord>();
+      const rules = branchId === '*'
+        ? (rulesRes.results || []).length > 0
+          ? rulesRes.results || []
+          : await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, effectiveActorUid(ctx))
+        : rulesRes.results || [];
       const policy = resolvePricingAnalyticsPolicyBundle(rules, { branchId, asOfDate });
       return jsonResponse({ ok: true, business_id: businessId, branch_id: branchId, rules, policy });
     });
@@ -384,21 +425,17 @@ export const pricingAnalyticsModule: WorkerModule = {
     router.post('/api/v2/pricing-analytics/rules', async ({ request, env }) => {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
-      const idemKey = requireIdempotencyKey(request, body);
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse({ ...replay, replayed: true });
 
       const ruleKeyRaw = String(body.rule_key || '').trim().toUpperCase() as PricingAnalyticsRuleKey;
       if (!VALID_RULE_KEYS.has(ruleKeyRaw)) {
         throw new GuardError(400, 'INVALID_RULE_KEY', 'Unsupported pricing analytics rule_key.');
       }
 
-      const rawBranch = typeof body.branch_id === 'string' ? body.branch_id.trim() : '*';
-      const branchId = rawBranch === '*' || !rawBranch ? '*' : resolveBranchId(ctx, rawBranch);
+      const branchId = resolvePricingBranchScope(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
 
       const valueInt = Math.round(Number(body.value_int));
       if (!Number.isFinite(valueInt) || valueInt < 0) {
@@ -406,6 +443,11 @@ export const pricingAnalyticsModule: WorkerModule = {
       }
 
       const effectiveFrom = sanitizeIsoDate(body.effective_from, todayIsoDate());
+      const idemKey = await scopePricingIdempotencyKey(
+        rawIdemKey, businessId, branchId, 'rules:upsert', `${ruleKeyRaw}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse({ ...replay, replayed: true });
       const effectiveTo = body.effective_to ? sanitizeIsoDate(body.effective_to, effectiveFrom) : null;
       if (effectiveTo && effectiveTo < effectiveFrom) {
         throw new GuardError(400, 'INVALID_DATES', 'effective_to cannot precede effective_from.');
@@ -449,7 +491,10 @@ export const pricingAnalyticsModule: WorkerModule = {
         )
         .run();
 
-      const rules = await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, actorUid);
+      const allRules = await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, actorUid);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
       const saved =
         rules.find(
           (r) =>
@@ -499,11 +544,19 @@ export const pricingAnalyticsModule: WorkerModule = {
     router.post('/api/v2/pricing-analytics/refresh', async ({ request, env }) => {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const body = await readJsonBody(request);
-      const idemKey = requireIdempotencyKey(request, body);
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
-
+      const requestedScope = resolvePricingBranchScope(ctx, body.branch_id);
+      if (requestedScope !== '*') {
+        throw new GuardError(
+          403,
+          'CONSOLIDATED_SCOPE_REQUIRED',
+          'Pricing analytics refresh processes business-wide sales and orders and requires consolidated scope.'
+        );
+      }
+      requirePermission(ctx, 'reports.view');
+      const idemKey = await scopePricingIdempotencyKey(rawIdemKey, businessId, '*', 'refresh');
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, replayed: true });
 
@@ -1260,15 +1313,36 @@ export const pricingAnalyticsModule: WorkerModule = {
     router.get('/api/v2/pricing-analytics/inputs', async ({ request, env, url }) => {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
-
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const rawBranch = (url.searchParams.get('branch_id') || '').trim();
-      const branchId = rawBranch && rawBranch !== '*' ? resolveBranchId(ctx, rawBranch) : '*';
+      const branchId = resolvePricingBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
       const asOfDate = sanitizeIsoDate(url.searchParams.get('to_date'), todayIsoDate());
 
       const actorUid = effectiveActorUid(ctx);
-      const rules = await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, actorUid);
+      const rulesRes = branchId === '*'
+        ? await env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, note,
+                    created_by, created_at, updated_at
+             FROM pricing_analytics_rules
+             WHERE business_id = ?
+             ORDER BY effective_from DESC, rule_key ASC
+             LIMIT 100`
+          ).bind(businessId).all<PricingAnalyticsRuleRecord>()
+        : await env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, note,
+                    created_by, created_at, updated_at
+             FROM pricing_analytics_rules
+             WHERE business_id = ? AND branch_id IN ('*', ?)
+             ORDER BY effective_from DESC, rule_key ASC
+             LIMIT 100`
+          ).bind(businessId, branchId).all<PricingAnalyticsRuleRecord>();
+      const rules = branchId === '*'
+        ? (rulesRes.results || []).length > 0
+          ? rulesRes.results || []
+          : await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, actorUid)
+        : rulesRes.results || [];
       const policy = resolvePricingAnalyticsPolicyBundle(rules, { branchId, asOfDate });
       const windowStart = sanitizeIsoDate(
         url.searchParams.get('from_date'),
@@ -1370,11 +1444,11 @@ export const pricingAnalyticsModule: WorkerModule = {
           `SELECT id, promo_code, name, promo_type, scope_type, scope_ref,
                   discount_bps, discount_minor, start_date, end_date, active
            FROM commerce_promotions
-           WHERE business_id = ?
-           ORDER BY active DESC, end_date DESC
+           WHERE business_id = ?${branchClause}
+            ORDER BY active DESC, end_date DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(...simpleParams)
           .all<PromotionInputRow>()
           .catch(() => ({ results: [] as PromotionInputRow[] })),
 
@@ -1396,10 +1470,10 @@ export const pricingAnalyticsModule: WorkerModule = {
         env.DB.prepare(
           `SELECT customer_id, renewal_date, recurring_amount_minor, status
            FROM customer_contracts
-           WHERE business_id = ? AND status IN ('ACTIVE', 'RENEWAL_DUE')
-           LIMIT 200`
+           WHERE business_id = ? AND status IN ('ACTIVE', 'RENEWAL_DUE')${branchClause}
+            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(...simpleParams)
           .all<{
             customer_id: string;
             renewal_date: string;
@@ -1411,11 +1485,11 @@ export const pricingAnalyticsModule: WorkerModule = {
         env.DB.prepare(
           `SELECT customer_id, SUM(balance_minor) AS overdue_minor
            FROM ar_invoices
-           WHERE business_id = ? AND status IN ('OPEN', 'PARTIAL') AND due_date < ?
-           GROUP BY customer_id
+           WHERE business_id = ? AND status IN ('OPEN', 'PARTIAL') AND due_date < ?${branchClause}
+            GROUP BY customer_id
            LIMIT 200`
         )
-          .bind(businessId, asOfDate)
+          .bind(...(branchId !== '*' ? [businessId, asOfDate, branchId] : [businessId, asOfDate]))
           .all<{ customer_id: string; overdue_minor: number }>()
           .catch(() => ({ results: [] })),
 
@@ -1425,11 +1499,11 @@ export const pricingAnalyticsModule: WorkerModule = {
                   estimated_margin_minor, source_decision_id, active, created_by,
                   created_at, updated_at
            FROM sku_bundles
-           WHERE business_id = ?
-           ORDER BY created_at DESC
-           LIMIT 60`
+           WHERE business_id = ?${branchClause}
+            ORDER BY created_at DESC
+            LIMIT 60`
         )
-          .bind(businessId)
+          .bind(...simpleParams)
           .all<SkuBundleRecord>()
           .catch(() => ({ results: [] as SkuBundleRecord[] })),
 
@@ -1438,11 +1512,11 @@ export const pricingAnalyticsModule: WorkerModule = {
                   action_taken, previous_value_json, applied_value_json, data_used_json,
                   confidence_level, note, applied_by_uid, applied_by_name, created_at
            FROM pricing_suggestion_decisions
-           WHERE business_id = ?
-           ORDER BY created_at DESC
-           LIMIT 60`
+           WHERE business_id = ?${branchClause}
+            ORDER BY created_at DESC
+            LIMIT 60`
         )
-          .bind(businessId)
+          .bind(...simpleParams)
           .all<PricingDecisionRecord>()
           .catch(() => ({ results: [] as PricingDecisionRecord[] })),
       ]);
@@ -1527,11 +1601,8 @@ export const pricingAnalyticsModule: WorkerModule = {
       }
 
       const body = await readJsonBody(request);
-      const idemKey = requireIdempotencyKey(request, body);
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse({ ...replay, replayed: true });
 
       const suggestionType = String(body.suggestion_type || '')
         .trim()
@@ -1557,6 +1628,76 @@ export const pricingAnalyticsModule: WorkerModule = {
       if (!targetId || !targetLabel) {
         throw new GuardError(400, 'INVALID_TARGET', 'target_id and target_label are required.');
       }
+      const prevObj =
+        body.previous_value && typeof body.previous_value === 'object' && !Array.isArray(body.previous_value)
+          ? (body.previous_value as Record<string, unknown>)
+          : {};
+      const appliedObj =
+        body.applied_value && typeof body.applied_value === 'object' && !Array.isArray(body.applied_value)
+          ? (body.applied_value as Record<string, unknown>)
+          : {};
+
+      let authorizedSkuRow: {
+        id: string;
+        sell_price_minor: number;
+        cost_price_minor: number;
+        branch_id: string;
+      } | null = null;
+      let bundleSkuIds: string[] = [];
+      let bundleSkuNames: string[] = [];
+      if (actionTaken === 'APPLIED' && suggestionType === 'PRICE_CHANGE') {
+        authorizedSkuRow = await env.DB.prepare(
+          `SELECT id, sell_price_minor, cost_price_minor, branch_id
+           FROM vendor_skus
+           WHERE business_id = ? AND id = ? AND branch_id = ? AND deleted_at IS NULL
+           LIMIT 1`
+        )
+          .bind(businessId, targetId, branchId)
+          .first<{
+            id: string;
+            sell_price_minor: number;
+            cost_price_minor: number;
+            branch_id: string;
+          }>();
+        if (!authorizedSkuRow) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${targetId}' not found in the selected branch.`);
+        }
+      }
+      if (actionTaken === 'APPLIED' && suggestionType === 'BUNDLE_CREATE') {
+        bundleSkuIds = Array.isArray(appliedObj.sku_ids)
+          ? appliedObj.sku_ids.map((value) => String(value || '').trim()).filter(Boolean)
+          : [];
+        if (bundleSkuIds.length < 2 || new Set(bundleSkuIds).size !== bundleSkuIds.length) {
+          throw new GuardError(400, 'INVALID_BUNDLE', 'Bundle requires at least 2 distinct SKUs.');
+        }
+        const skuPlaceholders = bundleSkuIds.map(() => '?').join(', ');
+        const linkedSkus = await env.DB.prepare(
+          `SELECT id, name FROM vendor_skus
+           WHERE business_id = ? AND branch_id = ? AND deleted_at IS NULL
+             AND id IN (${skuPlaceholders})`
+        )
+          .bind(businessId, branchId, ...bundleSkuIds)
+          .all<{ id: string; name: string }>();
+        if ((linkedSkus.results || []).length !== bundleSkuIds.length) {
+          throw new GuardError(
+            404,
+            'BUNDLE_SKU_NOT_FOUND',
+            'Every bundle SKU must belong to the selected business and branch.'
+          );
+        }
+        const nameById = new Map((linkedSkus.results || []).map((sku) => [sku.id, sku.name]));
+        bundleSkuNames = bundleSkuIds.map((skuId) => nameById.get(skuId) || skuId);
+      }
+
+      const idemKey = await scopePricingIdempotencyKey(
+        rawIdemKey,
+        businessId,
+        branchId,
+        `decision:${suggestionType}:${actionTaken}`,
+        targetId
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse({ ...replay, replayed: true });
 
       const confidenceLevel = String(body.confidence_level || '')
         .trim()
@@ -1583,15 +1724,6 @@ export const pricingAnalyticsModule: WorkerModule = {
         );
       }
 
-      const prevObj =
-        body.previous_value && typeof body.previous_value === 'object' && !Array.isArray(body.previous_value)
-          ? (body.previous_value as Record<string, unknown>)
-          : {};
-      const appliedObj =
-        body.applied_value && typeof body.applied_value === 'object' && !Array.isArray(body.applied_value)
-          ? (body.applied_value as Record<string, unknown>)
-          : {};
-
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const decisionId = nextId('pdec');
@@ -1601,22 +1733,9 @@ export const pricingAnalyticsModule: WorkerModule = {
       let createdBundle: SkuBundleRecord | null = null;
 
       if (actionTaken === 'APPLIED' && suggestionType === 'PRICE_CHANGE') {
-        const skuRow = await env.DB.prepare(
-          `SELECT id, sell_price_minor, cost_price_minor, branch_id
-           FROM vendor_skus
-           WHERE business_id = ? AND id = ? AND deleted_at IS NULL
-           LIMIT 1`
-        )
-          .bind(businessId, targetId)
-          .first<{
-            id: string;
-            sell_price_minor: number;
-            cost_price_minor: number;
-            branch_id: string;
-          }>();
-
+        const skuRow = authorizedSkuRow;
         if (!skuRow) {
-          throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${targetId}' not found for this business.`);
+          throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${targetId}' not found in the selected branch.`);
         }
 
         const newPriceMinor = Math.round(Number(appliedObj.sell_price_minor));
@@ -1631,9 +1750,9 @@ export const pricingAnalyticsModule: WorkerModule = {
         await env.DB.prepare(
           `UPDATE vendor_skus
            SET sell_price_minor = ?, rev = rev + 1, updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND id = ? AND branch_id = ?`
         )
-          .bind(newPriceMinor, nowIso, businessId, targetId)
+          .bind(newPriceMinor, nowIso, businessId, targetId, branchId)
           .run();
 
         // Keep consumer listing price synchronized when published (ignore if table absent in unit DB)
@@ -1649,15 +1768,8 @@ export const pricingAnalyticsModule: WorkerModule = {
       }
 
       if (actionTaken === 'APPLIED' && suggestionType === 'BUNDLE_CREATE') {
-        const rawSkuIds = Array.isArray(appliedObj.sku_ids)
-          ? appliedObj.sku_ids.map((s) => String(s || '').trim()).filter(Boolean)
-          : [];
-        const rawSkuNames = Array.isArray(appliedObj.sku_names)
-          ? appliedObj.sku_names.map((s) => String(s || '').trim()).filter(Boolean)
-          : rawSkuIds;
-        if (rawSkuIds.length < 2) {
-          throw new GuardError(400, 'INVALID_BUNDLE', 'Bundle requires at least 2 SKUs.');
-        }
+        const rawSkuIds = bundleSkuIds;
+        const rawSkuNames = bundleSkuNames;
 
         const bundlePriceMinor = Math.round(Number(appliedObj.bundle_price_minor));
         const regularTotalMinor = Math.round(Number(appliedObj.regular_total_minor || bundlePriceMinor));
@@ -1811,18 +1923,20 @@ export const pricingAnalyticsModule: WorkerModule = {
     router.get('/api/v2/pricing-analytics/decisions', async ({ request, env, url }) => {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchId = resolvePricingBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
+      const branchClause = branchId === '*' ? '' : ' AND branch_id = ?';
       const res = await env.DB.prepare(
         `SELECT id, business_id, branch_id, suggestion_type, target_id, target_label,
                 action_taken, previous_value_json, applied_value_json, data_used_json,
                 confidence_level, note, applied_by_uid, applied_by_name, created_at
          FROM pricing_suggestion_decisions
-         WHERE business_id = ?
+         WHERE business_id = ?${branchClause}
          ORDER BY created_at DESC
          LIMIT 100`
       )
-        .bind(businessId)
+        .bind(...(branchId === '*' ? [businessId] : [businessId, branchId]))
         .all<PricingDecisionRecord>()
         .catch(() => ({ results: [] as PricingDecisionRecord[] }));
 
@@ -1832,19 +1946,21 @@ export const pricingAnalyticsModule: WorkerModule = {
     router.get('/api/v2/pricing-analytics/bundles', async ({ request, env, url }) => {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchId = resolvePricingBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
+      const branchClause = branchId === '*' ? '' : ' AND branch_id = ?';
       const res = await env.DB.prepare(
         `SELECT id, business_id, branch_id, bundle_code, bundle_name, sku_ids_json,
                 sku_names_json, regular_total_minor, bundle_price_minor, discount_bps,
                 estimated_margin_minor, source_decision_id, active, created_by,
                 created_at, updated_at
          FROM sku_bundles
-         WHERE business_id = ?
+         WHERE business_id = ?${branchClause}
          ORDER BY created_at DESC
          LIMIT 100`
       )
-        .bind(businessId)
+        .bind(...(branchId === '*' ? [businessId] : [businessId, branchId]))
         .all<SkuBundleRecord>()
         .catch(() => ({ results: [] as SkuBundleRecord[] }));
 

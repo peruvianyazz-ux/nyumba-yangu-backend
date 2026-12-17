@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -149,6 +150,76 @@ async function checkIdempotencyReplay(
   if (!row) return null;
   try {
     return JSON.parse(row.result_json) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+async function checkBranchScopedProcurementReplay(
+  db: Env['DB'],
+  businessId: string,
+  idempotencyKey: string,
+  expectedTable: 'procurement_rules' | 'purchase_requisitions' | 'purchase_orders' | 'goods_received_notes' | 'procurement_three_way_matches' | 'supplier_price_history' | 'supplier_score_snapshots',
+  branchId: string,
+  expectedRowKey?: string
+): Promise<Record<string, unknown> | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const row = await db
+    .prepare(
+      'SELECT table_name, row_key, result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+    )
+    .bind(businessId, idempotencyKey, nowSec)
+    .first<{ table_name: string; row_key: string; result_json: string }>()
+    .catch(() => null);
+  if (!row) return null;
+  if (row.table_name !== expectedTable) {
+    throw new GuardError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key was already used for a different procurement operation.');
+  }
+
+  if (expectedTable === 'purchase_orders' && expectedRowKey) {
+    if (row.row_key !== expectedRowKey) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch or warehouse.');
+    }
+  } else if (expectedTable === 'supplier_score_snapshots') {
+    if (row.row_key !== businessId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different consolidated procurement operation.');
+    }
+  } else if (expectedTable === 'procurement_rules') {
+    let resource = await db
+      .prepare('SELECT branch_id FROM procurement_rules WHERE business_id = ? AND id = ? LIMIT 1')
+      .bind(businessId, row.row_key)
+      .first<{ branch_id: string }>()
+      .catch(() => null);
+    if (!resource) {
+      // Legacy procurement-rule idempotency rows used rule_key as row_key. Only replay when
+      // exactly one branch owns that key; ambiguous multi-branch legacy rows are denied.
+      const legacyRules = await db
+        .prepare('SELECT DISTINCT branch_id FROM procurement_rules WHERE business_id = ? AND rule_key = ? LIMIT 10')
+        .bind(businessId, row.row_key)
+        .all<{ branch_id: string }>()
+        .catch(() => ({ results: [] as Array<{ branch_id: string }> }));
+      const legacyRuleRows = legacyRules.results || [];
+      if (legacyRuleRows.length === 1) resource = legacyRuleRows[0];
+    }
+    if (!resource || (resource.branch_id !== branchId && resource.branch_id !== '*')) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch.');
+    }
+  } else {
+    const resource = await db
+      .prepare(`SELECT branch_id FROM ${expectedTable} WHERE business_id = ? AND id = ? LIMIT 1`)
+      .bind(businessId, row.row_key)
+      .first<{ branch_id: string }>()
+      .catch(() => null);
+    if (!resource || (resource.branch_id !== branchId && resource.branch_id !== '*')) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different procurement branch.');
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(row.result_json) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
   } catch {
     return null;
   }
@@ -379,15 +450,84 @@ async function ensureProcurementCoa(
   return coa;
 }
 
+
+async function assertProcurementWarehouseBranch(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  warehouseId: string
+): Promise<void> {
+  const warehouse = await db
+    .prepare('SELECT branch_id, active FROM warehouses WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, warehouseId)
+    .first<{ branch_id: string; active: number }>();
+  // "default" is a long-standing legacy warehouse key in procurement callers/tests.
+  if (!warehouse && warehouseId === 'default') return;
+  if (!warehouse || Number(warehouse.active) !== 1) {
+    throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse not found.');
+  }
+  if (warehouse.branch_id !== branchId && warehouse.branch_id !== '*') {
+    throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse not found.');
+  }
+}
+
+async function assertProcurementSkuTenant(
+  db: Env['DB'],
+  businessId: string,
+  skuId: string | null | undefined
+): Promise<void> {
+  if (!skuId) return;
+  const sku = await db
+    .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+    .bind(businessId, skuId)
+    .first<{ id: string }>();
+  if (!sku) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found.');
+  }
+}
+
+async function assertProcurementSupplierBranch(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  supplierId: string | null | undefined
+): Promise<void> {
+  if (!supplierId) return;
+  const supplier = await db
+    .prepare('SELECT branch_id FROM ap_suppliers WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, supplierId)
+    .first<{ branch_id: string }>();
+  if (!supplier || (supplier.branch_id !== branchId && supplier.branch_id !== '*')) {
+    throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found.');
+  }
+}
+
+async function resolveProcurementParentBranch(
+  db: Env['DB'],
+  table: 'purchase_requisitions' | 'purchase_orders' | 'goods_received_notes',
+  businessId: string,
+  id: string
+): Promise<string> {
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<{ branch_id: string }>();
+  if (!row?.branch_id) {
+    throw new GuardError(404, 'PROCUREMENT_RESOURCE_NOT_FOUND', 'Procurement resource not found.');
+  }
+  return row.branch_id;
+}
+
 async function resolveSupplierInfo(
   db: Env['DB'],
   businessId: string,
   supplierId: string,
-  fallbackName?: string | null
+  fallbackName?: string | null,
+  branchId?: string
 ): Promise<{ id: string; name: string; payable_account_code: string; payment_terms_days: number }> {
   const sup = await db
     .prepare(
-      `SELECT id, name, payable_account_code, payment_terms_days, status
+      `SELECT id, name, payable_account_code, payment_terms_days, status, branch_id
        FROM ap_suppliers
        WHERE business_id = ? AND id = ?
        LIMIT 1`
@@ -399,8 +539,22 @@ async function resolveSupplierInfo(
       payable_account_code: string;
       payment_terms_days: number;
       status: string;
+      branch_id: string;
     }>()
     .catch(() => null);
+
+  if (sup && branchId && sup.branch_id !== branchId && sup.branch_id !== '*') {
+    throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found.');
+  }
+  if (!sup && fallbackName) {
+    const collision = await db
+      .prepare('SELECT business_id, branch_id FROM ap_suppliers WHERE id = ? LIMIT 1')
+      .bind(supplierId)
+      .first<{ business_id: string; branch_id: string }>();
+    if (collision) {
+      throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found.');
+    }
+  }
 
   if (sup) {
     if (sup.status === 'BLOCKED') {
@@ -567,19 +721,20 @@ export const procurementModule: WorkerModule = {
     // 1. Rules & Policy Bundle
     router.get('/api/v2/procurement/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate =
         cleanText(url.searchParams.get('as_of_date'), 10) ||
         new Date().toISOString().slice(0, 10);
 
       try {
-        const rules = await ensureDefaultProcurementRulesSeeded(
+        const allRules = await ensureDefaultProcurementRulesSeeded(
           env.DB,
           businessId,
           effectiveActorUid(ctx)
         );
+        const rules = allRules.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*');
         const policy = resolveProcurementPolicyBundle(rules, {
           business_id: businessId,
           branch_id: branchId,
@@ -606,14 +761,20 @@ export const procurementModule: WorkerModule = {
         typeof body.branch_id === 'string' && body.branch_id.trim() === '*'
           ? '*'
           : resolveBranchId(ctx, body.branch_id);
+      if (branchId === '*') {
+        resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
+      }
       requirePermission(
         ctx,
         'purchases.approve',
         branchId === '*' ? undefined : branchId
       );
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior =
+        await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'procurement_rules', branchId) ??
+        await checkBranchScopedProcurementReplay(env.DB, businessId, requestIdempotencyKey, 'procurement_rules', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as ProcurementRuleKey;
@@ -684,21 +845,29 @@ export const procurementModule: WorkerModule = {
           ),
       ]);
 
-      const rules = await ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid);
+      const allRules = await ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*');
       const policy = resolveProcurementPolicyBundle(rules, {
         business_id: businessId,
         branch_id: branchId === '*' ? 'main' : branchId,
         as_of_date: effectiveFrom,
       });
 
-      const payload = { ok: true, business_id: businessId, rule_key: ruleKey, rules, policy };
+      const savedRule = await env.DB
+        .prepare('SELECT id FROM procurement_rules WHERE business_id = ? AND branch_id = ? AND rule_key = ? AND effective_from = ? LIMIT 1')
+        .bind(businessId, branchId, ruleKey, effectiveFrom)
+        .first<{ id: string }>();
+      const persistedRuleId = savedRule?.id || ruleId;
+      const payload = { ok: true, business_id: businessId, branch_id: branchId, rule_id: persistedRuleId, rule_key: ruleKey, rules, policy };
       await runBatches(env.DB, [
         buildIdempotencyStatement(
           env.DB,
           businessId,
           idempotencyKey,
           'procurement_rules',
-          ruleKey,
+          persistedRuleId,
           payload,
           nowIso
         ),
@@ -720,66 +889,48 @@ export const procurementModule: WorkerModule = {
     });
 
     // 2. Purchase Requisitions
-    router.get('/api/v2/procurement/requisitions', async ({ request, env, url }) => {
+        router.get('/api/v2/procurement/requisitions', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const status = cleanText(url.searchParams.get('status'), 32);
 
       const reqRes = status
-        ? await env.DB
-            .prepare(
-              `SELECT * FROM purchase_requisitions
-               WHERE business_id = ? AND status = ?
-               ORDER BY req_date DESC, created_at DESC
-               LIMIT 100`
-            )
-            .bind(businessId, status)
-            .all<PurchaseRequisitionRecord>()
-        : await env.DB
-            .prepare(
-              `SELECT * FROM purchase_requisitions
-               WHERE business_id = ?
-               ORDER BY req_date DESC, created_at DESC
-               LIMIT 100`
-            )
-            .bind(businessId)
-            .all<PurchaseRequisitionRecord>();
+        ? await env.DB.prepare(`SELECT * FROM purchase_requisitions
+            WHERE business_id = ? AND status = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY req_date DESC, created_at DESC LIMIT 100`)
+            .bind(businessId, status, branchFilter, branchFilter).all<PurchaseRequisitionRecord>()
+        : await env.DB.prepare(`SELECT * FROM purchase_requisitions
+            WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY req_date DESC, created_at DESC LIMIT 100`)
+            .bind(businessId, branchFilter, branchFilter).all<PurchaseRequisitionRecord>();
 
-      const lineRes = await env.DB
-        .prepare(
-          `SELECT * FROM purchase_requisition_lines
-           WHERE business_id = ?
-           ORDER BY line_no ASC
-           LIMIT 500`
-        )
-        .bind(businessId)
-        .all<PurchaseRequisitionLineRecord>();
-
+      const lineRes = await env.DB.prepare(`SELECT * FROM purchase_requisition_lines
+          WHERE business_id = ? AND requisition_id IN (
+            SELECT id FROM purchase_requisitions
+            WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
+          ) ORDER BY line_no ASC LIMIT 500`)
+        .bind(businessId, businessId, branchFilter, branchFilter).all<PurchaseRequisitionLineRecord>();
       const linesByReq = new Map<string, PurchaseRequisitionLineRecord[]>();
-      for (const ln of lineRes.results || []) {
-        const arr = linesByReq.get(ln.requisition_id) || [];
-        arr.push(ln);
-        linesByReq.set(ln.requisition_id, arr);
+      for (const line of lineRes.results || []) {
+        const values = linesByReq.get(line.requisition_id) || [];
+        values.push(line);
+        linesByReq.set(line.requisition_id, values);
       }
-
-      const requisitions = (reqRes.results || []).map((r) => ({
-        ...r,
-        lines: linesByReq.get(r.id) || [],
-      }));
-
-      return jsonResponse({ ok: true, business_id: businessId, requisitions });
+      const requisitions = (reqRes.results || []).map((row) => ({ ...row, lines: linesByReq.get(row.id) || [] }));
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: scope, requisitions });
     });
-
     router.post('/api/v2/procurement/requisitions', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_requisitions', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -794,6 +945,13 @@ export const procurementModule: WorkerModule = {
         const status = body.submit_immediately === true ? 'SUBMITTED' : 'DRAFT';
         const actorUid = effectiveActorUid(ctx);
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
+        const preferredSupplierId = cleanText(body.preferred_supplier_id, 64);
+        await assertProcurementSupplierBranch(env.DB, businessId, branchId, preferredSupplierId);
+        for (const line of validated.lines) {
+          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+          await assertProcurementSupplierBranch(env.DB, businessId, branchId, line.preferred_supplier_id);
+        }
 
         const stmts: D1Statement[] = [
           env.DB
@@ -813,7 +971,7 @@ export const procurementModule: WorkerModule = {
               reqDate,
               cleanText(body.needed_by_date, 10),
               cleanText(body.department, 64),
-              cleanText(body.preferred_supplier_id, 64),
+              preferredSupplierId,
               status,
               validated.estimated_total_minor,
               actorUid,
@@ -875,7 +1033,7 @@ export const procurementModule: WorkerModule = {
           req_date: reqDate,
           needed_by_date: cleanText(body.needed_by_date, 10),
           department: cleanText(body.department, 64),
-          preferred_supplier_id: cleanText(body.preferred_supplier_id, 64),
+          preferred_supplier_id: preferredSupplierId,
           status,
           currency: 'KES',
           estimated_total_minor: validated.estimated_total_minor,
@@ -921,10 +1079,7 @@ export const procurementModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const reqId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       const reqRow = await env.DB
         .prepare('SELECT * FROM purchase_requisitions WHERE business_id = ? AND id = ? LIMIT 1')
@@ -933,13 +1088,17 @@ export const procurementModule: WorkerModule = {
       if (!reqRow) {
         throw new GuardError(404, 'REQUISITION_NOT_FOUND', `Requisition '${reqId}' not found.`);
       }
+      const branchId = resolveBranchId(ctx, reqRow.branch_id);
 
       const decision = String(body.decision || 'APPROVE').toUpperCase();
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
 
       if (decision === 'SUBMIT') {
-        requirePermission(ctx, 'purchases.create', reqRow.branch_id);
+        requirePermission(ctx, 'purchases.create', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_requisitions', branchId);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         if (reqRow.status !== 'DRAFT') {
           throw new GuardError(409, 'INVALID_PR_STATUS', 'Only DRAFT requisitions can be submitted.');
         }
@@ -947,8 +1106,8 @@ export const procurementModule: WorkerModule = {
         const payload = { ok: true, business_id: businessId, requisition: updated };
         await runBatches(env.DB, [
           env.DB
-            .prepare('UPDATE purchase_requisitions SET status = ?, updated_at = ? WHERE business_id = ? AND id = ?')
-            .bind('SUBMITTED', nowIso, businessId, reqId),
+            .prepare('UPDATE purchase_requisitions SET status = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?')
+            .bind('SUBMITTED', nowIso, businessId, reqId, branchId),
           buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'purchase_requisitions', reqId, payload, nowIso),
         ]);
         return jsonResponse(payload, 200);
@@ -958,7 +1117,10 @@ export const procurementModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_DECISION', 'decision must be SUBMIT, APPROVE, or REJECT.');
       }
 
-      requirePermission(ctx, 'purchases.approve', reqRow.branch_id);
+      requirePermission(ctx, 'purchases.approve', branchId);
+      const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_requisitions', branchId);
+      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
       if (reqRow.status !== 'SUBMITTED' && reqRow.status !== 'DRAFT') {
         throw new GuardError(409, 'INVALID_PR_STATUS', `Requisition is ${reqRow.status} and cannot be decided.`);
       }
@@ -993,7 +1155,7 @@ export const procurementModule: WorkerModule = {
                  approved_at = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_at END,
                  rejection_reason = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             nextStatus,
@@ -1004,13 +1166,14 @@ export const procurementModule: WorkerModule = {
             rejectionReason,
             nowIso,
             businessId,
-            reqId
+            reqId,
+            branchId
           ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'purchase_requisitions', reqId, payload, nowIso),
       ]);
       await appendAuditEventD1(env.DB, {
         businessId,
-        branchId: reqRow.branch_id,
+        branchId,
         actorUid,
         actorRole: ctx.role,
         eventType: `procurement.requisition.${nextStatus.toLowerCase()}`,
@@ -1026,10 +1189,7 @@ export const procurementModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const reqId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const reqRow = await env.DB
@@ -1039,7 +1199,12 @@ export const procurementModule: WorkerModule = {
         if (!reqRow) {
           throw new GuardError(404, 'REQUISITION_NOT_FOUND', `Requisition '${reqId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.create', reqRow.branch_id);
+        const branchId = resolveBranchId(ctx, reqRow.branch_id);
+        requirePermission(ctx, 'purchases.create', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, reqRow.warehouse_id);
         if (reqRow.status !== 'APPROVED') {
           throw new GuardError(
             409,
@@ -1060,13 +1225,16 @@ export const procurementModule: WorkerModule = {
         if (reqLines.length === 0) {
           throw new GuardError(400, 'EMPTY_REQUISITION_LINES', 'Requisition has no lines to convert.');
         }
+        for (const line of reqLines) {
+          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+        }
 
         const supplierId =
           cleanText(body.supplier_id, 64) || reqRow.preferred_supplier_id || '';
         if (!supplierId) {
           throw new GuardError(400, 'MISSING_SUPPLIER_ID', 'supplier_id is required to convert PR to PO.');
         }
-        const supplier = await resolveSupplierInfo(env.DB, businessId, supplierId);
+        const supplier = await resolveSupplierInfo(env.DB, businessId, supplierId, null, branchId);
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.po_date, 10) || nowIso.slice(0, 10);
         const actorUid = effectiveActorUid(ctx);
@@ -1174,9 +1342,9 @@ export const procurementModule: WorkerModule = {
             .prepare(
               `UPDATE purchase_requisitions
                SET status = 'CONVERTED', converted_po_id = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
-            .bind(poId, nowIso, businessId, reqId),
+            .bind(poId, nowIso, businessId, reqId, branchId),
         ];
 
         const poLines: PurchaseOrderLineRecord[] = poCalc.lines.map((ln) => {
@@ -1254,66 +1422,48 @@ export const procurementModule: WorkerModule = {
     });
 
     // 3. Purchase Orders & Approval Limits
-    router.get('/api/v2/procurement/purchase-orders', async ({ request, env, url }) => {
+        router.get('/api/v2/procurement/purchase-orders', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const status = cleanText(url.searchParams.get('status'), 32);
 
       const poRes = status
-        ? await env.DB
-            .prepare(
-              `SELECT * FROM purchase_orders
-               WHERE business_id = ? AND status = ?
-               ORDER BY po_date DESC, created_at DESC
-               LIMIT 100`
-            )
-            .bind(businessId, status)
-            .all<PurchaseOrderRecord>()
-        : await env.DB
-            .prepare(
-              `SELECT * FROM purchase_orders
-               WHERE business_id = ?
-               ORDER BY po_date DESC, created_at DESC
-               LIMIT 100`
-            )
-            .bind(businessId)
-            .all<PurchaseOrderRecord>();
+        ? await env.DB.prepare(`SELECT * FROM purchase_orders
+            WHERE business_id = ? AND status = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY po_date DESC, created_at DESC LIMIT 100`)
+            .bind(businessId, status, branchFilter, branchFilter).all<PurchaseOrderRecord>()
+        : await env.DB.prepare(`SELECT * FROM purchase_orders
+            WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY po_date DESC, created_at DESC LIMIT 100`)
+            .bind(businessId, branchFilter, branchFilter).all<PurchaseOrderRecord>();
 
-      const lineRes = await env.DB
-        .prepare(
-          `SELECT * FROM purchase_order_lines
-           WHERE business_id = ?
-           ORDER BY line_no ASC
-           LIMIT 500`
-        )
-        .bind(businessId)
-        .all<PurchaseOrderLineRecord>();
-
+      const lineRes = await env.DB.prepare(`SELECT * FROM purchase_order_lines
+          WHERE business_id = ? AND po_id IN (
+            SELECT id FROM purchase_orders
+            WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
+          ) ORDER BY line_no ASC LIMIT 500`)
+        .bind(businessId, businessId, branchFilter, branchFilter).all<PurchaseOrderLineRecord>();
       const linesByPo = new Map<string, PurchaseOrderLineRecord[]>();
-      for (const ln of lineRes.results || []) {
-        const arr = linesByPo.get(ln.po_id) || [];
-        arr.push(ln);
-        linesByPo.set(ln.po_id, arr);
+      for (const line of lineRes.results || []) {
+        const values = linesByPo.get(line.po_id) || [];
+        values.push(line);
+        linesByPo.set(line.po_id, values);
       }
-
-      const purchase_orders = (poRes.results || []).map((po) => ({
-        ...po,
-        lines: linesByPo.get(po.id) || [],
-      }));
-
-      return jsonResponse({ ok: true, business_id: businessId, purchase_orders });
+      const purchase_orders = (poRes.results || []).map((row) => ({ ...row, lines: linesByPo.get(row.id) || [] }));
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: scope, purchase_orders });
     });
-
     router.post('/api/v2/procurement/purchase-orders', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -1325,12 +1475,14 @@ export const procurementModule: WorkerModule = {
           env.DB,
           businessId,
           supplierId,
-          cleanText(body.supplier_name, 120)
+          cleanText(body.supplier_name, 120),
+          branchId
         );
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.po_date, 10) || nowIso.slice(0, 10);
         const actorUid = effectiveActorUid(ctx);
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
 
         const [rules, taxRules] = await Promise.all([
           ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid),
@@ -1348,6 +1500,10 @@ export const procurementModule: WorkerModule = {
           poDate,
           taxRules,
         });
+
+        for (const line of poCalc.lines) {
+          await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+        }
 
         const approvalReq = evaluatePoApprovalRequirement({
           po_total_minor: poCalc.total_minor,
@@ -1520,10 +1676,7 @@ export const procurementModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const poId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const poRow = await env.DB
@@ -1533,7 +1686,11 @@ export const procurementModule: WorkerModule = {
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.create', poRow.branch_id);
+        const branchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.create', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const actorUid = effectiveActorUid(ctx);
         const nowIso = new Date().toISOString();
@@ -1588,7 +1745,7 @@ export const procurementModule: WorkerModule = {
                    approved_by = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_by END,
                    approved_at = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_at END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               transition.next_status,
@@ -1602,7 +1759,8 @@ export const procurementModule: WorkerModule = {
               nowIso,
               nowIso,
               businessId,
-              poId
+              poId,
+              branchId
             )
         );
 
@@ -1629,7 +1787,7 @@ export const procurementModule: WorkerModule = {
         await runBatches(env.DB, stmts);
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId,
           actorUid,
           actorRole: ctx.role,
           eventType: 'procurement.po.submit',
@@ -1648,10 +1806,7 @@ export const procurementModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const poId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const poRow = await env.DB
@@ -1661,7 +1816,11 @@ export const procurementModule: WorkerModule = {
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.approve', poRow.branch_id);
+        const branchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.approve', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const actorUid = effectiveActorUid(ctx);
         const nowIso = new Date().toISOString();
@@ -1688,7 +1847,7 @@ export const procurementModule: WorkerModule = {
                    approved_by = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_by END,
                    approved_at = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_at END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               outcome.next_status,
@@ -1700,7 +1859,8 @@ export const procurementModule: WorkerModule = {
               nowIso,
               nowIso,
               businessId,
-              poId
+              poId,
+              branchId
             ),
         ];
 
@@ -1716,7 +1876,7 @@ export const procurementModule: WorkerModule = {
               .prepare(
                 `UPDATE approvals
                  SET status = ?, decided_by_uid = ?, decided_at = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND branch_id = ?`
               )
               .bind(
                 aprStatus,
@@ -1724,7 +1884,8 @@ export const procurementModule: WorkerModule = {
                 outcome.completed ? nowIso : null,
                 nowIso,
                 businessId,
-                poRow.approval_id
+                poRow.approval_id,
+                branchId
               )
           );
         }
@@ -1750,7 +1911,7 @@ export const procurementModule: WorkerModule = {
         await runBatches(env.DB, stmts);
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId,
           actorUid,
           actorRole: ctx.role,
           eventType: decision === 'APPROVE' ? 'procurement.po.approve' : 'procurement.po.reject',
@@ -1769,10 +1930,7 @@ export const procurementModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const poId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const poRow = await env.DB
@@ -1782,7 +1940,11 @@ export const procurementModule: WorkerModule = {
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.approve', poRow.branch_id);
+        const branchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.approve', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         if (poRow.status !== 'APPROVED') {
           throw new GuardError(
@@ -1792,6 +1954,7 @@ export const procurementModule: WorkerModule = {
           );
         }
 
+        await assertProcurementSupplierBranch(env.DB, businessId, branchId, poRow.supplier_id);
         const lineRes = await env.DB
           .prepare(
             'SELECT * FROM purchase_order_lines WHERE business_id = ? AND po_id = ? ORDER BY line_no ASC LIMIT 200'
@@ -1807,9 +1970,9 @@ export const procurementModule: WorkerModule = {
             .prepare(
               `UPDATE purchase_orders
                SET status = 'ISSUED', issued_by = ?, issued_at = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
-            .bind(actorUid, nowIso, nowIso, businessId, poId),
+            .bind(actorUid, nowIso, nowIso, businessId, poId, branchId),
         ];
 
         for (const ln of poLines) {
@@ -1856,7 +2019,7 @@ export const procurementModule: WorkerModule = {
         await runBatches(env.DB, stmts);
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId,
           actorUid,
           actorRole: ctx.role,
           eventType: 'procurement.po.issue',
@@ -1875,10 +2038,7 @@ export const procurementModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const poId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       const poRow = await env.DB
         .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1887,7 +2047,11 @@ export const procurementModule: WorkerModule = {
       if (!poRow) {
         throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
       }
-      requirePermission(ctx, 'purchases.approve', poRow.branch_id);
+      const branchId = resolveBranchId(ctx, poRow.branch_id);
+      requirePermission(ctx, 'purchases.approve', branchId);
+      const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId);
+      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       if (
         poRow.status !== 'DRAFT' &&
@@ -1906,70 +2070,59 @@ export const procurementModule: WorkerModule = {
       const payload = { ok: true, business_id: businessId, purchase_order: updatedPo };
       await runBatches(env.DB, [
         env.DB
-          .prepare(`UPDATE purchase_orders SET status = 'CANCELLED', updated_at = ? WHERE business_id = ? AND id = ?`)
-          .bind(nowIso, businessId, poId),
+          .prepare(`UPDATE purchase_orders SET status = 'CANCELLED', updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?`)
+          .bind(nowIso, businessId, poId, branchId),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'purchase_orders', poId, payload, nowIso),
       ]);
       return jsonResponse(payload, 200);
     });
 
     // 4. Goods Received Notes (GRN) with Partial Deliveries & GL Inventory/GRNI Posting
-    router.get('/api/v2/procurement/grns', async ({ request, env, url }) => {
+        router.get('/api/v2/procurement/grns', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const poId = cleanText(url.searchParams.get('po_id'), 64);
-
-      const grnRes = poId
-        ? await env.DB
-            .prepare(
-              `SELECT * FROM goods_received_notes
-               WHERE business_id = ? AND po_id = ?
-               ORDER BY received_date DESC, created_at DESC LIMIT 100`
-            )
-            .bind(businessId, poId)
-            .all<GoodsReceivedNoteRecord>()
-        : await env.DB
-            .prepare(
-              `SELECT * FROM goods_received_notes
-               WHERE business_id = ?
-               ORDER BY received_date DESC, created_at DESC LIMIT 100`
-            )
-            .bind(businessId)
-            .all<GoodsReceivedNoteRecord>();
-
-      const lineRes = await env.DB
-        .prepare(
-          `SELECT * FROM goods_received_note_lines
-           WHERE business_id = ?
-           ORDER BY line_no ASC LIMIT 500`
-        )
-        .bind(businessId)
-        .all<GrnLineRecord>();
-
-      const linesByGrn = new Map<string, GrnLineRecord[]>();
-      for (const ln of lineRes.results || []) {
-        const arr = linesByGrn.get(ln.grn_id) || [];
-        arr.push(ln);
-        linesByGrn.set(ln.grn_id, arr);
+      if (poId) {
+        const storedBranchId = await resolveProcurementParentBranch(env.DB, 'purchase_orders', businessId, poId);
+        const authorizedBranchId = resolveBranchId(ctx, storedBranchId);
+        if (branchFilter && authorizedBranchId !== branchFilter) {
+          throw new GuardError(404, 'PURCHASE_ORDER_NOT_FOUND', 'Purchase order not found.');
+        }
       }
 
-      const grns = (grnRes.results || []).map((g) => ({
-        ...g,
-        lines: linesByGrn.get(g.id) || [],
-      }));
+      const grnRes = poId
+        ? await env.DB.prepare(`SELECT * FROM goods_received_notes
+            WHERE business_id = ? AND po_id = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY received_date DESC, created_at DESC LIMIT 100`)
+            .bind(businessId, poId, branchFilter, branchFilter).all<GoodsReceivedNoteRecord>()
+        : await env.DB.prepare(`SELECT * FROM goods_received_notes
+            WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY received_date DESC, created_at DESC LIMIT 100`)
+            .bind(businessId, branchFilter, branchFilter).all<GoodsReceivedNoteRecord>();
 
-      return jsonResponse({ ok: true, business_id: businessId, grns });
+      const lineRes = await env.DB.prepare(`SELECT * FROM goods_received_note_lines
+          WHERE business_id = ? AND grn_id IN (
+            SELECT id FROM goods_received_notes
+            WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
+          ) ORDER BY line_no ASC LIMIT 500`)
+        .bind(businessId, businessId, branchFilter, branchFilter).all<GrnLineRecord>();
+      const linesByGrn = new Map<string, GrnLineRecord[]>();
+      for (const line of lineRes.results || []) {
+        const values = linesByGrn.get(line.grn_id) || [];
+        values.push(line);
+        linesByGrn.set(line.grn_id, values);
+      }
+      const grns = (grnRes.results || []).map((row) => ({ ...row, lines: linesByGrn.get(row.id) || [] }));
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: scope, grns });
     });
-
     router.post('/api/v2/procurement/grns', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const poId = cleanText(body.po_id, 64);
@@ -1977,23 +2130,25 @@ export const procurementModule: WorkerModule = {
           throw new GuardError(400, 'MISSING_PO_ID', 'po_id is required to record a GRN.');
         }
 
-        const [poRow, poLinesRes] = await Promise.all([
-          env.DB
-            .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, poId)
-            .first<PurchaseOrderRecord>(),
-          env.DB
-            .prepare(
-              'SELECT * FROM purchase_order_lines WHERE business_id = ? AND po_id = ? ORDER BY line_no ASC LIMIT 200'
-            )
-            .bind(businessId, poId)
-            .all<PurchaseOrderLineRecord>(),
-        ]);
+        const poRow = await env.DB
+          .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, poId)
+          .first<PurchaseOrderRecord>();
         if (!poRow) {
           throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
         }
-        requirePermission(ctx, 'purchases.create', poRow.branch_id);
+        const branchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.create', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'goods_received_notes', branchId);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, poRow.warehouse_id);
+        await assertProcurementSupplierBranch(env.DB, businessId, branchId, poRow.supplier_id);
 
+        const poLinesRes = await env.DB
+          .prepare('SELECT * FROM purchase_order_lines WHERE business_id = ? AND po_id = ? ORDER BY line_no ASC LIMIT 200')
+          .bind(businessId, poId)
+          .all<PurchaseOrderLineRecord>();
         const poLines = poLinesRes.results || [];
         const grnInputs = (Array.isArray(body.lines) ? body.lines : []) as GrnLineInput[];
         const validated = validateGrnReceiptLines({
@@ -2079,16 +2234,19 @@ export const procurementModule: WorkerModule = {
                SET status = ?,
                    received_value_minor = received_value_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               validated.next_po_status,
               validated.accepted_value_minor,
               nowIso,
               businessId,
-              poRow.id
+              poRow.id,
+              branchId
             ),
         ];
+
+        for (const line of validated.lines) await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
 
         const grnLineRecords: GrnLineRecord[] = [];
         for (const ln of validated.lines) {
@@ -2146,14 +2304,15 @@ export const procurementModule: WorkerModule = {
               .prepare(
                 `UPDATE purchase_order_lines
                  SET qty_received = ?, qty_rejected = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND po_id = ?`
               )
               .bind(
                 ln.next_po_qty_received,
                 ln.next_po_qty_rejected,
                 nowIso,
                 businessId,
-                ln.po_line_id
+                ln.po_line_id,
+                poId
               )
           );
 
@@ -2259,17 +2418,19 @@ export const procurementModule: WorkerModule = {
           extraStatements,
         });
 
-        await computeAndPersistSupplierScore(env.DB, {
-          businessId,
-          supplierId: poRow.supplier_id,
-          supplierName: poRow.supplier_name,
-          asOfDate: receivedDate,
-          policy,
-        });
+        if (resolveConsolidatedOrBranchScope(ctx, null) === '__consolidated__') {
+          await computeAndPersistSupplierScore(env.DB, {
+            businessId,
+            supplierId: poRow.supplier_id,
+            supplierName: poRow.supplier_name,
+            asOfDate: receivedDate,
+            policy,
+          });
+        }
 
         await appendAuditEventD1(env.DB, {
           businessId,
-          branchId: poRow.branch_id,
+          branchId,
           actorUid,
           actorRole: ctx.role,
           eventType: 'procurement.grn.post',
@@ -2285,45 +2446,36 @@ export const procurementModule: WorkerModule = {
     });
 
     // 5. Three-Way Matching (PO <-> GRN <-> Supplier Bill)
-    router.get('/api/v2/procurement/three-way-match', async ({ request, env, url }) => {
+        router.get('/api/v2/procurement/three-way-match', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const poId = cleanText(url.searchParams.get('po_id'), 64);
-
+      if (poId) {
+        const storedBranchId = await resolveProcurementParentBranch(env.DB, 'purchase_orders', businessId, poId);
+        const authorizedBranchId = resolveBranchId(ctx, storedBranchId);
+        if (branchFilter && authorizedBranchId !== branchFilter) {
+          throw new GuardError(404, 'PURCHASE_ORDER_NOT_FOUND', 'Purchase order not found.');
+        }
+      }
       const matchRes = poId
-        ? await env.DB
-            .prepare(
-              `SELECT * FROM procurement_three_way_matches
-               WHERE business_id = ? AND po_id = ?
-               ORDER BY match_date DESC, created_at DESC LIMIT 100`
-            )
-            .bind(businessId, poId)
-            .all<ThreeWayMatchRecord>()
-        : await env.DB
-            .prepare(
-              `SELECT * FROM procurement_three_way_matches
-               WHERE business_id = ?
-               ORDER BY match_date DESC, created_at DESC LIMIT 100`
-            )
-            .bind(businessId)
-            .all<ThreeWayMatchRecord>();
-
-      return jsonResponse({
-        ok: true,
-        business_id: businessId,
-        matches: matchRes.results || [],
-      });
+        ? await env.DB.prepare(`SELECT * FROM procurement_three_way_matches
+            WHERE business_id = ? AND po_id = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY match_date DESC, created_at DESC LIMIT 100`)
+            .bind(businessId, poId, branchFilter, branchFilter).all<ThreeWayMatchRecord>()
+        : await env.DB.prepare(`SELECT * FROM procurement_three_way_matches
+            WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY match_date DESC, created_at DESC LIMIT 100`)
+            .bind(businessId, branchFilter, branchFilter).all<ThreeWayMatchRecord>();
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: scope, matches: matchRes.results || [] });
     });
-
     router.post('/api/v2/procurement/three-way-match', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const poId = cleanText(body.po_id, 64);
@@ -2336,11 +2488,50 @@ export const procurementModule: WorkerModule = {
           );
         }
 
-        const [poRow, poLinesRes, grnsRes, grnLinesRes] = await Promise.all([
-          env.DB
-            .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, poId)
-            .first<PurchaseOrderRecord>(),
+        // Resolve and authorize the stored PO branch before loading dependent rows or replaying a key.
+        const poRow = await env.DB
+          .prepare('SELECT * FROM purchase_orders WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, poId)
+          .first<PurchaseOrderRecord>();
+        if (!poRow) {
+          throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
+        }
+        const branchId = resolveBranchId(ctx, poRow.branch_id);
+        requirePermission(ctx, 'purchases.approve', branchId);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const prior =
+          await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'procurement_three_way_matches', branchId) ??
+          await checkBranchScopedProcurementReplay(env.DB, businessId, requestIdempotencyKey, 'procurement_three_way_matches', branchId);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+
+        await assertProcurementWarehouseBranch(env.DB, businessId, branchId, poRow.warehouse_id);
+        await assertProcurementSupplierBranch(env.DB, businessId, branchId, poRow.supplier_id);
+        const branchEntity = await env.DB
+          .prepare('SELECT legal_entity_id FROM branches WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId)
+          .first<{ legal_entity_id: string | null }>();
+        const expectedLegalEntityId = poRow.legal_entity_id || branchEntity?.legal_entity_id || null;
+
+        let linkedBillId = cleanText(body.bill_id, 64);
+        if (linkedBillId) {
+          const linkedBill = await env.DB
+            .prepare('SELECT id, legal_entity_id, branch_id, supplier_id, bill_no, status FROM ap_bills WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, linkedBillId)
+            .first<{ id: string; legal_entity_id: string | null; branch_id: string; supplier_id: string; bill_no: string; status: string }>();
+          const normalizedBillNo = billNo.trim().replace(/\s+/g, ' ').toUpperCase();
+          if (
+            !linkedBill ||
+            linkedBill.branch_id !== branchId ||
+            linkedBill.supplier_id !== poRow.supplier_id ||
+            (linkedBill.legal_entity_id && expectedLegalEntityId && linkedBill.legal_entity_id !== expectedLegalEntityId) ||
+            linkedBill.bill_no.trim().replace(/\s+/g, ' ').toUpperCase() !== normalizedBillNo ||
+            !['OPEN', 'PARTIAL'].includes(linkedBill.status)
+          ) {
+            throw new GuardError(404, 'BILL_NOT_FOUND', 'Supplier bill not found for this purchase order.');
+          }
+        }
+
+        const [poLinesRes, grnsRes, grnLinesRes] = await Promise.all([
           env.DB
             .prepare(
               'SELECT * FROM purchase_order_lines WHERE business_id = ? AND po_id = ? ORDER BY line_no ASC LIMIT 200'
@@ -2350,25 +2541,22 @@ export const procurementModule: WorkerModule = {
           env.DB
             .prepare(
               `SELECT * FROM goods_received_notes
-               WHERE business_id = ? AND po_id = ? AND status != 'VOID'
+               WHERE business_id = ? AND po_id = ? AND branch_id = ? AND status != 'VOID'
                ORDER BY received_date ASC LIMIT 100`
             )
-            .bind(businessId, poId)
+            .bind(businessId, poId, branchId)
             .all<GoodsReceivedNoteRecord>(),
           env.DB
             .prepare(
-              `SELECT * FROM goods_received_note_lines
-               WHERE business_id = ? AND po_id = ?
-               ORDER BY line_no ASC LIMIT 500`
+              `SELECT grnl.* FROM goods_received_note_lines grnl
+               INNER JOIN goods_received_notes grn
+                 ON grn.business_id = grnl.business_id AND grn.id = grnl.grn_id
+               WHERE grnl.business_id = ? AND grnl.po_id = ? AND grn.branch_id = ?
+               ORDER BY grnl.line_no ASC LIMIT 500`
             )
-            .bind(businessId, poId)
+            .bind(businessId, poId, branchId)
             .all<GrnLineRecord>(),
         ]);
-
-        if (!poRow) {
-          throw new GuardError(404, 'PO_NOT_FOUND', `Purchase order '${poId}' not found.`);
-        }
-        requirePermission(ctx, 'purchases.approve', poRow.branch_id);
 
         const poLines = poLinesRes.results || [];
         const grns = grnsRes.results || [];
@@ -2393,7 +2581,7 @@ export const procurementModule: WorkerModule = {
           ensureProcurementCoa(env.DB, businessId),
           ensureDefaultProcurementRulesSeeded(env.DB, businessId, actorUid),
           loadTaxRateRules(env.DB),
-          resolveSupplierInfo(env.DB, businessId, poRow.supplier_id, poRow.supplier_name),
+          resolveSupplierInfo(env.DB, businessId, poRow.supplier_id, poRow.supplier_name, branchId),
         ]);
         const policy = resolveProcurementPolicyBundle(rules, {
           business_id: businessId,
@@ -2421,8 +2609,6 @@ export const procurementModule: WorkerModule = {
         });
 
         const grnIdsJson = JSON.stringify(grns.map((g) => g.id));
-        let linkedBillId = cleanText(body.bill_id, 64);
-
         const baseStatements: D1Statement[] = [];
         for (const ln of evalResult.lines) {
           baseStatements.push(
@@ -2539,13 +2725,15 @@ export const procurementModule: WorkerModule = {
             )
           );
           await runBatches(env.DB, baseStatements);
-          await computeAndPersistSupplierScore(env.DB, {
-            businessId,
-            supplierId: poRow.supplier_id,
-            supplierName: poRow.supplier_name,
-            asOfDate: matchDate,
-            policy,
-          });
+          if (resolveConsolidatedOrBranchScope(ctx, null) === '__consolidated__') {
+            await computeAndPersistSupplierScore(env.DB, {
+              businessId,
+              supplierId: poRow.supplier_id,
+              supplierName: poRow.supplier_name,
+              asOfDate: matchDate,
+              policy,
+            });
+          }
           return jsonResponse(payload, 200);
         }
 
@@ -2631,9 +2819,11 @@ export const procurementModule: WorkerModule = {
                 .prepare(
                   `UPDATE goods_received_note_lines
                    SET qty_matched = MIN(qty_accepted, qty_matched + ?)
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND id = ? AND po_id = ? AND grn_id IN (
+                     SELECT id FROM goods_received_notes WHERE business_id = ? AND po_id = ? AND branch_id = ?
+                   )`
                 )
-                .bind(ln.bill_qty, businessId, ln.grn_line_id)
+                .bind(ln.bill_qty, businessId, ln.grn_line_id, poRow.id, businessId, poRow.id, branchId)
             );
           }
           baseStatements.push(
@@ -2641,9 +2831,9 @@ export const procurementModule: WorkerModule = {
               .prepare(
                 `UPDATE purchase_order_lines
                  SET qty_billed = qty_billed + ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND po_id = ?`
               )
-              .bind(ln.bill_qty, nowIso, businessId, ln.po_line_id)
+              .bind(ln.bill_qty, nowIso, businessId, ln.po_line_id, poRow.id)
           );
           if (ln.sku_id) {
             baseStatements.push(
@@ -2687,22 +2877,23 @@ export const procurementModule: WorkerModule = {
                SET billed_value_minor = billed_value_minor + ?,
                    status = CASE WHEN ? = 1 THEN 'CLOSED' ELSE status END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               evalResult.bill_total_minor,
               allPoLinesBilled ? 1 : 0,
               nowIso,
               businessId,
-              poRow.id
+              poRow.id,
+              branchId
             ),
           env.DB
             .prepare(
               `UPDATE goods_received_notes
                SET status = 'MATCHED'
-               WHERE business_id = ? AND po_id = ? AND status = 'POSTED'`
+               WHERE business_id = ? AND po_id = ? AND branch_id = ? AND status = 'POSTED'`
             )
-            .bind(businessId, poRow.id)
+            .bind(businessId, poRow.id, branchId)
         );
 
         baseStatements.unshift(
@@ -2799,13 +2990,15 @@ export const procurementModule: WorkerModule = {
           extraStatements: baseStatements,
         });
 
-        await computeAndPersistSupplierScore(env.DB, {
-          businessId,
-          supplierId: poRow.supplier_id,
-          supplierName: poRow.supplier_name,
-          asOfDate: matchDate,
-          policy,
-        });
+        if (resolveConsolidatedOrBranchScope(ctx, null) === '__consolidated__') {
+          await computeAndPersistSupplierScore(env.DB, {
+            businessId,
+            supplierId: poRow.supplier_id,
+            supplierName: poRow.supplier_name,
+            asOfDate: matchDate,
+            policy,
+          });
+        }
 
         await appendAuditEventD1(env.DB, {
           businessId,
@@ -2827,8 +3020,10 @@ export const procurementModule: WorkerModule = {
     // 6. Supplier Evaluation Scores
     router.get('/api/v2/procurement/suppliers/scores', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (scope !== '__consolidated__') throw new GuardError(403, 'CONSOLIDATED_ACCESS_REQUIRED', 'Supplier scores require consolidated access.');
+      requirePermission(ctx, 'reports.view');
       const res = await env.DB
         .prepare(
           `SELECT * FROM supplier_score_snapshots
@@ -2846,11 +3041,13 @@ export const procurementModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'purchases.approve', branchId);
+      const scope = resolveConsolidatedOrBranchScope(ctx, body.branch_id);
+      if (scope !== '__consolidated__') throw new GuardError(403, 'CONSOLIDATED_ACCESS_REQUIRED', 'Supplier score recomputation requires consolidated access.');
+      requirePermission(ctx, 'purchases.approve');
+      const branchId = '__consolidated__';
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior = await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'supplier_score_snapshots', '__consolidated__');
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -2902,57 +3099,43 @@ export const procurementModule: WorkerModule = {
     });
 
     // 7. Supplier Price History & Cross-Supplier Comparison
-    router.get('/api/v2/procurement/prices', async ({ request, env, url }) => {
+        router.get('/api/v2/procurement/prices', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const skuId = cleanText(url.searchParams.get('sku_id'), 64);
-
-      const [histRes, scoreRes] = await Promise.all([
-        skuId
-          ? env.DB
-              .prepare(
-                `SELECT * FROM supplier_price_history
-                 WHERE business_id = ? AND sku_id = ?
-                 ORDER BY effective_date DESC, created_at DESC LIMIT 200`
-              )
-              .bind(businessId, skuId)
-              .all<SupplierPriceHistoryRecord>()
-          : env.DB
-              .prepare(
-                `SELECT * FROM supplier_price_history
-                 WHERE business_id = ?
-                 ORDER BY effective_date DESC, created_at DESC LIMIT 200`
-              )
-              .bind(businessId)
-              .all<SupplierPriceHistoryRecord>(),
-        env.DB
-          .prepare('SELECT supplier_id, composite_score_bps FROM supplier_score_snapshots WHERE business_id = ? LIMIT 100')
-          .bind(businessId)
-          .all<{ supplier_id: string; composite_score_bps: number }>(),
-      ]);
-
-      const history = histRes.results || [];
-      const scoreMap = new Map(
-        (scoreRes.results || []).map((s) => [s.supplier_id, s.composite_score_bps])
-      );
-      const comparisons = buildSupplierPriceComparison({
-        history,
-        scoresBySupplierId: scoreMap,
-      });
-
-      return jsonResponse({ ok: true, business_id: businessId, history, comparisons });
+      const historyRes = skuId
+        ? await env.DB.prepare(`SELECT * FROM supplier_price_history
+            WHERE business_id = ? AND sku_id = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY effective_date DESC, created_at DESC LIMIT 200`)
+            .bind(businessId, skuId, branchFilter, branchFilter).all<SupplierPriceHistoryRecord>()
+        : await env.DB.prepare(`SELECT * FROM supplier_price_history
+            WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
+            ORDER BY effective_date DESC, created_at DESC LIMIT 200`)
+            .bind(businessId, branchFilter, branchFilter).all<SupplierPriceHistoryRecord>();
+      const history = historyRes.results || [];
+      const scoreRes = scope === '__consolidated__'
+        ? await env.DB.prepare('SELECT supplier_id, composite_score_bps FROM supplier_score_snapshots WHERE business_id = ? LIMIT 100')
+            .bind(businessId).all<{ supplier_id: string; composite_score_bps: number }>()
+        : { results: [] as Array<{ supplier_id: string; composite_score_bps: number }> };
+      const scoreMap = new Map((scoreRes.results || []).map((score) => [score.supplier_id, score.composite_score_bps]));
+      const comparisons = buildSupplierPriceComparison({ history, scoresBySupplierId: scoreMap });
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: scope, history, comparisons });
     });
-
     router.post('/api/v2/procurement/prices', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior =
+        await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'supplier_price_history', branchId) ??
+        await checkBranchScopedProcurementReplay(env.DB, businessId, requestIdempotencyKey, 'supplier_price_history', branchId);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
@@ -2968,11 +3151,13 @@ export const procurementModule: WorkerModule = {
           );
         }
 
+        await assertProcurementSkuTenant(env.DB, businessId, skuId);
         const supplier = await resolveSupplierInfo(
           env.DB,
           businessId,
           supplierId,
-          cleanText(body.supplier_name, 120)
+          cleanText(body.supplier_name, 120),
+          branchId
         );
         const nowIso = new Date().toISOString();
         const effectiveDate = cleanText(body.effective_date, 10) || nowIso.slice(0, 10);
@@ -3056,10 +3241,11 @@ export const procurementModule: WorkerModule = {
     // 8. Reorder-Driven Draft POs (Strictly Draft Only — Human Approval Required)
     router.get('/api/v2/procurement/reorder-drafts', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
+      await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
       const asOfDate =
         cleanText(url.searchParams.get('as_of_date'), 10) ||
         new Date().toISOString().slice(0, 10);
@@ -3084,13 +3270,18 @@ export const procurementModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+      await assertProcurementWarehouseBranch(env.DB, businessId, branchId, warehouseId);
+      const requestIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${warehouseId}:${requestIdempotencyKey}`;
+      const expectedReorderRowKey = `reorder_${branchId}_${warehouseId}`;
 
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const prior =
+        await checkBranchScopedProcurementReplay(env.DB, businessId, idempotencyKey, 'purchase_orders', branchId, expectedReorderRowKey) ??
+        await checkBranchScopedProcurementReplay(env.DB, businessId, requestIdempotencyKey, 'purchase_orders', branchId, expectedReorderRowKey);
       if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
       try {
-        const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.as_of_date, 10) || nowIso.slice(0, 10);
         const actorUid = effectiveActorUid(ctx);
@@ -3118,6 +3309,10 @@ export const procurementModule: WorkerModule = {
 
         for (let idx = 0; idx < plans.length; idx++) {
           const plan = plans[idx];
+          await assertProcurementSupplierBranch(env.DB, businessId, branchId, plan.supplier_id);
+          for (const line of plan.lines) {
+            await assertProcurementSkuTenant(env.DB, businessId, line.sku_id);
+          }
           const poCalc = computePurchaseOrderLines({
             poDate,
             taxRules,
@@ -3312,7 +3507,7 @@ async function computeReorderPlansForWarehouse(
     actorUid: string;
   }
 ) {
-  const [rules, reorderRes, stockRes, skusRes, openPoLinesRes, histRes, suppliersRes, scoreRes] =
+  const [rules, reorderRes, stockRes, skusRes, openPoLinesRes, histRes, suppliersRes] =
     await Promise.all([
       ensureDefaultProcurementRulesSeeded(db, opts.businessId, opts.actorUid),
       db
@@ -3372,19 +3567,15 @@ async function computeReorderPlansForWarehouse(
       db
         .prepare(
           `SELECT * FROM supplier_price_history
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY effective_date DESC, created_at DESC LIMIT 300`
         )
-        .bind(opts.businessId)
+        .bind(opts.businessId, opts.branchId)
         .all<SupplierPriceHistoryRecord>(),
       db
-        .prepare('SELECT id, name FROM ap_suppliers WHERE business_id = ? LIMIT 100')
-        .bind(opts.businessId)
+        .prepare("SELECT id, name FROM ap_suppliers WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 100")
+        .bind(opts.businessId, opts.branchId)
         .all<{ id: string; name: string }>(),
-      db
-        .prepare('SELECT supplier_id, composite_score_bps FROM supplier_score_snapshots WHERE business_id = ? LIMIT 100')
-        .bind(opts.businessId)
-        .all<{ supplier_id: string; composite_score_bps: number }>(),
     ]);
 
   const policy = resolveProcurementPolicyBundle(rules, {
@@ -3430,6 +3621,10 @@ async function computeReorderPlansForWarehouse(
       if (byName) {
         prefSupId = byName.id;
         prefSupName = byName.name;
+      } else {
+        // A preferred supplier outside this branch must not flow into a branch-owned draft PO.
+        prefSupId = null;
+        prefSupName = null;
       }
     }
     candidates.push({
@@ -3452,10 +3647,11 @@ async function computeReorderPlansForWarehouse(
     });
   }
 
-  const scoreMap = new Map((scoreRes.results || []).map((s) => [s.supplier_id, s.composite_score_bps]));
+  // Supplier score snapshots are business-wide and consolidated-only; branch reorder suggestions
+  // must not use them as a side channel for another branch's performance data.
   const comparisons = buildSupplierPriceComparison({
     history: histRes.results || [],
-    scoresBySupplierId: scoreMap,
+    scoresBySupplierId: new Map<string, number>(),
   });
 
   return buildReorderDraftPoSuggestions({

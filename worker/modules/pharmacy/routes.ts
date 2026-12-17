@@ -72,6 +72,11 @@ import {
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
 
+function scopePharmacyIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const scope = cleanText(branchId, 64) || 'main';
+  return `pharmacy:${operation}:${scope}:${rawKey}`;
+}
+
 function genCode(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, '');
@@ -308,11 +313,11 @@ async function loadPoliciesAndResolve(
   let res = await db
     .prepare(
       `SELECT * FROM pharmacy_policy_rules
-       WHERE business_id = ? AND active = 1
+       WHERE business_id = ? AND branch_id IN (?, 'main') AND active = 1
        ORDER BY effective_from DESC, updated_at DESC
        LIMIT 120`
     )
-    .bind(businessId)
+    .bind(businessId, branchId)
     .all<PharmacyPolicyRuleRecord>();
   let policyRules = res.results || [];
   if (policyRules.length === 0) {
@@ -320,11 +325,11 @@ async function loadPoliciesAndResolve(
     res = await db
       .prepare(
         `SELECT * FROM pharmacy_policy_rules
-         WHERE business_id = ? AND active = 1
+         WHERE business_id = ? AND branch_id IN (?, 'main') AND active = 1
          ORDER BY effective_from DESC, updated_at DESC
          LIMIT 120`
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<PharmacyPolicyRuleRecord>();
     policyRules = res.results || [];
   }
@@ -411,10 +416,10 @@ async function resolveOrUploadAttachment(opts: {
     const existing = await opts.env.DB.prepare(
       `SELECT id, r2_key, filename, mime_type
        FROM documents
-       WHERE id = ? AND business_id = ?
+       WHERE id = ? AND business_id = ? AND branch_id = ?
        LIMIT 1`
     )
-      .bind(opts.docId, opts.businessId)
+      .bind(opts.docId, opts.businessId, opts.branchId)
       .first<{ id: string; r2_key: string; filename: string | null; mime_type: string }>();
     if (!existing) {
       throw new GuardError(
@@ -446,7 +451,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.read');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const asOfDate =
         cleanText(ctx.url.searchParams.get('as_of_date'), 20) || todayIsoDate();
 
@@ -479,19 +484,19 @@ export const pharmacyModule: WorkerModule = {
           .all<PharmacyMedicineRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_batches
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY expiry_date ASC, received_date ASC
            LIMIT 300`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyBatchRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_patients
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY full_name ASC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyPatientRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_practitioners
@@ -503,51 +508,51 @@ export const pharmacyModule: WorkerModule = {
           .all<PharmacyPractitionerRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_licences
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY expiry_date ASC
            LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyLicenceRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_prescriptions
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY rx_date DESC, created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyPrescriptionRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_prescription_items
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY created_at ASC
            LIMIT 400`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyPrescriptionItemRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_dispense_records
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY dispense_date DESC, created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyDispenseRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_dispense_lines
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY created_at DESC
            LIMIT 400`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyDispenseLineRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_controlled_register
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyControlledRegisterRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_drug_interactions
@@ -559,35 +564,35 @@ export const pharmacyModule: WorkerModule = {
           .all<PharmacyDrugInteractionRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_cold_chain_logs
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY recorded_at DESC, created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyColdChainLogRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_recalls
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY recall_date DESC, created_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyRecallRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_recall_notifications
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY updated_at DESC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyRecallNotificationRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_batch_writeoffs
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY writeoff_date DESC, created_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyBatchWriteoffRecord>(),
       ]);
 
@@ -680,7 +685,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'branches.manage');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         id?: string;
@@ -693,9 +698,7 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const scopedIdem = scopePharmacyIdempotencyKey('policy', branchId, idempotencyKey);
 
       const ruleKey = String(body.rule_key || '') as PharmacyPolicyRuleKey;
       if (!VALID_POLICY_KEYS.has(ruleKey)) {
@@ -704,6 +707,17 @@ export const pharmacyModule: WorkerModule = {
 
       const nowIso = new Date().toISOString();
       const ruleId = cleanText(body.id, 64) || nextId('phmpol');
+      const existingRule = body.id
+        ? await ctx.env.DB.prepare(
+            'SELECT id, branch_id FROM pharmacy_policy_rules WHERE id = ? AND business_id = ? LIMIT 1'
+          ).bind(ruleId, businessId).first<{ id: string; branch_id: string }>()
+        : null;
+      if (existingRule && existingRule.branch_id !== branchId) {
+        throw new GuardError(404, 'POLICY_NOT_FOUND', 'Policy rule not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
       const effectiveFrom = cleanText(body.effective_from, 20) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 20) || null;
       const valueInt = Math.trunc(Number(body.value_int ?? 0));
@@ -765,7 +779,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_policy_rules',
           row.id,
           resp,
@@ -780,12 +794,13 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as Partial<PharmacyMedicineRecord>;
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey('medicine-catalogue', '*', idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const genericName = cleanText(body.generic_name, 180);
@@ -907,7 +922,7 @@ export const pharmacyModule: WorkerModule = {
           record.default_price_minor,
           record.apply_vat,
           record.reorder_level_qty,
-          idempotencyKey,
+          scopedIdem,
           record.created_by,
           record.created_at,
           record.updated_at
@@ -915,7 +930,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_medicines',
           record.id,
           resp,
@@ -930,7 +945,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         medicine_id?: string;
@@ -949,8 +964,9 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey('batch-create', branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const medicineId = cleanText(body.medicine_id, 64);
@@ -1075,7 +1091,7 @@ export const pharmacyModule: WorkerModule = {
           batch.status,
           batch.intake_journal_id,
           batch.notes,
-          idempotencyKey,
+          scopedIdem,
           batch.created_by,
           batch.created_at,
           batch.updated_at
@@ -1086,9 +1102,9 @@ export const pharmacyModule: WorkerModule = {
         const prevCtrlRow = await ctx.env.DB.prepare(
           `SELECT COALESCE(SUM(remaining_qty), 0) AS total_bal
            FROM pharmacy_batches
-           WHERE business_id = ? AND medicine_id = ?`
+           WHERE business_id = ? AND branch_id = ? AND medicine_id = ?`
         )
-          .bind(businessId, med.id)
+          .bind(businessId, branchId, med.id)
           .first<{ total_bal: number }>();
         const newBal = Math.max(0, Number(prevCtrlRow?.total_bal || 0)) + initialQty;
         stmts.push(
@@ -1115,7 +1131,7 @@ export const pharmacyModule: WorkerModule = {
             biz.username || actorUid,
             batch.id,
             `Received batch ${batch.batch_no} from ${batch.supplier_name || 'Wholesaler'}`,
-            `${idempotencyKey}:ctrl_rx`,
+            `${scopedIdem}:ctrl_rx`,
             nowIso
           )
         );
@@ -1140,7 +1156,7 @@ export const pharmacyModule: WorkerModule = {
             ctx.env.DB,
             businessId,
             journalInput,
-            `${idempotencyKey}:j`
+            `${scopedIdem}:j`
           );
           stmts.push(...jRes.statements);
         }
@@ -1151,7 +1167,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_batches',
           batch.id,
           resp,
@@ -1167,18 +1183,19 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const batchId = cleanText(ctx.params.id, 64);
       const body = (await readJsonBody(ctx.request)) as { status?: 'QUARANTINED' | 'ACTIVE' };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey(`batch-status:${batchId}`, branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const batch = await ctx.env.DB.prepare(
-        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(batchId, businessId)
+        .bind(batchId, businessId, branchId)
         .first<PharmacyBatchRecord>();
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
@@ -1211,12 +1228,12 @@ export const pharmacyModule: WorkerModule = {
 
       await runBatches(ctx.env.DB, [
         ctx.env.DB.prepare(
-          'UPDATE pharmacy_batches SET status = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-        ).bind(nextStatus, nowIso, batch.id, businessId),
+          'UPDATE pharmacy_batches SET status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?'
+        ).bind(nextStatus, nowIso, batch.id, businessId, branchId),
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_batches',
           batch.id,
           resp,
@@ -1231,7 +1248,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const batchId = cleanText(ctx.params.id, 64);
       const body = (await readJsonBody(ctx.request)) as {
@@ -1241,14 +1258,15 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey(`batch-writeoff:${batchId}`, branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const batch = await ctx.env.DB.prepare(
-        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(batchId, businessId)
+        .bind(batchId, businessId, branchId)
         .first<PharmacyBatchRecord>();
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
@@ -1322,22 +1340,22 @@ export const pharmacyModule: WorkerModule = {
           writeoff.reason_code,
           writeoff.journal_id,
           writeoff.notes,
-          idempotencyKey,
+          scopedIdem,
           writeoff.created_by,
           writeoff.created_at
         ),
         ctx.env.DB.prepare(
-          'UPDATE pharmacy_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-        ).bind(newRemaining, nextStatus, nowIso, batch.id, businessId),
+          'UPDATE pharmacy_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?'
+        ).bind(newRemaining, nextStatus, nowIso, batch.id, businessId, branchId),
       ];
 
       if (med?.dispense_schedule === 'CONTROLLED') {
         const ctrlSumRow = await ctx.env.DB.prepare(
           `SELECT COALESCE(SUM(remaining_qty), 0) AS total_bal
            FROM pharmacy_batches
-           WHERE business_id = ? AND medicine_id = ?`
+           WHERE business_id = ? AND branch_id = ? AND medicine_id = ?`
         )
-          .bind(businessId, med.id)
+          .bind(businessId, branchId, med.id)
           .first<{ total_bal: number }>();
         const balAfter = Math.max(0, Number(ctrlSumRow?.total_bal || 0) - qty);
         stmts.push(
@@ -1364,7 +1382,7 @@ export const pharmacyModule: WorkerModule = {
             biz.username || actorUid,
             writeoff.id,
             `Write-off (${reason}): ${writeoff.notes || batch.batch_no}`,
-            `${idempotencyKey}:ctrl_wo`,
+            `${scopedIdem}:ctrl_wo`,
             nowIso
           )
         );
@@ -1389,7 +1407,7 @@ export const pharmacyModule: WorkerModule = {
             ctx.env.DB,
             businessId,
             journalInput,
-            `${idempotencyKey}:j`
+            `${scopedIdem}:j`
           );
           stmts.push(...jRes.statements);
         }
@@ -1406,7 +1424,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_batch_writeoffs',
           writeoff.id,
           resp,
@@ -1422,22 +1440,32 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.create');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as Partial<PharmacyPatientRecord>;
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const scopedIdem = scopePharmacyIdempotencyKey('patient', branchId, idempotencyKey);
 
       const fullName = cleanText(body.full_name, 140);
       if (!fullName) {
         throw new GuardError(400, 'PATIENT_NAME_REQUIRED', 'Patient full_name is required.');
       }
 
+      const patientId = cleanText(body.id, 64);
+      if (patientId) {
+        const existingPatient = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM pharmacy_patients WHERE id = ? AND business_id = ? LIMIT 1'
+        ).bind(patientId, businessId).first<{ id: string; branch_id: string }>();
+        if (existingPatient && existingPatient.branch_id !== branchId) {
+          throw new GuardError(404, 'PATIENT_NOT_FOUND', 'Patient record not found in this branch.');
+        }
+      }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
       const nowIso = new Date().toISOString();
       const patient: PharmacyPatientRecord = {
-        id: cleanText(body.id, 64) || nextId('phmpat'),
+        id: patientId || nextId('phmpat'),
         business_id: businessId,
         branch_id: branchId,
         patient_no: cleanText(body.patient_no, 40) || genCode('PAT'),
@@ -1489,7 +1517,7 @@ export const pharmacyModule: WorkerModule = {
           patient.chronic_conditions,
           patient.notes,
           patient.status,
-          idempotencyKey,
+          scopedIdem,
           patient.created_by,
           patient.created_at,
           patient.updated_at
@@ -1497,7 +1525,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_patients',
           patient.id,
           resp,
@@ -1512,12 +1540,13 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'staff.manage');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as Partial<PharmacyPractitionerRecord>;
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey('practitioner-catalogue', '*', idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const staffId = cleanText(body.staff_id, 64) || nextId('stf');
@@ -1589,7 +1618,7 @@ export const pharmacyModule: WorkerModule = {
           practitioner.verification_status,
           practitioner.active,
           practitioner.notes,
-          idempotencyKey,
+          scopedIdem,
           practitioner.created_by,
           practitioner.created_at,
           practitioner.updated_at
@@ -1597,7 +1626,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_practitioners',
           practitioner.id,
           resp,
@@ -1612,7 +1641,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'branches.manage');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as Partial<PharmacyLicenceRecord> & {
         attachment_data_url?: string;
@@ -1621,12 +1650,21 @@ export const pharmacyModule: WorkerModule = {
         attachment_mime_type?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey('licence', branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const licId = cleanText(body.id, 64) || nextId('phmlic');
+      if (body.id) {
+        const existingLicence = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM pharmacy_licences WHERE id = ? AND business_id = ? LIMIT 1'
+        ).bind(licId, businessId).first<{ id: string; branch_id: string }>();
+        if (existingLicence && existingLicence.branch_id !== branchId) {
+          throw new GuardError(404, 'LICENCE_NOT_FOUND', 'Licence not found in this branch.');
+        }
+      }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
-      const licId = cleanText(body.id, 64) || nextId('phmlic');
       const licenceNo = cleanText(body.licence_no, 80) ?? '';
       const verifStatus: PharmacyVerificationStatus =
         licenceNo && body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -1703,7 +1741,7 @@ export const pharmacyModule: WorkerModule = {
           licence.verification_status,
           licence.active,
           licence.notes,
-          idempotencyKey,
+          scopedIdem,
           licence.created_by,
           licence.created_at,
           licence.updated_at
@@ -1711,7 +1749,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_licences',
           licence.id,
           resp,
@@ -1726,7 +1764,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.create');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         rx_no?: string;
@@ -1752,9 +1790,7 @@ export const pharmacyModule: WorkerModule = {
         }>;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const scopedIdem = scopePharmacyIdempotencyKey('prescription', branchId, idempotencyKey);
 
       const patientId = cleanText(body.patient_id, 64);
       const prescriberName = cleanText(body.prescriber_name, 140);
@@ -1767,9 +1803,9 @@ export const pharmacyModule: WorkerModule = {
       }
 
       const patient = await ctx.env.DB.prepare(
-        'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(patientId, businessId)
+        .bind(patientId, businessId, branchId)
         .first<PharmacyPatientRecord>();
       if (!patient) {
         throw new GuardError(404, 'PATIENT_NOT_FOUND', 'Patient record not found.');
@@ -1795,6 +1831,9 @@ export const pharmacyModule: WorkerModule = {
           );
         }
       }
+
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
       const rxId = nextId('phmrx');
@@ -1884,7 +1923,7 @@ export const pharmacyModule: WorkerModule = {
           rx.attachment_filename,
           rx.attachment_mime_type,
           rx.notes,
-          idempotencyKey,
+          scopedIdem,
           rx.created_by,
           rx.created_at,
           rx.updated_at
@@ -1914,7 +1953,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_prescriptions',
           rx.id,
           resp,
@@ -1930,12 +1969,13 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as { csv_text?: string };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey('interactions-catalogue', '*', idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const parsed = parseDrugInteractionsCsv(String(body.csv_text || ''));
@@ -1974,7 +2014,7 @@ export const pharmacyModule: WorkerModule = {
           r.management_note,
           r.source_reference,
           importBatchId,
-          `${idempotencyKey}:${idx}`,
+          `${scopedIdem}:${idx}`,
           actorUid,
           nowIso,
           nowIso
@@ -1992,7 +2032,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_drug_interactions',
           importBatchId,
           resp,
@@ -2008,7 +2048,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.read');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const body = (await readJsonBody(ctx.request)) as {
         patient_id?: string | null;
         dispense_date?: string;
@@ -2039,9 +2079,9 @@ export const pharmacyModule: WorkerModule = {
             .bind(businessId)
             .all<PharmacyMedicineRecord>(),
           ctx.env.DB.prepare(
-            'SELECT * FROM pharmacy_batches WHERE business_id = ? ORDER BY expiry_date ASC LIMIT 300'
+            'SELECT * FROM pharmacy_batches WHERE business_id = ? AND branch_id = ? ORDER BY expiry_date ASC LIMIT 300'
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<PharmacyBatchRecord>(),
           ctx.env.DB.prepare(
             'SELECT * FROM pharmacy_drug_interactions WHERE business_id = ? LIMIT 300'
@@ -2050,12 +2090,16 @@ export const pharmacyModule: WorkerModule = {
             .all<PharmacyDrugInteractionRecord>(),
           body.patient_id
             ? ctx.env.DB.prepare(
-                'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? LIMIT 1'
+                'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
               )
-                .bind(body.patient_id, businessId)
+                .bind(body.patient_id, businessId, branchId)
                 .first<PharmacyPatientRecord>()
             : Promise.resolve(null),
         ]);
+
+      if (body.patient_id && !patientRow) {
+        throw new GuardError(404, 'PATIENT_NOT_FOUND', 'Patient record not found.');
+      }
 
       const medMap = new Map((medsRes.results || []).map((m) => [m.id, m]));
       const allBatches = batchesRes.results || [];
@@ -2128,7 +2172,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'sales.create');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         patient_id?: string | null;
@@ -2154,8 +2198,9 @@ export const pharmacyModule: WorkerModule = {
         }>;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey('dispense', branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const rawItems = Array.isArray(body.items) ? body.items : [];
@@ -2186,9 +2231,9 @@ export const pharmacyModule: WorkerModule = {
           .bind(businessId)
           .all<PharmacyMedicineRecord>(),
         ctx.env.DB.prepare(
-          'SELECT * FROM pharmacy_batches WHERE business_id = ? ORDER BY expiry_date ASC, received_date ASC LIMIT 300'
+          'SELECT * FROM pharmacy_batches WHERE business_id = ? AND branch_id = ? ORDER BY expiry_date ASC, received_date ASC LIMIT 300'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyBatchRecord>(),
         ctx.env.DB.prepare(
           'SELECT * FROM pharmacy_practitioners WHERE business_id = ? AND active = 1 LIMIT 100'
@@ -2202,16 +2247,16 @@ export const pharmacyModule: WorkerModule = {
           .all<PharmacyDrugInteractionRecord>(),
         body.patient_id
           ? ctx.env.DB.prepare(
-              'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? LIMIT 1'
+              'SELECT * FROM pharmacy_patients WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
             )
-              .bind(body.patient_id, businessId)
+              .bind(body.patient_id, businessId, branchId)
               .first<PharmacyPatientRecord>()
           : Promise.resolve(null),
         body.prescription_id
           ? ctx.env.DB.prepare(
-              'SELECT * FROM pharmacy_prescriptions WHERE id = ? AND business_id = ? LIMIT 1'
+              'SELECT * FROM pharmacy_prescriptions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
             )
-              .bind(body.prescription_id, businessId)
+              .bind(body.prescription_id, businessId, branchId)
               .first<PharmacyPrescriptionRecord>()
           : Promise.resolve(null),
       ]);
@@ -2465,7 +2510,7 @@ export const pharmacyModule: WorkerModule = {
           record.cogs_minor,
           record.journal_id,
           record.notes,
-          idempotencyKey,
+          scopedIdem,
           record.created_by,
           record.created_at
         ),
@@ -2501,8 +2546,8 @@ export const pharmacyModule: WorkerModule = {
         ),
         ...Array.from(mutatedBatches.values()).map((bat) =>
           ctx.env.DB.prepare(
-            'UPDATE pharmacy_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-          ).bind(bat.remaining_qty, bat.status, nowIso, bat.id, businessId)
+            'UPDATE pharmacy_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?'
+          ).bind(bat.remaining_qty, bat.status, nowIso, bat.id, businessId, branchId)
         ),
       ];
 
@@ -2547,7 +2592,7 @@ export const pharmacyModule: WorkerModule = {
               record.pharmacist_confirm_by || record.dispensed_by_staff_name,
               record.id,
               `Dispensed ${record.dispense_no} (${line.qty} units)`,
-              `${idempotencyKey}:ctrl:${idx}`,
+              `${scopedIdem}:ctrl:${idx}`,
               nowIso
             )
           );
@@ -2565,8 +2610,8 @@ export const pharmacyModule: WorkerModule = {
             ctx.env.DB.prepare(
               `UPDATE pharmacy_prescription_items
                SET dispensed_qty = dispensed_qty + ?, updated_at = ?
-               WHERE prescription_id = ? AND business_id = ? AND medicine_id = ?`
-            ).bind(addQty, nowIso, rxRow.id, businessId, medId)
+               WHERE prescription_id = ? AND business_id = ? AND branch_id = ? AND medicine_id = ?`
+            ).bind(addQty, nowIso, rxRow.id, businessId, branchId, medId)
           );
         }
         const nextStatus =
@@ -2579,14 +2624,15 @@ export const pharmacyModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE pharmacy_prescriptions
              SET refills_used = ?, next_refill_date = COALESCE(?, next_refill_date), status = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             refillNumber,
             cleanText(body.next_refill_date, 20) || null,
             nextStatus,
             nowIso,
             rxRow.id,
-            businessId
+            businessId,
+            branchId
           )
         );
       }
@@ -2612,7 +2658,7 @@ export const pharmacyModule: WorkerModule = {
             ctx.env.DB,
             businessId,
             journalInput,
-            `${idempotencyKey}:j`
+            `${scopedIdem}:j`
           );
           stmts.push(...jRes.statements);
         }
@@ -2646,7 +2692,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_dispense_records',
           record.id,
           resp,
@@ -2662,7 +2708,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         storage_unit_name?: string;
@@ -2673,8 +2719,9 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+      const scopedIdem = scopePharmacyIdempotencyKey('cold-chain', branchId, idempotencyKey);
 
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const storageUnit = cleanText(body.storage_unit_name, 100) || 'Vaccine & Insulin Fridge 1';
@@ -2698,11 +2745,11 @@ export const pharmacyModule: WorkerModule = {
 
       const coldBatchesRes = await ctx.env.DB.prepare(
         `SELECT id FROM pharmacy_batches
-         WHERE business_id = ? AND storage_condition = 'COLD_CHAIN_2_8C'
+         WHERE business_id = ? AND branch_id = ? AND storage_condition = 'COLD_CHAIN_2_8C'
            AND remaining_qty > 0 AND status IN ('ACTIVE', 'NEAR_EXPIRY')
          LIMIT 100`
       )
-        .bind(businessId)
+        .bind(businessId, branchId)
         .all<{ id: string }>();
       const affectedBatchIds = evalRes.out_of_range
         ? (coldBatchesRes.results || []).map((b) => b.id)
@@ -2753,7 +2800,7 @@ export const pharmacyModule: WorkerModule = {
           log.recorded_by_staff_id,
           log.recorded_by_name,
           log.notes,
-          idempotencyKey,
+          scopedIdem,
           log.created_at
         ),
       ];
@@ -2764,8 +2811,8 @@ export const pharmacyModule: WorkerModule = {
             ctx.env.DB.prepare(
               `UPDATE pharmacy_batches
                SET status = 'QUARANTINED', updated_at = ?
-               WHERE id = ? AND business_id = ? AND status != 'RECALLED'`
-            ).bind(nowIso, bId, businessId)
+               WHERE id = ? AND business_id = ? AND branch_id = ? AND status != 'RECALLED'`
+            ).bind(nowIso, bId, businessId, branchId)
           );
         }
       }
@@ -2780,7 +2827,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_cold_chain_logs',
           log.id,
           resp,
@@ -2796,6 +2843,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const logId = cleanText(ctx.params.id, 64);
       if (!logId) {
@@ -2803,12 +2851,19 @@ export const pharmacyModule: WorkerModule = {
       }
       const body = (await readJsonBody(ctx.request)) as { corrective_action?: string };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const scopedIdem = scopePharmacyIdempotencyKey(`cold-chain-ack:${logId}`, branchId, idempotencyKey);
 
       const nowIso = new Date().toISOString();
       const action = cleanText(body.corrective_action, 300) || 'Verified cold chain and checked stock.';
+      const log = await ctx.env.DB.prepare(
+        'SELECT id FROM pharmacy_cold_chain_logs WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
+      ).bind(logId, businessId, branchId).first<{ id: string }>();
+      if (!log) {
+        throw new GuardError(404, 'COLD_CHAIN_LOG_NOT_FOUND', 'Cold-chain log not found.');
+      }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
       const ackBy = biz.username || actorUid;
 
       const resp = {
@@ -2823,12 +2878,12 @@ export const pharmacyModule: WorkerModule = {
         ctx.env.DB.prepare(
           `UPDATE pharmacy_cold_chain_logs
            SET alert_acknowledged = 1, acknowledged_by = ?, acknowledged_at = ?, corrective_action = ?
-           WHERE id = ? AND business_id = ?`
-        ).bind(ackBy, nowIso, action, logId, businessId),
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
+        ).bind(ackBy, nowIso, action, logId, businessId, branchId),
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_cold_chain_logs',
           logId,
           resp,
@@ -2843,7 +2898,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const body = (await readJsonBody(ctx.request)) as {
         batch_id?: string;
@@ -2853,36 +2908,37 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      
       const batchId = cleanText(body.batch_id, 64);
+      const scopedIdem = scopePharmacyIdempotencyKey(`recall-create:${batchId || 'missing'}`, branchId, idempotencyKey);
       const reason = cleanText(body.recall_reason, 300);
       if (!batchId || !reason) {
         throw new GuardError(400, 'RECALL_FIELDS_REQUIRED', 'batch_id and recall_reason are required.');
       }
 
       const batch = await ctx.env.DB.prepare(
-        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(batchId, businessId)
+        .bind(batchId, businessId, branchId)
         .first<PharmacyBatchRecord>();
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
       }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
 
       const linesRes = await ctx.env.DB.prepare(
         `SELECT dl.id AS line_id, dl.dispense_id, dl.qty,
                 dr.patient_id, dr.patient_name, dr.patient_phone
          FROM pharmacy_dispense_lines dl
          JOIN pharmacy_dispense_records dr
-           ON dr.id = dl.dispense_id AND dr.business_id = dl.business_id
-         WHERE dl.business_id = ? AND dl.batch_id = ?
+           ON dr.id = dl.dispense_id AND dr.business_id = dl.business_id AND dr.branch_id = dl.branch_id
+         WHERE dl.business_id = ? AND dl.branch_id = ? AND dl.batch_id = ?
          ORDER BY dl.created_at DESC
          LIMIT 250`
       )
-        .bind(businessId, batch.id)
+        .bind(businessId, branchId, batch.id)
         .all<{
           line_id: string;
           dispense_id: string;
@@ -2958,7 +3014,7 @@ export const pharmacyModule: WorkerModule = {
           recall.affected_patients_count,
           recall.affected_qty,
           recall.notes,
-          idempotencyKey,
+          scopedIdem,
           recall.created_by,
           recall.created_at,
           recall.updated_at
@@ -2966,8 +3022,8 @@ export const pharmacyModule: WorkerModule = {
         ctx.env.DB.prepare(
           `UPDATE pharmacy_batches
            SET status = 'RECALLED', recall_id = ?, updated_at = ?
-           WHERE id = ? AND business_id = ?`
-        ).bind(recall.id, nowIso, batch.id, businessId),
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
+        ).bind(recall.id, nowIso, batch.id, businessId, branchId),
         ...notifications.map((n) =>
           ctx.env.DB.prepare(
             `INSERT INTO pharmacy_recall_notifications (
@@ -3001,7 +3057,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_recalls',
           recall.id,
           resp,
@@ -3017,7 +3073,7 @@ export const pharmacyModule: WorkerModule = {
       const biz = await requireBusiness(ctx.request, ctx.env);
       requirePermission(biz, 'inventory.adjust');
       const businessId = resolveBusinessId(biz, ctx.url);
-      const branchId = resolveBranchId(biz, ctx.url);
+      const branchId = resolveBranchId(biz, ctx.url.searchParams.get('branch_id'));
       const actorUid = effectiveActorUid(biz);
       const recallId = cleanText(ctx.params.id, 64);
       const notifId = cleanText(ctx.params.notifId, 64);
@@ -3031,26 +3087,27 @@ export const pharmacyModule: WorkerModule = {
         notes?: string;
       };
       const idempotencyKey = requireIdempotencyKey(ctx.request, body);
-
-      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const scopedIdem = scopePharmacyIdempotencyKey(`recall-notification:${recallId}:${notifId}`, branchId, idempotencyKey);
 
       const [recall, notif] = await Promise.all([
         ctx.env.DB.prepare(
-          'SELECT * FROM pharmacy_recalls WHERE id = ? AND business_id = ? LIMIT 1'
+          'SELECT * FROM pharmacy_recalls WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
         )
-          .bind(recallId, businessId)
+          .bind(recallId, businessId, branchId)
           .first<PharmacyRecallRecord>(),
         ctx.env.DB.prepare(
-          'SELECT * FROM pharmacy_recall_notifications WHERE id = ? AND recall_id = ? AND business_id = ? LIMIT 1'
+          'SELECT * FROM pharmacy_recall_notifications WHERE id = ? AND recall_id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
         )
-          .bind(notifId, recallId, businessId)
+          .bind(notifId, recallId, businessId, branchId)
           .first<PharmacyRecallNotificationRecord>(),
       ]);
 
       if (!recall || !notif) {
         throw new GuardError(404, 'RECALL_NOTIF_NOT_FOUND', 'Recall notification not found.');
       }
+      const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
 
       const nextStatus = VALID_RECALL_NOTIF_STATUS.has(body.status as PharmacyRecallNotifStatus)
         ? (body.status as PharmacyRecallNotifStatus)
@@ -3094,7 +3151,7 @@ export const pharmacyModule: WorkerModule = {
             ctx.env.DB,
             businessId,
             journalInput,
-            `${idempotencyKey}:j`
+            `${scopedIdem}:j`
           );
           stmts.push(...jRes.statements);
         }
@@ -3105,7 +3162,7 @@ export const pharmacyModule: WorkerModule = {
           `UPDATE pharmacy_recall_notifications
            SET status = ?, returned_qty = ?, refund_minor = ?,
                return_journal_id = ?, notes = ?, updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           nextStatus,
           returnedQty,
@@ -3114,15 +3171,16 @@ export const pharmacyModule: WorkerModule = {
           cleanText(body.notes, 300) || notif.notes,
           nowIso,
           notif.id,
-          businessId
+          businessId,
+          branchId
         )
       );
 
       if (body.resolve_recall) {
         stmts.push(
           ctx.env.DB.prepare(
-            `UPDATE pharmacy_recalls SET status = 'RESOLVED', updated_at = ? WHERE id = ? AND business_id = ?`
-          ).bind(nowIso, recall.id, businessId)
+            `UPDATE pharmacy_recalls SET status = 'RESOLVED', updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(nowIso, recall.id, businessId, branchId)
         );
       }
 
@@ -3138,7 +3196,7 @@ export const pharmacyModule: WorkerModule = {
         buildIdempotencyStatement(
           ctx.env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdem,
           'pharmacy_recall_notifications',
           notif.id,
           resp,

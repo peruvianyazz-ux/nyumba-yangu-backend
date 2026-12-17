@@ -43,12 +43,12 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
   buildIdempotencyStatement,
   buildJournalStatementsForBusiness,
-  checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
   issueSkuStockForOperation,
@@ -175,16 +175,22 @@ async function ensureHardwareDefaultsSeeded(
   businessId: string,
   actorUid: string
 ): Promise<void> {
-  const existing = await db
-    .prepare('SELECT id FROM hw_policy_rules WHERE business_id = ? LIMIT 1')
+  const existingPolicy = await db
+    .prepare("SELECT id FROM hw_policy_rules WHERE business_id = ? AND branch_id = '*' LIMIT 1")
     .bind(businessId)
     .first<{ id: string }>()
     .catch(() => null);
-  if (existing) return;
+  const existingTax = await db
+    .prepare("SELECT id FROM hw_tax_rules WHERE business_id = ? AND branch_id = '*' LIMIT 1")
+    .bind(businessId)
+    .first<{ id: string }>()
+    .catch(() => null);
+  if (existingPolicy && existingTax) return;
 
   const nowIso = new Date().toISOString();
   const stmts: D1Statement[] = [];
 
+  if (!existingPolicy) {
   const rules: Array<[string, HardwareRuleKey, number, string | null, string, string]> = [
     ['waste', 'DEFAULT_WASTAGE_BPS', 500, null, 'bps', 'Default 5.00% BOQ wastage allowance; verify per trade'],
     ['timber', 'TIMBER_CUTTING_WASTAGE_BPS', 700, null, 'bps', 'Default 7.00% timber cutting wastage allowance'],
@@ -209,11 +215,13 @@ async function ensureHardwareDefaultsSeeded(
         .bind(`hwp_${suffix}_${businessId}`, businessId, key, valInt, valText, unit, notes, actorUid, nowIso, nowIso)
     );
   }
+  }
 
-  stmts.push(
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO hw_tax_rules (
+  if (!existingTax) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO hw_tax_rules (
           id, business_id, branch_id, tax_code, label, rate_bps, tax_inclusive,
           output_account_code, effective_from, effective_to, verification_status, active,
           notes, created_by, created_at, updated_at
@@ -243,9 +251,191 @@ async function ensureHardwareDefaultsSeeded(
         nowIso,
         nowIso
       )
-  );
+    );
+  }
 
   await runBatches(db, stmts);
+}
+
+type HardwareReplayTable =
+  | 'hw_policy_rules'
+  | 'hw_tax_rules'
+  | 'hw_dimensional_items'
+  | 'hw_stock_pieces'
+  | 'hw_cutting_jobs'
+  | 'hw_contractors'
+  | 'hw_boqs'
+  | 'hw_quotations'
+  | 'hw_stock_reservations'
+  | 'hw_deliveries'
+  | 'hw_supplier_quotes'
+  | 'hw_project_invoices'
+  | 'hw_progress_claims'
+  | 'hw_project_material_issues';
+
+function scopedHardwareIdempotencyKey(branchId: string, requestKey: string, operation: string): string {
+  return `${branchId}:${operation}:${requestKey}`;
+}
+
+function requireHardwareBranchPermission(
+  ctx: Parameters<typeof requirePermission>[0],
+  permission: Parameters<typeof requirePermission>[1],
+  branchId: string
+): void {
+  if (branchId === '*') {
+    if (resolveConsolidatedOrBranchScope(ctx, null) !== '__consolidated__') {
+      throw new GuardError(403, 'CONSOLIDATED_ACCESS_REQUIRED', 'Global Hardware rules require consolidated business access.');
+    }
+    requirePermission(ctx, permission);
+    return;
+  }
+  requirePermission(ctx, permission, branchId);
+}
+
+function resolveHardwareResourceBranch(
+  ctx: Parameters<typeof requirePermission>[0],
+  requestedBranchId: unknown,
+  storedBranchId: string
+): string {
+  if (storedBranchId === '*') {
+    if (resolveConsolidatedOrBranchScope(ctx, null) !== '__consolidated__') {
+      throw new GuardError(403, 'CONSOLIDATED_ACCESS_REQUIRED', 'Global Hardware resources require consolidated business access.');
+    }
+    if (requestedBranchId != null && String(requestedBranchId).trim() && String(requestedBranchId).trim() !== '*') {
+      throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in the requested branch.');
+    }
+    return '*';
+  }
+  const resourceBranchId = resolveBranchId(ctx, storedBranchId);
+  if (requestedBranchId != null && String(requestedBranchId).trim()) {
+    if (String(requestedBranchId).trim() === '*') {
+      throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in the requested branch.');
+    }
+    const requested = resolveBranchId(ctx, requestedBranchId);
+    if (requested !== resourceBranchId) {
+      throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in the requested branch.');
+    }
+  }
+  return resourceBranchId;
+}
+
+async function assertHardwareProjectBranch(
+  db: Env['DB'],
+  businessId: string,
+  projectId: string,
+  branchId: string,
+  requireFound = false
+): Promise<void> {
+  const project = await db
+    .prepare('SELECT branch_id FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, projectId)
+    .first<{ branch_id: string }>();
+  const boqProjects = await db
+    .prepare('SELECT branch_id FROM hw_boqs WHERE business_id = ? AND project_id = ?')
+    .bind(businessId, projectId)
+    .all<{ branch_id: string }>();
+  const quotationProjects = await db
+    .prepare('SELECT branch_id FROM hw_quotations WHERE business_id = ? AND project_id = ?')
+    .bind(businessId, projectId)
+    .all<{ branch_id: string }>();
+  const branches = [
+    project?.branch_id,
+    ...(boqProjects.results || []).map((row) => row.branch_id),
+    ...(quotationProjects.results || []).map((row) => row.branch_id),
+  ].filter(Boolean);
+  if (branches.some((storedBranchId) => storedBranchId !== branchId)) {
+    throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found in this branch.');
+  }
+  if (requireFound && branches.length === 0) {
+    throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found in this branch.');
+  }
+}
+
+type HardwareBranchResourceTable =
+  | 'hw_contractors'
+  | 'hw_boqs'
+  | 'hw_quotations'
+  | 'hw_project_invoices'
+  | 'hw_deliveries'
+  | 'hw_supplier_quotes'
+  | 'hw_dimensional_items'
+  | 'hw_stock_pieces'
+  | 'hw_policy_rules'
+  | 'hw_tax_rules'
+  | 'ap_suppliers';
+
+async function assertHardwareResourceBranch(
+  db: Env['DB'],
+  businessId: string,
+  table: HardwareBranchResourceTable,
+  id: string,
+  branchId: string
+): Promise<void> {
+  const resource = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<{ branch_id: string }>();
+  if (!resource || resource.branch_id !== branchId) {
+    throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+  }
+}
+
+async function assertHardwareSkuBranchIfExists(
+  db: Env['DB'],
+  businessId: string,
+  skuId: string,
+  branchId: string
+): Promise<void> {
+  const rows = await db
+    .prepare('SELECT branch_id FROM hw_dimensional_items WHERE business_id = ? AND sku_id = ?')
+    .bind(businessId, skuId)
+    .all<{ branch_id: string }>();
+  const found = rows.results || [];
+  if (found.length > 0 && !found.some((row) => row.branch_id === branchId)) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+  }
+}
+
+async function checkHardwareBranchReplay(
+  db: Env['DB'],
+  businessId: string,
+  requestKey: string,
+  expectedTable: HardwareReplayTable,
+  branchId: string,
+  operation: string
+): Promise<Record<string, unknown> | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const scopedKey = scopedHardwareIdempotencyKey(branchId, requestKey, operation);
+  const lookup = async (key: string) =>
+    db
+      .prepare(
+        `SELECT table_name, row_key, result_json
+         FROM sync_idempotency
+         WHERE business_id = ? AND idempotency_key = ? AND expires_at > ?
+         LIMIT 1`
+      )
+      .bind(businessId, key, nowSec)
+      .first<{ table_name: string; row_key: string; result_json: string }>()
+      .catch(() => null);
+  let row = await lookup(scopedKey);
+  if (!row && scopedKey !== requestKey) row = await lookup(requestKey);
+  if (!row) return null;
+  if (row.table_name !== expectedTable) {
+    throw new GuardError(409, 'IDEMPOTENCY_KEY_REUSED', 'This Hardware idempotency key was already used for another operation.');
+  }
+  const resource = await db
+    .prepare(`SELECT branch_id FROM ${expectedTable} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, row.row_key)
+    .first<{ branch_id: string }>()
+    .catch(() => null);
+  if (!resource || resource.branch_id !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Hardware idempotency key belongs to another branch or missing resource.');
+  }
+  try {
+    return JSON.parse(row.result_json) as Record<string, unknown>;
+  } catch {
+    throw new GuardError(409, 'IDEMPOTENCY_REPLAY_INVALID', 'Stored Hardware idempotency result is invalid.');
+  }
 }
 
 export const hardwareModule: WorkerModule = {
@@ -254,9 +444,9 @@ export const hardwareModule: WorkerModule = {
     // 1. Bootstrap full workspace (bounded queries)
     router.get('/api/v2/hardware/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
@@ -281,14 +471,14 @@ export const hardwareModule: WorkerModule = {
         matIssuesRes,
       ] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM hw_policy_rules WHERE business_id = ? ORDER BY rule_key ASC, effective_from DESC LIMIT 50'
+          `SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') ORDER BY rule_key ASC, effective_from DESC LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_tax_rules WHERE business_id = ? ORDER BY tax_code ASC, effective_from DESC LIMIT 30'
+          `SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') ORDER BY tax_code ASC, effective_from DESC LIMIT 30`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareTaxRuleRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_dimensional_items WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 120'
@@ -306,9 +496,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<HardwareCuttingJobRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_contractors WHERE business_id = ? ORDER BY company_name ASC LIMIT 100'
+          'SELECT * FROM hw_contractors WHERE business_id = ? AND branch_id = ? ORDER BY company_name ASC LIMIT 100'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareContractorRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_boqs WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 60'
@@ -316,9 +506,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<HardwareBoqRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_boq_lines WHERE business_id = ? ORDER BY line_no ASC LIMIT 300'
+          'SELECT l.* FROM hw_boq_lines l INNER JOIN hw_boqs b ON b.business_id = l.business_id AND b.id = l.boq_id WHERE l.business_id = ? AND b.branch_id = ? ORDER BY line_no ASC LIMIT 300'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareBoqLineRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_quotations WHERE business_id = ? AND branch_id = ? ORDER BY quote_date DESC, created_at DESC LIMIT 60'
@@ -326,9 +516,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<HardwareQuotationRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_quotation_lines WHERE business_id = ? ORDER BY line_no ASC LIMIT 300'
+          'SELECT l.* FROM hw_quotation_lines l INNER JOIN hw_quotations q ON q.business_id = l.business_id AND q.id = l.quotation_id WHERE l.business_id = ? AND q.branch_id = ? ORDER BY line_no ASC LIMIT 300'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareQuotationLineRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_stock_reservations WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 120'
@@ -341,9 +531,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<HardwareDeliveryRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_supplier_quotes WHERE business_id = ? ORDER BY normalized_base_price_minor ASC LIMIT 120'
+          'SELECT * FROM hw_supplier_quotes WHERE business_id = ? AND branch_id = ? ORDER BY normalized_base_price_minor ASC LIMIT 120'
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwareSupplierQuoteRecord>(),
         env.DB.prepare(
           'SELECT * FROM hw_project_invoices WHERE business_id = ? AND branch_id = ? ORDER BY invoice_date DESC, created_at DESC LIMIT 80'
@@ -467,15 +657,16 @@ export const hardwareModule: WorkerModule = {
     // 2. Policy Rules Upsert
     router.post('/api/v2/hardware/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId =
         String(body.branch_id || '*').trim() === '*'
           ? '*'
           : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requireHardwareBranchPermission(ctx, 'branches.manage', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'policy-rule-upsert');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_policy_rules', branchId, 'policy-rule-upsert');
       if (replay) return jsonResponse(replay);
 
       const ruleKey = String(body.rule_key || '').trim().toUpperCase() as HardwareRuleKey;
@@ -483,7 +674,15 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_RULE_KEY', 'Unsupported hardware policy rule_key.');
       }
 
-      const id = cleanText(body.id, 64) || nextId('hwp');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existing = await env.DB.prepare('SELECT branch_id FROM hw_policy_rules WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId).first<{ branch_id: string }>();
+        if (existing && existing.branch_id !== branchId) {
+          throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+        }
+      }
+      const id = requestedId || nextId('hwp');
       const nowIso = new Date().toISOString();
       const effectiveFrom = cleanIsoDate(body.effective_from, todayIsoDate());
       const effectiveTo = cleanText(body.effective_to, 16);
@@ -537,15 +736,16 @@ export const hardwareModule: WorkerModule = {
     // 3. Tax Rules Upsert
     router.post('/api/v2/hardware/tax-rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId =
         String(body.branch_id || '*').trim() === '*'
           ? '*'
           : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requireHardwareBranchPermission(ctx, 'branches.manage', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'tax-rule-upsert');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_tax_rules', branchId, 'tax-rule-upsert');
       if (replay) return jsonResponse(replay);
 
       const taxCode = (cleanText(body.tax_code, 24) || 'STD').toUpperCase();
@@ -555,7 +755,15 @@ export const hardwareModule: WorkerModule = {
       const taxInclusive = body.tax_inclusive === 1 || body.tax_inclusive === true ? 1 : 0;
       const verStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
-      const id = cleanText(body.id, 64) || nextId('hwt');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existing = await env.DB.prepare('SELECT branch_id FROM hw_tax_rules WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId).first<{ branch_id: string }>();
+        if (existing && existing.branch_id !== branchId) {
+          throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+        }
+      }
+      const id = requestedId || nextId('hwt');
       const nowIso = new Date().toISOString();
       const result = { ok: true, id, tax_code: taxCode, rate_bps: rateBps, verification_status: verStatus };
 
@@ -602,12 +810,13 @@ export const hardwareModule: WorkerModule = {
     // 4. Dimensional Item Specs Upsert
     router.post('/api/v2/hardware/items', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'dimensional-item-upsert');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_dimensional_items', branchId, 'dimensional-item-upsert');
       if (replay) return jsonResponse(replay);
 
       const itemName = cleanText(body.item_name, 140);
@@ -618,7 +827,22 @@ export const hardwareModule: WorkerModule = {
       }
 
       const skuId = cleanText(body.sku_id, 64) || nextId('hwsku');
-      const id = cleanText(body.id, 64) || nextId('hwdim');
+      const existingItem = await env.DB
+        .prepare('SELECT id FROM hw_dimensional_items WHERE business_id = ? AND branch_id = ? AND sku_id = ? LIMIT 1')
+        .bind(businessId, branchId, skuId)
+        .first<{ id: string }>();
+      const requestedId = cleanText(body.id, 64);
+      if (!existingItem && requestedId) {
+        const existingById = await env.DB.prepare('SELECT branch_id, sku_id FROM hw_dimensional_items WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId).first<{ branch_id: string; sku_id: string }>();
+        if (existingById && existingById.branch_id !== branchId) {
+          throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware item not found in this branch.');
+        }
+        if (existingById && existingById.sku_id !== skuId) {
+          throw new GuardError(409, 'ITEM_ID_REUSED', 'Hardware item id is already assigned to another SKU.');
+        }
+      }
+      const id = existingItem?.id || requestedId || nextId('hwdim');
       const nowIso = new Date().toISOString();
       const result = { ok: true, id, sku_id: skuId, dimension_type: dimType };
 
@@ -690,12 +914,28 @@ export const hardwareModule: WorkerModule = {
     // 5. Add Parent Stock Piece or Offcut to Cutting Pool
     router.post('/api/v2/hardware/stock-pieces', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const parentPieceId = cleanText(body.parent_piece_id, 64);
+      if (parentPieceId) {
+        const parent = await env.DB.prepare('SELECT branch_id FROM hw_stock_pieces WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, parentPieceId).first<{ branch_id: string }>();
+        if (!parent || parent.branch_id !== branchId) throw new GuardError(404, 'PARENT_PIECE_NOT_FOUND', 'Parent stock piece not found in this branch.');
+      }
+      const reservedProjectId = cleanText(body.reserved_project_id, 64);
+      if (reservedProjectId) {
+        await assertHardwareProjectBranch(env.DB, businessId, reservedProjectId, branchId, true);
+      }
+      const skuRows = await env.DB.prepare('SELECT branch_id FROM hw_dimensional_items WHERE business_id = ? AND sku_id = ?')
+        .bind(businessId, cleanText(body.sku_id, 64)).all<{ branch_id: string }>();
+      if ((skuRows.results || []).length > 0 && !(skuRows.results || []).some((row) => row.branch_id === branchId)) {
+        throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'stock-piece-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_stock_pieces', branchId, 'stock-piece-create');
       if (replay) return jsonResponse(replay);
 
       const skuId = cleanText(body.sku_id, 64);
@@ -751,8 +991,8 @@ export const hardwareModule: WorkerModule = {
               unitCostMinor,
               unitCostMinor,
               isOffcut,
-              cleanText(body.parent_piece_id, 64),
-              cleanText(body.reserved_project_id, 64),
+              parentPieceId,
+              reservedProjectId,
               cleanText(body.location_bin, 48),
               actor,
               nowIso,
@@ -780,12 +1020,23 @@ export const hardwareModule: WorkerModule = {
     // 6. Execute Cutting & Offcut Allocation Job (posts wastage journal if scrap > 0)
     router.post('/api/v2/hardware/cutting-jobs', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const projectId = cleanText(body.project_id, 64);
+      if (projectId) {
+        await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, true);
+      }
+      const quotationId = cleanText(body.quotation_id, 64);
+      if (quotationId) {
+        const quotation = await env.DB.prepare('SELECT branch_id FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, quotationId).first<{ branch_id: string }>();
+        if (!quotation || quotation.branch_id !== branchId) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found in this branch.');
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'cutting-job-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_cutting_jobs', branchId, 'cutting-job-create');
       if (replay) return jsonResponse(replay);
 
       const skuId = cleanText(body.sku_id, 64);
@@ -824,9 +1075,9 @@ export const hardwareModule: WorkerModule = {
           .bind(businessId, branchId, skuId, mode)
           .all<HardwareStockPieceRecord>(),
         env.DB.prepare(
-          'SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50'
+          `SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
       ]);
 
@@ -884,7 +1135,6 @@ export const hardwareModule: WorkerModule = {
       const jobId = nextId('hwcut');
       const jobNo = genDocNo('CUT');
       const nowIso = new Date().toISOString();
-      const projectId = cleanText(body.project_id, 64);
       const stmts: D1Statement[] = [];
       let journalId: string | null = null;
 
@@ -934,7 +1184,7 @@ export const hardwareModule: WorkerModule = {
             skuId,
             itemName,
             projectId,
-            cleanText(body.quotation_id, 64),
+            quotationId,
             mode,
             kerfMm,
             plan.total_cuts_count,
@@ -965,7 +1215,7 @@ export const hardwareModule: WorkerModule = {
                    is_offcut = CASE WHEN ? = 1 THEN 1 ELSE is_offcut END,
                    status = ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
             .bind(
               alloc.remnant_length_mm,
@@ -976,6 +1226,7 @@ export const hardwareModule: WorkerModule = {
               alloc.new_piece_status,
               nowIso,
               businessId,
+              branchId,
               alloc.source_piece_id
             ),
           env.DB
@@ -1026,12 +1277,13 @@ export const hardwareModule: WorkerModule = {
     // 7. Create / Update Contractor Account with Credit & Project Tags
     router.post('/api/v2/hardware/contractors', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'contractor-upsert');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_contractors', branchId, 'contractor-upsert');
       if (replay) return jsonResponse(replay);
 
       const companyName = cleanText(body.company_name, 140);
@@ -1039,7 +1291,23 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_COMPANY_NAME', 'company_name is required.');
       }
 
-      const id = cleanText(body.id, 64) || nextId('hwcon');
+      const requestedId = cleanText(body.id, 64);
+      if (requestedId) {
+        const existing = await env.DB.prepare('SELECT branch_id FROM hw_contractors WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, requestedId).first<{ branch_id: string }>();
+        if (existing && existing.branch_id !== branchId) {
+          throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+        }
+      }
+      const arCustomerId = cleanText(body.ar_customer_id, 64);
+      if (arCustomerId) {
+        const arCustomer = await env.DB.prepare('SELECT branch_id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, arCustomerId).first<{ branch_id: string }>();
+        if (!arCustomer || arCustomer.branch_id !== branchId) {
+          throw new GuardError(404, 'AR_CUSTOMER_NOT_FOUND', 'Accounts receivable customer not found in this branch.');
+        }
+      }
+      const id = requestedId || nextId('hwcon');
       const contractorCode = cleanText(body.contractor_code, 32) || genDocNo('CTR');
       const creditLimitMinor = Math.max(0, cleanInt(body.credit_limit_minor, 0));
       const paymentTermsDays = Math.max(0, Math.min(365, cleanInt(body.payment_terms_days, 30)));
@@ -1083,7 +1351,7 @@ export const hardwareModule: WorkerModule = {
             id,
             businessId,
             branchId,
-            cleanText(body.ar_customer_id, 64),
+            arCustomerId,
             contractorCode,
             companyName,
             cleanText(body.contact_name, 100),
@@ -1110,19 +1378,19 @@ export const hardwareModule: WorkerModule = {
     // 8. Contractor Credit Settlement Payment (posts AR_RECEIPT)
     router.post('/api/v2/hardware/contractors/:id/payments', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contractor = await env.DB
         .prepare('SELECT * FROM hw_contractors WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<HardwareContractorRecord>();
       if (!contractor) throw new GuardError(404, 'CONTRACTOR_NOT_FOUND', 'Contractor not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, contractor.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'contractor-payment');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_contractors', branchId, 'contractor-payment');
+      if (replay) return jsonResponse(replay);
 
       const amountMinor = Math.max(0, cleanInt(body.amount_minor, 0));
       if (amountMinor <= 0) {
@@ -1170,10 +1438,10 @@ export const hardwareModule: WorkerModule = {
       const openInvRes = await env.DB
         .prepare(
           `SELECT * FROM hw_project_invoices
-           WHERE business_id = ? AND contractor_id = ? AND status IN ('OPEN', 'PARTIAL')
+           WHERE business_id = ? AND branch_id = ? AND contractor_id = ? AND status IN ('OPEN', 'PARTIAL')
            ORDER BY invoice_date ASC, created_at ASC LIMIT 40`
         )
-        .bind(businessId, contractor.id)
+        .bind(businessId, branchId, contractor.id)
         .all<HardwareProjectInvoiceRecord>();
 
       let remaining = amountMinor;
@@ -1189,9 +1457,9 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_project_invoices
                SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(newPaid, newBal, newStatus, nowIso, businessId, inv.id)
+            .bind(newPaid, newBal, newStatus, nowIso, businessId, branchId, inv.id)
         );
         remaining -= apply;
       }
@@ -1202,9 +1470,9 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_contractors
              SET credit_used_minor = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(nextUsed, nowIso, businessId, contractor.id)
+          .bind(nextUsed, nowIso, businessId, branchId, contractor.id)
       );
 
       const result = {
@@ -1225,14 +1493,16 @@ export const hardwareModule: WorkerModule = {
     // 9. Create Bill of Quantities (BOQ) with Material Estimates & Wastage Allowances
     router.post('/api/v2/hardware/boqs', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      requirePermission(ctx, 'ledger.post', branchId);
+      const projectId = cleanText(body.project_id, 64) || nextId('hwprj');
+      if (cleanText(body.project_id, 64)) {
+        await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, false);
+      }
+      const contractorId = cleanText(body.contractor_id, 64);
+      if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
       const projectName = cleanText(body.project_name, 140);
       if (!projectName) {
         throw new GuardError(400, 'MISSING_PROJECT_NAME', 'project_name is required for BOQ.');
@@ -1241,12 +1511,26 @@ export const hardwareModule: WorkerModule = {
       if (rawLines.length === 0) {
         throw new GuardError(400, 'EMPTY_BOQ_LINES', 'At least one BOQ material line is required.');
       }
+      // Validate every client-supplied parent reference before an idempotent replay can return a prior result.
+      for (const rawLine of rawLines.slice(0, 100)) {
+        const line = rawLine as Record<string, unknown>;
+        const skuId = cleanText(line.sku_id, 64);
+        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+        const preferredSupplierId = cleanText(line.preferred_supplier_id, 64);
+        if (preferredSupplierId) {
+          await assertHardwareResourceBranch(env.DB, businessId, 'hw_supplier_quotes', preferredSupplierId, branchId);
+        }
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'boq-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_boqs', branchId, 'boq-create');
+      if (replay) return jsonResponse(replay);
 
       const actor = effectiveActorUid(ctx);
       await ensureHardwareDefaultsSeeded(env.DB, businessId, actor);
       const rulesRes = await env.DB
-        .prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50')
-        .bind(businessId)
+        .prepare("SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50")
+        .bind(businessId, branchId)
         .all<HardwarePolicyRuleRecord>();
       const defaultWasteRule = resolveEffectiveHwPolicyRule(rulesRes.results || [], {
         business_id: businessId,
@@ -1258,7 +1542,6 @@ export const hardwareModule: WorkerModule = {
 
       const boqId = nextId('hwboq');
       const boqNo = cleanText(body.boq_no, 40) || genDocNo('BOQ');
-      const projectId = cleanText(body.project_id, 64) || nextId('hwprj');
       const nowIso = new Date().toISOString();
       let estMatCost = 0;
       let estWastage = 0;
@@ -1267,6 +1550,8 @@ export const hardwareModule: WorkerModule = {
 
       for (let i = 0; i < Math.min(100, rawLines.length); i += 1) {
         const line = rawLines[i] as Record<string, unknown>;
+        const skuId = cleanText(line.sku_id, 64);
+        const preferredSupplierId = cleanText(line.preferred_supplier_id, 64);
         const itemName = cleanText(line.item_name, 140) || `Material Line ${i + 1}`;
         const dimType = VALID_DIMENSIONS.has(
           String(line.dimension_type || 'UNIT').toUpperCase() as HardwareDimensionType
@@ -1308,7 +1593,7 @@ export const hardwareModule: WorkerModule = {
               boqId,
               i + 1,
               cleanText(line.section_name, 64) || 'General Works',
-              cleanText(line.sku_id, 64),
+              skuId,
               itemName,
               dimType,
               cleanText(line.unit, 24) || 'piece',
@@ -1320,7 +1605,7 @@ export const hardwareModule: WorkerModule = {
               calc.estimatedCostMinor,
               calc.estimatedWastageMinor,
               calc.estimatedTotalMinor,
-              cleanText(line.preferred_supplier_id, 64),
+              preferredSupplierId,
               cleanText(line.notes, 200),
               nowIso
             )
@@ -1346,7 +1631,7 @@ export const hardwareModule: WorkerModule = {
             boqNo,
             projectId,
             projectName,
-            cleanText(body.contractor_id, 64),
+            contractorId,
             cleanText(body.contractor_name, 120),
             cleanText(body.site_location, 160),
             cleanTagsJson(body.project_tags),
@@ -1411,12 +1696,12 @@ export const hardwareModule: WorkerModule = {
       await ensureHardwareDefaultsSeeded(opts.db, opts.businessId, opts.actor);
       const [taxRulesRes, policyRulesRes] = await Promise.all([
         opts.db
-          .prepare('SELECT * FROM hw_tax_rules WHERE business_id = ? AND active = 1 LIMIT 30')
-          .bind(opts.businessId)
+          .prepare("SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 30")
+          .bind(opts.businessId, opts.branchId)
           .all<HardwareTaxRuleRecord>(),
         opts.db
-          .prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50')
-          .bind(opts.businessId)
+          .prepare("SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50")
+          .bind(opts.businessId, opts.branchId)
           .all<HardwarePolicyRuleRecord>(),
       ]);
 
@@ -1604,8 +1889,8 @@ export const hardwareModule: WorkerModule = {
       if (opts.boqId) {
         stmts.push(
           opts.db
-            .prepare("UPDATE hw_boqs SET status = 'QUOTED', updated_at = ? WHERE business_id = ? AND id = ?")
-            .bind(nowIso, opts.businessId, opts.boqId)
+            .prepare("UPDATE hw_boqs SET status = 'QUOTED', updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?")
+            .bind(nowIso, opts.businessId, opts.branchId, opts.boqId)
         );
       }
 
@@ -1630,25 +1915,32 @@ export const hardwareModule: WorkerModule = {
     // 10. Generate Quotation directly from BOQ
     router.post('/api/v2/hardware/boqs/:id/create-quotation', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      const [boq, linesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM hw_boqs WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<HardwareBoqRecord>(),
-        env.DB.prepare('SELECT * FROM hw_boq_lines WHERE business_id = ? AND boq_id = ? ORDER BY line_no ASC LIMIT 100')
-          .bind(businessId, params.id)
-          .all<HardwareBoqLineRecord>(),
-      ]);
+      const boq = await env.DB.prepare('SELECT * FROM hw_boqs WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareBoqRecord>();
       if (!boq) throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, boq.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'boq-create-quotation');
+      if (boq.project_id) {
+        await assertHardwareProjectBranch(env.DB, businessId, boq.project_id, branchId, true);
+      }
+      if (boq.contractor_id) {
+        await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', boq.contractor_id, branchId);
+      }
+      const linesRes = await env.DB.prepare('SELECT * FROM hw_boq_lines WHERE business_id = ? AND boq_id = ? ORDER BY line_no ASC LIMIT 100')
+        .bind(businessId, params.id)
+        .all<HardwareBoqLineRecord>();
       const lines = linesRes.results || [];
       if (lines.length === 0) throw new GuardError(400, 'EMPTY_BOQ', 'BOQ has no lines.');
+      for (const line of lines) {
+        if (line.sku_id) await assertHardwareSkuBranchIfExists(env.DB, businessId, line.sku_id, branchId);
+      }
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'boq-create-quotation');
+      if (replay) return jsonResponse(replay);
 
       const quoteDate = cleanIsoDate(body.quote_date, todayIsoDate());
       const res = await createQuotationInternal({
@@ -1686,15 +1978,40 @@ export const hardwareModule: WorkerModule = {
     // 11. Create Quotation (supports dimensional conversion per line)
     router.post('/api/v2/hardware/quotations', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const boqId = cleanText(body.boq_id, 64);
+      const boqRecord = boqId
+        ? await env.DB.prepare('SELECT * FROM hw_boqs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, boqId).first<HardwareBoqRecord>()
+        : null;
+      if (boqId && !boqRecord) throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ not found in this branch.');
+      const suppliedProjectId = cleanText(body.project_id, 64);
+      const projectId = suppliedProjectId || boqRecord?.project_id || nextId('hwprj');
+      if (suppliedProjectId) {
+        await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, false);
+      }
+      if (boqRecord && boqRecord.project_id !== projectId) {
+        throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ does not belong to this project.');
+      }
+      const suppliedContractorId = cleanText(body.contractor_id, 64);
+      const contractorId = suppliedContractorId || boqRecord?.contractor_id || null;
+      if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
+      if (boqRecord?.contractor_id && contractorId !== boqRecord.contractor_id) {
+        throw new GuardError(404, 'CONTRACTOR_NOT_FOUND', 'Contractor does not match the selected BOQ.');
+      }
+      const rawLines = Array.isArray(body.lines) ? body.lines : [];
+      for (const raw of rawLines.slice(0, 80)) {
+        const skuId = cleanText((raw as Record<string, unknown>).sku_id, 64);
+        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'quotation-create');
       if (replay) return jsonResponse(replay);
 
-      const rawLines = Array.isArray(body.lines) ? body.lines : [];
       if (rawLines.length === 0) {
         throw new GuardError(400, 'EMPTY_LINES', 'At least one quotation line is required.');
       }
@@ -1765,10 +2082,10 @@ export const hardwareModule: WorkerModule = {
         warehouseId: cleanText(body.warehouse_id, 40) || 'main',
         actor: effectiveActorUid(ctx),
         idempotencyKey,
-        projectId: cleanText(body.project_id, 64) || nextId('hwprj'),
+        projectId,
         projectName: cleanText(body.project_name, 140) || 'Hardware Supply Quote',
-        boqId: cleanText(body.boq_id, 64),
-        contractorId: cleanText(body.contractor_id, 64),
+        boqId,
+        contractorId,
         contractorName: cleanText(body.contractor_name, 120),
         tagsJson: cleanTagsJson(body.project_tags),
         quoteDate,
@@ -1785,26 +2102,26 @@ export const hardwareModule: WorkerModule = {
     // 12. Reserve Stock for Quoted Job
     router.post('/api/v2/hardware/quotations/:id/reserve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const quote = await env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareQuotationRecord>();
+      if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, quote.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-reserve');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'quotation-reserve');
       if (replay) return jsonResponse(replay);
-
-      const [quote, linesRes, rulesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<HardwareQuotationRecord>(),
+      const [linesRes, rulesRes] = await Promise.all([
         env.DB.prepare('SELECT * FROM hw_quotation_lines WHERE business_id = ? AND quotation_id = ? LIMIT 100')
-          .bind(businessId, params.id)
+          .bind(businessId, quote.id)
           .all<HardwareQuotationLineRecord>(),
-        env.DB.prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50')
-          .bind(businessId)
+        env.DB.prepare("SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50")
+          .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
       ]);
-
-      if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found.');
       if (quote.status === 'CONVERTED' || quote.status === 'CANCELLED') {
         throw new GuardError(400, 'INVALID_QUOTE_STATUS', `Cannot reserve stock for ${quote.status} quotation.`);
       }
@@ -1881,8 +2198,8 @@ export const hardwareModule: WorkerModule = {
               nowIso
             ),
           env.DB
-            .prepare('UPDATE hw_quotation_lines SET reserved_qty_milli = ? WHERE business_id = ? AND id = ?')
-            .bind(l.qty_milli, businessId, l.id)
+            .prepare('UPDATE hw_quotation_lines SET reserved_qty_milli = ? WHERE business_id = ? AND quotation_id = ? AND id = ?')
+            .bind(l.qty_milli, businessId, quote.id, l.id)
         );
       }
 
@@ -1891,9 +2208,9 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_quotations
              SET stock_reserved = 1, reservation_expires_at = ?, status = 'RESERVED', updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(expiresAt, nowIso, businessId, quote.id)
+          .bind(expiresAt, nowIso, businessId, branchId, quote.id)
       );
 
       const result = {
@@ -1912,25 +2229,23 @@ export const hardwareModule: WorkerModule = {
     // 13. Release Stock Reservations on Quoted Job
     router.post('/api/v2/hardware/quotations/:id/release', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      const [quote, resRows] = await Promise.all([
-        env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<HardwareQuotationRecord>(),
-        env.DB.prepare(
-          "SELECT * FROM hw_stock_reservations WHERE business_id = ? AND quotation_id = ? AND status = 'ACTIVE' LIMIT 100"
-        )
-          .bind(businessId, params.id)
-          .all<HardwareStockReservationRecord>(),
-      ]);
-
+      const quote = await env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareQuotationRecord>();
       if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, quote.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-release');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'quotation-release');
+      if (replay) return jsonResponse(replay);
+      const resRows = await env.DB.prepare(
+        "SELECT * FROM hw_stock_reservations WHERE business_id = ? AND branch_id = ? AND quotation_id = ? AND status = 'ACTIVE' LIMIT 100"
+      )
+        .bind(businessId, branchId, quote.id)
+        .all<HardwareStockReservationRecord>();
       const nowIso = new Date().toISOString();
       const stmts: D1Statement[] = [];
 
@@ -1948,9 +2263,9 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_stock_reservations
                SET status = 'RELEASED', released_at = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(nowIso, nowIso, businessId, r.id)
+            .bind(nowIso, nowIso, businessId, branchId, r.id)
         );
       }
 
@@ -1959,9 +2274,9 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_quotations
              SET stock_reserved = 0, status = CASE WHEN status = 'RESERVED' THEN 'SENT' ELSE status END, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(nowIso, businessId, quote.id),
+          .bind(nowIso, businessId, branchId, quote.id),
         env.DB
           .prepare('UPDATE hw_quotation_lines SET reserved_qty_milli = 0 WHERE business_id = ? AND quotation_id = ?')
           .bind(businessId, quote.id)
@@ -1982,28 +2297,28 @@ export const hardwareModule: WorkerModule = {
     // 14. Convert Quotation -> Project Invoice (releases reservations, checks contractor credit, deducts stock, posts journals)
     router.post('/api/v2/hardware/quotations/:id/convert-to-invoice', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const quote = await env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareQuotationRecord>();
+      if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, quote.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-convert-invoice');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_invoices', branchId, 'quotation-convert-invoice');
       if (replay) return jsonResponse(replay);
-
-      const [quote, linesRes, resRows] = await Promise.all([
-        env.DB.prepare('SELECT * FROM hw_quotations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<HardwareQuotationRecord>(),
+      const [linesRes, resRows] = await Promise.all([
         env.DB.prepare('SELECT * FROM hw_quotation_lines WHERE business_id = ? AND quotation_id = ? ORDER BY line_no ASC LIMIT 100')
-          .bind(businessId, params.id)
+          .bind(businessId, quote.id)
           .all<HardwareQuotationLineRecord>(),
         env.DB.prepare(
-          "SELECT * FROM hw_stock_reservations WHERE business_id = ? AND quotation_id = ? AND status = 'ACTIVE' LIMIT 100"
+          "SELECT * FROM hw_stock_reservations WHERE business_id = ? AND branch_id = ? AND quotation_id = ? AND status = 'ACTIVE' LIMIT 100"
         )
-          .bind(businessId, params.id)
+          .bind(businessId, branchId, quote.id)
           .all<HardwareStockReservationRecord>(),
       ]);
-
-      if (!quote) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found.');
       if (quote.status === 'CONVERTED') {
         return jsonResponse({
           ok: true,
@@ -2025,9 +2340,10 @@ export const hardwareModule: WorkerModule = {
       let contractor: HardwareContractorRecord | null = null;
       if (quote.contractor_id) {
         contractor = await env.DB
-          .prepare('SELECT * FROM hw_contractors WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, quote.contractor_id)
+          .prepare('SELECT * FROM hw_contractors WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, quote.contractor_id)
           .first<HardwareContractorRecord>();
+        if (!contractor) throw new GuardError(404, 'CONTRACTOR_NOT_FOUND', 'Contractor not found in this branch.');
       }
 
       if (payMethod === 'credit' && contractor) {
@@ -2063,9 +2379,9 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_stock_reservations
                SET status = 'CONSUMED', released_at = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(nowIso, nowIso, businessId, r.id)
+            .bind(nowIso, nowIso, businessId, branchId, r.id)
         );
       }
 
@@ -2242,18 +2558,18 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_quotations
              SET status = 'CONVERTED', converted_invoice_id = ?, stock_reserved = 0, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(invoiceId, nowIso, businessId, quote.id)
+          .bind(invoiceId, nowIso, businessId, branchId, quote.id)
       );
 
       if (payMethod === 'credit' && contractor) {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE hw_contractors SET credit_used_minor = credit_used_minor + ?, updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE hw_contractors SET credit_used_minor = credit_used_minor + ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?'
             )
-            .bind(quote.total_minor, nowIso, businessId, contractor.id)
+            .bind(quote.total_minor, nowIso, businessId, branchId, contractor.id)
         );
       }
 
@@ -2276,12 +2592,55 @@ export const hardwareModule: WorkerModule = {
     // 15. Schedule Site Delivery
     router.post('/api/v2/hardware/deliveries', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const projectId = cleanText(body.project_id, 64);
+      if (projectId) await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, false);
+      const contractorId = cleanText(body.contractor_id, 64);
+      if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
+      const quotationId = cleanText(body.quotation_id, 64);
+      const quotation = quotationId
+        ? await env.DB.prepare('SELECT project_id, contractor_id FROM hw_quotations WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, quotationId).first<{ project_id: string; contractor_id: string | null }>()
+        : null;
+      if (quotationId && !quotation) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found in this branch.');
+      if (quotation?.project_id) await assertHardwareProjectBranch(env.DB, businessId, quotation.project_id, branchId, false);
+      if (quotation?.contractor_id) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', quotation.contractor_id, branchId);
+      if (quotation && projectId && quotation.project_id && quotation.project_id !== projectId) {
+        throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation does not belong to this project.');
+      }
+      if (quotation && contractorId && quotation.contractor_id && quotation.contractor_id !== contractorId) {
+        throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation does not belong to this contractor.');
+      }
+      const invoiceId = cleanText(body.invoice_id, 64);
+      const invoice = invoiceId
+        ? await env.DB.prepare('SELECT project_id, contractor_id, quotation_id FROM hw_project_invoices WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, invoiceId).first<{ project_id: string | null; contractor_id: string | null; quotation_id: string | null }>()
+        : null;
+      if (invoiceId && !invoice) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice not found in this branch.');
+      if (invoice?.project_id) await assertHardwareProjectBranch(env.DB, businessId, invoice.project_id, branchId, false);
+      if (invoice?.contractor_id) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', invoice.contractor_id, branchId);
+      if (invoice?.quotation_id) await assertHardwareResourceBranch(env.DB, businessId, 'hw_quotations', invoice.quotation_id, branchId);
+      if (invoice && projectId && invoice.project_id && invoice.project_id !== projectId) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice does not belong to this project.');
+      }
+      if (invoice && contractorId && invoice.contractor_id && invoice.contractor_id !== contractorId) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice does not belong to this contractor.');
+      }
+      if (quotation && invoice && quotation.project_id && invoice.project_id && quotation.project_id !== invoice.project_id) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Quotation and invoice do not belong to the same project.');
+      }
+      if (quotation && invoice && quotation.contractor_id && invoice.contractor_id && quotation.contractor_id !== invoice.contractor_id) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Quotation and invoice do not belong to the same contractor.');
+      }
+      if (quotationId && invoice && invoice.quotation_id && invoice.quotation_id !== quotationId) {
+        throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice was not generated from the selected quotation.');
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'delivery-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId, 'delivery-create');
       if (replay) return jsonResponse(replay);
 
       const siteAddress = cleanText(body.site_address, 180);
@@ -2323,12 +2682,12 @@ export const hardwareModule: WorkerModule = {
             businessId,
             branchId,
             deliveryNo,
-            cleanText(body.project_id, 64),
+            projectId,
             cleanText(body.project_name, 140),
-            cleanText(body.contractor_id, 64),
+            contractorId,
             cleanText(body.contractor_name, 120),
-            cleanText(body.quotation_id, 64),
-            cleanText(body.invoice_id, 64),
+            quotationId,
+            invoiceId,
             cleanIsoDate(body.scheduled_date, todayIsoDate()),
             timeWindow,
             siteAddress,
@@ -2354,23 +2713,24 @@ export const hardwareModule: WorkerModule = {
     // 16. Update Delivery Dispatch / POD Status
     router.post('/api/v2/hardware/deliveries/:id/status', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const existing = await env.DB
+        .prepare('SELECT * FROM hw_deliveries WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<HardwareDeliveryRecord>();
+      if (!existing) throw new GuardError(404, 'DELIVERY_NOT_FOUND', 'Delivery schedule not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, existing.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'delivery-status');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_deliveries', branchId, 'delivery-status');
       if (replay) return jsonResponse(replay);
 
       const nextStatus = String(body.status || '').trim().toUpperCase();
       if (!['LOADING', 'IN_TRANSIT', 'DELIVERED', 'PARTIAL', 'CANCELLED'].includes(nextStatus)) {
         throw new GuardError(400, 'INVALID_STATUS', 'Unsupported delivery status.');
       }
-
-      const existing = await env.DB
-        .prepare('SELECT * FROM hw_deliveries WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, params.id)
-        .first<HardwareDeliveryRecord>();
-      if (!existing) throw new GuardError(404, 'DELIVERY_NOT_FOUND', 'Delivery schedule not found.');
 
       const nowIso = new Date().toISOString();
       const dispatchedAt =
@@ -2390,7 +2750,7 @@ export const hardwareModule: WorkerModule = {
                  delivered_at = ?,
                  signed_by = COALESCE(?, signed_by),
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
           .bind(
             nextStatus,
@@ -2401,6 +2761,7 @@ export const hardwareModule: WorkerModule = {
             cleanText(body.signed_by, 100),
             nowIso,
             businessId,
+            branchId,
             existing.id
           ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'hw_deliveries', existing.id, result, nowIso),
@@ -2411,12 +2772,17 @@ export const hardwareModule: WorkerModule = {
     // 17. Record Supplier Price Quote & Compare Normalized Base Cost
     router.post('/api/v2/hardware/supplier-quotes', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const skuId = cleanText(body.sku_id, 64);
+      if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      const supplierId = cleanText(body.supplier_id, 64);
+      if (supplierId) await assertHardwareResourceBranch(env.DB, businessId, 'ap_suppliers', supplierId, branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'supplier-quote-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_supplier_quotes', branchId, 'supplier-quote-create');
       if (replay) return jsonResponse(replay);
 
       const itemName = cleanText(body.item_name, 140);
@@ -2461,11 +2827,11 @@ export const hardwareModule: WorkerModule = {
             id,
             businessId,
             branchId,
-            cleanText(body.sku_id, 64),
+            skuId,
             itemName,
             dimType,
             cleanText(body.base_unit, 24) || 'piece',
-            cleanText(body.supplier_id, 64),
+            supplierId,
             supplierName,
             cleanText(body.supplier_phone, 40),
             cleanText(body.quoted_unit, 24) || 'piece',
@@ -2492,22 +2858,49 @@ export const hardwareModule: WorkerModule = {
     // 18. Issue Materials to Project (updates BOQ actuals, deducts stock, posts WIP journal)
     router.post('/api/v2/hardware/projects/:id/issue-materials', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      requirePermission(ctx, 'ledger.post', branchId);
       const projectId = params.id;
+      await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, true);
+      let boqId = cleanText(body.boq_id, 64);
+      if (boqId) {
+        await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
+        const boq = await env.DB.prepare('SELECT project_id FROM hw_boqs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, boqId).first<{ project_id: string }>();
+        if (boq && boq.project_id !== projectId) throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ does not belong to this project.');
+      }
+      const boqLineId = cleanText(body.boq_line_id, 64);
+      if (boqLineId) {
+        const line = await env.DB.prepare(
+          'SELECT l.boq_id, b.branch_id, b.project_id FROM hw_boq_lines l INNER JOIN hw_boqs b ON b.business_id = l.business_id AND b.id = l.boq_id WHERE l.business_id = ? AND l.id = ? LIMIT 1'
+        ).bind(businessId, boqLineId).first<{ boq_id: string; branch_id: string; project_id: string }>();
+        if (!line || line.branch_id !== branchId || line.project_id !== projectId || (boqId && line.boq_id !== boqId)) {
+          throw new GuardError(404, 'BOQ_LINE_NOT_FOUND', 'BOQ line not found in this branch/project.');
+        }
+        if (!boqId) boqId = line.boq_id;
+      }
+      const deliveryId = cleanText(body.delivery_id, 64);
+      if (deliveryId) {
+        const delivery = await env.DB.prepare('SELECT project_id FROM hw_deliveries WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, deliveryId).first<{ project_id: string | null }>();
+        if (!delivery || (delivery.project_id && delivery.project_id !== projectId)) {
+          throw new GuardError(404, 'DELIVERY_NOT_FOUND', 'Delivery not found for this project and branch.');
+        }
+      }
+      const skuId = cleanText(body.sku_id, 64);
+      if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'project-material-issue');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_material_issues', branchId, 'project-material-issue');
+      if (replay) return jsonResponse(replay);
       const itemName = cleanText(body.item_name, 140);
       if (!itemName) throw new GuardError(400, 'MISSING_ITEM_NAME', 'item_name is required.');
 
       const qtyMilli = Math.max(1, cleanInt(body.qty_milli ?? Number(body.qty || 1) * 1000, 1000));
       let unitCostMinor = Math.max(0, cleanInt(body.unit_cost_minor, 0));
       let totalCostMinor = Math.round((qtyMilli * unitCostMinor) / 1000);
-      const skuId = cleanText(body.sku_id, 64);
       const warehouseId = cleanText(body.warehouse_id, 40) || 'main';
       const issueDate = cleanIsoDate(body.issue_date, todayIsoDate());
       const issueId = nextId('hwiss');
@@ -2578,8 +2971,6 @@ export const hardwareModule: WorkerModule = {
         rethrowDomainError(err);
       }
 
-      const boqId = cleanText(body.boq_id, 64);
-      const boqLineId = cleanText(body.boq_line_id, 64);
       stmts.push(
         env.DB
           .prepare(
@@ -2604,7 +2995,7 @@ export const hardwareModule: WorkerModule = {
             unitCostMinor,
             totalCostMinor,
             issueDate,
-            cleanText(body.delivery_id, 64),
+            deliveryId,
             journalId,
             cleanText(body.notes, 240),
             idempotencyKey,
@@ -2619,9 +3010,10 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_boq_lines
                SET issued_qty_milli = issued_qty_milli + ?, actual_cost_minor = actual_cost_minor + ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ?
+                 AND boq_id IN (SELECT id FROM hw_boqs WHERE business_id = ? AND branch_id = ?)`
             )
-            .bind(qtyMilli, totalCostMinor, businessId, boqLineId)
+            .bind(qtyMilli, totalCostMinor, businessId, boqLineId, businessId, branchId)
         );
       }
       if (boqId) {
@@ -2632,9 +3024,9 @@ export const hardwareModule: WorkerModule = {
                SET actual_material_cost_minor = actual_material_cost_minor + ?,
                    status = CASE WHEN status IN ('DRAFT','APPROVED','QUOTED') THEN 'IN_PROGRESS' ELSE status END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(totalCostMinor, nowIso, businessId, boqId)
+            .bind(totalCostMinor, nowIso, businessId, branchId, boqId)
         );
       }
 
@@ -2655,15 +3047,28 @@ export const hardwareModule: WorkerModule = {
     // 19. Project Progress Billing Claim -> Generates Progress Invoice & Balanced Journal
     router.post('/api/v2/hardware/progress-claims', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const projectId = cleanText(body.project_id, 64);
+      if (projectId) await assertHardwareProjectBranch(env.DB, businessId, projectId, branchId, true);
+      const contractorId = cleanText(body.contractor_id, 64);
+      if (contractorId) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', contractorId, branchId);
+      const boqId = cleanText(body.boq_id, 64);
+      if (boqId) {
+        await assertHardwareResourceBranch(env.DB, businessId, 'hw_boqs', boqId, branchId);
+        const boq = await env.DB.prepare('SELECT project_id FROM hw_boqs WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, boqId).first<{ project_id: string }>();
+        if (boq && boq.project_id !== projectId) {
+          throw new GuardError(404, 'BOQ_NOT_FOUND', 'BOQ does not belong to this project.');
+        }
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'progress-claim-create');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_progress_claims', branchId, 'progress-claim-create');
       if (replay) return jsonResponse(replay);
 
-      const projectId = cleanText(body.project_id, 64);
       const projectName = cleanText(body.project_name, 140);
       const milestoneTitle = cleanText(body.milestone_title, 140);
       if (!projectId || !projectName || !milestoneTitle) {
@@ -2674,7 +3079,6 @@ export const hardwareModule: WorkerModule = {
       const contractValMinor = Math.max(1, cleanInt(body.contract_value_minor, 0));
       const cumulativeBps = Math.max(1, Math.min(10000, cleanInt(body.cumulative_pct_bps, 0)));
       const taxCode = (cleanText(body.tax_code, 24) || 'STD').toUpperCase();
-      const contractorId = cleanText(body.contractor_id, 64);
       const actor = effectiveActorUid(ctx);
 
       await Promise.all([
@@ -2684,20 +3088,20 @@ export const hardwareModule: WorkerModule = {
 
       const [prevClaimsRes, taxRulesRes, policyRulesRes, contractor] = await Promise.all([
         env.DB.prepare(
-          'SELECT cumulative_pct_bps, current_claim_minor FROM hw_progress_claims WHERE business_id = ? AND project_id = ? ORDER BY cumulative_pct_bps DESC LIMIT 50'
+          'SELECT cumulative_pct_bps, current_claim_minor FROM hw_progress_claims WHERE business_id = ? AND branch_id = ? AND project_id = ? ORDER BY cumulative_pct_bps DESC LIMIT 50'
         )
-          .bind(businessId, projectId)
+          .bind(businessId, branchId, projectId)
           .all<{ cumulative_pct_bps: number; current_claim_minor: number }>(),
-        env.DB.prepare('SELECT * FROM hw_tax_rules WHERE business_id = ? AND active = 1 LIMIT 30')
-          .bind(businessId)
+        env.DB.prepare("SELECT * FROM hw_tax_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 30")
+          .bind(businessId, branchId)
           .all<HardwareTaxRuleRecord>(),
-        env.DB.prepare('SELECT * FROM hw_policy_rules WHERE business_id = ? AND active = 1 LIMIT 50')
-          .bind(businessId)
+        env.DB.prepare("SELECT * FROM hw_policy_rules WHERE business_id = ? AND branch_id IN (?, '*', 'main') AND active = 1 LIMIT 50")
+          .bind(businessId, branchId)
           .all<HardwarePolicyRuleRecord>(),
         contractorId
           ? env.DB
-              .prepare('SELECT * FROM hw_contractors WHERE business_id = ? AND id = ? LIMIT 1')
-              .bind(businessId, contractorId)
+              .prepare('SELECT * FROM hw_contractors WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, branchId, contractorId)
               .first<HardwareContractorRecord>()
           : Promise.resolve(null),
       ]);
@@ -2819,7 +3223,7 @@ export const hardwareModule: WorkerModule = {
             projectName,
             contractorId,
             cleanText(body.contractor_name, 120) || contractor?.company_name || null,
-            cleanText(body.boq_id, 64),
+            boqId,
             cleanTagsJson(body.project_tags),
             payMethod,
             cumulativeBps,
@@ -2862,7 +3266,7 @@ export const hardwareModule: WorkerModule = {
             projectName,
             contractorId,
             cleanText(body.contractor_name, 120) || contractor?.company_name || null,
-            cleanText(body.boq_id, 64),
+            boqId,
             milestoneTitle,
             claimDate,
             contractValMinor,
@@ -2891,9 +3295,9 @@ export const hardwareModule: WorkerModule = {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE hw_contractors SET credit_used_minor = credit_used_minor + ?, updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE hw_contractors SET credit_used_minor = credit_used_minor + ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?'
             )
-            .bind(calc.netPayableMinor, nowIso, businessId, contractor.id)
+            .bind(calc.netPayableMinor, nowIso, businessId, branchId, contractor.id)
         );
       }
 
@@ -2919,18 +3323,22 @@ export const hardwareModule: WorkerModule = {
     // 20. Record Payment Against a Project Invoice
     router.post('/api/v2/hardware/invoices/:id/record-payment', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const inv = await env.DB
         .prepare('SELECT * FROM hw_project_invoices WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<HardwareProjectInvoiceRecord>();
       if (!inv) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Project invoice not found.');
+      const branchId = resolveHardwareResourceBranch(ctx, body.branch_id, inv.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      if (inv.contractor_id) {
+        await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', inv.contractor_id, branchId);
+      }
+      const requestKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'invoice-record-payment');
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_project_invoices', branchId, 'invoice-record-payment');
+      if (replay) return jsonResponse(replay);
       if (inv.status === 'PAID' || inv.status === 'VOID') {
         throw new GuardError(400, 'INVALID_INVOICE_STATUS', `Invoice ${inv.invoice_no} is already ${inv.status}.`);
       }
@@ -2988,9 +3396,9 @@ export const hardwareModule: WorkerModule = {
           .prepare(
             `UPDATE hw_project_invoices
              SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(nextPaid, nextBal, nextStatus, nowIso, businessId, inv.id)
+          .bind(nextPaid, nextBal, nextStatus, nowIso, businessId, branchId, inv.id)
       );
 
       if (inv.contractor_id) {
@@ -2999,9 +3407,9 @@ export const hardwareModule: WorkerModule = {
             .prepare(
               `UPDATE hw_contractors
                SET credit_used_minor = MAX(0, credit_used_minor - ?), updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(amountMinor, nowIso, businessId, inv.contractor_id)
+            .bind(amountMinor, nowIso, businessId, branchId, inv.contractor_id)
         );
       }
 

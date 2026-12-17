@@ -922,7 +922,7 @@ export async function ingestPartnerFeed(opts: {
            last_feed_status = ?,
            last_feed_error = ?,
            updated_at = ?
-       WHERE id = ? AND business_id = ?`
+       WHERE id = ? AND business_id = ? AND branch_id = ?`
     ).bind(
       nowIso,
       runStatus,
@@ -990,6 +990,7 @@ export async function syncPartnerImagesToR2(opts: {
   partnerId: string;
   itemIds?: readonly string[];
   maxImages?: number;
+  allowCanonicalMediaWrite?: boolean;
   actorUid: string;
   nowIso?: string;
 }): Promise<{
@@ -1005,6 +1006,7 @@ export async function syncPartnerImagesToR2(opts: {
   let rows: Array<{
     id: string;
     canonical_id: string | null;
+    canonical_media_id: string | null;
     external_item_id: string;
     image_source_url: string | null;
   }> = [];
@@ -1013,33 +1015,35 @@ export async function syncPartnerImagesToR2(opts: {
     const cleanIds = opts.itemIds.slice(0, limit);
     const ph = cleanIds.map(() => '?').join(', ');
     const res = await env.DB.prepare(
-      `SELECT id, canonical_id, external_item_id, image_source_url
+      `SELECT id, canonical_id, canonical_media_id, external_item_id, image_source_url
        FROM partner_catalog_items
-       WHERE business_id = ? AND partner_id = ? AND id IN (${ph})
+       WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND id IN (${ph})
          AND image_source_url IS NOT NULL
        LIMIT ?`
     )
-      .bind(businessId, partnerId, ...cleanIds, limit)
+      .bind(businessId, partnerId, branchId, ...cleanIds, limit)
       .all<{
         id: string;
         canonical_id: string | null;
+        canonical_media_id: string | null;
         external_item_id: string;
         image_source_url: string | null;
       }>();
     rows = res.results || [];
   } else {
     const res = await env.DB.prepare(
-      `SELECT id, canonical_id, external_item_id, image_source_url
+      `SELECT id, canonical_id, canonical_media_id, external_item_id, image_source_url
        FROM partner_catalog_items
-       WHERE business_id = ? AND partner_id = ? AND image_sync_status = 'PENDING'
+       WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND image_sync_status = 'PENDING'
          AND image_source_url IS NOT NULL
        ORDER BY updated_at ASC
        LIMIT ?`
     )
-      .bind(businessId, partnerId, limit)
+      .bind(businessId, partnerId, branchId, limit)
       .all<{
         id: string;
         canonical_id: string | null;
+        canonical_media_id: string | null;
         external_item_id: string;
         image_source_url: string | null;
       }>();
@@ -1056,9 +1060,9 @@ export async function syncPartnerImagesToR2(opts: {
     if (!safeUrl) {
       failed += 1;
       await env.DB.prepare(
-        `UPDATE partner_catalog_items SET image_sync_status = 'FAILED', updated_at = ? WHERE id = ? AND business_id = ?`
+        `UPDATE partner_catalog_items SET image_sync_status = 'FAILED', updated_at = ? WHERE id = ? AND business_id = ? AND partner_id = ? AND branch_id = ?`
       )
-        .bind(nowIso, row.id, businessId)
+        .bind(nowIso, row.id, businessId, partnerId, branchId)
         .run();
       results.push({ item_id: row.id, status: 'FAILED', error: 'Invalid or unsafe image URL' });
       continue;
@@ -1094,42 +1098,68 @@ export async function syncPartnerImagesToR2(opts: {
 
       let canonicalMediaId: string | null = null;
       if (row.canonical_id) {
-        canonicalMediaId = `cm_${stored.document.content_hash.slice(0, 16)}`;
-        await env.DB.prepare(
-          `INSERT INTO canonical_media (
-            media_id, canonical_id, business_id, content_hash, r2_key, mime_type,
-            width, height, size_bytes, storage_backend, inline_fallback, uploaded_by, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL, ?, ?)
-          ON CONFLICT(canonical_id) DO UPDATE SET
-            business_id = excluded.business_id,
-            content_hash = excluded.content_hash,
-            r2_key = excluded.r2_key,
-            mime_type = excluded.mime_type,
-            size_bytes = excluded.size_bytes,
-            storage_backend = excluded.storage_backend`
+        let existingCanonicalMedia = await env.DB.prepare(
+          'SELECT media_id, business_id FROM canonical_media WHERE canonical_id = ? LIMIT 1'
         )
-          .bind(
-            canonicalMediaId,
-            row.canonical_id,
-            businessId,
-            stored.document.content_hash,
-            stored.document.r2_key,
-            stored.document.mime_type,
-            stored.document.size,
-            stored.storage_backend,
-            opts.actorUid,
-            nowIso
+          .bind(row.canonical_id)
+          .first<{ media_id: string; business_id: string }>();
+        if (!existingCanonicalMedia && opts.allowCanonicalMediaWrite) {
+          const proposedMediaId = `cm_${stored.document.content_hash.slice(0, 16)}`;
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO canonical_media (
+              media_id, canonical_id, business_id, content_hash, r2_key, mime_type,
+              width, height, size_bytes, storage_backend, inline_fallback, uploaded_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL, ?, ?)`
           )
-          .run()
-          .catch(() => undefined);
+            .bind(
+              proposedMediaId,
+              row.canonical_id,
+              businessId,
+              stored.document.content_hash,
+              stored.document.r2_key,
+              stored.document.mime_type,
+              stored.document.size,
+              stored.storage_backend,
+              opts.actorUid,
+              nowIso
+            )
+            .run();
+          existingCanonicalMedia = await env.DB.prepare(
+            'SELECT media_id, business_id FROM canonical_media WHERE canonical_id = ? LIMIT 1'
+          )
+            .bind(row.canonical_id)
+            .first<{ media_id: string; business_id: string }>();
+        }
+        if (existingCanonicalMedia?.business_id === businessId) {
+          canonicalMediaId = existingCanonicalMedia.media_id;
+          if (opts.allowCanonicalMediaWrite) {
+            await env.DB.prepare(
+              `UPDATE canonical_media
+               SET content_hash = ?, r2_key = ?, mime_type = ?, size_bytes = ?,
+                   storage_backend = ?, uploaded_by = ?
+               WHERE canonical_id = ? AND business_id = ?`
+            )
+              .bind(
+                stored.document.content_hash,
+                stored.document.r2_key,
+                stored.document.mime_type,
+                stored.document.size,
+                stored.storage_backend,
+                opts.actorUid,
+                row.canonical_id,
+                businessId
+              )
+              .run();
+          }
+        }
       }
 
       await env.DB.prepare(
         `UPDATE partner_catalog_items
          SET r2_document_id = ?, r2_key = ?, canonical_media_id = ?, image_sync_status = 'SYNCED', updated_at = ?
-         WHERE id = ? AND business_id = ?`
+         WHERE id = ? AND business_id = ? AND partner_id = ? AND branch_id = ?`
       )
-        .bind(stored.document.id, stored.document.r2_key, canonicalMediaId, nowIso, row.id, businessId)
+        .bind(stored.document.id, stored.document.r2_key, canonicalMediaId, nowIso, row.id, businessId, partnerId, branchId)
         .run();
 
       synced += 1;
@@ -1137,9 +1167,9 @@ export async function syncPartnerImagesToR2(opts: {
     } catch (err) {
       failed += 1;
       await env.DB.prepare(
-        `UPDATE partner_catalog_items SET image_sync_status = 'FAILED', updated_at = ? WHERE id = ? AND business_id = ?`
+        `UPDATE partner_catalog_items SET image_sync_status = 'FAILED', updated_at = ? WHERE id = ? AND business_id = ? AND partner_id = ? AND branch_id = ?`
       )
-        .bind(nowIso, row.id, businessId)
+        .bind(nowIso, row.id, businessId, partnerId, branchId)
         .run();
       results.push({
         item_id: row.id,
@@ -1174,6 +1204,9 @@ export async function createSignedPartnerClick(opts: {
   nowIso?: string;
 }): Promise<{ click: PartnerClickRecord; tracking_path: string }> {
   const { env, businessId, branchId, partner } = opts;
+  if (String(partner.branch_id || 'main') !== branchId) {
+    throw new GuardError(409, 'PARTNER_BRANCH_MISMATCH', 'Partner belongs to a different branch.');
+  }
   const nowIso = opts.nowIso || new Date().toISOString();
   const { config } = await loadEffectivePartnerConfig(env.DB, businessId, branchId, nowIso.slice(0, 10));
   const retentionDays = Math.max(
@@ -1187,15 +1220,26 @@ export async function createSignedPartnerClick(opts: {
   if (opts.partnerItemId) {
     const item = await env.DB.prepare(
       `SELECT id, external_url, canonical_id FROM partner_catalog_items
-       WHERE id = ? AND business_id = ? AND partner_id = ? LIMIT 1`
+       WHERE id = ? AND business_id = ? AND branch_id = ? AND partner_id = ? LIMIT 1`
     )
-      .bind(opts.partnerItemId, businessId, partner.id)
+      .bind(opts.partnerItemId, businessId, branchId, partner.id)
       .first<{ id: string; external_url: string; canonical_id: string | null }>();
     if (!item) {
       throw new GuardError(404, 'PARTNER_ITEM_NOT_FOUND', 'Partner catalogue item not found.');
     }
     resolvedTarget = resolvedTarget || item.external_url;
-    canonicalId = canonicalId || item.canonical_id;
+    if (canonicalId && item.canonical_id && canonicalId !== item.canonical_id) {
+      throw new GuardError(400, 'CANONICAL_ITEM_MISMATCH', 'canonical_id does not match the selected partner item.');
+    }
+    canonicalId = item.canonical_id || canonicalId;
+  }
+  if (canonicalId) {
+    const canonical = await env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1')
+      .bind(canonicalId)
+      .first<{ id: string }>();
+    if (!canonical) {
+      throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
+    }
   }
 
   resolvedTarget = resolvedTarget || partner.deep_link_base_url;
@@ -1315,6 +1359,9 @@ export async function recordAndAccrueConversion(opts: {
   idempotencyKey: string;
 }): Promise<{ conversion: PartnerConversionRecord; deduplicated: boolean }> {
   const { env, businessId, branchId, partner } = opts;
+  if (String(partner.branch_id || 'main') !== branchId) {
+    throw new GuardError(409, 'PARTNER_BRANCH_MISMATCH', 'Partner belongs to a different branch.');
+  }
   const convertedAt = opts.convertedAtIso || new Date().toISOString();
   const entryDate = convertedAt.slice(0, 10);
   const nowIso = new Date().toISOString();
@@ -1333,11 +1380,11 @@ export async function recordAndAccrueConversion(opts: {
     loadEffectivePartnerConfig(env.DB, businessId, branchId, entryDate),
     env.DB.prepare(
       `SELECT * FROM partner_commission_schedules
-       WHERE business_id = ? AND partner_id = ? AND active = 1
+       WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND active = 1
        ORDER BY priority ASC, effective_from DESC
        LIMIT 60`
     )
-      .bind(businessId, partner.id)
+      .bind(businessId, partner.id, branchId)
       .all<PartnerCommissionScheduleRecord>()
       .catch(() => ({ results: [] as PartnerCommissionScheduleRecord[] })),
     env.DB.prepare('SELECT id, tax_ty_cd, rate_bps, effective_from, effective_to, verification_status FROM tax_rate_rules ORDER BY effective_from DESC LIMIT 20')
@@ -1345,11 +1392,11 @@ export async function recordAndAccrueConversion(opts: {
       .catch(() => ({ results: [] as TaxRateRuleRow[] })),
     env.DB.prepare(
       `SELECT * FROM partner_clicks
-       WHERE business_id = ? AND partner_id = ?
+       WHERE business_id = ? AND partner_id = ? AND branch_id = ?
        ORDER BY clicked_at DESC
        LIMIT 80`
     )
-      .bind(businessId, partner.id)
+      .bind(businessId, partner.id, branchId)
       .all<PartnerClickRecord>()
       .catch(() => ({ results: [] as PartnerClickRecord[] })),
   ]);
@@ -1521,9 +1568,9 @@ export async function reversePartnerConversionRecord(opts: {
   const entryDate = nowIso.slice(0, 10);
 
   const existing = await env.DB.prepare(
-    'SELECT * FROM partner_conversions WHERE id = ? AND business_id = ? LIMIT 1'
+    'SELECT * FROM partner_conversions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
   )
-    .bind(opts.conversionId, businessId)
+    .bind(opts.conversionId, businessId, branchId)
     .first<PartnerConversionRecord>();
   if (!existing) {
     throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
@@ -1533,6 +1580,9 @@ export async function reversePartnerConversionRecord(opts: {
   }
 
   const partner = await getPartnerByIdScoped(env.DB, businessId, existing.partner_id);
+  if (String(partner.branch_id || 'main') !== branchId) {
+    throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
+  }
   const revCalc = computePartnerConversionReversal({
     conversion: existing,
     reverseCommissionMinor: opts.reverseCommissionMinor,
@@ -1543,10 +1593,11 @@ export async function reversePartnerConversionRecord(opts: {
     throw new GuardError(400, 'NOTHING_TO_REVERSE', 'Remaining commission to reverse is 0.');
   }
 
+  const reversalKeySuffix = (await sha256HexString(opts.idempotencyKey)).slice(0, 16);
   const journalData =
     existing.accrual_journal_id
       ? buildPartnerReversalJournalData({
-          journalId: `j_prev_${existing.id}_${opts.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 16)}`,
+          journalId: `j_prev_${existing.id}_${reversalKeySuffix}`,
           businessId,
           branchId,
           legalEntityId: opts.legalEntityId,
@@ -1574,7 +1625,7 @@ export async function reversePartnerConversionRecord(opts: {
          reversal_journal_id = COALESCE(?, reversal_journal_id),
          reversed_at = ?,
          updated_at = ?
-     WHERE id = ? AND business_id = ?`
+     WHERE id = ? AND business_id = ? AND branch_id = ?`
   ).bind(
     revCalc.new_reversed_commission_minor,
     revCalc.new_reversed_tax_minor,
@@ -1585,7 +1636,8 @@ export async function reversePartnerConversionRecord(opts: {
     nowIso,
     nowIso,
     existing.id,
-    businessId
+    businessId,
+    branchId
   );
 
   let revJournalId: string | null = existing.reversal_journal_id;

@@ -48,6 +48,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -79,6 +80,12 @@ function addDaysIsoDate(isoDate: string, days: number): string {
   const ms = Date.parse(`${isoDate.slice(0, 10)}T00:00:00.000Z`);
   if (!Number.isFinite(ms)) return todayIsoDate();
   return new Date(ms + Math.max(0, Math.trunc(days)) * 86_400_000).toISOString().slice(0, 10);
+}
+
+function scopeRentalIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const op = (cleanText(operation, 160) || 'operation').replace(/[^a-zA-Z0-9:_-]/g, '_');
+  const branch = (cleanText(branchId, 48) || 'main').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `rental:${op}:${branch}:${rawKey}`;
 }
 
 function handleDomainError(err: unknown): never {
@@ -182,19 +189,9 @@ async function ensureRentalPolicySeeds(
             effective_from, effective_to, verification_status, active, notes,
             updated_by, created_at, updated_at
      FROM rental_policy_rules
-     WHERE business_id = ?
+     WHERE business_id = ? AND branch_id IN ('main', '*')
      ORDER BY effective_from DESC
      LIMIT 60`;
-  const existing = await db
-    .prepare(selectSql)
-    .bind(businessId)
-    .all<RentalPolicyRuleRecord>()
-    .catch(() => ({ results: [] as RentalPolicyRuleRecord[] }));
-
-  if ((existing.results || []).length > 0) {
-    return existing.results || [];
-  }
-
   const nowIso = new Date().toISOString();
   const defaults: Array<[string, RentalPolicyRuleKey, number, string | null, string]> = [
     [`rpol_tax_${businessId}`, 'DEFAULT_RENTAL_TAX_TY_CD', 0, 'B', 'Default VAT code for tool/equipment hire (verify tax status)'],
@@ -240,9 +237,36 @@ async function loadTaxRules(db: Env['DB']): Promise<TaxRateRuleRow[]> {
   return res.results || [];
 }
 
-async function loadPolicyAndTax(db: Env['DB'], businessId: string) {
+async function loadRentalPolicyRules(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  allowGlobalSeed: boolean
+): Promise<RentalPolicyRuleRecord[]> {
+  if (allowGlobalSeed) return ensureRentalPolicySeeds(db, businessId);
+  const result = await db
+    .prepare(
+      `SELECT id, business_id, branch_id, rule_key, value_int, text_value,
+              effective_from, effective_to, verification_status, active, notes,
+              updated_by, created_at, updated_at
+       FROM rental_policy_rules
+       WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+       ORDER BY effective_from DESC LIMIT 120`
+    )
+    .bind(businessId, branchId)
+    .all<RentalPolicyRuleRecord>()
+    .catch(() => ({ results: [] as RentalPolicyRuleRecord[] }));
+  return result.results || [];
+}
+
+async function loadPolicyAndTax(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string | null = null,
+  allowGlobalSeed = false
+) {
   const [policies, taxRules] = await Promise.all([
-    ensureRentalPolicySeeds(db, businessId),
+    branchId ? loadRentalPolicyRules(db, businessId, branchId, allowGlobalSeed) : ensureRentalPolicySeeds(db, businessId),
     loadTaxRules(db),
   ]);
   return { policies, taxRules };
@@ -409,8 +433,10 @@ export const equipmentRentalModule: WorkerModule = {
     // 1. Bootstrap (all bounded reads, runs in parallel)
     router.get('/api/v2/equipment-rental/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
 
       await ensureRentalCoaAccounts(env.DB, businessId);
       const [
@@ -426,59 +452,59 @@ export const equipmentRentalModule: WorkerModule = {
         stockRes,
         branchRes,
       ] = await Promise.all([
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchFilter, branchFilter === null),
         env.DB.prepare(
           `SELECT * FROM rental_equipment
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalEquipmentRecord>()
           .catch(() => ({ results: [] as RentalEquipmentRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_contracts
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY start_at DESC, created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalContractRecord>()
           .catch(() => ({ results: [] as RentalContractRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_contract_consumables
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY created_at DESC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalContractConsumableRecord>()
           .catch(() => ({ results: [] as RentalContractConsumableRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_inspections
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY inspected_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalInspectionRecord>()
           .catch(() => ({ results: [] as RentalInspectionRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_meter_logs
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY recorded_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalMeterLogRecord>()
           .catch(() => ({ results: [] as RentalMeterLogRecord[] })),
         env.DB.prepare(
           `SELECT * FROM rental_maintenance_logs
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY scheduled_date DESC, created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<RentalMaintenanceLogRecord>()
           .catch(() => ({ results: [] as RentalMaintenanceLogRecord[] })),
         env.DB.prepare(
@@ -487,11 +513,11 @@ export const equipmentRentalModule: WorkerModule = {
                   accumulated_dep_minor, accumulated_dep_kes, carrying_amount_minor,
                   last_depreciated_ym, status
            FROM fixed_assets
-           WHERE business_id = ?
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''}
            ORDER BY purchase_date DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
         env.DB.prepare(
@@ -516,19 +542,19 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB.prepare(
           `SELECT sku_id, branch_id, qty
            FROM vendor_stock_levels
-           WHERE business_id = ? AND deleted_at IS NULL
+           WHERE business_id = ?${branchFilter ? ' AND branch_id = ?' : ''} AND deleted_at IS NULL
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<{ sku_id: string; branch_id: string; qty: number }>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT id, name, branch_code
+          `SELECT id, name, code AS branch_code
            FROM branches
-           WHERE business_id = ? AND active = 1
+           WHERE business_id = ? AND active = 1${branchFilter ? ' AND id = ?' : ''}
            LIMIT 30`
         )
-          .bind(businessId)
+          .bind(businessId, ...(branchFilter ? [branchFilter] : []))
           .all<{ id: string; name: string; branch_code?: string }>()
           .catch(() => ({ results: [] })),
       ]);
@@ -567,9 +593,6 @@ export const equipmentRentalModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'branches.manage', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const ruleKey = String(body.rule_key || '').trim().toUpperCase() as RentalPolicyRuleKey;
       if (!VALID_POLICY_KEYS.has(ruleKey)) {
@@ -584,7 +607,42 @@ export const equipmentRentalModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const notes = cleanText(body.notes, 240);
       const nowIso = new Date().toISOString();
-      const id = cleanText(body.id, 64) || nextId('rpol');
+      const requestedId = cleanText(body.id, 64);
+      const idemRaw = requireIdempotencyKey(request, body);
+      const idemOperation = `policy:${ruleKey}:${effectiveFrom}:${requestedId || 'effective'}`;
+      const idempotencyKey = scopeRentalIdempotencyKey(idemOperation, branchId, idemRaw);
+
+      const existingById = requestedId
+        ? await env.DB.prepare('SELECT business_id, branch_id, rule_key, effective_from FROM rental_policy_rules WHERE id = ? LIMIT 1')
+            .bind(requestedId)
+            .first<{ business_id: string; branch_id: string; rule_key: RentalPolicyRuleKey; effective_from: string }>()
+        : null;
+      if (existingById && existingById.business_id !== businessId) {
+        throw new GuardError(404, 'POLICY_NOT_FOUND', 'Rental policy rule not found.');
+      }
+      if (existingById && existingById.branch_id !== branchId) {
+        try {
+          resolveBranchId(ctx, existingById.branch_id);
+        } catch {
+          throw new GuardError(404, 'POLICY_NOT_FOUND', 'Rental policy rule not found.');
+        }
+        throw new GuardError(409, 'POLICY_ID_SCOPE_CONFLICT', 'Policy ID is already assigned to another branch.');
+      }
+      if (existingById && (existingById.rule_key !== ruleKey || existingById.effective_from !== effectiveFrom)) {
+        throw new GuardError(409, 'POLICY_ID_SCOPE_CONFLICT', 'Policy ID is already assigned to another effective rule.');
+      }
+
+      const existingEffective = await env.DB.prepare(
+        `SELECT id FROM rental_policy_rules
+         WHERE business_id = ? AND branch_id = ? AND rule_key = ? AND effective_from = ? LIMIT 1`
+      ).bind(businessId, branchId, ruleKey, effectiveFrom).first<{ id: string }>();
+      if (requestedId && existingEffective && existingEffective.id !== requestedId) {
+        throw new GuardError(409, 'POLICY_EFFECTIVE_DATE_CONFLICT', 'A policy already exists for this branch, rule and effective date.');
+      }
+      const id = requestedId || existingEffective?.id || nextId('rpol');
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const policy: RentalPolicyRuleRecord = {
         id,
@@ -655,15 +713,6 @@ export const equipmentRentalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'inventory.manage', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      await ensureRentalCoaAccounts(env.DB, businessId);
-      const { policies } = await loadPolicyAndTax(env.DB, businessId);
-
       const reqId = cleanText(body.id, 64);
       const name = cleanText(body.name, 140);
       const serialNo = cleanText(body.serial_no, 80);
@@ -673,11 +722,36 @@ export const equipmentRentalModule: WorkerModule = {
 
       const existing = reqId
         ? await env.DB
-            .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, reqId)
+            .prepare('SELECT * FROM rental_equipment WHERE id = ? LIMIT 1')
+            .bind(reqId)
             .first<RentalEquipmentRecord>()
-            .catch(() => null)
         : null;
+      if (existing && existing.business_id !== businessId) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
+      }
+      const branchId = resolveBranchId(ctx, body.branch_id || existing?.branch_id);
+      if (existing && existing.branch_id !== branchId) {
+        try {
+          resolveBranchId(ctx, existing.branch_id);
+        } catch {
+          throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
+        }
+        throw new GuardError(409, 'EQUIPMENT_BRANCH_CONFLICT', 'Rental equipment cannot be reassigned between branches.');
+      }
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      if (cleanText(body.fixed_asset_id, 64) || body.create_fixed_asset === true) {
+        requirePermission(ctx, 'ledger.post', branchId);
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `equipment:${reqId || 'create'}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
+      await ensureRentalCoaAccounts(env.DB, businessId);
+      const { policies } = await loadPolicyAndTax(env.DB, businessId, branchId, false);
 
       const dupSerial = await env.DB
         .prepare(
@@ -692,6 +766,17 @@ export const equipmentRentalModule: WorkerModule = {
           'DUPLICATE_SERIAL',
           `Serial number '${serialNo}' is already registered on another equipment unit.`
         );
+      }
+
+      const requestedEquipmentCode = cleanText(body.equipment_code, 48)?.toUpperCase();
+      const codeToCheck = requestedEquipmentCode || existing?.equipment_code;
+      if (codeToCheck) {
+        const codeOwner = await env.DB.prepare(
+          'SELECT id FROM rental_equipment WHERE business_id = ? AND equipment_code = ? LIMIT 1'
+        ).bind(businessId, codeToCheck).first<{ id: string }>();
+        if (codeOwner && codeOwner.id !== existing?.id) {
+          throw new GuardError(409, 'DUPLICATE_EQUIPMENT_CODE', 'Equipment code is already registered in this business.');
+        }
       }
 
       const nowIso = new Date().toISOString();
@@ -744,8 +829,44 @@ export const equipmentRentalModule: WorkerModule = {
         0,
         Math.trunc(Number(body.purchase_cost_minor ?? existing?.purchase_cost_minor ?? 0))
       );
-      let fixedAssetId = cleanText(body.fixed_asset_id, 64) ?? existing?.fixed_asset_id ?? null;
+      const requestedFixedAssetId = cleanText(body.fixed_asset_id, 64);
+      let fixedAssetId = requestedFixedAssetId ?? existing?.fixed_asset_id ?? null;
       const skuId = cleanText(body.sku_id, 64) ?? existing?.sku_id ?? null;
+      const createsFixedAsset = body.create_fixed_asset === true && !fixedAssetId;
+      if (
+        (requestedFixedAssetId && requestedFixedAssetId !== existing?.fixed_asset_id) ||
+        createsFixedAsset
+      ) {
+        requirePermission(ctx, 'ledger.post', branchId);
+      }
+      if (fixedAssetId) {
+        const linkedAsset = await env.DB.prepare(
+          'SELECT business_id, branch_id FROM fixed_assets WHERE id = ? LIMIT 1'
+        ).bind(fixedAssetId).first<{ business_id: string; branch_id: string }>();
+        if (!linkedAsset || linkedAsset.business_id !== businessId) {
+          throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Linked Fixed Asset was not found in this business.');
+        }
+        if (linkedAsset.branch_id !== branchId) {
+          try {
+            resolveBranchId(ctx, linkedAsset.branch_id);
+          } catch {
+            throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Linked Fixed Asset was not found in this branch.');
+          }
+          throw new GuardError(409, 'FIXED_ASSET_BRANCH_CONFLICT', 'Rental equipment and its Fixed Asset must belong to the same branch.');
+        }
+        const otherEquipment = await env.DB.prepare(
+          'SELECT id FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND fixed_asset_id = ? AND id != ? LIMIT 1'
+        ).bind(businessId, branchId, fixedAssetId, existing?.id || '__new_equipment__').first<{ id: string }>();
+        if (otherEquipment) {
+          throw new GuardError(409, 'FIXED_ASSET_ALREADY_LINKED', 'Fixed Asset is already linked to another rental equipment unit.');
+        }
+      }
+      if (skuId) {
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        ).bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Selected consumable SKU was not found in this business.');
+      }
       const rawStatus = String(body.status || existing?.status || 'AVAILABLE')
         .trim()
         .toUpperCase() as RentalEquipmentStatus;
@@ -861,7 +982,6 @@ export const equipmentRentalModule: WorkerModule = {
             sku_id, status, condition_grade, notes, idempotency_key, created_by, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
-            branch_id = excluded.branch_id,
             equipment_code = excluded.equipment_code,
             serial_no = excluded.serial_no,
             name = excluded.name,
@@ -937,10 +1057,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const equipmentId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, equipmentId)
@@ -948,12 +1064,23 @@ export const equipmentRentalModule: WorkerModule = {
       if (!eq) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
       }
-      requirePermission(ctx, 'ledger.post', eq.branch_id);
+      const branchId = resolveBranchId(ctx, eq.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `equipment-link-fixed-asset:${eq.id}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
-      const requestedFaId = cleanText(body.fixed_asset_id, 64);
+      const requestedFaId = cleanText(body.fixed_asset_id, 64) || eq.fixed_asset_id;
+      if (eq.fixed_asset_id && requestedFaId && eq.fixed_asset_id !== requestedFaId) {
+        throw new GuardError(409, 'FIXED_ASSET_ALREADY_LINKED', 'Equipment is already linked to a different Fixed Asset.');
+      }
 
       const statements: D1Statement[] = [];
       let fixedAssetSummary: RentalFixedAssetSummary | null = null;
@@ -967,15 +1094,29 @@ export const equipmentRentalModule: WorkerModule = {
         if (!existingFa) {
           throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Selected Fixed Asset record not found.');
         }
+        if (String(existingFa.branch_id || 'main') !== branchId) {
+          try {
+            resolveBranchId(ctx, String(existingFa.branch_id || 'main'));
+          } catch {
+            throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Selected Fixed Asset record not found in this branch.');
+          }
+          throw new GuardError(409, 'FIXED_ASSET_BRANCH_CONFLICT', 'Rental equipment and its Fixed Asset must belong to the same branch.');
+        }
+        const otherEquipment = await env.DB.prepare(
+          'SELECT id FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND fixed_asset_id = ? AND id != ? LIMIT 1'
+        ).bind(businessId, branchId, requestedFaId, eq.id).first<{ id: string }>();
+        if (otherEquipment) {
+          throw new GuardError(409, 'FIXED_ASSET_ALREADY_LINKED', 'Fixed Asset is already linked to another rental equipment unit.');
+        }
         fixedAssetSummary = normalizeFixedAssetSummary(existingFa);
         statements.push(
           env.DB
             .prepare(
               `UPDATE fixed_assets
                SET serial_no = COALESCE(serial_no, ?), updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(eq.serial_no, nowIso, businessId, requestedFaId)
+            .bind(eq.serial_no, nowIso, businessId, branchId, requestedFaId)
         );
       } else {
         const costMinor = Math.max(
@@ -1047,13 +1188,14 @@ export const equipmentRentalModule: WorkerModule = {
              SET fixed_asset_id = ?,
                  purchase_cost_minor = CASE WHEN purchase_cost_minor <= 0 THEN ? ELSE purchase_cost_minor END,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
           .bind(
             linkedFaId,
             fixedAssetSummary?.cost_minor ?? eq.purchase_cost_minor,
             nowIso,
             businessId,
+            branchId,
             eq.id
           )
       );
@@ -1085,48 +1227,61 @@ export const equipmentRentalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const equipmentId = cleanText(body.equipment_id, 64);
       const customerName = cleanText(body.customer_name, 140);
       if (!equipmentId || !customerName) {
         throw new GuardError(400, 'MISSING_FIELDS', 'equipment_id and customer_name are required.');
       }
 
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, equipmentId)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
+      }
+      const branchId = resolveBranchId(ctx, eq.branch_id);
+      if (body.branch_id && String(body.branch_id) !== branchId) {
+        resolveBranchId(ctx, String(body.branch_id));
+        throw new GuardError(409, 'EQUIPMENT_BRANCH_CONFLICT', 'Rental contract branch must match the equipment branch.');
+      }
+      requirePermission(ctx, 'sales.create', branchId);
+      const hasExplicitDeposit = body.deposit_held_minor !== undefined || body.deposit_required_minor !== undefined;
+      const requestedDeposit = Number(body.deposit_held_minor ?? body.deposit_required_minor ?? eq.deposit_minor ?? 0);
+      if (requestedDeposit > 0 || !hasExplicitDeposit) requirePermission(ctx, 'ledger.post', branchId);
+      if (Array.isArray(body.consumables) && body.consumables.length > 0) {
+        requirePermission(ctx, 'inventory.adjust', branchId);
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-create:${equipmentId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       await ensureRentalCoaAccounts(env.DB, businessId);
-      const [eq, existingContractsRes, maintRes, { policies, taxRules }] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, equipmentId)
-          .first<RentalEquipmentRecord>(),
+      const [existingContractsRes, maintRes, { policies, taxRules }] = await Promise.all([
         env.DB
           .prepare(
             `SELECT * FROM rental_contracts
-             WHERE business_id = ? AND equipment_id = ? AND status IN ('RESERVED', 'ACTIVE_OUT')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND status IN ('RESERVED', 'ACTIVE_OUT')
              LIMIT 100`
           )
-          .bind(businessId, equipmentId)
+          .bind(businessId, branchId, equipmentId)
           .all<RentalContractRecord>()
           .catch(() => ({ results: [] as RentalContractRecord[] })),
         env.DB
           .prepare(
             `SELECT * FROM rental_maintenance_logs
-             WHERE business_id = ? AND equipment_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS')
              LIMIT 50`
           )
-          .bind(businessId, equipmentId)
+          .bind(businessId, branchId, equipmentId)
           .all<RentalMaintenanceLogRecord>()
           .catch(() => ({ results: [] as RentalMaintenanceLogRecord[] })),
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchId, false),
       ]);
-
-      if (!eq) {
-        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
-      }
-      const branchId = resolveBranchId(ctx, body.branch_id || eq.branch_id);
-      requirePermission(ctx, 'sales.create', branchId);
 
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
@@ -1210,6 +1365,7 @@ export const equipmentRentalModule: WorkerModule = {
         0,
         Math.trunc(Number(body.deposit_held_minor ?? depositRequiredMinor))
       );
+      if (depositHeldMinor > 0) requirePermission(ctx, 'ledger.post', branchId);
       const depositMethod = parsePaymentMethod(body.deposit_method, 'mpesa');
       const requestedStatus = String(body.status || 'ACTIVE_OUT').trim().toUpperCase();
       const contractStatus = requestedStatus === 'RESERVED' ? 'RESERVED' : 'ACTIVE_OUT';
@@ -1267,6 +1423,7 @@ export const equipmentRentalModule: WorkerModule = {
       const rawConsumables = Array.isArray(body.consumables)
         ? (body.consumables as Array<Record<string, unknown>>)
         : [];
+      if (rawConsumables.length > 0) requirePermission(ctx, 'inventory.adjust', branchId);
       const createdConsumables: RentalContractConsumableRecord[] = [];
       let consumablesTotalMinor = 0;
 
@@ -1298,6 +1455,9 @@ export const equipmentRentalModule: WorkerModule = {
               tax_ty_cd: string | null;
             }>()
             .catch(() => null);
+          if (!skuRow) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', 'Selected consumable SKU was not found in this business.');
+          }
           if (skuRow) {
             if (!line.item_name) itemName = skuRow.name;
             if (!line.unit) unit = skuRow.unit;
@@ -1600,13 +1760,14 @@ export const equipmentRentalModule: WorkerModule = {
           .prepare(
             `UPDATE rental_equipment
              SET status = ?, current_meter_reading = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
           .bind(
             nextEqStatus,
             Math.max(eq.current_meter_reading, checkoutMeter),
             nowIso,
             businessId,
+            branchId,
             eq.id
           )
       );
@@ -1641,10 +1802,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -1652,7 +1809,22 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-dispatch:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status !== 'RESERVED') {
         throw new GuardError(
           409,
@@ -1661,13 +1833,6 @@ export const equipmentRentalModule: WorkerModule = {
         );
       }
 
-      const eq = await env.DB
-        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, contract.equipment_id)
-        .first<RentalEquipmentRecord>();
-      if (!eq) {
-        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found.');
-      }
       if (eq.status === 'RENTED_OUT' || eq.status === 'MAINTENANCE' || eq.status === 'RETIRED') {
         throw new GuardError(
           409,
@@ -1685,7 +1850,7 @@ export const equipmentRentalModule: WorkerModule = {
       const addDepositMinor = Math.max(0, Math.trunc(Number(body.additional_deposit_minor ?? 0)));
       const depositMethod = parsePaymentMethod(body.deposit_method, contract.deposit_method);
 
-      const { policies } = await loadPolicyAndTax(env.DB, businessId);
+      const { policies } = await loadPolicyAndTax(env.DB, businessId, branchId, false);
       const depAcct =
         resolveEffectiveRentalPolicy(policies, {
           branch_id: contract.branch_id,
@@ -1741,15 +1906,15 @@ export const equipmentRentalModule: WorkerModule = {
                deposit_held_minor = ?,
                checkout_journal_id = COALESCE(?, checkout_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(checkoutMeter, nextDepositHeld, journalId, nowIso, businessId, contract.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(checkoutMeter, nextDepositHeld, journalId, nowIso, businessId, branchId, contract.id),
         env.DB.prepare(
           `UPDATE rental_equipment
            SET status = 'RENTED_OUT',
                current_meter_reading = ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(checkoutMeter, nowIso, businessId, eq.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(checkoutMeter, nowIso, businessId, branchId, eq.id),
         env.DB.prepare(
           `INSERT INTO rental_inspections (
             id, business_id, branch_id, contract_id, equipment_id, inspection_type, inspector_name,
@@ -1820,10 +1985,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -1831,35 +1992,46 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-extend:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status !== 'RESERVED' && contract.status !== 'ACTIVE_OUT') {
         throw new GuardError(409, 'INVALID_STATUS', 'Cannot extend a closed or cancelled contract.');
       }
 
-      const [eq, otherContractsRes, maintRes, { taxRules }] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, contract.equipment_id)
-          .first<RentalEquipmentRecord>(),
+      const [otherContractsRes, maintRes, { taxRules }] = await Promise.all([
         env.DB
           .prepare(
             `SELECT * FROM rental_contracts
-             WHERE business_id = ? AND equipment_id = ? AND status IN ('RESERVED', 'ACTIVE_OUT')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND status IN ('RESERVED', 'ACTIVE_OUT')
              LIMIT 100`
           )
-          .bind(businessId, contract.equipment_id)
+          .bind(businessId, branchId, contract.equipment_id)
           .all<RentalContractRecord>()
           .catch(() => ({ results: [] as RentalContractRecord[] })),
         env.DB
           .prepare(
             `SELECT * FROM rental_maintenance_logs
-             WHERE business_id = ? AND equipment_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS')
              LIMIT 50`
           )
-          .bind(businessId, contract.equipment_id)
+          .bind(businessId, branchId, contract.equipment_id)
           .all<RentalMaintenanceLogRecord>()
           .catch(() => ({ results: [] as RentalMaintenanceLogRecord[] })),
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchId, false),
       ]);
       if (!eq) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found.');
@@ -1938,7 +2110,7 @@ export const equipmentRentalModule: WorkerModule = {
           `UPDATE rental_contracts
            SET rate_unit = ?, rate_qty = ?, unit_rate_minor = ?, due_return_at = ?,
                rental_subtotal_minor = ?, tax_minor = ?, rental_total_minor = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextRateUnit,
           nextRateQty,
@@ -1949,6 +2121,7 @@ export const equipmentRentalModule: WorkerModule = {
           charge.total_minor,
           nowIso,
           businessId,
+          branchId,
           contract.id
         ),
         buildIdempotencyStatement(
@@ -1971,10 +2144,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -1982,13 +2151,30 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq || eq.branch_id !== branchId) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-consumables:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_STATUS', 'Cannot add consumables to a cancelled contract.');
       }
 
       await ensureRentalCoaAccounts(env.DB, businessId);
-      const { taxRules } = await loadPolicyAndTax(env.DB, businessId);
+      const { taxRules } = await loadPolicyAndTax(env.DB, businessId, branchId, false);
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
@@ -2021,6 +2207,9 @@ export const equipmentRentalModule: WorkerModule = {
             tax_ty_cd: string | null;
           }>()
           .catch(() => null);
+        if (!skuRow) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'Selected consumable SKU was not found in this business.');
+        }
         if (skuRow) {
           if (!itemName) itemName = skuRow.name;
           if (!body.unit) unit = skuRow.unit;
@@ -2101,6 +2290,7 @@ export const equipmentRentalModule: WorkerModule = {
           created_by: actorUid,
         });
         if (settledRes.journal) {
+          requirePermission(ctx, 'ledger.post', branchId);
           settledRes.journal.source_type = 'RENTAL_CONSUMABLE_SALE';
           const posted = await buildJournalStatementsForBusiness(
             env.DB,
@@ -2174,8 +2364,8 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE rental_contracts
            SET consumables_total_minor = consumables_total_minor + ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(calc.total_minor, nowIso, businessId, contract.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(calc.total_minor, nowIso, businessId, branchId, contract.id),
         buildIdempotencyStatement(
           env.DB,
           businessId,
@@ -2197,10 +2387,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -2208,7 +2394,23 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-return:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status !== 'ACTIVE_OUT' && contract.status !== 'RESERVED') {
         throw new GuardError(
           409,
@@ -2218,30 +2420,26 @@ export const equipmentRentalModule: WorkerModule = {
       }
 
       await ensureRentalCoaAccounts(env.DB, businessId);
-      const [eq, consRes, otherActiveRes, { policies, taxRules }] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, contract.equipment_id)
-          .first<RentalEquipmentRecord>(),
+      const [consRes, otherActiveRes, { policies, taxRules }] = await Promise.all([
         env.DB
           .prepare(
             `SELECT * FROM rental_contract_consumables
-             WHERE business_id = ? AND contract_id = ? AND settled = 0
+             WHERE business_id = ? AND branch_id = ? AND contract_id = ? AND settled = 0
              LIMIT 100`
           )
-          .bind(businessId, contract.id)
+          .bind(businessId, branchId, contract.id)
           .all<RentalContractConsumableRecord>()
           .catch(() => ({ results: [] as RentalContractConsumableRecord[] })),
         env.DB
           .prepare(
             `SELECT id, status FROM rental_contracts
-             WHERE business_id = ? AND equipment_id = ? AND id != ? AND status IN ('ACTIVE_OUT', 'RESERVED')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id != ? AND status IN ('ACTIVE_OUT', 'RESERVED')
              LIMIT 20`
           )
-          .bind(businessId, contract.equipment_id, contract.id)
+          .bind(businessId, branchId, contract.equipment_id, contract.id)
           .all<{ id: string; status: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; status: string }> })),
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchId, false),
       ]);
 
       if (!eq) {
@@ -2490,7 +2688,7 @@ export const equipmentRentalModule: WorkerModule = {
                payment_reference = COALESCE(?, payment_reference),
                settlement_journal_id = ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           actualReturnAt,
           returnMeter,
@@ -2504,13 +2702,14 @@ export const equipmentRentalModule: WorkerModule = {
           settlementJournalId,
           nowIso,
           businessId,
+          branchId,
           contract.id
         ),
         env.DB.prepare(
           `UPDATE rental_contract_consumables
            SET settled = 1, journal_id = COALESCE(journal_id, ?)
-           WHERE business_id = ? AND contract_id = ? AND settled = 0`
-        ).bind(settlementJournalId, businessId, contract.id),
+           WHERE business_id = ? AND branch_id = ? AND contract_id = ? AND settled = 0`
+        ).bind(settlementJournalId, businessId, branchId, contract.id),
         env.DB.prepare(
           `INSERT INTO rental_inspections (
             id, business_id, branch_id, contract_id, equipment_id, inspection_type, inspector_name,
@@ -2562,13 +2761,14 @@ export const equipmentRentalModule: WorkerModule = {
                condition_grade = ?,
                current_meter_reading = ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextEqStatus,
           conditionGrade,
           Math.max(eq.current_meter_reading, returnMeter),
           nowIso,
           businessId,
+          branchId,
           eq.id
         )
       );
@@ -2628,10 +2828,6 @@ export const equipmentRentalModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const contractId = params.id;
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const contract = await env.DB
         .prepare('SELECT * FROM rental_contracts WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, contractId)
@@ -2639,7 +2835,23 @@ export const equipmentRentalModule: WorkerModule = {
       if (!contract) {
         throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Rental contract not found.');
       }
-      requirePermission(ctx, 'sales.create', contract.branch_id);
+      const branchId = resolveBranchId(ctx, contract.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      if (contract.deposit_held_minor > 0) requirePermission(ctx, 'ledger.post', branchId);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, contract.equipment_id)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found in this branch.');
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-cancel:${contractId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (contract.status !== 'RESERVED') {
         throw new GuardError(
           409,
@@ -2653,13 +2865,13 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB
           .prepare(
             `SELECT id, status FROM rental_contracts
-             WHERE business_id = ? AND equipment_id = ? AND id != ? AND status IN ('ACTIVE_OUT', 'RESERVED')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id != ? AND status IN ('ACTIVE_OUT', 'RESERVED')
              LIMIT 20`
           )
-          .bind(businessId, contract.equipment_id, contract.id)
+          .bind(businessId, branchId, contract.equipment_id, contract.id)
           .all<{ id: string; status: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; status: string }> })),
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchId, false),
       ]);
 
       const nowIso = new Date().toISOString();
@@ -2719,14 +2931,14 @@ export const equipmentRentalModule: WorkerModule = {
                settlement_method = ?,
                settlement_journal_id = COALESCE(?, settlement_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(refundMethod, refundJournalId, nowIso, businessId, contract.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(refundMethod, refundJournalId, nowIso, businessId, branchId, contract.id),
         env.DB.prepare(
           `UPDATE rental_equipment
            SET status = CASE WHEN status = 'RESERVED' THEN ? ELSE status END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nextEqStatus, nowIso, businessId, contract.equipment_id)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nextEqStatus, nowIso, businessId, branchId, eq.id)
       );
 
       const result = {
@@ -2757,10 +2969,6 @@ export const equipmentRentalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const equipmentId = cleanText(body.equipment_id, 64);
       if (!equipmentId) {
         throw new GuardError(400, 'MISSING_EQUIPMENT', 'equipment_id is required.');
@@ -2773,7 +2981,22 @@ export const equipmentRentalModule: WorkerModule = {
       if (!eq) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found.');
       }
-      requirePermission(ctx, 'inventory.manage', eq.branch_id);
+      const branchId = resolveBranchId(ctx, eq.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const contractId = cleanText(body.contract_id, 64);
+      if (contractId) {
+        const contract = await env.DB.prepare(
+          'SELECT id FROM rental_contracts WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, equipmentId, contractId).first<{ id: string }>();
+        if (!contract) throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Linked rental contract not found in this branch.');
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `meter-log:${equipmentId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const readingVal = Math.max(0, Number(body.reading_value ?? eq.current_meter_reading));
       const deltaVal = Math.max(0, Number((readingVal - eq.current_meter_reading).toFixed(2)));
@@ -2787,7 +3010,7 @@ export const equipmentRentalModule: WorkerModule = {
         business_id: businessId,
         branch_id: eq.branch_id,
         equipment_id: eq.id,
-        contract_id: cleanText(body.contract_id, 64),
+        contract_id: contractId,
         reading_value: readingVal,
         delta_value: deltaVal,
         source: 'MANUAL',
@@ -2821,8 +3044,8 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE rental_equipment
            SET current_meter_reading = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(Math.max(eq.current_meter_reading, readingVal), nowIso, businessId, eq.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(Math.max(eq.current_meter_reading, readingVal), nowIso, businessId, branchId, eq.id),
         buildIdempotencyStatement(
           env.DB,
           businessId,
@@ -2842,36 +3065,67 @@ export const equipmentRentalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      await ensureRentalCoaAccounts(env.DB, businessId);
       const existingId = cleanText(body.id, 64);
       const existingMaint = existingId
         ? await env.DB
-            .prepare('SELECT * FROM rental_maintenance_logs WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, existingId)
+            .prepare('SELECT * FROM rental_maintenance_logs WHERE id = ? LIMIT 1')
+            .bind(existingId)
             .first<RentalMaintenanceLogRecord>()
-            .catch(() => null)
         : null;
+      if (existingMaint && existingMaint.business_id !== businessId) {
+        throw new GuardError(404, 'MAINTENANCE_NOT_FOUND', 'Maintenance record not found.');
+      }
 
       const equipmentId = cleanText(body.equipment_id, 64) || existingMaint?.equipment_id || '';
       if (!equipmentId) {
         throw new GuardError(400, 'MISSING_EQUIPMENT', 'equipment_id is required.');
       }
 
-      const [eq, { taxRules }] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, equipmentId)
-          .first<RentalEquipmentRecord>(),
-        loadPolicyAndTax(env.DB, businessId),
-      ]);
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, equipmentId)
+        .first<RentalEquipmentRecord>();
       if (!eq) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found.');
       }
-      requirePermission(ctx, 'inventory.manage', eq.branch_id);
+      const branchId = resolveBranchId(ctx, eq.branch_id);
+      if (existingMaint && existingMaint.branch_id !== branchId) {
+        try {
+          resolveBranchId(ctx, existingMaint.branch_id);
+        } catch {
+          throw new GuardError(404, 'MAINTENANCE_NOT_FOUND', 'Maintenance record not found in this branch.');
+        }
+        throw new GuardError(409, 'MAINTENANCE_BRANCH_CONFLICT', 'Maintenance records cannot be reassigned between branches.');
+      }
+      if (existingMaint && existingMaint.equipment_id !== eq.id) {
+        throw new GuardError(409, 'MAINTENANCE_EQUIPMENT_CONFLICT', 'Maintenance record must remain linked to its original equipment unit.');
+      }
+      requirePermission(ctx, 'inventory.adjust', branchId);
+
+      const contractId = cleanText(body.contract_id, 64) ?? existingMaint?.contract_id ?? null;
+      const requestedMaintenanceStatus = String(body.status || existingMaint?.status || 'SCHEDULED').trim().toUpperCase();
+      const requestedMaintenanceCost = Math.max(0, Math.trunc(Number(body.parts_cost_minor ?? existingMaint?.parts_cost_minor ?? 0))) +
+        Math.max(0, Math.trunc(Number(body.labor_cost_minor ?? existingMaint?.labor_cost_minor ?? 0)));
+      if (requestedMaintenanceStatus === 'COMPLETED' && requestedMaintenanceCost > 0) {
+        requirePermission(ctx, 'ledger.post', branchId);
+      }
+      if (contractId) {
+        const contract = await env.DB.prepare(
+          'SELECT id FROM rental_contracts WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, equipmentId, contractId).first<{ id: string }>();
+        if (!contract) throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Linked rental contract not found in this branch.');
+      }
+
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `maintenance:${existingId || equipmentId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
+      await ensureRentalCoaAccounts(env.DB, businessId);
+      const { taxRules } = await loadPolicyAndTax(env.DB, businessId, branchId, false);
 
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
@@ -2947,6 +3201,8 @@ export const equipmentRentalModule: WorkerModule = {
       const transitioningToCompleted =
         nextStatus === 'COMPLETED' && existingMaint?.status !== 'COMPLETED';
 
+      if (transitioningToCompleted && totalCostMinor > 0) requirePermission(ctx, 'ledger.post', branchId);
+
       if (transitioningToCompleted && totalCostMinor > 0 && !journalId) {
         try {
           const built = buildRentalMaintenanceJournalInput({
@@ -3018,7 +3274,7 @@ export const equipmentRentalModule: WorkerModule = {
         business_id: businessId,
         branch_id: eq.branch_id,
         equipment_id: eq.id,
-        contract_id: cleanText(body.contract_id, 64) ?? existingMaint?.contract_id ?? null,
+        contract_id: contractId,
         maintenance_type: maintenanceType,
         description,
         vendor_name: vendorName,
@@ -3108,7 +3364,7 @@ export const equipmentRentalModule: WorkerModule = {
                next_maintenance_meter = COALESCE(?, next_maintenance_meter),
                next_maintenance_date = COALESCE(?, next_maintenance_date),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextEqStatus,
           nextStatus,
@@ -3117,6 +3373,7 @@ export const equipmentRentalModule: WorkerModule = {
           nextStatus === 'COMPLETED' ? nextDueDate : null,
           nowIso,
           businessId,
+          branchId,
           eq.id
         ),
         buildIdempotencyStatement(

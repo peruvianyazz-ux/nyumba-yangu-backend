@@ -39,6 +39,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -65,6 +66,12 @@ function genCode(prefix: string): string {
   return `${prefix}-${stamp}-${rand}`;
 }
 
+function scopeBookshopIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const op = (cleanText(operation, 160) || 'operation').replace(/[^a-zA-Z0-9:_-]/g, '_');
+  const branch = (cleanText(branchId, 48) || 'main').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `bookshop:${op}:${branch}:${rawKey}`;
+}
+
 function handleDomainError(err: unknown): never {
   if (err instanceof BookshopDomainError) {
     throw new GuardError(err.status, err.code, err.message);
@@ -76,115 +83,6 @@ const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set(['cash', 'mpesa', 'ba
 function parsePaymentMethod(val: unknown, fallback: BookshopPaymentMethod = 'mpesa'): BookshopPaymentMethod {
   const s = String(val || fallback).trim().toLowerCase();
   return VALID_PAYMENT_METHODS.has(s) ? (s as BookshopPaymentMethod) : fallback;
-}
-
-const VALID_POLICY_KEYS: ReadonlySet<BookshopPolicyRuleKey> = new Set([
-  'STATIONERY_TAX_RATE_BPS',
-  'TEXTBOOK_TAX_RATE_BPS',
-  'CONSIGNMENT_DEFAULT_FEE_BPS',
-  'SCHOOL_ORDER_MIN_DEPOSIT_BPS',
-  'TERM_1_PEAK_START_MMDD',
-  'TERM_2_PEAK_START_MMDD',
-  'TERM_3_PEAK_START_MMDD',
-  'OBSOLESCENCE_WRITEDOWN_BPS',
-]);
-
-const VALID_STATIONERY_CATEGORIES: ReadonlySet<StationeryCategory> = new Set([
-  'EXERCISE_BOOKS',
-  'WRITING_INSTRUMENTS',
-  'GEOMETRY_MATH',
-  'LAB_ART',
-  'BAGS_LUNCHBOXES',
-  'OFFICE_PAPER',
-  'OTHER',
-]);
-
-async function ensureBookshopCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
-  const nowIso = new Date().toISOString();
-  const accts: Array<[string, string, string, string, string, string]> = [
-    ['1210', 'Textbooks, Uniforms & Stationery Stock', 'ASSET', 'DEBIT', '1300', 'inventory'],
-    ['2015', 'Publisher Consignment Payable', 'LIABILITY', 'CREDIT', '2010', 'consignment_payable'],
-    ['2310', 'School Term Book-List Deposits Held', 'LIABILITY', 'CREDIT', '2300', 'deposit'],
-    ['4025', 'Bulk Institutional & Term Supply Sales', 'REVENUE', 'CREDIT', '4020', 'operating_revenue'],
-    ['5105', 'Edition Obsolescence, Breakage & Shrinkage Loss', 'EXPENSE', 'DEBIT', '5005', 'cogs'],
-  ];
-  await runBatches(
-    db,
-    accts.map(([code, name, acctType, side, parentCode, subtype]) =>
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO coa_accounts (
-            business_id, account_code, name, account_type, normal_side, normal_balance,
-            parent_code, level, subtype, vertical_tag, is_system, active, is_postable, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 3, ?, 'school', 1, 1, 1, ?, ?)`
-        )
-        .bind(businessId, code, name, acctType, side, side, parentCode, subtype, nowIso, nowIso)
-    )
-  ).catch(() => undefined);
-}
-
-async function ensureBookshopPolicySeeds(
-  db: Env['DB'],
-  businessId: string,
-  actorUid: string
-): Promise<BookshopPolicyRuleRecord[]> {
-  const existing = await db
-    .prepare(
-      `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
-              effective_to, verification_status, notes, created_by, created_at, updated_at
-       FROM bookshop_policy_rules
-       WHERE business_id = ?
-       ORDER BY effective_from DESC
-       LIMIT 80`
-    )
-    .bind(businessId)
-    .all<BookshopPolicyRuleRecord>()
-    .catch(() => ({ results: [] as BookshopPolicyRuleRecord[] }));
-
-  if ((existing.results || []).length > 0) {
-    return existing.results || [];
-  }
-
-  const nowIso = new Date().toISOString();
-  const defaults: Array<[string, BookshopPolicyRuleKey, number, string, string]> = [
-    [`${businessId}_sch_stat_vat`, 'STATIONERY_TAX_RATE_BPS', 1600, 'bps', 'Default Kenya VAT rate on stationery/supplies (1600 bps) - verify KRA regime before filing (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_book_vat`, 'TEXTBOOK_TAX_RATE_BPS', 0, 'bps', 'Default tax rate on printed textbooks (0 bps) - verify KRA VAT Act schedule (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_cons_fee`, 'CONSIGNMENT_DEFAULT_FEE_BPS', 2000, 'bps', 'Default consignment commission margin in bps (2000 = 20%) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_ord_dep`, 'SCHOOL_ORDER_MIN_DEPOSIT_BPS', 4000, 'bps', 'Recommended minimum school bulk order deposit (4000 = 40%) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_t1_mmdd`, 'TERM_1_PEAK_START_MMDD', 1215, 'mmdd', 'Term 1 back-to-school stock surge marker (Dec 15) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_t2_mmdd`, 'TERM_2_PEAK_START_MMDD', 415, 'mmdd', 'Term 2 opening peak marker (Apr 15) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_t3_mmdd`, 'TERM_3_PEAK_START_MMDD', 815, 'mmdd', 'Term 3 opening peak marker (Aug 15) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_obs_bps`, 'OBSOLESCENCE_WRITEDOWN_BPS', 10000, 'bps', 'Default obsolescence write-down proportion in bps (10000 = 100%) (NEEDS_VERIFICATION).'],
-  ];
-
-  await runBatches(
-    db,
-    defaults.map(([id, key, val, unit, notes]) =>
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO bookshop_policy_rules (
-            id, business_id, branch_id, rule_key, value_int, unit, effective_from,
-            verification_status, notes, created_by, created_at, updated_at
-          ) VALUES (?, ?, 'main', ?, ?, ?, '1970-01-01', 'NEEDS_VERIFICATION', ?, ?, ?, ?)`
-        )
-        .bind(id, businessId, key, val, unit, notes, actorUid, nowIso, nowIso)
-    )
-  ).catch(() => undefined);
-
-  const reseeded = await db
-    .prepare(
-      `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
-              effective_to, verification_status, notes, created_by, created_at, updated_at
-       FROM bookshop_policy_rules
-       WHERE business_id = ?
-       ORDER BY effective_from DESC
-       LIMIT 80`
-    )
-    .bind(businessId)
-    .all<BookshopPolicyRuleRecord>()
-    .catch(() => ({ results: [] as BookshopPolicyRuleRecord[] }));
-
-  return reseeded.results || [];
 }
 
 function mapIsbnRow(row: Record<string, unknown>): IsbnCatalogueRecord {
@@ -223,9 +121,180 @@ function mapIsbnRow(row: Record<string, unknown>): IsbnCatalogueRecord {
   };
 }
 
-async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: string) {
+const VALID_POLICY_KEYS: ReadonlySet<BookshopPolicyRuleKey> = new Set([
+  'STATIONERY_TAX_RATE_BPS',
+  'TEXTBOOK_TAX_RATE_BPS',
+  'CONSIGNMENT_DEFAULT_FEE_BPS',
+  'SCHOOL_ORDER_MIN_DEPOSIT_BPS',
+  'TERM_1_PEAK_START_MMDD',
+  'TERM_2_PEAK_START_MMDD',
+  'TERM_3_PEAK_START_MMDD',
+  'OBSOLESCENCE_WRITEDOWN_BPS',
+]);
+
+const VALID_STATIONERY_CATEGORIES: ReadonlySet<StationeryCategory> = new Set([
+  'EXERCISE_BOOKS',
+  'WRITING_INSTRUMENTS',
+  'GEOMETRY_MATH',
+  'LAB_ART',
+  'BAGS_LUNCHBOXES',
+  'OFFICE_PAPER',
+  'OTHER',
+]);
+
+function requireBookshopConsolidatedScope(ctx: Parameters<typeof resolveConsolidatedOrBranchScope>[0]): void {
+  if (resolveConsolidatedOrBranchScope(ctx, undefined) !== '__consolidated__') {
+    throw new GuardError(403, 'FORBIDDEN', 'The ISBN catalogue and its stock balance are business-wide; consolidated access is required.');
+  }
+}
+
+async function assertBookshopStationeryInBranch(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  itemId: string
+): Promise<void> {
+  const row = await db.prepare(
+    'SELECT id FROM bookshop_stationery_items WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+  ).bind(businessId, branchId, itemId).first<{ id: string }>();
+  if (!row) throw new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found in this branch.');
+}
+
+async function assertBookshopConsignmentInBranch(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  batchId: string
+): Promise<ConsignmentBatchRecord> {
+  const row = await db.prepare(
+    'SELECT * FROM bookshop_consignment_batches WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+  ).bind(businessId, branchId, batchId).first<ConsignmentBatchRecord>();
+  if (!row) throw new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found in this branch.');
+  return row;
+}
+
+async function assertBookshopIsbnExists(
+  db: Env['DB'],
+  businessId: string,
+  entryId: string
+): Promise<void> {
+  const row = await db.prepare(
+    'SELECT id FROM bookshop_isbn_catalogue WHERE business_id = ? AND id = ? LIMIT 1'
+  ).bind(businessId, entryId).first<{ id: string }>();
+  if (!row) throw new GuardError(404, 'ISBN_NOT_FOUND', 'ISBN entry not found in this business catalogue.');
+}
+
+async function ensureBookshopCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const accts: Array<[string, string, string, string, string, string]> = [
+    ['1210', 'Textbooks, Uniforms & Stationery Stock', 'ASSET', 'DEBIT', '1300', 'inventory'],
+    ['2015', 'Publisher Consignment Payable', 'LIABILITY', 'CREDIT', '2010', 'consignment_payable'],
+    ['2310', 'School Term Book-List Deposits Held', 'LIABILITY', 'CREDIT', '2300', 'deposit'],
+    ['4025', 'Bulk Institutional & Term Supply Sales', 'REVENUE', 'CREDIT', '4020', 'operating_revenue'],
+    ['5105', 'Edition Obsolescence, Breakage & Shrinkage Loss', 'EXPENSE', 'DEBIT', '5005', 'cogs'],
+  ];
+  await runBatches(
+    db,
+    accts.map(([code, name, acctType, side, parentCode, subtype]) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO coa_accounts (
+            business_id, account_code, name, account_type, normal_side, normal_balance,
+            parent_code, level, subtype, vertical_tag, is_system, active, is_postable, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 3, ?, 'school', 1, 1, 1, ?, ?)`
+        )
+        .bind(businessId, code, name, acctType, side, side, parentCode, subtype, nowIso, nowIso)
+    )
+  ).catch(() => undefined);
+}
+
+async function ensureBookshopPolicySeeds(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string
+): Promise<BookshopPolicyRuleRecord[]> {
+  const nowIso = new Date().toISOString();
+  const defaults: Array<[string, BookshopPolicyRuleKey, number, string, string]> = [
+    [`${businessId}_sch_stat_vat`, 'STATIONERY_TAX_RATE_BPS', 1600, 'bps', 'Default Kenya VAT rate on stationery/supplies (1600 bps) - verify KRA regime before filing (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_book_vat`, 'TEXTBOOK_TAX_RATE_BPS', 0, 'bps', 'Default tax rate on printed textbooks (0 bps) - verify KRA VAT Act schedule (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_cons_fee`, 'CONSIGNMENT_DEFAULT_FEE_BPS', 2000, 'bps', 'Default consignment commission margin in bps (2000 = 20%) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_ord_dep`, 'SCHOOL_ORDER_MIN_DEPOSIT_BPS', 4000, 'bps', 'Recommended minimum school bulk order deposit (4000 = 40%) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_t1_mmdd`, 'TERM_1_PEAK_START_MMDD', 1215, 'mmdd', 'Term 1 back-to-school stock surge marker (Dec 15) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_t2_mmdd`, 'TERM_2_PEAK_START_MMDD', 415, 'mmdd', 'Term 2 opening peak marker (Apr 15) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_t3_mmdd`, 'TERM_3_PEAK_START_MMDD', 815, 'mmdd', 'Term 3 opening peak marker (Aug 15) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_obs_bps`, 'OBSOLESCENCE_WRITEDOWN_BPS', 10000, 'bps', 'Default obsolescence write-down proportion in bps (10000 = 100%) (NEEDS_VERIFICATION).'],
+  ];
+  const existing = await db
+    .prepare(
+      `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+              effective_to, verification_status, notes, created_by, created_at, updated_at
+       FROM bookshop_policy_rules
+       WHERE business_id = ?
+       ORDER BY effective_from DESC
+       LIMIT 120`
+    )
+    .bind(businessId)
+    .all<BookshopPolicyRuleRecord>()
+    .catch(() => ({ results: [] as BookshopPolicyRuleRecord[] }));
+  const mainKeys = new Set((existing.results || []).filter((row) => row.branch_id === 'main').map((row) => row.rule_key));
+  const seedStatements = defaults
+    .filter(([, ruleKey]) => !mainKeys.has(ruleKey))
+    .map(([id, ruleKey, valueInt, unit, notes]) =>
+      db.prepare(
+        `INSERT OR IGNORE INTO bookshop_policy_rules (
+          id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+          verification_status, notes, created_by, created_at, updated_at
+        ) VALUES (?, ?, 'main', ?, ?, ?, '1970-01-01', 'NEEDS_VERIFICATION', ?, ?, ?, ?)`
+      ).bind(id, businessId, ruleKey, valueInt, unit, notes, actorUid, nowIso, nowIso)
+    );
+  if (seedStatements.length) await runBatches(db, seedStatements);
+  const refreshed = await db
+    .prepare(
+      `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+              effective_to, verification_status, notes, created_by, created_at, updated_at
+       FROM bookshop_policy_rules
+       WHERE business_id = ?
+       ORDER BY effective_from DESC
+       LIMIT 120`
+    )
+    .bind(businessId)
+    .all<BookshopPolicyRuleRecord>()
+    .catch(() => ({ results: [] as BookshopPolicyRuleRecord[] }));
+  return refreshed.results || [];
+}
+
+async function loadBookshopPolicyRules(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchId: string,
+  allowGlobalSeed: boolean
+): Promise<BookshopPolicyRuleRecord[]> {
+  if (allowGlobalSeed) return ensureBookshopPolicySeeds(db, businessId, actorUid);
+  const result = await db
+    .prepare(
+      `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+              effective_to, verification_status, notes, created_by, created_at, updated_at
+       FROM bookshop_policy_rules
+       WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+       ORDER BY effective_from DESC
+       LIMIT 120`
+    )
+    .bind(businessId, branchId)
+    .all<BookshopPolicyRuleRecord>()
+    .catch(() => ({ results: [] as BookshopPolicyRuleRecord[] }));
+  return result.results || [];
+}
+
+async function loadBookshopState(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchFilter: string | null
+) {
+  const scopedParams = branchFilter ? [businessId, branchFilter] : [businessId];
   const [
-    policies,
+    allPolicies,
     importBatchesRes,
     isbnRes,
     coursesRes,
@@ -239,57 +308,86 @@ async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: st
     skusRes,
     branchesRes,
   ] = await Promise.all([
-    ensureBookshopPolicySeeds(db, businessId, actorUid),
+    branchFilter
+      ? db.prepare(`SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+              effective_to, verification_status, notes, created_by, created_at, updated_at
+         FROM bookshop_policy_rules
+         WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+         ORDER BY effective_from DESC LIMIT 120`)
+          .bind(businessId, branchFilter)
+          .all<BookshopPolicyRuleRecord>()
+          .then((result) => result.results || [])
+          .catch(() => [] as BookshopPolicyRuleRecord[])
+      : ensureBookshopPolicySeeds(db, businessId, actorUid),
     db
-      .prepare('SELECT * FROM bookshop_import_batches WHERE business_id = ? ORDER BY created_at DESC LIMIT 40')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_import_batches WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY created_at DESC LIMIT 40`)
+      .bind(...scopedParams)
       .all<BookshopImportBatchRecord>()
       .catch(() => ({ results: [] as BookshopImportBatchRecord[] })),
+    // ISBN metadata and its stock balance form one business-wide catalogue in this schema
+    // (UNIQUE business_id + isbn_13); keep it visible across branches.
     db
       .prepare('SELECT * FROM bookshop_isbn_catalogue WHERE business_id = ? ORDER BY updated_at DESC LIMIT 400')
       .bind(businessId)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
-      .prepare('SELECT * FROM bookshop_course_catalogues WHERE business_id = ? ORDER BY updated_at DESC LIMIT 120')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_course_catalogues WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY updated_at DESC LIMIT 120`)
+      .bind(...scopedParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
-      .prepare('SELECT * FROM bookshop_course_catalogue_items WHERE business_id = ? ORDER BY created_at ASC LIMIT 400')
-      .bind(businessId)
+      .prepare(`SELECT i.* FROM bookshop_course_catalogue_items i
+        INNER JOIN bookshop_course_catalogues c
+          ON c.business_id = i.business_id AND c.id = i.catalogue_id
+        WHERE i.business_id = ? ${branchFilter ? 'AND c.branch_id = ?' : ''}
+        ORDER BY i.created_at ASC LIMIT 400`)
+      .bind(...scopedParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
-      .prepare('SELECT * FROM bookshop_stationery_items WHERE business_id = ? ORDER BY updated_at DESC LIMIT 300')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_stationery_items WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY updated_at DESC LIMIT 300`)
+      .bind(...scopedParams)
       .all<StationeryItemRecord>()
       .catch(() => ({ results: [] as StationeryItemRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_consignment_batches WHERE business_id = ? ORDER BY received_date DESC, created_at DESC LIMIT 150')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_consignment_batches WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY received_date DESC, created_at DESC LIMIT 150`)
+      .bind(...scopedParams)
       .all<ConsignmentBatchRecord>()
       .catch(() => ({ results: [] as ConsignmentBatchRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_consignment_events WHERE business_id = ? ORDER BY event_date DESC, created_at DESC LIMIT 200')
-      .bind(businessId)
+      .prepare(`SELECT e.* FROM bookshop_consignment_events e
+        INNER JOIN bookshop_consignment_batches b
+          ON b.business_id = e.business_id AND b.id = e.batch_id
+        WHERE e.business_id = ? ${branchFilter ? 'AND b.branch_id = ?' : ''}
+        ORDER BY e.event_date DESC, e.created_at DESC LIMIT 200`)
+      .bind(...scopedParams)
       .all<ConsignmentEventRecord>()
       .catch(() => ({ results: [] as ConsignmentEventRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_consignment_settlements WHERE business_id = ? ORDER BY settlement_date DESC, created_at DESC LIMIT 120')
-      .bind(businessId)
+      .prepare(`SELECT s.* FROM bookshop_consignment_settlements s
+        INNER JOIN bookshop_consignment_batches b
+          ON b.business_id = s.business_id AND b.id = s.batch_id
+        WHERE s.business_id = ? ${branchFilter ? 'AND b.branch_id = ?' : ''}
+        ORDER BY s.settlement_date DESC, s.created_at DESC LIMIT 120`)
+      .bind(...scopedParams)
       .all<ConsignmentSettlementRecord>()
       .catch(() => ({ results: [] as ConsignmentSettlementRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_school_orders WHERE business_id = ? ORDER BY quote_date DESC, created_at DESC LIMIT 150')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_school_orders WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY quote_date DESC, created_at DESC LIMIT 150`)
+      .bind(...scopedParams)
       .all<SchoolOrderRecord>()
       .catch(() => ({ results: [] as SchoolOrderRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_school_order_lines WHERE business_id = ? ORDER BY line_no ASC LIMIT 500')
-      .bind(businessId)
+      .prepare(`SELECT l.* FROM bookshop_school_order_lines l
+        INNER JOIN bookshop_school_orders o
+          ON o.business_id = l.business_id AND o.id = l.order_id
+        WHERE l.business_id = ? ${branchFilter ? 'AND o.branch_id = ?' : ''}
+        ORDER BY l.line_no ASC LIMIT 500`)
+      .bind(...scopedParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
+    // vendor_skus is the shared business-wide SKU catalogue; total_stock_qty is its aggregate balance.
     db
       .prepare(
         `SELECT id, sku_code, name, category, unit, sell_price_minor, cost_price_minor, total_stock_qty
@@ -311,12 +409,15 @@ async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: st
       }>()
       .catch(() => ({ results: [] })),
     db
-      .prepare('SELECT id, name, branch_code FROM branches WHERE business_id = ? ORDER BY name ASC LIMIT 40')
-      .bind(businessId)
+      .prepare(`SELECT id, name, branch_code FROM branches WHERE business_id = ? ${branchFilter ? 'AND id = ?' : ''} ORDER BY name ASC LIMIT 40`)
+      .bind(...scopedParams)
       .all<{ id: string; name: string; branch_code?: string }>()
       .catch(() => ({ results: [] })),
   ]);
 
+  const policies = branchFilter
+    ? (allPolicies || []).filter((rule) => rule.branch_id === branchFilter || rule.branch_id === 'main' || rule.branch_id === '*')
+    : allPolicies || [];
   const isbnEntries = (isbnRes.results || []).map(mapIsbnRow);
   const stationeryItems = stationeryRes.results || [];
   const consignmentBatches = consBatchesRes.results || [];
@@ -346,56 +447,56 @@ async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: st
     itemsByCatalogue.set(catId, list);
   }
 
-  const courses: CourseCatalogueRecord[] = (coursesRes.results || []).map((c) => ({
-    id: String(c.id),
-    business_id: String(c.business_id),
-    branch_id: String(c.branch_id || 'main'),
-    catalogue_code: String(c.catalogue_code),
-    title: String(c.title),
-    school_name: c.school_name ? String(c.school_name) : null,
-    academic_level: normalizeAcademicLevel(c.academic_level),
-    class_or_course_name: String(c.class_or_course_name),
-    term_label: String(c.term_label || 'Term 1'),
-    academic_year: String(c.academic_year || '2026'),
-    student_headcount_est: Number(c.student_headcount_est || 30),
-    notes: c.notes ? String(c.notes) : null,
-    active: Number(c.active || 1) === 1,
-    created_by: c.created_by ? String(c.created_by) : null,
-    created_at: String(c.created_at),
-    updated_at: String(c.updated_at),
-    items: itemsByCatalogue.get(String(c.id)) || [],
+  const courses: CourseCatalogueRecord[] = (coursesRes.results || []).map((course) => ({
+    id: String(course.id),
+    business_id: String(course.business_id),
+    branch_id: String(course.branch_id || 'main'),
+    catalogue_code: String(course.catalogue_code),
+    title: String(course.title),
+    school_name: course.school_name ? String(course.school_name) : null,
+    academic_level: normalizeAcademicLevel(course.academic_level),
+    class_or_course_name: String(course.class_or_course_name),
+    term_label: String(course.term_label || 'Term 1'),
+    academic_year: String(course.academic_year || '2026'),
+    student_headcount_est: Number(course.student_headcount_est || 30),
+    notes: course.notes ? String(course.notes) : null,
+    active: Number(course.active || 1) === 1,
+    created_by: course.created_by ? String(course.created_by) : null,
+    created_at: String(course.created_at),
+    updated_at: String(course.updated_at),
+    items: itemsByCatalogue.get(String(course.id)) || [],
   }));
 
   const linesByOrder = new Map<string, SchoolOrderLineRecord[]>();
-  for (const l of orderLinesRes.results || []) {
-    const ordId = String(l.order_id);
-    const list = linesByOrder.get(ordId) || [];
+  for (const line of orderLinesRes.results || []) {
+    const orderId = String(line.order_id);
+    const list = linesByOrder.get(orderId) || [];
     list.push({
-      id: String(l.id),
-      business_id: String(l.business_id),
-      order_id: ordId,
-      line_no: Number(l.line_no || 1),
-      item_kind: String(l.item_kind) === 'STATIONERY' ? 'STATIONERY' : 'ISBN_BOOK',
-      isbn_entry_id: l.isbn_entry_id ? String(l.isbn_entry_id) : null,
-      stationery_item_id: l.stationery_item_id ? String(l.stationery_item_id) : null,
-      isbn_13: l.isbn_13 ? String(l.isbn_13) : null,
-      description: String(l.description),
-      qty_ordered: Number(l.qty_ordered || 1),
-      qty_delivered: Number(l.qty_delivered || 0),
-      unit_price_minor: Number(l.unit_price_minor || 0),
-      unit_cost_minor: Number(l.unit_cost_minor || 0),
-      tax_rate_bps: Number(l.tax_rate_bps || 0),
-      line_tax_minor: Number(l.line_tax_minor || 0),
-      line_total_minor: Number(l.line_total_minor || 0),
-      is_consignment: Number(l.is_consignment || 0) === 1,
-      consignment_batch_id: l.consignment_batch_id ? String(l.consignment_batch_id) : null,
+      id: String(line.id),
+      business_id: String(line.business_id),
+      order_id: orderId,
+      line_no: Number(line.line_no || 1),
+      item_kind: String(line.item_kind) === 'STATIONERY' ? 'STATIONERY' : 'ISBN_BOOK',
+      isbn_entry_id: line.isbn_entry_id ? String(line.isbn_entry_id) : null,
+      stationery_item_id: line.stationery_item_id ? String(line.stationery_item_id) : null,
+      isbn_13: line.isbn_13 ? String(line.isbn_13) : null,
+      description: String(line.description),
+      qty_ordered: Number(line.qty_ordered || 1),
+      qty_delivered: Number(line.qty_delivered || 0),
+      unit_price_minor: Number(line.unit_price_minor || 0),
+      unit_cost_minor: Number(line.unit_cost_minor || 0),
+      tax_rate_bps: Number(line.tax_rate_bps || 0),
+      line_tax_minor: Number(line.line_tax_minor || 0),
+      line_total_minor: Number(line.line_total_minor || 0),
+      is_consignment: Number(line.is_consignment || 0) === 1,
+      consignment_batch_id: line.consignment_batch_id ? String(line.consignment_batch_id) : null,
     });
-    linesByOrder.set(ordId, list);
+    linesByOrder.set(orderId, list);
   }
 
-  const schoolOrders: SchoolOrderRecord[] = (ordersRes.results || []).map((o) => ({
-    ...o,
-    lines: linesByOrder.get(o.id) || [],
+  const schoolOrders: SchoolOrderRecord[] = (ordersRes.results || []).map((order) => ({
+    ...order,
+    lines: linesByOrder.get(order.id) || [],
   }));
 
   const report = computeBookshopReport({
@@ -431,11 +532,13 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.get('/api/v2/school-bookshop/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const actorUid = effectiveActorUid(ctx);
       await ensureBookshopCoaAccounts(env.DB, businessId);
-      const state = await loadBookshopState(env.DB, businessId, actorUid);
+      const state = await loadBookshopState(env.DB, businessId, actorUid, branchFilter);
       return jsonResponse({ ok: true, business_id: businessId, ...state });
     });
 
@@ -444,12 +547,19 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
+      requirePermission(ctx, 'branches.manage', branchId);
+      const id = cleanText(body.id, 64) || nextId('schpol');
+      const idemKey = scopeBookshopIdempotencyKey(`policies:${cleanText(body.id, 64) || 'create'}`, branchId, requireIdempotencyKey(request, body));
+      const existingPolicy = await env.DB.prepare(
+        'SELECT business_id, branch_id FROM bookshop_policy_rules WHERE id = ? LIMIT 1'
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingPolicy && (existingPolicy.business_id !== businessId || existingPolicy.branch_id !== branchId)) {
+        throw new GuardError(409, 'POLICY_ID_SCOPE_CONFLICT', 'Policy ID is already assigned to another business or branch.');
+      }
+      if (existingPolicy) resolveBranchId(ctx, existingPolicy.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -468,7 +578,6 @@ export const schoolBookshopModule: WorkerModule = {
           ? 'NEEDS_VERIFICATION'
           : 'VERIFIED';
       const nowIso = new Date().toISOString();
-      const id = cleanText(body.id, 64) || nextId('schpol');
       const unit = cleanText(body.unit, 20) || 'bps';
       const effectiveFrom = cleanText(body.effective_from, 16) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 16);
@@ -506,7 +615,9 @@ export const schoolBookshopModule: WorkerModule = {
               effective_to = excluded.effective_to,
               verification_status = excluded.verification_status,
               notes = excluded.notes,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE bookshop_policy_rules.business_id = excluded.business_id
+              AND bookshop_policy_rules.branch_id = excluded.branch_id`
           )
           .bind(
             policy.id,
@@ -534,11 +645,12 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/isbn/import', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireBookshopConsolidatedScope(ctx);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeBookshopIdempotencyKey('isbn-import', branchId, requireIdempotencyKey(request, body));
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
@@ -726,15 +838,11 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/isbn/entry', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      requireBookshopConsolidatedScope(ctx);
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const entryId = cleanText(body.id, 64);
       if (!entryId) {
         throw new GuardError(
@@ -744,6 +852,7 @@ export const schoolBookshopModule: WorkerModule = {
         );
       }
 
+      const idemKey = scopeBookshopIdempotencyKey(`isbn-entry:${entryId}`, '__consolidated__', rawIdemKey);
       const existing = await env.DB
         .prepare('SELECT * FROM bookshop_isbn_catalogue WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, entryId)
@@ -751,6 +860,8 @@ export const schoolBookshopModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'ISBN_NOT_FOUND', `ISBN entry '${entryId}' not found.`);
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const current = mapIsbnRow(existing);
       const obsStatus = body.obsolescence_status
@@ -787,7 +898,7 @@ export const schoolBookshopModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const updated: IsbnCatalogueRecord = {
         ...current,
-        branch_id: branchId,
+        branch_id: current.branch_id,
         academic_level: body.academic_level ? normalizeAcademicLevel(body.academic_level) : current.academic_level,
         cbc_grade: cleanText(body.cbc_grade, 60) || current.cbc_grade,
         edition: cleanText(body.edition, 80) || current.edition,
@@ -847,11 +958,8 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      requireBookshopConsolidatedScope(ctx);
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const existing = await env.DB
         .prepare('SELECT * FROM bookshop_isbn_catalogue WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
@@ -860,13 +968,17 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(404, 'ISBN_NOT_FOUND', 'ISBN entry not found.');
       }
       const entry = mapIsbnRow(existing);
+      const branchId = resolveBranchId(ctx, entry.branch_id);
+      const idemKey = scopeBookshopIdempotencyKey(`isbn-obsolescence:${params.id}`, '__consolidated__', rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
       if (entry.is_consignment) {
         throw new GuardError(409, 'CONSIGNMENT_NOT_OWNED', 'Consignment titles belong to the publisher; return unsold copies instead of writing down owned stock.');
       }
 
       const actorUid = effectiveActorUid(ctx);
       await ensureBookshopCoaAccounts(env.DB, businessId);
-      const policies = await ensureBookshopPolicySeeds(env.DB, businessId, actorUid);
+      const policies = await loadBookshopPolicyRules(env.DB, businessId, actorUid, branchId, resolveConsolidatedOrBranchScope(ctx, body.branch_id) === '__consolidated__');
       const today = todayIsoDate();
       const wdRule = resolveEffectiveBookshopPolicy(policies, {
         branch_id: entry.branch_id,
@@ -948,22 +1060,25 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/courses', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const id = cleanText(body.id, 64) || nextId('ccat');
+      const idemKey = scopeBookshopIdempotencyKey(`courses:${cleanText(body.id, 64) || 'create'}`, branchId, requireIdempotencyKey(request, body));
+      const existingCourse = await env.DB.prepare(
+        'SELECT business_id, branch_id FROM bookshop_course_catalogues WHERE id = ? LIMIT 1'
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingCourse && (existingCourse.business_id !== businessId || existingCourse.branch_id !== branchId)) {
+        throw new GuardError(409, 'COURSE_ID_SCOPE_CONFLICT', 'Course catalogue ID is already assigned to another business or branch.');
+      }
+      if (existingCourse) resolveBranchId(ctx, existingCourse.branch_id);
       const title = cleanText(body.title, 140);
       const classOrCourseName = cleanText(body.class_or_course_name, 100);
       if (!title || !classOrCourseName) {
         throw new GuardError(400, 'MISSING_COURSE_FIELDS', 'title and class_or_course_name are required.');
       }
 
-      const id = cleanText(body.id, 64) || nextId('ccat');
       const code = cleanText(body.catalogue_code, 48) || genCode('LIST');
       const academicLevel = normalizeAcademicLevel(body.academic_level || classOrCourseName);
       const schoolName = cleanText(body.school_name, 140);
@@ -975,6 +1090,20 @@ export const schoolBookshopModule: WorkerModule = {
       const nowIso = new Date().toISOString();
 
       const itemsRaw = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+      await Promise.all(itemsRaw.slice(0, 80).map(async (item) => {
+        const stationeryId = cleanText(item.stationery_item_id, 64);
+        const isbnEntryId = cleanText(item.isbn_entry_id, 64);
+        if (stationeryId) await assertBookshopStationeryInBranch(env.DB, businessId, branchId, stationeryId);
+        if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
+      }));
+      const codeOwner = await env.DB.prepare(
+        'SELECT id, branch_id FROM bookshop_course_catalogues WHERE business_id = ? AND catalogue_code = ? LIMIT 1'
+      ).bind(businessId, code).first<{ id: string; branch_id: string }>();
+      if (codeOwner && codeOwner.id !== id) {
+        throw new GuardError(409, 'COURSE_CODE_CONFLICT', 'Catalogue code is already in use by another course catalogue.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
       const stmts: D1Statement[] = [
         env.DB
           .prepare(
@@ -992,7 +1121,9 @@ export const schoolBookshopModule: WorkerModule = {
               academic_year = excluded.academic_year,
               student_headcount_est = excluded.student_headcount_est,
               notes = excluded.notes,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE bookshop_course_catalogues.business_id = excluded.business_id
+              AND bookshop_course_catalogues.branch_id = excluded.branch_id`
           )
           .bind(
             id,
@@ -1105,12 +1236,19 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/stationery', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const id = cleanText(body.id, 64) || nextId('stat');
+      const idemKey = scopeBookshopIdempotencyKey(`stationery:${cleanText(body.id, 64) || 'create'}`, branchId, requireIdempotencyKey(request, body));
+      const existingItem = await env.DB.prepare(
+        'SELECT business_id, branch_id FROM bookshop_stationery_items WHERE id = ? LIMIT 1'
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingItem && (existingItem.business_id !== businessId || existingItem.branch_id !== branchId)) {
+        throw new GuardError(409, 'STATIONERY_ID_SCOPE_CONFLICT', 'Stationery item ID is already assigned to another business or branch.');
+      }
+      if (existingItem) resolveBranchId(ctx, existingItem.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -1121,7 +1259,6 @@ export const schoolBookshopModule: WorkerModule = {
 
       const rawCat = String(body.category || 'EXERCISE_BOOKS').trim().toUpperCase() as StationeryCategory;
       const category = VALID_STATIONERY_CATEGORIES.has(rawCat) ? rawCat : 'OTHER';
-      const id = cleanText(body.id, 64) || nextId('stat');
       const itemCode = cleanText(body.item_code, 48) || genCode('STN');
       const unit = cleanText(body.unit, 24) || 'piece';
       const packSize = Math.max(1, Math.round(Number(body.pack_size || 1)));
@@ -1183,7 +1320,9 @@ export const schoolBookshopModule: WorkerModule = {
               term_demand_multiplier_bps = excluded.term_demand_multiplier_bps,
               tax_category = excluded.tax_category,
               notes = excluded.notes,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE bookshop_stationery_items.business_id = excluded.business_id
+              AND bookshop_stationery_items.branch_id = excluded.branch_id`
           )
           .bind(
             item.id,
@@ -1216,14 +1355,9 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/stationery/:id/adjust', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const existing = await env.DB
         .prepare('SELECT * FROM bookshop_stationery_items WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
@@ -1231,6 +1365,11 @@ export const schoolBookshopModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found.');
       }
+      const branchId = resolveBranchId(ctx, existing.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const idemKey = scopeBookshopIdempotencyKey(`stationery-adjust:${params.id}`, branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const deltaQty = Number(body.delta_qty ?? 0);
       if (!Number.isFinite(deltaQty) || deltaQty === 0) {
@@ -1242,8 +1381,8 @@ export const schoolBookshopModule: WorkerModule = {
       const res = { ok: true, id: existing.id, stock_qty: nextQty };
       await runBatches(env.DB, [
         env.DB
-          .prepare('UPDATE bookshop_stationery_items SET stock_qty = ?, updated_at = ? WHERE business_id = ? AND id = ?')
-          .bind(nextQty, nowIso, businessId, existing.id),
+          .prepare('UPDATE bookshop_stationery_items SET stock_qty = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?')
+          .bind(nextQty, nowIso, businessId, branchId, existing.id),
         buildIdempotencyStatement(env.DB, businessId, idemKey, 'bookshop_stationery_items', existing.id, res, nowIso),
       ]);
       return jsonResponse(res);
@@ -1254,16 +1393,14 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/consignment/batches', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const idemKey = scopeBookshopIdempotencyKey('consignment-batches', branchId, requireIdempotencyKey(request, body));
 
       const isbnEntryId = cleanText(body.isbn_entry_id, 64);
+      if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
       const isbnPair = normalizeIsbnPair(String(body.isbn_13 || body.isbn || ''));
       const publisherName = cleanText(body.publisher_name, 140);
       const bookTitle = cleanText(body.book_title, 200);
@@ -1272,9 +1409,11 @@ export const schoolBookshopModule: WorkerModule = {
       if (!isbnPair || !publisherName || !bookTitle || qtyReceived <= 0) {
         throw new GuardError(400, 'INVALID_CONSIGNMENT_BATCH', 'Valid ISBN, publisher_name, book_title, and positive qty_received are required.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const actorUid = effectiveActorUid(ctx);
-      const policies = await ensureBookshopPolicySeeds(env.DB, businessId, actorUid);
+      const policies = await loadBookshopPolicyRules(env.DB, businessId, actorUid, branchId, resolveConsolidatedOrBranchScope(ctx, branchId) === '__consolidated__');
       const today = todayIsoDate();
       const feeRule = resolveEffectiveBookshopPolicy(policies, {
         branch_id: branchId,
@@ -1377,14 +1516,9 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/consignment/batches/:id/sale-return', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const batch = await env.DB
         .prepare('SELECT * FROM bookshop_consignment_batches WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
@@ -1392,6 +1526,11 @@ export const schoolBookshopModule: WorkerModule = {
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found.');
       }
+      const branchId = resolveBranchId(ctx, batch.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const idemKey = scopeBookshopIdempotencyKey(`consignment-sale-return:${params.id}`, branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const eventType = String(body.event_type || 'SALE').trim().toUpperCase() === 'RETURN' ? 'RETURN' : 'SALE';
       const qty = Math.round(Number(body.qty || 0));
@@ -1496,9 +1635,9 @@ export const schoolBookshopModule: WorkerModule = {
           .prepare(
             `UPDATE bookshop_consignment_batches
              SET qty_sold = ?, qty_returned = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
-          .bind(nextSold, nextReturned, nextMetrics.next_status, nowIso, businessId, batch.id)
+          .bind(nextSold, nextReturned, nextMetrics.next_status, nowIso, businessId, branchId, batch.id)
       );
 
       if (batch.isbn_entry_id) {
@@ -1529,14 +1668,9 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/consignment/settlements', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const batchId = cleanText(body.batch_id, 64);
       if (!batchId) {
         throw new GuardError(400, 'MISSING_BATCH_ID', 'batch_id is required to settle a publisher.');
@@ -1549,6 +1683,11 @@ export const schoolBookshopModule: WorkerModule = {
       if (!batch) {
         throw new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found.');
       }
+      const branchId = resolveBranchId(ctx, batch.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const idemKey = scopeBookshopIdempotencyKey(`consignment-settlement:${batchId}`, branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const metrics = computeConsignmentBatchMetrics(batch);
       if (metrics.qty_sold_unsettled <= 0) {
@@ -1654,9 +1793,9 @@ export const schoolBookshopModule: WorkerModule = {
             .prepare(
               `UPDATE bookshop_consignment_batches
                SET qty_settled = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(nextSettledQty, nextMetrics.next_status, nowIso, businessId, batch.id),
+            .bind(nextSettledQty, nextMetrics.next_status, nowIso, businessId, branchId, batch.id),
           buildIdempotencyStatement(env.DB, businessId, idemKey, 'bookshop_consignment_settlements', settlement.id, res, nowIso),
         ]);
 
@@ -1671,14 +1810,11 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/school-orders', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idemKey = scopeBookshopIdempotencyKey('school-orders', branchId, requireIdempotencyKey(request, body));
 
       const schoolName = cleanText(body.school_name, 140);
       const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
@@ -1688,7 +1824,7 @@ export const schoolBookshopModule: WorkerModule = {
 
       const actorUid = effectiveActorUid(ctx);
       await ensureBookshopCoaAccounts(env.DB, businessId);
-      const policies = await ensureBookshopPolicySeeds(env.DB, businessId, actorUid);
+      const policies = await loadBookshopPolicyRules(env.DB, businessId, actorUid, branchId, resolveConsolidatedOrBranchScope(ctx, branchId) === '__consolidated__');
       const quoteDate = cleanText(body.quote_date, 16) || todayIsoDate();
 
       const bookTaxRule = resolveEffectiveBookshopPolicy(policies, {
@@ -1702,6 +1838,13 @@ export const schoolBookshopModule: WorkerModule = {
         as_of_date: quoteDate,
       });
 
+      const catalogueId = cleanText(body.catalogue_id, 64);
+      if (catalogueId) {
+        const catalogue = await env.DB.prepare(
+          'SELECT id FROM bookshop_course_catalogues WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, catalogueId).first<{ id: string }>();
+        if (!catalogue) throw new GuardError(404, 'COURSE_CATALOGUE_NOT_FOUND', 'Course catalogue not found in this branch.');
+      }
       const normalizedInputLines = rawLines.slice(0, 120).map((l) => ({
         item_kind: (String(l.item_kind) === 'STATIONERY' ? 'STATIONERY' : 'ISBN_BOOK') as 'ISBN_BOOK' | 'STATIONERY',
         isbn_entry_id: cleanText(l.isbn_entry_id, 64),
@@ -1716,6 +1859,24 @@ export const schoolBookshopModule: WorkerModule = {
         is_consignment: l.is_consignment === true || Number(l.is_consignment || 0) === 1,
         consignment_batch_id: cleanText(l.consignment_batch_id, 64),
       }));
+
+      await Promise.all(normalizedInputLines.map(async (line) => {
+        if (line.stationery_item_id) await assertBookshopStationeryInBranch(env.DB, businessId, branchId, line.stationery_item_id);
+        if (line.isbn_entry_id) await assertBookshopIsbnExists(env.DB, businessId, line.isbn_entry_id);
+        if (line.consignment_batch_id) {
+          const batch = await assertBookshopConsignmentInBranch(env.DB, businessId, branchId, line.consignment_batch_id);
+          if (!line.is_consignment) throw new GuardError(400, 'CONSIGNMENT_FLAG_REQUIRED', 'Consignment batch lines must be marked as consignment.');
+          if (line.isbn_entry_id && batch.isbn_entry_id && line.isbn_entry_id !== batch.isbn_entry_id) {
+            throw new GuardError(409, 'CONSIGNMENT_ISBN_MISMATCH', 'Consignment batch does not match the selected ISBN entry.');
+          }
+          const lineIsbn = line.isbn_13 ? normalizeIsbnPair(line.isbn_13)?.isbn_13 : null;
+          if (lineIsbn && batch.isbn_13 !== lineIsbn) {
+            throw new GuardError(409, 'CONSIGNMENT_ISBN_MISMATCH', 'Consignment batch does not match the selected ISBN.');
+          }
+        }
+      }));
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const discountMinor = Math.max(0, Math.round(Number(body.discount_minor || 0)));
       const totals = computeSchoolOrderTotals({
@@ -1776,7 +1937,7 @@ export const schoolBookshopModule: WorkerModule = {
         contact_person: cleanText(body.contact_person, 100),
         contact_phone: cleanText(body.contact_phone, 40),
         school_kra_pin: cleanText(body.school_kra_pin, 24),
-        catalogue_id: cleanText(body.catalogue_id, 64),
+        catalogue_id: catalogueId,
         academic_term: cleanText(body.academic_term, 40) || 'Term 1',
         academic_year: cleanText(body.academic_year, 16) || String(new Date().getFullYear()),
         status,
@@ -1910,14 +2071,9 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/school-orders/:id/deposit', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
       const order = await env.DB
         .prepare('SELECT * FROM bookshop_school_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
@@ -1925,6 +2081,11 @@ export const schoolBookshopModule: WorkerModule = {
       if (!order) {
         throw new GuardError(404, 'ORDER_NOT_FOUND', 'School order not found.');
       }
+      const branchId = resolveBranchId(ctx, order.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const idemKey = scopeBookshopIdempotencyKey(`school-order-deposit:${params.id}`, branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
       if (order.status === 'FULFILLED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'ORDER_CLOSED', `Cannot add deposit to order in status '${order.status}'.`);
       }
@@ -1977,9 +2138,9 @@ export const schoolBookshopModule: WorkerModule = {
               `UPDATE bookshop_school_orders
                SET deposit_paid_minor = ?, balance_due_minor = ?, status = 'DEPOSIT_PAID',
                    deposit_journal_id = COALESCE(deposit_journal_id, ?), updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(nextDeposit, nextBalance, journal_id, nowIso, businessId, order.id),
+            .bind(nextDeposit, nextBalance, journal_id, nowIso, businessId, branchId, order.id),
           buildIdempotencyStatement(env.DB, businessId, idemKey, 'bookshop_school_orders', order.id, res, nowIso),
         ]);
 
@@ -1991,28 +2152,25 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/school-orders/:id/fulfill', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
-      const [order, linesRes] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM bookshop_school_orders WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<SchoolOrderRecord>(),
-        env.DB
-          .prepare('SELECT * FROM bookshop_school_order_lines WHERE business_id = ? AND order_id = ? ORDER BY line_no ASC LIMIT 120')
-          .bind(businessId, params.id)
-          .all<Record<string, unknown>>(),
-      ]);
-
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const order = await env.DB
+        .prepare('SELECT * FROM bookshop_school_orders WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<SchoolOrderRecord>();
       if (!order) {
         throw new GuardError(404, 'ORDER_NOT_FOUND', 'School order not found.');
       }
+      const branchId = resolveBranchId(ctx, order.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const idemKey = scopeBookshopIdempotencyKey(`school-order-fulfill:${params.id}`, branchId, rawIdemKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
+      const linesRes = await env.DB
+        .prepare('SELECT * FROM bookshop_school_order_lines WHERE business_id = ? AND order_id = ? ORDER BY line_no ASC LIMIT 120')
+        .bind(businessId, params.id)
+        .all<Record<string, unknown>>();
       if (order.status === 'FULFILLED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'ALREADY_CLOSED', `Order '${order.order_no}' is already ${order.status}.`);
       }
@@ -2053,9 +2211,9 @@ export const schoolBookshopModule: WorkerModule = {
               .prepare(
                 `UPDATE bookshop_stationery_items
                  SET stock_qty = MAX(0, stock_qty - ?), updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND branch_id = ? AND id = ?`
               )
-              .bind(qtyOrdered, nowIso, businessId, String(l.stationery_item_id))
+              .bind(qtyOrdered, nowIso, businessId, order.branch_id, String(l.stationery_item_id))
           );
         }
 
@@ -2065,6 +2223,20 @@ export const schoolBookshopModule: WorkerModule = {
             .bind(businessId, String(l.id))
         );
       }
+
+      await Promise.all(lines.map(async (line) => {
+        const stationeryId = line.stationery_item_id ? String(line.stationery_item_id) : '';
+        const isbnEntryId = line.isbn_entry_id ? String(line.isbn_entry_id) : '';
+        const consignmentBatchId = line.consignment_batch_id ? String(line.consignment_batch_id) : '';
+        if (stationeryId) await assertBookshopStationeryInBranch(env.DB, businessId, order.branch_id, stationeryId);
+        if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
+        if (consignmentBatchId) {
+          const batch = await assertBookshopConsignmentInBranch(env.DB, businessId, order.branch_id, consignmentBatchId);
+          if (isbnEntryId && batch.isbn_entry_id && isbnEntryId !== batch.isbn_entry_id) {
+            throw new GuardError(409, 'CONSIGNMENT_ISBN_MISMATCH', 'Consignment batch does not match the order line ISBN entry.');
+          }
+        }
+      }));
 
       const finalMethod = parsePaymentMethod(body.final_payment_method, order.payment_method || 'credit');
 
@@ -2100,9 +2272,9 @@ export const schoolBookshopModule: WorkerModule = {
             .prepare(
               `UPDATE bookshop_school_orders
                SET status = 'FULFILLED', balance_due_minor = ?, fulfillment_journal_id = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             )
-            .bind(nextBalance, built.journal_id, nowIso, businessId, order.id),
+            .bind(nextBalance, built.journal_id, nowIso, businessId, branchId, order.id),
           buildIdempotencyStatement(env.DB, businessId, idemKey, 'bookshop_school_orders', order.id, res, nowIso),
         ]);
 

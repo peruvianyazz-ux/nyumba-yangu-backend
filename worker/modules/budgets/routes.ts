@@ -22,6 +22,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -68,6 +69,32 @@ function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
 
 function assertBranchBelongsToBusiness(ctx: BusinessContext, branchId: unknown): string {
   return resolveTenantBranchId(ctx, branchId);
+}
+
+function resolveLegalEntityForBranch(ctx: BusinessContext, branchId: string, requested: unknown): string {
+  const mappedEntityId = ctx.branch_legal_entity_map[branchId];
+  const requestedEntityId = cleanText(requested, 64) || mappedEntityId || ctx.legal_entity_id;
+  if (mappedEntityId && requestedEntityId !== mappedEntityId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Legal entity is outside the selected branch.');
+  }
+  return requestedEntityId;
+}
+
+async function assertDepartmentBelongsToBranch(
+  db: Env['DB'],
+  businessId: string,
+  departmentId: unknown,
+  branchId: string
+): Promise<void> {
+  const id = cleanText(departmentId, 64);
+  if (!id) return;
+  const row = await db.prepare(
+    'SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1'
+  ).bind(businessId, id).first<{ branch_id: string | null }>();
+  if (!row) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'Department not found in this business.');
+  if (row.branch_id && row.branch_id !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Department is outside the selected branch.');
+  }
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -535,6 +562,7 @@ export const budgetsCapitalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      resolveConsolidatedOrBranchScope(ctx, '__consolidated__');
 
       const [branchRes, deptRes, rules, coa] = await Promise.all([
         env.DB.prepare(
@@ -650,11 +678,12 @@ export const budgetsCapitalModule: WorkerModule = {
     // 3. List budgets
     router.get('/api/v2/budgets', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const fiscalYear = url.searchParams.get('fiscal_year');
       const budgetType = url.searchParams.get('budget_type');
-      const branchId = url.searchParams.get('branch_id');
+      const requestedBranch = url.searchParams.get('branch_id');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, requestedBranch);
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const clauses = ['business_id = ?'];
       const binds: unknown[] = [businessId];
@@ -666,10 +695,9 @@ export const budgetsCapitalModule: WorkerModule = {
         clauses.push('budget_type = ?');
         binds.push(normalizeBudgetType(budgetType));
       }
-      if (branchId) {
-        assertBranchBelongsToBusiness(ctx, branchId);
+      if (branchScope !== '__consolidated__') {
         clauses.push('branch_id = ?');
-        binds.push(branchId);
+        binds.push(branchScope);
       }
 
       const res = await env.DB.prepare(
@@ -687,21 +715,25 @@ export const budgetsCapitalModule: WorkerModule = {
     // 4. Create / update budget + lines
     router.post('/api/v2/budgets', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
-
+      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const legalEntityId = resolveLegalEntityForBranch(ctx, branchId, body.legal_entity_id);
+      await assertDepartmentBelongsToBranch(env.DB, businessId, body.department_id, branchId);
+      const budgetId = cleanId(body.id, 'bud');
+      const existingBudget = await env.DB.prepare('SELECT business_id, branch_id FROM budgets WHERE id = ? LIMIT 1').bind(budgetId).first<{ business_id: string; branch_id: string }>();
+      if (existingBudget && existingBudget.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Budget ID is already in use.');
+      if (existingBudget) assertBranchBelongsToBusiness(ctx, existingBudget.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       const name = cleanText(body.name, 160);
       if (!name) {
         throw new GuardError(400, 'INVALID_BUDGET', 'Budget name is required.');
       }
 
-      const budgetId = cleanId(body.id, 'bud');
       const budgetType = normalizeBudgetType(body.budget_type);
       const budgetMode = normalizeBudgetMode(body.budget_mode);
       const fiscalYear = Math.max(2020, Math.min(2100, toIntMinor(body.fiscal_year, new Date().getUTCFullYear())));
@@ -714,11 +746,24 @@ export const budgetsCapitalModule: WorkerModule = {
       if (rawLines.length > 200) {
         throw new GuardError(400, 'TOO_MANY_LINES', 'Maximum 200 lines per budget.');
       }
+      for (const raw of rawLines) {
+        const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const lineBranch = assertBranchBelongsToBusiness(ctx, rec.branch_id || branchId);
+        await assertDepartmentBelongsToBranch(
+          env.DB,
+          businessId,
+          rec.department_id || body.department_id,
+          lineBranch
+        );
+      }
 
       let totalBudgetMinor = 0;
       const lineRecords: BudgetLineRecord[] = rawLines.map((raw, idx) => {
         const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
         const lineBranch = assertBranchBelongsToBusiness(ctx, rec.branch_id || branchId);
+        if (lineBranch !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Budget lines must belong to the budget branch.');
+        }
         const lMode = normalizeBudgetMode(rec.budget_mode || budgetMode);
         const fixedMinor = toIntMinor(rec.fixed_amount_minor);
         const variableMinor = toIntMinor(rec.variable_amount_minor);
@@ -763,7 +808,7 @@ export const budgetsCapitalModule: WorkerModule = {
       const header: BudgetHeaderRecord = {
         id: budgetId,
         business_id: businessId,
-        legal_entity_id: cleanText(body.legal_entity_id, 64) || ctx.legal_entity_id,
+        legal_entity_id: legalEntityId,
         branch_id: branchId,
         department_id: cleanText(body.department_id, 64),
         name,
@@ -908,7 +953,6 @@ export const budgetsCapitalModule: WorkerModule = {
     // 5. Compute budget variance (actual - budget), favourable/unfavourable, % variance, year-end forecast
     router.get('/api/v2/budgets/:id/variance', async ({ request, env, url, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const budgetId = String(params.id || '').trim();
       const asOfPeriodYm =
@@ -924,13 +968,14 @@ export const budgetsCapitalModule: WorkerModule = {
       }
 
       const budget = mapBudgetHeader(headerRow);
-      assertBranchBelongsToBusiness(ctx, budget.branch_id);
+      const branchId = assertBranchBelongsToBusiness(ctx, budget.branch_id);
+      requirePermission(ctx, 'reports.view', branchId);
 
       const [linesRes, rules, journalLinksRes] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM budget_lines WHERE business_id = ? AND budget_id = ? ORDER BY period_ym ASC, line_code ASC LIMIT 200'
+          'SELECT * FROM budget_lines WHERE business_id = ? AND budget_id = ? AND branch_id = ? ORDER BY period_ym ASC, line_code ASC LIMIT 200'
         )
-          .bind(businessId, budget.id)
+          .bind(businessId, budget.id, budget.branch_id)
           .all<Record<string, unknown>>(),
         loadBudgetRules(env.DB, businessId),
         env.DB.prepare(
@@ -977,13 +1022,9 @@ export const budgetsCapitalModule: WorkerModule = {
     // 6. Save management commentary, root cause, corrective action, forecast override, or workflow status
     router.post('/api/v2/budgets/:id/commentary', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const budgetId = String(params.id || '').trim();
       const existing = await env.DB.prepare(
@@ -994,10 +1035,19 @@ export const budgetsCapitalModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'BUDGET_NOT_FOUND', 'Budget not found.');
       }
-      assertBranchBelongsToBusiness(ctx, existing.branch_id);
+      const branchId = assertBranchBelongsToBusiness(ctx, existing.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const lineId = cleanText(body.budget_line_id, 64);
+      if (lineId) {
+        const line = await env.DB.prepare('SELECT branch_id FROM budget_lines WHERE business_id = ? AND budget_id = ? AND id = ? LIMIT 1').bind(businessId, budgetId, lineId).first<{ branch_id: string }>();
+        if (!line) throw new GuardError(404, 'BUDGET_LINE_NOT_FOUND', 'Budget line not found.');
+        assertBranchBelongsToBusiness(ctx, line.branch_id);
+        if (line.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Budget line is outside the budget branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const nowIso = new Date().toISOString();
-      const lineId = cleanText(body.budget_line_id, 64);
       const commentary = cleanText(body.management_commentary, 2000);
       const rootCause = cleanText(body.variance_root_cause, 1000);
       const correctiveAction = cleanText(body.corrective_action, 1000);
@@ -1094,13 +1144,9 @@ export const budgetsCapitalModule: WorkerModule = {
     // 7. Post a balanced financial journal tied to a budget/capex event via src/shared/erpAccounting.ts
     router.post('/api/v2/budgets/:id/post-event', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const budgetId = String(params.id || '').trim();
       const budgetRow = await env.DB.prepare(
@@ -1112,7 +1158,20 @@ export const budgetsCapitalModule: WorkerModule = {
         throw new GuardError(404, 'BUDGET_NOT_FOUND', 'Budget not found.');
       }
 
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || budgetRow.branch_id);
+      const branchId = assertBranchBelongsToBusiness(ctx, budgetRow.branch_id);
+      if (body.branch_id && assertBranchBelongsToBusiness(ctx, body.branch_id) !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'Budget event branch must match the budget branch.');
+      }
+      requirePermission(ctx, 'ledger.post', branchId);
+      const lineId = cleanText(body.budget_line_id, 64);
+      if (lineId) {
+        const line = await env.DB.prepare('SELECT branch_id FROM budget_lines WHERE business_id = ? AND budget_id = ? AND id = ? LIMIT 1').bind(businessId, budgetId, lineId).first<{ branch_id: string }>();
+        if (!line) throw new GuardError(404, 'BUDGET_LINE_NOT_FOUND', 'Budget line not found.');
+        assertBranchBelongsToBusiness(ctx, line.branch_id);
+        if (line.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Budget line is outside the selected branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
       const amountMinor = toIntMinor(body.amount_minor);
       if (amountMinor <= 0) {
         throw new GuardError(400, 'INVALID_AMOUNT', 'amount_minor must be a positive integer.');
@@ -1121,7 +1180,6 @@ export const budgetsCapitalModule: WorkerModule = {
       const debitAccount = cleanText(body.debit_account_code, 24) || '5230';
       const creditAccount = cleanText(body.credit_account_code, 24) || '1030';
       const entryDate = cleanText(body.entry_date, 10) || new Date().toISOString().slice(0, 10);
-      const lineId = cleanText(body.budget_line_id, 64);
       const memo =
         cleanText(body.memo, 200) || `Budget actual posting: ${String(budgetRow.name || budgetId)}`;
       const sourceType =
@@ -1187,17 +1245,24 @@ export const budgetsCapitalModule: WorkerModule = {
     // 8. List capital investment projects (heavy NPV/IRR/sensitivity/scenario math runs client-side)
     router.get('/api/v2/capital/projects', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      const projectQuery = branchScope === '__consolidated__'
+        ? env.DB.prepare('SELECT * FROM capital_projects WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100').bind(businessId)
+        : env.DB.prepare('SELECT * FROM capital_projects WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 100').bind(businessId, branchScope);
 
-      const [projRes, rules] = await Promise.all([
-        env.DB.prepare(
-          'SELECT * FROM capital_projects WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100'
-        )
-          .bind(businessId)
+      const [projRes, allRules] = await Promise.all([
+        projectQuery
           .all<Record<string, unknown>>(),
         loadBudgetRules(env.DB, businessId),
       ]);
+      const branchEntityId = branchScope === '__consolidated__'
+        ? null
+        : ctx.branch_legal_entity_map[branchScope] || ctx.legal_entity_id;
+      const rules = branchEntityId
+        ? allRules.filter((rule) => !rule.legal_entity_id || rule.legal_entity_id === branchEntityId)
+        : allRules;
 
       return jsonResponse({
         ok: true,
@@ -1209,21 +1274,32 @@ export const budgetsCapitalModule: WorkerModule = {
     // 9. Create / update capital project
     router.post('/api/v2/capital/projects', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
-
+      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const legalEntityId = resolveLegalEntityForBranch(ctx, branchId, body.legal_entity_id);
+      await assertDepartmentBelongsToBranch(env.DB, businessId, body.department_id, branchId);
+      const linkedBudgetId = cleanText(body.budget_id, 64);
+      if (linkedBudgetId) {
+        const linkedBudget = await env.DB.prepare('SELECT branch_id FROM budgets WHERE business_id = ? AND id = ? LIMIT 1').bind(businessId, linkedBudgetId).first<{ branch_id: string }>();
+        if (!linkedBudget) throw new GuardError(404, 'BUDGET_NOT_FOUND', 'Linked budget not found in this business.');
+        assertBranchBelongsToBusiness(ctx, linkedBudget.branch_id);
+        if (linkedBudget.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Linked budget is outside the project branch.');
+      }
+      const id = cleanId(body.id, 'cap');
+      const existingProject = await env.DB.prepare('SELECT business_id, branch_id FROM capital_projects WHERE id = ? LIMIT 1').bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingProject && existingProject.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Capital project ID is already in use.');
+      if (existingProject) assertBranchBelongsToBusiness(ctx, existingProject.branch_id);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
-      const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       const name = cleanText(body.name, 160);
       if (!name) {
         throw new GuardError(400, 'INVALID_PROJECT', 'Project name is required.');
       }
 
-      const id = cleanId(body.id, 'cap');
       const code = cleanText(body.code, 40) || id.toUpperCase();
       const rawFlows = Array.isArray(body.periodic_cash_flows_minor)
         ? body.periodic_cash_flows_minor.slice(0, 50).map((v) => toIntMinor(v))
@@ -1239,7 +1315,7 @@ export const budgetsCapitalModule: WorkerModule = {
       const project = {
         id,
         business_id: businessId,
-        legal_entity_id: cleanText(body.legal_entity_id, 64) || ctx.legal_entity_id,
+        legal_entity_id: legalEntityId,
         branch_id: branchId,
         department_id: cleanText(body.department_id, 64),
         budget_id: cleanText(body.budget_id, 64),
@@ -1346,14 +1422,9 @@ export const budgetsCapitalModule: WorkerModule = {
     // 10. Approve capital project & optionally post initial capex capitalisation journal
     router.post('/api/v2/capital/projects/:id/approve', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
       const projectId = String(params.id || '').trim();
       const row = await env.DB.prepare(
         'SELECT * FROM capital_projects WHERE business_id = ? AND id = ? LIMIT 1'
@@ -1365,6 +1436,15 @@ export const budgetsCapitalModule: WorkerModule = {
       }
 
       const branchId = assertBranchBelongsToBusiness(ctx, row.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      if (row.budget_id) {
+        const linkedBudget = await env.DB.prepare('SELECT branch_id FROM budgets WHERE business_id = ? AND id = ? LIMIT 1').bind(businessId, row.budget_id).first<{ branch_id: string }>();
+        if (!linkedBudget) throw new GuardError(409, 'INVALID_PROJECT_BUDGET', 'Linked budget is not available in this business.');
+        assertBranchBelongsToBusiness(ctx, linkedBudget.branch_id);
+        if (linkedBudget.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Linked budget is outside the project branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
       const nowIso = new Date().toISOString();
       const postCapexJournal = Boolean(body.post_journal);
       const outlayMinor = toIntMinor(body.amount_minor, toIntMinor(row.initial_outlay_minor));

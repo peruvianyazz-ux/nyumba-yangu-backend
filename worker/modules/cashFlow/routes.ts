@@ -374,7 +374,40 @@ async function ensureDefaultCashFlowRulesSeeded(
 }
 
 function resolveScopeBranch(ctx: BusinessContext, requestedBranch: unknown): string {
-  return resolveConsolidatedOrBranchScope(ctx, requestedBranch);
+  return resolveConsolidatedOrBranchScope(ctx, requestedBranch, { allowStar: true });
+}
+
+async function scopeCashFlowIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchScope: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchScope}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function loadCashFlowRulesForScope(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchScope: string
+): Promise<CashFlowRuleRecord[]> {
+  if (branchScope === '__consolidated__') {
+    return ensureDefaultCashFlowRulesSeeded(db, businessId, actorUid);
+  }
+  const res = await db.prepare(
+    `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+            effective_from, effective_to, verification_status, active, note,
+            created_by, created_at, updated_at
+     FROM cash_flow_rules
+     WHERE business_id = ? AND branch_id IN ('*', ?)
+     ORDER BY effective_from DESC, rule_key ASC
+     LIMIT 100`
+  ).bind(businessId, branchScope).all<CashFlowRuleRecord>();
+  return res.results || [];
 }
 
 export const cashFlowModule: WorkerModule = {
@@ -389,10 +422,11 @@ export const cashFlowModule: WorkerModule = {
       await ensureCashFlowSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
-      const rules = await ensureDefaultCashFlowRulesSeeded(
+      const rules = await loadCashFlowRulesForScope(
         env.DB,
         businessId,
-        effectiveActorUid(ctx)
+        effectiveActorUid(ctx),
+        branchScope
       );
       const policyBranch = branchScope === '__consolidated__' ? 'main' : branchScope;
       const policy = resolveCashFlowPolicyBundle(rules, {
@@ -414,18 +448,13 @@ export const cashFlowModule: WorkerModule = {
       await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? (resolveScopeBranch(ctx, rawBranch), '*')
-          : resolveBranchId(ctx, rawBranch);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, rawBranch, { allowStar: true });
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as CashFlowRuleKey;
       if (!(ruleKey in RULE_UNIT_MAP)) {
@@ -434,6 +463,11 @@ export const cashFlowModule: WorkerModule = {
 
       const valueInt = Math.max(0, Math.round(Number(body.value_int ?? 0)));
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
+      const idempotencyKey = await scopeCashFlowIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
       const effectiveTo = cleanText(body.effective_to, 10);
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -472,7 +506,10 @@ export const cashFlowModule: WorkerModule = {
       );
 
       await runBatches(env.DB, [ruleStmt]);
-      const rules = await ensureDefaultCashFlowRulesSeeded(env.DB, businessId, actor);
+      const allRules = await ensureDefaultCashFlowRulesSeeded(env.DB, businessId, actor);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
       const policy = resolveCashFlowPolicyBundle(rules, {
         business_id: businessId,
         branch_id: branchId === '*' ? 'main' : branchId,
@@ -523,7 +560,7 @@ export const cashFlowModule: WorkerModule = {
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
       const actor = effectiveActorUid(ctx);
 
-      const rules = await ensureDefaultCashFlowRulesSeeded(env.DB, businessId, actor);
+      const rules = await loadCashFlowRulesForScope(env.DB, businessId, actor, branchScope);
       const policy = resolveCashFlowPolicyBundle(rules, {
         business_id: businessId,
         branch_id: singleBranch || 'main',
@@ -557,39 +594,55 @@ export const cashFlowModule: WorkerModule = {
           .first<{ presentation_currency: string }>()
           .catch(() => null),
 
-        env.DB.prepare(
-          `SELECT id, code, name, is_default FROM branches
-           WHERE business_id = ? AND active = 1
-           ORDER BY is_default DESC, name ASC LIMIT 50`
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND id = ? AND active = 1
+               LIMIT 1`
+            ).bind(businessId, singleBranch)
+          : env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND active = 1
+               ORDER BY is_default DESC, name ASC LIMIT 50`
+            ).bind(businessId)
         )
-          .bind(businessId)
           .all<{ id: string; code: string; name: string; is_default: number }>()
           .catch(() => ({ results: [] })),
 
-        env.DB.prepare(
-          `SELECT branch_id, SUM(current_balance_minor) AS balance_minor
-           FROM treasury_accounts
-           WHERE business_id = ? AND active = 1
-           GROUP BY branch_id
-           LIMIT 50`
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT branch_id, SUM(current_balance_minor) AS balance_minor
+               FROM treasury_accounts
+               WHERE business_id = ? AND branch_id = ? AND active = 1
+               GROUP BY branch_id
+               LIMIT 1`
+            ).bind(businessId, singleBranch)
+          : env.DB.prepare(
+              `SELECT branch_id, SUM(current_balance_minor) AS balance_minor
+               FROM treasury_accounts
+               WHERE business_id = ? AND active = 1
+               GROUP BY branch_id
+               LIMIT 50`
+            ).bind(businessId)
         )
-          .bind(businessId)
           .all<{ branch_id: string; balance_minor: number }>()
           .catch(() => ({ results: [] })),
 
-        env.DB.prepare(
-          `SELECT SUM(
-            CASE
-              WHEN COALESCE(net_balance_minor, 0) != 0 THEN net_balance_minor
-              ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
-            END
-          ) AS cash_minor
-           FROM account_balances
-           WHERE business_id = ? AND account_code IN ('1010', '1020', '1030')`
-        )
-          .bind(businessId)
-          .first<{ cash_minor: number | null }>()
-          .catch(() => null),
+        (singleBranch
+          ? Promise.resolve(null)
+          : env.DB.prepare(
+              `SELECT SUM(
+                CASE
+                  WHEN COALESCE(net_balance_minor, 0) != 0 THEN net_balance_minor
+                  ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+                END
+              ) AS cash_minor
+               FROM account_balances
+               WHERE business_id = ? AND account_code IN ('1010', '1020', '1030')`
+            )
+              .bind(businessId)
+              .first<{ cash_minor: number | null }>()
+              .catch(() => null)),
 
         (singleBranch
           ? env.DB.prepare(
@@ -1021,11 +1074,8 @@ export const cashFlowModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const rawBranch = url.searchParams.get('branch_id');
-      const branchScope = rawBranch
-        ? resolveScopeBranch(ctx, rawBranch)
-        : resolveScopeBranch(ctx, null) === '__consolidated__'
-          ? null
-          : null;
+      const resolvedScope = resolveScopeBranch(ctx, rawBranch);
+      const branchScope = resolvedScope === '__consolidated__' ? null : resolvedScope;
       requirePermission(
         ctx,
         'reports.view',
@@ -1126,7 +1176,7 @@ export const cashFlowModule: WorkerModule = {
       await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const forecast = body.forecast as CashFlowForecastResult | undefined;
       if (!forecast || typeof forecast !== 'object') {
         throw new GuardError(400, 'INVALID_SNAPSHOT', 'forecast payload is required.');
@@ -1136,9 +1186,12 @@ export const cashFlowModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, forecast.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
+      const asOfDate = cleanText(forecast.as_of_date, 10) || todayIsoDate();
+      const idempotencyKey = await scopeCashFlowIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'snapshots:save', asOfDate
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
-      const asOfDate = cleanText(forecast.as_of_date, 10) || todayIsoDate();
       const horizonDays = Math.max(30, Math.min(180, Math.round(Number(forecast.horizon_days || 90))));
       const h30 = forecast.horizons?.find((h) => h.horizon_days === 30);
       const h60 = forecast.horizons?.find((h) => h.horizon_days === 60);
@@ -1294,20 +1347,13 @@ export const cashFlowModule: WorkerModule = {
       await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '__consolidated__'
-          ? resolveBranchId(ctx, undefined)
-          : rawBranch === '*'
-            ? (resolveScopeBranch(ctx, '*'), '*')
-            : resolveBranchId(ctx, rawBranch);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, rawBranch, { allowStar: true });
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const category = String(body.category || '').trim() as CashFlowCommitmentCategory;
       if (!VALID_COMMITMENT_CATEGORIES.has(category)) {
@@ -1346,7 +1392,36 @@ export const cashFlowModule: WorkerModule = {
           : 'ACTIVE'
       ) as CashFlowCommitmentRecord['status'];
 
-      const commitmentId = cleanText(body.id, 64) || nextId('cfc');
+      const requestedCommitmentId = cleanText(body.id, 64);
+      const commitmentId = requestedCommitmentId || nextId('cfc');
+      if (requestedCommitmentId) {
+        const existing = await env.DB.prepare(
+          `SELECT business_id, branch_id FROM cash_flow_commitments
+           WHERE id = ? LIMIT 1`
+        )
+          .bind(requestedCommitmentId)
+          .first<{ business_id: string; branch_id: string }>();
+        if (existing && existing.business_id !== businessId) {
+          throw new GuardError(404, 'NOT_FOUND', 'Cash-flow commitment not found.');
+        }
+        if (existing && branchId !== '*' && existing.branch_id !== branchId) {
+          throw new GuardError(
+            403,
+            'FORBIDDEN',
+            'A branch-scoped actor may only update commitments owned by that branch.'
+          );
+        }
+      }
+      const idempotencyKey = await scopeCashFlowIdempotencyKey(
+        rawIdempotencyKey,
+        businessId,
+        branchId,
+        'commitments:upsert',
+        requestedCommitmentId || ''
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
+
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
       const counterpartyName = cleanText(body.counterparty_name, 120);
@@ -1379,7 +1454,9 @@ export const cashFlowModule: WorkerModule = {
           probability_bps = excluded.probability_bps,
           status = excluded.status,
           notes = excluded.notes,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at
+        WHERE cash_flow_commitments.business_id = excluded.business_id
+          AND (cash_flow_commitments.branch_id = excluded.branch_id OR excluded.branch_id = '*')`
       )
         .bind(
           commitmentId,
@@ -1413,11 +1490,18 @@ export const cashFlowModule: WorkerModule = {
                 expense_or_liability_account_code, cash_account_code, probability_bps,
                 status, last_settled_date, last_journal_id, notes, created_at, updated_at
          FROM cash_flow_commitments
-         WHERE id = ? AND business_id = ? LIMIT 1`
+         WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1`
       )
-        .bind(commitmentId, businessId)
+        .bind(commitmentId, businessId, branchId)
         .first<CashFlowCommitmentRecord>();
 
+      if (!saved) {
+        throw new GuardError(
+          branchId === '*' ? 404 : 403,
+          branchId === '*' ? 'NOT_FOUND' : 'FORBIDDEN',
+          'Cash-flow commitment is not available in the selected scope.'
+        );
+      }
       const responsePayload = { commitment: saved };
       await runBatches(env.DB, [
         buildIdempotencyStatement(
@@ -1452,7 +1536,7 @@ export const cashFlowModule: WorkerModule = {
         await ensureCashFlowSchema(env.DB, env);
 
         const body = await readJsonBody(request);
-        const idempotencyKey = requireIdempotencyKey(request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
         const businessId = resolveBusinessId(ctx, body.business_id);
 
         const commitment = await env.DB.prepare(
@@ -1470,12 +1554,22 @@ export const cashFlowModule: WorkerModule = {
           throw new GuardError(404, 'NOT_FOUND', 'Cash-flow commitment not found.');
         }
 
+        const actorScope = resolveScopeBranch(ctx, null);
+        if (commitment.branch_id === '*' && actorScope !== '__consolidated__') {
+          throw new GuardError(
+            403,
+            'FORBIDDEN',
+            'A consolidated commitment can only be settled by a consolidated-scope actor.'
+          );
+        }
         const branchId =
           commitment.branch_id === '*'
             ? resolveBranchId(ctx, undefined)
             : resolveBranchId(ctx, commitment.branch_id);
         requirePermission(ctx, 'ledger.post', branchId);
-
+        const idempotencyKey = await scopeCashFlowIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'commitments:settle', commitment.id
+        );
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay, 200);
         const legalEntityId = resolveLegalEntityId(ctx, branchId);
@@ -1508,8 +1602,8 @@ export const cashFlowModule: WorkerModule = {
         const updateCommitmentStmt = env.DB.prepare(
           `UPDATE cash_flow_commitments
            SET status = ?, last_settled_date = ?, last_journal_id = ?, updated_at = ?
-           WHERE id = ? AND business_id = ?`
-        ).bind(nextStatus, entryDate, journalId, nowIso, commitment.id, businessId);
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
+        ).bind(nextStatus, entryDate, journalId, nowIso, commitment.id, businessId, commitment.branch_id);
 
         await postJournal(env.DB, journalInput, idempotencyKey, {
           extraStatements: [updateCommitmentStmt],

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 import workerApp from '../worker/index.ts';
 
 function sha256Hex(value: string): string {
@@ -158,7 +159,8 @@ async function apiCall(
   method: 'GET' | 'POST',
   pathname: string,
   body?: unknown,
-  idemKey?: string | null
+  idemKey?: string | null,
+  staff?: { staffId: string; staffRole: string }
 ) {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
@@ -168,6 +170,11 @@ async function apiCall(
     if (idemKey !== null) {
       headers['Idempotency-Key'] = idemKey || `idem_${crypto.randomUUID()}`;
     }
+  }
+  if (staff) {
+    headers['x-staff-id'] = staff.staffId;
+    headers['x-staff-role'] = staff.staffRole;
+    await signStaffHeaders(env, headers);
   }
   const res = await workerApp.fetch(
     new Request(`https://maze.local${pathname}`, {
@@ -521,4 +528,350 @@ test('E2E Agrovet & Farm ERP: empty registration fields, batch expiry, traceabil
     customer_name: 'Intruder',
   });
   assert.equal(crossSale.status, 404);
+});
+
+
+test('Agrovet resource authorization isolates branch-owned records, references, policies and replay keys', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  const token = 'tok_agro_branch_authz';
+  const businessId = 'biz_agro_branch_authz';
+  const staffId = 'staff_agro_branch_main';
+  const staff = { staffId, staffRole: 'manager' };
+
+  try {
+    seedAgrovetTenant(sqlite, { uid: businessId, username: 'agro_branch_owner', token });
+
+    const nowIso = new Date().toISOString();
+    sqlite.prepare(
+      `INSERT INTO branches (business_id, id, legal_entity_id, code, name, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+    ).run(businessId, 'branch_b', `ent_${businessId}`, 'BR-B', 'Branch B', nowIso, nowIso);
+
+    const userRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get(businessId) as { vendor_profile: string };
+    const vendorProfile = JSON.parse(userRow.vendor_profile) as Record<string, unknown>;
+    vendorProfile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?').run(JSON.stringify(vendorProfile), businessId);
+
+    seedTestStaff(sqlite, { businessId, staffId, role: 'manager' });
+    sqlite.prepare(
+      `UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main'
+       WHERE business_id = ? AND staff_id = ?`
+    ).run(businessId, staffId);
+
+    const managerBootstrapDenied = await apiCall(
+      env, token, 'GET', '/api/v2/agrovet/bootstrap?branch_id=branch_b', undefined, null, staff
+    );
+    assert.equal(managerBootstrapDenied.status, 403);
+
+    const mainBoot = await apiCall(env, token, 'GET', '/api/v2/agrovet/bootstrap?branch_id=main');
+    assert.equal(mainBoot.status, 200);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const datePlus = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+    const harvestDate = datePlus(30);
+    const expiryDate = datePlus(365);
+    const evaluationDate = datePlus(90);
+
+    const productMainRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/products', {
+      branch_id: 'main', product_name: 'Main Maize Seed', category: 'SEED',
+      default_cost_minor: 1000, default_price_minor: 2000,
+    }, 'agro-branch-product-shared');
+    const productBRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/products', {
+      branch_id: 'branch_b', product_name: 'Branch B Maize Seed', category: 'SEED',
+      default_cost_minor: 1000, default_price_minor: 2000,
+    }, 'agro-branch-product-shared');
+    assert.equal(productMainRes.status, 201);
+    assert.equal(productBRes.status, 201);
+    const productMainId = (productMainRes.data.product as { id: string }).id;
+    const productBId = (productBRes.data.product as { id: string }).id;
+
+    const managerProductCreateDenied = await apiCall(env, token, 'POST', '/api/v2/agrovet/products', {
+      branch_id: 'branch_b', product_name: 'Unauthorized Product', category: 'SEED',
+    }, 'manager-product-create', staff);
+    assert.equal(managerProductCreateDenied.status, 403);
+
+    const managerProductMoveDenied = await apiCall(env, token, 'POST', '/api/v2/agrovet/products', {
+      branch_id: 'main', id: productBId, product_name: 'Moved Product', category: 'SEED',
+    }, 'manager-product-move', staff);
+    assert.equal(managerProductMoveDenied.status, 404);
+    const ownerProductMoveDenied = await apiCall(env, token, 'POST', '/api/v2/agrovet/products', {
+      branch_id: 'main', id: productBId, product_name: 'Moved Product', category: 'SEED',
+    }, 'owner-product-move');
+    assert.equal(ownerProductMoveDenied.status, 409);
+
+    const batchMainRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/batches', {
+      branch_id: 'main', product_id: productMainId, batch_no: 'AUTH-MAIN-01',
+      expiry_date: expiryDate, initial_qty: 10, unit_cost_minor: 1000,
+      unit_price_minor: 2000, payment_method: 'cash',
+    }, 'agro-branch-batch-shared');
+    const batchBRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/batches', {
+      branch_id: 'branch_b', product_id: productBId, batch_no: 'AUTH-BR-B-01',
+      expiry_date: expiryDate, initial_qty: 10, unit_cost_minor: 1000,
+      unit_price_minor: 2000, payment_method: 'cash',
+    }, 'agro-branch-batch-shared');
+    assert.equal(batchMainRes.status, 201);
+    assert.equal(batchBRes.status, 201);
+    const batchMainId = (batchMainRes.data.batch as { id: string }).id;
+    const batchBId = (batchBRes.data.batch as { id: string }).id;
+
+    const crossBranchBatchCreate = await apiCall(env, token, 'POST', '/api/v2/agrovet/batches', {
+      branch_id: 'main', product_id: productBId, batch_no: 'CROSS-BRANCH',
+      expiry_date: expiryDate, initial_qty: 5, unit_cost_minor: 1000,
+      unit_price_minor: 2000, payment_method: 'cash',
+    }, 'cross-branch-batch-create');
+    assert.equal(crossBranchBatchCreate.status, 409);
+
+    const foreignBatchStatusStaff = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/batches/${batchBId}/status`,
+      { branch_id: 'main', status: 'QUARANTINED' }, 'foreign-batch-status-staff', staff
+    );
+    assert.equal(foreignBatchStatusStaff.status, 404);
+    const foreignBatchStatusOwner = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/batches/${batchBId}/status`,
+      { branch_id: 'main', status: 'QUARANTINED' }, 'foreign-batch-status-owner'
+    );
+    assert.equal(foreignBatchStatusOwner.status, 409);
+    const quarantineB = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/batches/${batchBId}/status`,
+      { branch_id: 'branch_b', status: 'QUARANTINED' }, 'branch-b-quarantine'
+    );
+    assert.equal(quarantineB.status, 200);
+    const reactivateB = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/batches/${batchBId}/status`,
+      { branch_id: 'branch_b', status: 'ACTIVE' }, 'branch-b-reactivate'
+    );
+    assert.equal(reactivateB.status, 200);
+
+    const farmerMainRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/farmers', {
+      branch_id: 'main', full_name: 'Main Branch Farmer', phone: '0700000001',
+      national_id_or_ref: 'AG-MAIN-01', ward_location: 'Main Ward', farm_size_acres_x100: 100,
+      primary_crops: 'Maize', preferred_season: 'LONG_RAINS_MAM',
+      credit_limit_minor: 1_000_000, expected_harvest_date: harvestDate,
+    }, 'agro-branch-farmer-shared');
+    const farmerBRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/farmers', {
+      branch_id: 'branch_b', full_name: 'Branch B Farmer', phone: '0700000002',
+      national_id_or_ref: 'AG-B-01', ward_location: 'Branch B Ward', farm_size_acres_x100: 100,
+      primary_crops: 'Maize', preferred_season: 'LONG_RAINS_MAM',
+      credit_limit_minor: 1_000_000, expected_harvest_date: harvestDate,
+    }, 'agro-branch-farmer-shared');
+    assert.equal(farmerMainRes.status, 201);
+    assert.equal(farmerBRes.status, 201);
+    const farmerMainId = (farmerMainRes.data.farmer as { id: string }).id;
+    const farmerBId = (farmerBRes.data.farmer as { id: string }).id;
+
+    const managerFarmerMoveDenied = await apiCall(env, token, 'POST', '/api/v2/agrovet/farmers', {
+      branch_id: 'main', id: farmerBId, full_name: 'Moved Farmer',
+    }, 'manager-farmer-move', staff);
+    assert.equal(managerFarmerMoveDenied.status, 404);
+    const ownerFarmerMoveDenied = await apiCall(env, token, 'POST', '/api/v2/agrovet/farmers', {
+      branch_id: 'main', id: farmerBId, full_name: 'Moved Farmer',
+    }, 'owner-farmer-move');
+    assert.equal(ownerFarmerMoveDenied.status, 409);
+
+    const saleMainRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/sales', {
+      branch_id: 'main', batch_id: batchMainId, qty: 1, payment_method: 'seasonal_credit',
+      farmer_id: farmerMainId, sale_date: today, expected_harvest_date: harvestDate,
+    }, 'agro-branch-sale-shared');
+    const saleBRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/sales', {
+      branch_id: 'branch_b', batch_id: batchBId, qty: 1, payment_method: 'seasonal_credit',
+      farmer_id: farmerBId, sale_date: today, expected_harvest_date: harvestDate,
+    }, 'agro-branch-sale-shared');
+    assert.equal(saleMainRes.status, 201);
+    assert.equal(saleBRes.status, 201);
+    const creditMain = saleMainRes.data.seasonal_credit as { id: string; balance_minor: number; status: string };
+    const creditB = saleBRes.data.seasonal_credit as { id: string; balance_minor: number; status: string };
+
+    const managerCrossSale = await apiCall(env, token, 'POST', '/api/v2/agrovet/sales', {
+      branch_id: 'main', batch_id: batchBId, qty: 1, payment_method: 'cash',
+      customer_name: 'Cross Branch Buyer', sale_date: today,
+    }, 'manager-cross-sale', staff);
+    assert.equal(managerCrossSale.status, 404);
+    const ownerCrossSale = await apiCall(env, token, 'POST', '/api/v2/agrovet/sales', {
+      branch_id: 'main', batch_id: batchBId, qty: 1, payment_method: 'cash',
+      customer_name: 'Cross Branch Buyer', sale_date: today,
+    }, 'owner-cross-sale');
+    assert.equal(ownerCrossSale.status, 409);
+
+    const recallMainRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/recalls', {
+      branch_id: 'main', batch_id: batchMainId, recall_source: 'SUPPLIER_NOTICE',
+      recall_reason: 'Main branch traceability test',
+    }, 'agro-branch-recall-shared');
+    const recallBRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/recalls', {
+      branch_id: 'branch_b', batch_id: batchBId, recall_source: 'SUPPLIER_NOTICE',
+      recall_reason: 'Branch B traceability test',
+    }, 'agro-branch-recall-shared');
+    assert.equal(recallMainRes.status, 201);
+    assert.equal(recallBRes.status, 201);
+    const recallB = recallBRes.data.recall as { id: string };
+    const notifB = (recallBRes.data.affected_notifications as Array<{ id: string }>)[0];
+    assert.ok(notifB);
+
+    const managerCrossRecall = await apiCall(env, token, 'POST', '/api/v2/agrovet/recalls', {
+      branch_id: 'main', batch_id: batchBId, recall_source: 'SUPPLIER_NOTICE',
+      recall_reason: 'Unauthorized cross-branch recall',
+    }, 'manager-cross-recall', staff);
+    assert.equal(managerCrossRecall.status, 404);
+    const ownerCrossRecall = await apiCall(env, token, 'POST', '/api/v2/agrovet/recalls', {
+      branch_id: 'main', batch_id: batchBId, recall_source: 'SUPPLIER_NOTICE',
+      recall_reason: 'Unauthorized cross-branch recall',
+    }, 'owner-cross-recall');
+    assert.equal(ownerCrossRecall.status, 409);
+
+    const managerCrossNotification = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/recalls/${recallB.id}/notifications/${notifB.id}`,
+      { branch_id: 'main', status: 'CONTACTED' }, 'manager-cross-notification', staff
+    );
+    assert.equal(managerCrossNotification.status, 404);
+    const ownerCrossNotification = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/recalls/${recallB.id}/notifications/${notifB.id}`,
+      { branch_id: 'main', status: 'CONTACTED' }, 'owner-cross-notification'
+    );
+    assert.equal(ownerCrossNotification.status, 409);
+    const contactedB = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/recalls/${recallB.id}/notifications/${notifB.id}`,
+      { branch_id: 'branch_b', status: 'CONTACTED' }, 'branch-b-contacted'
+    );
+    assert.equal(contactedB.status, 200);
+
+    const managerCrossWriteoff = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/batches/${batchBId}/writeoff`,
+      { branch_id: 'main', qty: 1, reason_code: 'RECALLED_DISPOSAL', writeoff_date: today },
+      'manager-cross-writeoff', staff
+    );
+    assert.equal(managerCrossWriteoff.status, 404);
+    const ownerCrossWriteoff = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/batches/${batchBId}/writeoff`,
+      { branch_id: 'main', qty: 1, reason_code: 'RECALLED_DISPOSAL', writeoff_date: today },
+      'owner-cross-writeoff'
+    );
+    assert.equal(ownerCrossWriteoff.status, 409);
+    const writeoffB = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/batches/${batchBId}/writeoff`,
+      { branch_id: 'branch_b', qty: 1, reason_code: 'RECALLED_DISPOSAL', writeoff_date: today },
+      'branch-b-writeoff'
+    );
+    assert.equal(writeoffB.status, 201);
+
+    const managerEvaluateBranchB = await apiCall(
+      env, token, 'POST', '/api/v2/agrovet/credits/evaluate',
+      { branch_id: 'branch_b', as_of_date: evaluationDate }, 'manager-evaluate-b', staff
+    );
+    assert.equal(managerEvaluateBranchB.status, 403);
+    const evaluateMain = await apiCall(
+      env, token, 'POST', '/api/v2/agrovet/credits/evaluate',
+      { branch_id: 'main', as_of_date: evaluationDate }, 'agro-branch-evaluate-shared', staff
+    );
+    assert.equal(evaluateMain.status, 200);
+    const creditBAfterMain = sqlite.prepare(
+      'SELECT status FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? AND id = ?'
+    ).get(businessId, 'branch_b', creditB.id) as { status: string };
+    assert.equal(creditBAfterMain.status, 'ACTIVE');
+    const evaluateB = await apiCall(
+      env, token, 'POST', '/api/v2/agrovet/credits/evaluate',
+      { branch_id: 'branch_b', as_of_date: evaluationDate }, 'agro-branch-evaluate-shared'
+    );
+    assert.equal(evaluateB.status, 200);
+    const creditBAfterEval = sqlite.prepare(
+      'SELECT status FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? AND id = ?'
+    ).get(businessId, 'branch_b', creditB.id) as { status: string };
+    assert.equal(creditBAfterEval.status, 'OVERDUE');
+
+    const managerRepayB = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/credits/${creditB.id}/repay`,
+      { branch_id: 'main', amount_minor: creditB.balance_minor, payment_method: 'mpesa', payment_date: evaluationDate },
+      'manager-repay-b', staff
+    );
+    assert.equal(managerRepayB.status, 404);
+    const ownerRepayWrongBranch = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/credits/${creditB.id}/repay`,
+      { branch_id: 'main', amount_minor: creditB.balance_minor, payment_method: 'mpesa', payment_date: evaluationDate },
+      'owner-repay-b-wrong-branch'
+    );
+    assert.equal(ownerRepayWrongBranch.status, 409);
+    const repayB = await apiCall(
+      env, token, 'POST', `/api/v2/agrovet/credits/${creditB.id}/repay`,
+      { branch_id: 'branch_b', amount_minor: creditB.balance_minor, payment_method: 'mpesa', payment_date: evaluationDate },
+      'branch-b-repay'
+    );
+    assert.equal(repayB.status, 201);
+    assert.equal(repayB.data.credit_status, 'SETTLED');
+
+    const managerPlantingB = await apiCall(env, token, 'POST', '/api/v2/agrovet/planting-plans', {
+      branch_id: 'main', season_window: 'LONG_RAINS_MAM', crop_name: 'Maize',
+      target_acres_x100: 100, product_id: productBId, planned_qty: 4,
+    }, 'manager-planting-b', staff);
+    assert.equal(managerPlantingB.status, 404);
+    const ownerPlantingWrongBranch = await apiCall(env, token, 'POST', '/api/v2/agrovet/planting-plans', {
+      branch_id: 'main', season_window: 'LONG_RAINS_MAM', crop_name: 'Maize',
+      target_acres_x100: 100, product_id: productBId, planned_qty: 4,
+    }, 'owner-planting-b-wrong-branch');
+    assert.equal(ownerPlantingWrongBranch.status, 409);
+    const plantingB = await apiCall(env, token, 'POST', '/api/v2/agrovet/planting-plans', {
+      branch_id: 'branch_b', season_window: 'LONG_RAINS_MAM', crop_name: 'Maize',
+      target_acres_x100: 100, product_id: productBId, planned_qty: 4,
+    }, 'agro-branch-plan-shared');
+    assert.equal(plantingB.status, 201);
+    const plantingMain = await apiCall(env, token, 'POST', '/api/v2/agrovet/planting-plans', {
+      branch_id: 'main', season_window: 'LONG_RAINS_MAM', crop_name: 'Maize',
+      target_acres_x100: 100, product_id: productMainId, planned_qty: 3,
+    }, 'agro-branch-plan-shared');
+    assert.equal(plantingMain.status, 201);
+
+    const policyMain = await apiCall(env, token, 'POST', '/api/v2/agrovet/policies', {
+      branch_id: 'main', id: 'agpol_authz_main', rule_key: 'AGROVET_NEAR_EXPIRY_ALERT_DAYS',
+      value_int: 60, effective_from: today, verification_status: 'VERIFIED',
+    }, 'agro-branch-policy-shared');
+    const policyB = await apiCall(env, token, 'POST', '/api/v2/agrovet/policies', {
+      branch_id: 'branch_b', id: 'agpol_authz_branch_b', rule_key: 'AGROVET_NEAR_EXPIRY_ALERT_DAYS',
+      value_int: 45, effective_from: today, verification_status: 'VERIFIED',
+    }, 'agro-branch-policy-shared');
+    assert.equal(policyMain.status, 201);
+    assert.equal(policyB.status, 201);
+
+    const managerPolicyCreateDenied = await apiCall(env, token, 'POST', '/api/v2/agrovet/policies', {
+      branch_id: 'branch_b', rule_key: 'AGROVET_NEAR_EXPIRY_ALERT_DAYS',
+      value_int: 30, effective_from: today, verification_status: 'VERIFIED',
+    }, 'manager-policy-create-b', staff);
+    assert.equal(managerPolicyCreateDenied.status, 403);
+    const managerPolicyMoveDenied = await apiCall(env, token, 'POST', '/api/v2/agrovet/policies', {
+      branch_id: 'main', id: 'agpol_authz_branch_b', rule_key: 'AGROVET_NEAR_EXPIRY_ALERT_DAYS',
+      value_int: 30, effective_from: today, verification_status: 'VERIFIED',
+    }, 'manager-policy-move-b', staff);
+    assert.equal(managerPolicyMoveDenied.status, 404);
+    const ownerPolicyMoveDenied = await apiCall(env, token, 'POST', '/api/v2/agrovet/policies', {
+      branch_id: 'main', id: 'agpol_authz_branch_b', rule_key: 'AGROVET_NEAR_EXPIRY_ALERT_DAYS',
+      value_int: 30, effective_from: today, verification_status: 'VERIFIED',
+    }, 'owner-policy-move-b');
+    assert.equal(ownerPolicyMoveDenied.status, 409);
+
+    const mainBootstrap = await apiCall(env, token, 'GET', '/api/v2/agrovet/bootstrap?branch_id=main');
+    const branchBBootstrap = await apiCall(env, token, 'GET', '/api/v2/agrovet/bootstrap?branch_id=branch_b');
+    assert.equal(mainBootstrap.status, 200);
+    assert.equal(branchBBootstrap.status, 200);
+    const mainProducts = mainBootstrap.data.products as Array<{ id: string }>;
+    const branchBProducts = branchBBootstrap.data.products as Array<{ id: string }>;
+    assert.deepEqual(mainProducts.map((x) => x.id), [productMainId]);
+    assert.deepEqual(branchBProducts.map((x) => x.id), [productBId]);
+    const mainSales = mainBootstrap.data.sales as Array<{ id: string }>;
+    const branchBSales = branchBBootstrap.data.sales as Array<{ id: string }>;
+    assert.equal(mainSales.length, 1);
+    assert.equal(branchBSales.length, 1);
+    const branchBPolicies = branchBBootstrap.data.policies as Array<{ id: string }>;
+    assert.ok(branchBPolicies.some((p) => p.id === 'agpol_authz_branch_b'));
+    assert.ok(branchBPolicies.some((p) => p.id === 'agpol_authz_main'));
+    assert.ok((mainBootstrap.data.policies as Array<{ id: string }>).some((p) => p.id === 'agpol_authz_main'));
+    assert.ok(!(mainBootstrap.data.policies as Array<{ id: string }>).some((p) => p.id === 'agpol_authz_branch_b'));
+    const resolvedMain = mainBootstrap.data.resolved_policy as { agrovet_near_expiry_alert_days: number };
+    const resolvedBranchB = branchBBootstrap.data.resolved_policy as { agrovet_near_expiry_alert_days: number };
+    assert.equal(resolvedMain.agrovet_near_expiry_alert_days, 60);
+    assert.equal(resolvedBranchB.agrovet_near_expiry_alert_days, 45);
+
+    const mainCreditStatus = sqlite.prepare(
+      'SELECT status FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? AND id = ?'
+    ).get(businessId, 'main', creditMain.id) as { status: string };
+    assert.equal(mainCreditStatus.status, 'OVERDUE');
+    assert.equal(creditBAfterEval.status, 'OVERDUE');
+  } finally {
+    sqlite.close();
+  }
 });

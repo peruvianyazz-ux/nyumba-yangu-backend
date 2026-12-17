@@ -55,6 +55,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -76,6 +77,11 @@ import {
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
+
+function scopeHlkfIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const scope = cleanText(branchId, 64) || 'main';
+  return `hlkf:${operation}:${scope}:${rawKey}`;
+}
 
 function genCode(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
@@ -323,10 +329,17 @@ async function loadSnapshotData(
   branchFilter: string | null,
   actorUid: string
 ) {
-  const policies = await ensureHlkfPolicySeeds(db, businessId, actorUid);
+  const allPolicies = await ensureHlkfPolicySeeds(db, businessId, actorUid);
+  const policies = branchFilter
+    ? allPolicies.filter((rule) => rule.branch_id === branchFilter || rule.branch_id === 'main' || rule.branch_id === '*')
+    : allPolicies;
   const asOf = todayIsoDate();
   const branchClause = branchFilter ? 'AND branch_id = ?' : '';
   const branchParams = branchFilter ? [businessId, branchFilter] : [businessId];
+  const componentBranchClause = branchFilter ? 'AND s.branch_id = ?' : '';
+  const componentParams = branchFilter ? [businessId, branchFilter] : [businessId];
+  const stockBranchClause = branchFilter ? 'AND l.branch_id = ?' : '';
+  const skuParams = branchFilter ? [branchFilter, businessId] : [businessId];
 
   const [
     rollsRes,
@@ -381,9 +394,11 @@ async function loadSnapshotData(
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT * FROM kitchen_set_components WHERE business_id = ? ORDER BY line_no ASC LIMIT 400`
+        `SELECT c.* FROM kitchen_set_components c
+         JOIN kitchen_set_definitions s ON s.id = c.set_id AND s.business_id = c.business_id
+         WHERE c.business_id = ? ${componentBranchClause} ORDER BY c.line_no ASC LIMIT 400`
       )
-      .bind(businessId)
+      .bind(...componentParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] })),
     db
@@ -409,42 +424,42 @@ async function loadSnapshotData(
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT * FROM production_orders WHERE business_id = ? ORDER BY order_date DESC, created_at DESC LIMIT 120`
+        `SELECT * FROM production_orders WHERE business_id = ? ${branchClause} ORDER BY order_date DESC, created_at DESC LIMIT 120`
       )
-      .bind(businessId)
+      .bind(...branchParams)
       .all<ProductionOrderRecord>()
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT * FROM production_cost_variances WHERE business_id = ? ORDER BY entry_date DESC LIMIT 120`
+        `SELECT * FROM production_cost_variances WHERE business_id = ? ${branchClause} ORDER BY entry_date DESC LIMIT 120`
       )
-      .bind(businessId)
+      .bind(...branchParams)
       .all<ProductionCostVarianceRecord>()
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT * FROM projects WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100`
+        `SELECT * FROM projects WHERE business_id = ? ${branchClause} ORDER BY updated_at DESC LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...branchParams)
       .all<ProjectRecord>()
       .catch(() => ({ results: [] })),
     db
       .prepare(
         `SELECT s.id, s.sku_code, s.name, s.category, s.unit, s.sell_price_minor, s.cost_price_minor,
-                COALESCE((SELECT SUM(qty) FROM vendor_stock_levels l WHERE l.business_id = s.business_id AND l.sku_id = s.id AND l.deleted_at IS NULL), 0) AS total_stock_qty
+                COALESCE((SELECT SUM(qty) FROM vendor_stock_levels l WHERE l.business_id = s.business_id AND l.sku_id = s.id AND l.deleted_at IS NULL ${stockBranchClause}), 0) AS total_stock_qty
          FROM vendor_skus s
          WHERE s.business_id = ? AND s.deleted_at IS NULL
          ORDER BY s.updated_at DESC
          LIMIT 200`
       )
-      .bind(businessId)
+      .bind(...skuParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] })),
     db
       .prepare(
-        `SELECT id, name, branch_code FROM branches WHERE business_id = ? ORDER BY created_at ASC LIMIT 40`
+        `SELECT id, name, branch_code FROM branches WHERE business_id = ? ${branchFilter ? 'AND id = ?' : ''} ORDER BY created_at ASC LIMIT 40`
       )
-      .bind(businessId)
+      .bind(...branchParams)
       .all<{ id: string; name: string; branch_code?: string }>()
       .catch(() => ({ results: [] })),
   ]);
@@ -590,6 +605,7 @@ async function loadSnapshotData(
     bedding_sets: beddingSets,
     linen_orders: linenOrders,
     kitchen_sets: kitchenSets,
+    kitchen_set_components: kitchenCompsRes.results || [],
     breakage_logs: breakageLogs,
     furniture_orders: furnitureOrders,
     furniture_stage_logs: furnStageRes.results || [],
@@ -608,9 +624,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     // 1. Bootstrap full snapshot
     router.get('/api/v2/home-kitchen-furniture/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchScope === '__consolidated__' ? null : branchScope;
       const actorUid = effectiveActorUid(ctx);
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const data = await loadSnapshotData(env.DB, businessId, branchFilter, actorUid);
@@ -620,9 +637,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     // 2. Reports endpoint (Profitability + Manufacturing Variances + Yield + Breakage)
     router.get('/api/v2/home-kitchen-furniture/reports', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchFilter = branchScope === '__consolidated__' ? null : branchScope;
       const data = await loadSnapshotData(env.DB, businessId, branchFilter, effectiveActorUid(ctx));
       return jsonResponse({ ok: true, business_id: businessId, report: data.report });
     });
@@ -630,13 +648,17 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     // 3. Effective-dated policy rules upsert / verify
     router.post('/api/v2/home-kitchen-furniture/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const requestedBranch = cleanText(body.branch_id, 48);
+      const branchScope =
+        requestedBranch === '*' || requestedBranch === '__consolidated__'
+          ? resolveConsolidatedOrBranchScope(ctx, requestedBranch, { allowStar: true })
+          : resolveBranchId(ctx, requestedBranch);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
+      requirePermission(ctx, 'branches.manage', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const scopedIdem = scopeHlkfIdempotencyKey('policy', branchId, idempotencyKey);
 
       const ruleKey = String(body.rule_key || '').trim().toUpperCase() as HlkfPolicyRuleKey;
       if (!VALID_POLICY_KEYS.has(ruleKey)) {
@@ -649,6 +671,16 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const verStatus = body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const nowIso = new Date().toISOString();
       const id = cleanText(body.id, 64) || nextId('hlkfpol');
+      if (body.id) {
+        const existingRule = await env.DB.prepare(
+          'SELECT id, branch_id FROM hlkf_policy_rules WHERE business_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, id).first<{ id: string; branch_id: string }>();
+        if (existingRule && existingRule.branch_id !== branchId) {
+          throw new GuardError(404, 'POLICY_NOT_FOUND', 'Policy rule not found in this branch.');
+        }
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
 
       const result = {
         ok: true,
@@ -696,7 +728,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             nowIso,
             nowIso
           ),
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'hlkf_policy_rules', id, result, nowIso),
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'hlkf_policy_rules', id, result, nowIso),
       ]);
       return jsonResponse(result, 201);
     });
@@ -712,10 +744,11 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('roll-create', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
-
       const itemName = cleanText(body.item_name, 140);
       const fabricType = cleanText(body.fabric_type, 80) || 'Cotton / Polyester';
       const initialLengthCm = Math.round(Number(body.initial_length_cm || 0));
@@ -728,6 +761,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         sellModeRaw === 'ROLL' || sellModeRaw === 'BOTH' ? sellModeRaw : 'METRE';
       const id = nextId('froll');
       const rollCode = cleanText(body.roll_code, 48) || genCode('ROLL');
+      const existingRoll = await env.DB.prepare(
+        'SELECT id, branch_id FROM linen_fabric_rolls WHERE business_id = ? AND roll_code = ? LIMIT 1'
+      ).bind(businessId, rollCode).first<{ id: string; branch_id: string }>();
+      if (existingRoll) {
+        throw new GuardError(409, 'ROLL_CODE_EXISTS', existingRoll.branch_id === branchId
+          ? 'Roll code already exists in this branch.'
+          : 'Roll code is already in use by another branch.');
+      }
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
 
@@ -789,34 +830,48 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             roll.status,
             roll.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           ),
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_fabric_rolls', roll.id, result, nowIso),
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_fabric_rolls', roll.id, result, nowIso),
       ]);
       return jsonResponse(result, 201);
     });
 
     // 5. Cut from fabric roll, track offcuts/scrap, calculate yield, optional counter-sale/scrap GL
-    router.post('/api/v2/home-kitchen-furniture/rolls/:id/cut', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/rolls/:id/cut', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      await ensureHlkfCoaAccounts(env.DB, businessId);
-      const actor = effectiveActorUid(ctx);
-      const policies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
-
       const roll = await env.DB
         .prepare('SELECT * FROM linen_fabric_rolls WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<LinenFabricRollRecord>();
       if (!roll) throw new GuardError(404, 'ROLL_NOT_FOUND', 'Fabric roll not found.');
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || roll.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      if (roll.branch_id !== branchId) {
+        throw new GuardError(404, 'ROLL_NOT_FOUND', 'Fabric roll not found in this branch.');
+      }
+      const scopedIdem = scopeHlkfIdempotencyKey(`roll-cut:${params.id}`, branchId, idempotencyKey);
+      const customOrderId = cleanText(body.custom_order_id, 64);
+      if (customOrderId) {
+        const order = await env.DB.prepare(
+          'SELECT id FROM linen_custom_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+        ).bind(businessId, customOrderId, branchId).first<{ id: string }>();
+        if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Custom linen order not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+
+      await ensureHlkfCoaAccounts(env.DB, businessId);
+      const actor = effectiveActorUid(ctx);
+      const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
       const asOf = cleanText(body.cut_date, 16) || todayIsoDate();
       const minOffcutRule = resolveEffectiveHlkfPolicy(policies, {
@@ -847,7 +902,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const cutId = nextId('fcut');
       const offcutRollId = evalRes.offcut_generated_cm > 0 ? nextId('foff') : null;
-      const customOrderId = cleanText(body.custom_order_id, 64);
       const recordCounterSale = Boolean(body.record_counter_sale);
       const paymentMethod = parsePaymentMethod(body.payment_method);
 
@@ -874,7 +928,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:lcut`
+            `${scopedIdem}:lcut`
           );
           journalId = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -889,9 +943,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           .prepare(
             `UPDATE linen_fabric_rolls
              SET remaining_length_cm = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(evalRes.remaining_after_cm, evalRes.roll_next_status, nowIso, businessId, roll.id)
+          .bind(evalRes.remaining_after_cm, evalRes.roll_next_status, nowIso, businessId, roll.id, branchId)
       );
 
       let createdOffcutRoll: LinenFabricRollRecord | null = null;
@@ -952,7 +1006,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               createdOffcutRoll.bin_location,
               createdOffcutRoll.notes,
               actor,
-              `${idempotencyKey}:offcut`,
+              `${scopedIdem}:offcut`,
               nowIso,
               nowIso
             )
@@ -1010,7 +1064,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             cutLog.journal_id,
             cutLog.notes,
             actor,
-            `${idempotencyKey}:cut_log`,
+            `${scopedIdem}:cut_log`,
             nowIso
           )
       );
@@ -1023,14 +1077,15 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                SET actual_material_cost_minor = actual_material_cost_minor + ?,
                    actual_scrap_cost_minor = actual_scrap_cost_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               evalRes.material_cost_minor,
               evalRes.scrap_loss_minor,
               nowIso,
               businessId,
-              customOrderId
+              customOrderId,
+              branchId
             )
         );
       }
@@ -1043,7 +1098,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         journal_id: journalId,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_cut_logs', cutId, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_cut_logs', cutId, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
@@ -1056,10 +1111,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      const scopedIdem = scopeHlkfIdempotencyKey('bedding-set', branchId, idempotencyKey);
       const name = cleanText(body.name, 140);
       const bedSize = cleanText(body.bed_size, 40) || '5x6 Queen';
       const material = cleanText(body.material, 80) || '100% Cotton';
@@ -1071,6 +1125,19 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const id = cleanText(body.id, 64) || nextId('bset');
       const setCode = cleanText(body.set_code, 48) || genCode('BED');
+      const [existingSet, existingSetId] = await Promise.all([
+        env.DB.prepare('SELECT id, branch_id FROM linen_bedding_sets WHERE business_id = ? AND set_code = ? LIMIT 1')
+          .bind(businessId, setCode).first<{ id: string; branch_id: string }>(),
+        body.id
+          ? env.DB.prepare('SELECT id, branch_id FROM linen_bedding_sets WHERE business_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, id).first<{ id: string; branch_id: string }>()
+          : Promise.resolve(null),
+      ]);
+      if ((existingSet && existingSet.branch_id !== branchId) || (existingSetId && existingSetId.branch_id !== branchId)) {
+        throw new GuardError(404, 'BEDDING_SET_NOT_FOUND', 'Bedding set not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
 
@@ -1144,11 +1211,11 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             beddingSet.active ? 1 : 0,
             beddingSet.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           ),
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_bedding_sets', beddingSet.id, result, nowIso),
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_bedding_sets', beddingSet.id, result, nowIso),
       ]);
       return jsonResponse(result, 201);
     });
@@ -1160,13 +1227,13 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      const scopedIdem = scopeHlkfIdempotencyKey('linen-custom-order', branchId, idempotencyKey);
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
-      const policies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
       const customerName = cleanText(body.customer_name, 120);
       const quotedTotalMinor = Math.max(0, Math.trunc(Number(body.quoted_total_minor || 0)));
@@ -1190,10 +1257,13 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       let roll: LinenFabricRollRecord | null = null;
       if (rollId) {
         roll = await env.DB
-          .prepare('SELECT * FROM linen_fabric_rolls WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, rollId)
+          .prepare('SELECT * FROM linen_fabric_rolls WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, rollId, branchId)
           .first<LinenFabricRollRecord>();
+        if (!roll) throw new GuardError(404, 'ROLL_NOT_FOUND', 'Fabric roll not found in this branch.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
 
       const widthCm = Math.max(0, Number(body.width_cm || 0));
       const dropCm = Math.max(0, Number(body.drop_cm || 0));
@@ -1308,7 +1378,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:lco_dep`
+            `${scopedIdem}:lco_dep`
           );
           order.deposit_journal_id = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -1365,7 +1435,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             order.completion_journal_id,
             order.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           )
@@ -1373,29 +1443,32 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const result = { ok: true, order };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_custom_orders', order.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_custom_orders', order.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
     });
 
     // 8. Update Linen Custom Order status / record tailoring costs / complete + settle GL
-    router.post('/api/v2/home-kitchen-furniture/custom-orders/:id/status', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/custom-orders/:id/status', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const raw = await env.DB
         .prepare('SELECT * FROM linen_custom_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!raw) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Custom linen order not found.');
-
       const order = mapLinenOrderRow(raw);
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'sales.create', branchId);
+      if (order.branch_id !== branchId) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Custom linen order not found in this branch.');
+      const scopedIdem = scopeHlkfIdempotencyKey(`linen-order-status:${params.id}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_ORDER_STATUS', `Order is already ${order.status}.`);
       }
@@ -1445,7 +1518,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:lco_adddep`
+            `${scopedIdem}:lco_adddep`
           );
           depJournalId = depJournalId || jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -1473,7 +1546,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:lco_cmp`
+            `${scopedIdem}:lco_cmp`
           );
           cmpJournalId = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -1511,7 +1584,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  completion_journal_id = ?,
                  notes = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             finalOrder.status,
@@ -1525,13 +1598,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             finalOrder.notes,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
       );
 
       const result = { ok: true, order: finalOrder };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_custom_orders', order.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_custom_orders', order.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result);
@@ -1548,8 +1622,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('kitchen-set', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const name = cleanText(body.name, 140);
@@ -1577,6 +1653,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const setId = nextId('kset');
       const setCode = cleanText(body.set_code, 48) || genCode('KSET');
+      const existingSetCode = await env.DB.prepare(
+        'SELECT id, branch_id FROM kitchen_set_definitions WHERE business_id = ? AND set_code = ? LIMIT 1'
+      ).bind(businessId, setCode).first<{ id: string; branch_id: string }>();
+      if (existingSetCode) {
+        throw new GuardError(409, 'SET_CODE_EXISTS', existingSetCode.branch_id === branchId
+          ? 'Kitchen set code already exists in this branch.'
+          : 'Kitchen set code is already in use by another branch.');
+      }
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
 
@@ -1666,7 +1750,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             kitchenSet.assembled_stock_qty,
             kitchenSet.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           ),
@@ -1703,27 +1787,34 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const result = { ok: true, kitchen_set: kitchenSet };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'kitchen_set_definitions', setId, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'kitchen_set_definitions', setId, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
     });
 
     // 10. Assemble or Disassemble Kitchen Set from/to component SKUs
-    router.post('/api/v2/home-kitchen-furniture/kitchen-sets/:id/assemble', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/kitchen-sets/:id/assemble', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const setRow = await env.DB
         .prepare('SELECT * FROM kitchen_set_definitions WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!setRow) throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found.');
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || String(setRow.branch_id || 'main');
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      if (String(setRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
+      }
+      const action = String(body.action || 'ASSEMBLE').toUpperCase() === 'DISASSEMBLE' ? 'DISASSEMBLE' : 'ASSEMBLE';
+      const scopedIdem = scopeHlkfIdempotencyKey(`kitchen-set-assemble:${params.id}:${action}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
 
       const compsRes = await env.DB
         .prepare('SELECT * FROM kitchen_set_components WHERE business_id = ? AND set_id = ? ORDER BY line_no ASC LIMIT 80')
@@ -1734,10 +1825,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         throw new GuardError(400, 'EMPTY_SET', 'Kitchen set has no components.');
       }
 
-      const action = String(body.action || 'ASSEMBLE').toUpperCase() === 'DISASSEMBLE' ? 'DISASSEMBLE' : 'ASSEMBLE';
+
       const qty = Math.max(1, Math.trunc(Number(body.qty || 1)));
       const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
-      const branchId = String(setRow.branch_id || 'main');
       const opDate = cleanText(body.date, 16) || todayIsoDate();
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1762,7 +1852,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               skuId,
               qty: compQty,
               issueDate: opDate,
-              issueId: `${params.id}:${idempotencyKey}`,
+              issueId: `${params.id}:${scopedIdem}`,
               actorUid: actor,
               nowIso,
             });
@@ -1777,7 +1867,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               qty: compQty,
               unitCostMinor: unitCost,
               receiptDate: opDate,
-              receiptId: `${params.id}:${idempotencyKey}`,
+              receiptId: `${params.id}:${scopedIdem}`,
               sourceType: 'KIT_DISASSEMBLY',
               actorUid: actor,
               nowIso,
@@ -1797,9 +1887,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           .prepare(
             `UPDATE kitchen_set_definitions
              SET assembled_stock_qty = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(nextAssembled, nowIso, businessId, params.id)
+          .bind(nextAssembled, nowIso, businessId, params.id, branchId)
       );
 
       const result = {
@@ -1811,7 +1901,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         component_value_minor: totalComponentValueMinor,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'kitchen_set_definitions', params.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'kitchen_set_definitions', params.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result);
@@ -1824,13 +1914,34 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('kitchen-breakage', branchId, idempotencyKey);
+      const setId = cleanText(body.set_id, 64);
+      if (setId) {
+        const setRow = await env.DB.prepare(
+          'SELECT id FROM kitchen_set_definitions WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+        ).bind(businessId, setId, branchId).first<{ id: string }>();
+        if (!setRow) throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
+      const logNo = cleanText(body.log_no, 48) || genCode('BRK');
+      if (body.log_no) {
+        const existingLog = await env.DB.prepare(
+          'SELECT id, branch_id FROM kitchen_breakage_logs WHERE business_id = ? AND log_no = ? LIMIT 1'
+        ).bind(businessId, logNo).first<{ id: string; branch_id: string }>();
+        if (existingLog) {
+          throw new GuardError(409, 'BREAKAGE_LOG_EXISTS', existingLog.branch_id === branchId
+            ? 'Breakage log number already exists in this branch.'
+            : 'Breakage log number is already in use by another branch.');
+        }
+      }
 
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
-      const policies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
       const componentSkuId = cleanText(body.component_sku_id, 64);
       const itemName = cleanText(body.item_name, 140);
@@ -1856,7 +1967,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const nowIso = new Date().toISOString();
       const logId = nextId('kbrk');
-      const logNo = cleanText(body.log_no, 48) || genCode('BRK');
       const stmts: D1Statement[] = [];
 
       // Check if broken SKU has tracked stock in vendor_stock_levels
@@ -1967,7 +2077,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           env.DB,
           businessId,
           jInput,
-          `${idempotencyKey}:kbrk`
+          `${scopedIdem}:kbrk`
         );
         journalId = jRes.journal_id;
         stmts.push(...jRes.statements);
@@ -1981,7 +2091,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         branch_id: branchId,
         warehouse_id: warehouseId,
         log_no: logNo,
-        set_id: cleanText(body.set_id, 64),
+        set_id: setId,
         component_sku_id: componentSkuId,
         item_name: itemName,
         qty_broken: qtyBroken,
@@ -2030,14 +2140,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             log.reported_by,
             log.journal_id,
             log.notes,
-            idempotencyKey,
+            scopedIdem,
             nowIso
           )
       );
 
       const result = { ok: true, breakage_log: log };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'kitchen_breakage_logs', log.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'kitchen_breakage_logs', log.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
@@ -2054,13 +2164,13 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      const scopedIdem = scopeHlkfIdempotencyKey('furniture-order', branchId, idempotencyKey);
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
-      const policies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
       const customerName = cleanText(body.customer_name, 120);
       const pieceName = cleanText(body.piece_name, 140);
@@ -2120,6 +2230,24 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       // Prepare BOM + Production Order + Project Job Costing linkage
       let bomId = cleanText(body.bom_id, 64);
+      if (bomId) {
+        const existingBom = await env.DB.prepare(
+          'SELECT id FROM bill_of_materials WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+        ).bind(businessId, bomId, branchId).first<{ id: string }>();
+        if (!existingBom) throw new GuardError(404, 'BOM_NOT_FOUND', 'Bill of materials not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
+      if (body.order_no) {
+        const existingOrder = await env.DB.prepare(
+          'SELECT id, branch_id FROM furniture_custom_orders WHERE business_id = ? AND order_no = ? LIMIT 1'
+        ).bind(businessId, orderNo).first<{ id: string; branch_id: string }>();
+        if (existingOrder) {
+          throw new GuardError(409, 'FURNITURE_ORDER_EXISTS', existingOrder.branch_id === branchId
+            ? 'Furniture order number already exists in this branch.'
+            : 'Furniture order number is already in use by another branch.');
+        }
+      }
       let prodOrderId: string | null = null;
       const projectId = nextId('proj');
       const projectCode = `PRJ-${orderNo}`;
@@ -2217,7 +2345,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               asOf,
               `Auto-created BOM for furniture order ${orderNo}`,
               actor,
-              `${idempotencyKey}:bom`,
+              `${scopedIdem}:bom`,
               nowIso,
               nowIso
             )
@@ -2323,7 +2451,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             stdCostTotalMinor,
             `Furniture job costing for ${orderNo}`,
             actor,
-            `${idempotencyKey}:proj`,
+            `${scopedIdem}:proj`,
             nowIso,
             nowIso
           )
@@ -2363,7 +2491,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             stdOhTotal,
             `Custom furniture manufacturing ${orderNo}`,
             actor,
-            `${idempotencyKey}:prod_ord`,
+            `${scopedIdem}:prod_ord`,
             nowIso,
             nowIso
           )
@@ -2476,7 +2604,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:furn_dep`
+            `${scopedIdem}:furn_dep`
           );
           furnOrder.deposit_journal_id = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -2543,7 +2671,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             furnOrder.deposit_journal_id,
             furnOrder.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           ),
@@ -2566,36 +2694,49 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             `Order opened (${furnOrder.primary_material} / ${furnOrder.finish_option})`,
             furnOrder.deposit_journal_id,
             actor,
-            `${idempotencyKey}:stg0`,
+            `${scopedIdem}:stg0`,
             nowIso
           )
       );
 
       const result = { ok: true, furniture_order: furnOrder };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'furniture_custom_orders', furnOrder.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'furniture_custom_orders', furnOrder.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
     });
 
     // 13. Advance Furniture Production Stage + Issue Materials to WIP (1345) & Log Labour/Overhead to WIP
-    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/stage', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/stage', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const raw = await env.DB
         .prepare('SELECT * FROM furniture_custom_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!raw) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found.');
-
       const order = mapFurnitureOrderRow(raw);
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      if (order.branch_id !== branchId) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found in this branch.');
+      if (order.production_order_id) {
+        const po = await env.DB.prepare('SELECT id FROM production_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, order.production_order_id, branchId).first<{ id: string }>();
+        if (!po) throw new GuardError(404, 'PRODUCTION_ORDER_NOT_FOUND', 'Linked production order not found in this branch.');
+      }
+      if (order.project_id) {
+        const project = await env.DB.prepare('SELECT id FROM projects WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, order.project_id, branchId).first<{ id: string }>();
+        if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Linked project not found in this branch.');
+      }
+      const scopedIdem = scopeHlkfIdempotencyKey(`furniture-stage:${params.id}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       if (order.stage === 'INSTALLED_COMPLETED' || order.stage === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_STAGE', `Cannot modify stage on ${order.stage} furniture order.`);
       }
@@ -2652,7 +2793,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 skuId,
                 qty,
                 issueDate: workDate,
-                issueId: `${order.id}:${idempotencyKey}`,
+                issueId: `${order.id}:${scopedIdem}`,
                 actorUid: actor,
                 nowIso,
               });
@@ -2674,7 +2815,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                        actual_unit_cost_minor = ?,
                        actual_total_minor = actual_total_minor + ?,
                        updated_at = ?
-                   WHERE business_id = ? AND production_order_id = ? AND material_sku_id = ?`
+                   WHERE business_id = ? AND production_order_id = ? AND branch_id = ? AND material_sku_id = ?`
                 )
                 .bind(
                   qty,
@@ -2683,6 +2824,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                   nowIso,
                   businessId,
                   order.production_order_id,
+                  branchId,
                   skuId
                 )
             );
@@ -2699,9 +2841,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    actual_total_minor = actual_total_minor + ?,
                    actual_unit_cost_minor = ROUND((actual_total_minor + ?) / CASE WHEN issued_qty > 0 THEN issued_qty ELSE required_qty END),
                    updated_at = ?
-               WHERE business_id = ? AND production_order_id = ?`
+               WHERE business_id = ? AND production_order_id = ? AND branch_id = ?`
             )
-            .bind(matCostMinor, matCostMinor, nowIso, businessId, order.production_order_id)
+            .bind(matCostMinor, matCostMinor, nowIso, businessId, order.production_order_id, branchId)
         );
       }
 
@@ -2721,7 +2863,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             plan.journal_input,
-            `${idempotencyKey}:fmat`
+            `${scopedIdem}:fmat`
           );
           stageJournalId = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -2747,7 +2889,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             plan.journal_input,
-            `${idempotencyKey}:flab`
+            `${scopedIdem}:flab`
           );
           stageJournalId = stageJournalId || jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -2783,7 +2925,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 stageJournalId,
                 cleanText(body.notes, 200),
                 actor,
-                `${idempotencyKey}:polab`,
+                `${scopedIdem}:polab`,
                 nowIso
               )
           );
@@ -2801,7 +2943,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    actual_overhead_minor = actual_overhead_minor + ?,
                    wip_balance_minor = wip_balance_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               matCostMinor,
@@ -2810,7 +2952,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               matCostMinor + labourCostMinor + overheadCostMinor,
               nowIso,
               businessId,
-              order.production_order_id
+              order.production_order_id,
+              branchId
             )
         );
       }
@@ -2839,7 +2982,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 `${nextStage} workshop materials`,
                 stageJournalId,
                 actor,
-                `${idempotencyKey}:pcem`,
+                `${scopedIdem}:pcem`,
                 nowIso
               )
           );
@@ -2868,7 +3011,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 `${nextStage} workshop labour (${assignedStaff})`,
                 stageJournalId,
                 actor,
-                `${idempotencyKey}:pcel`,
+                `${scopedIdem}:pcel`,
                 nowIso
               )
           );
@@ -2896,7 +3039,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 `${nextStage} workshop overhead`,
                 stageJournalId,
                 actor,
-                `${idempotencyKey}:pceo`,
+                `${scopedIdem}:pceo`,
                 nowIso
               )
           );
@@ -2910,7 +3053,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    actual_overhead_minor = actual_overhead_minor + ?,
                    actual_wip_minor = actual_wip_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               matCostMinor,
@@ -2919,7 +3062,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               matCostMinor + labourCostMinor + overheadCostMinor,
               nowIso,
               businessId,
-              order.project_id
+              order.project_id,
+              branchId
             )
         );
       }
@@ -2952,7 +3096,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  actual_labour_minor = actual_labour_minor + ?,
                  actual_overhead_minor = actual_overhead_minor + ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             nextStage,
@@ -2961,7 +3105,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             overheadCostMinor,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           ),
         env.DB
           .prepare(
@@ -2987,7 +3132,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             stageLog.notes,
             stageLog.journal_id,
             actor,
-            `${idempotencyKey}:stg`,
+            `${scopedIdem}:stg`,
             nowIso
           )
       );
@@ -3000,29 +3145,32 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         wip_added_minor: matCostMinor + labourCostMinor + overheadCostMinor,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'furniture_stage_logs', stageLog.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'furniture_stage_logs', stageLog.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result);
     });
 
     // 14. Schedule Delivery & Installation
-    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/schedule-delivery', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/schedule-delivery', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const raw = await env.DB
         .prepare('SELECT * FROM furniture_custom_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!raw) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found.');
-
       const order = mapFurnitureOrderRow(raw);
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'sales.create', branchId);
+      if (order.branch_id !== branchId) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found in this branch.');
+      const scopedIdem = scopeHlkfIdempotencyKey(`furniture-schedule:${params.id}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const scheduledDate = cleanText(body.scheduled_delivery_date, 16) || todayIsoDate();
       const timeSlot = cleanText(body.delivery_time_slot, 48) || '09:00 - 12:00';
       const deliveryAddress = cleanText(body.delivery_address, 200) || order.delivery_address || 'Customer Site';
@@ -3064,7 +3212,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  balance_due_minor = ?,
                  delivery_notes = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             scheduledDate,
@@ -3079,7 +3227,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             cleanText(body.delivery_notes, 240),
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           ),
         env.DB
           .prepare(
@@ -3099,10 +3248,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             crewName,
             `Delivery & installation scheduled for ${scheduledDate} (${timeSlot}) at ${deliveryAddress}`,
             actor,
-            `${idempotencyKey}:deliv`,
+            `${scopedIdem}:deliv`,
             nowIso
           ),
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'furniture_custom_orders', order.id, result, nowIso),
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'furniture_custom_orders', order.id, result, nowIso),
       ]);
       return jsonResponse(result);
     });
@@ -3111,22 +3260,35 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     //     Closes BOM Production Order + computes & posts Manufacturing Variances (5112),
     //     closes Job Costing Project WIP -> COGS, settles Customer Revenue/Deposit (2320/4020)
     //     + Warranty Reserve (2400), and activates Warranty Registration.
-    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/complete', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/complete', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const raw = await env.DB
         .prepare('SELECT * FROM furniture_custom_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!raw) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found.');
-
       const order = mapFurnitureOrderRow(raw);
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      if (order.branch_id !== branchId) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found in this branch.');
+      if (order.production_order_id) {
+        const po = await env.DB.prepare('SELECT id FROM production_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, order.production_order_id, branchId).first<{ id: string }>();
+        if (!po) throw new GuardError(404, 'PRODUCTION_ORDER_NOT_FOUND', 'Linked production order not found in this branch.');
+      }
+      if (order.project_id) {
+        const project = await env.DB.prepare('SELECT id FROM projects WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, order.project_id, branchId).first<{ id: string }>();
+        if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Linked project not found in this branch.');
+      }
+      const scopedIdem = scopeHlkfIdempotencyKey(`furniture-complete:${params.id}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       if (order.stage === 'INSTALLED_COMPLETED' || order.stage === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_ORDER_STATUS', `Order is already ${order.stage}.`);
       }
@@ -3146,8 +3308,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       // Step A: Close linked BOM Production Order & compute variances
       if (order.production_order_id) {
         const prodOrder = await env.DB
-          .prepare('SELECT * FROM production_orders WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, order.production_order_id)
+          .prepare('SELECT * FROM production_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, order.production_order_id, branchId)
           .first<ProductionOrderRecord>();
 
         if (prodOrder && prodOrder.status !== 'COMPLETED' && prodOrder.status !== 'CLOSED') {
@@ -3155,12 +3317,12 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           if (wipBalance > 0) {
             const [matsRes, labRes] = await Promise.all([
               env.DB
-                .prepare('SELECT * FROM production_order_materials WHERE business_id = ? AND production_order_id = ? LIMIT 80')
-                .bind(businessId, prodOrder.id)
+                .prepare('SELECT * FROM production_order_materials WHERE business_id = ? AND production_order_id = ? AND branch_id = ? LIMIT 80')
+                .bind(businessId, prodOrder.id, branchId)
                 .all<ProductionOrderMaterialRecord>(),
               env.DB
-                .prepare('SELECT * FROM production_order_labour WHERE business_id = ? AND production_order_id = ? LIMIT 100')
-                .bind(businessId, prodOrder.id)
+                .prepare('SELECT * FROM production_order_labour WHERE business_id = ? AND production_order_id = ? AND branch_id = ? LIMIT 100')
+                .bind(businessId, prodOrder.id, branchId)
                 .all<ProductionOrderLabourRecord>(),
             ]);
             const variances = computeProductionVariances({
@@ -3197,7 +3359,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               env.DB,
               businessId,
               plan.completion_journal.journal_input,
-              `${idempotencyKey}:pcomp`
+              `${scopedIdem}:pcomp`
             );
             stmts.push(...compJRes.statements);
 
@@ -3207,7 +3369,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 env.DB,
                 businessId,
                 plan.variance_journal.journal_input,
-                `${idempotencyKey}:pvar`
+                `${scopedIdem}:pvar`
               );
               varJournalId = varJRes.journal_id;
               stmts.push(...varJRes.statements);
@@ -3244,7 +3406,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                     },
                   ],
                 },
-                `${idempotencyKey}:fcogs`
+                `${scopedIdem}:fcogs`
               );
               stmts.push(...cogsJRes.statements);
             }
@@ -3265,7 +3427,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               overhead_var_minor: variances.overhead_var_minor,
               total_variance_minor: variances.total_variance_minor,
               journal_id: varJournalId,
-              idempotency_key: `${idempotencyKey}:var_rec`,
+              idempotency_key: `${scopedIdem}:var_rec`,
               created_by: actor,
               created_at: nowIso,
             };
@@ -3312,7 +3474,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                        completed_at = ?,
                        completed_by = ?,
                        updated_at = ?
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND id = ? AND branch_id = ?`
                 )
                 .bind(
                   order.qty,
@@ -3324,7 +3486,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                   actor,
                   nowIso,
                   businessId,
-                  prodOrder.id
+                  prodOrder.id,
+                  branchId
                 )
             );
           } else {
@@ -3333,9 +3496,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 .prepare(
                   `UPDATE production_orders
                    SET status = 'COMPLETED', produced_qty = ?, completed_at = ?, completed_by = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND id = ? AND branch_id = ?`
                 )
-                .bind(order.qty, nowIso, actor, nowIso, businessId, prodOrder.id)
+                .bind(order.qty, nowIso, actor, nowIso, businessId, prodOrder.id, branchId)
             );
           }
         }
@@ -3355,9 +3518,9 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    actual_cogs_minor = actual_material_minor + actual_labour_minor + actual_overhead_minor,
                    billed_revenue_minor = ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
-            .bind(installedDate, Math.max(0, netRevenueMinor), nowIso, businessId, order.project_id)
+            .bind(installedDate, Math.max(0, netRevenueMinor), nowIso, businessId, order.project_id, branchId)
         );
       }
 
@@ -3385,7 +3548,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           env.DB,
           businessId,
           jInput,
-          `${idempotencyKey}:furn_cmp`
+          `${scopedIdem}:furn_cmp`
         );
         completionJournalId = jRes.journal_id;
         stmts.push(...jRes.statements);
@@ -3427,7 +3590,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               warranty_end_date,
               order.warranty_terms || 'Structural timber joinery & hardware warranty',
               `Custom furniture order ${order.order_no}`,
-              `${idempotencyKey}:wreg`,
+              `${scopedIdem}:wreg`,
               actor,
               nowIso,
               nowIso
@@ -3451,7 +3614,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  warranty_registration_id = ?,
                  completion_journal_id = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             totalVarianceMinor,
@@ -3463,7 +3626,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             completionJournalId,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           ),
         env.DB
           .prepare(
@@ -3484,7 +3648,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             `Installed & POD signed by ${podSignedBy}; warranty active until ${warranty_end_date}`,
             completionJournalId,
             actor,
-            `${idempotencyKey}:inst`,
+            `${scopedIdem}:inst`,
             nowIso
           )
       );
@@ -3502,7 +3666,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         warranty_end_date,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'furniture_custom_orders', order.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'furniture_custom_orders', order.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       await appendAuditEventD1(env.DB, {

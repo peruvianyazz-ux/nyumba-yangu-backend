@@ -9,6 +9,7 @@ import type {
   InventoryScienceRuleRecord,
 } from '../src/shared/inventoryScience/types.ts';
 import workerApp from '../worker/index.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -168,6 +169,7 @@ async function apiJson(
     ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     ...(init?.headers || {}),
   };
+  await signStaffHeaders(env, headers);
   const res = await workerApp.fetch(
     new Request(`https://example.workers.dev${urlPath}`, {
       method: init?.method || 'GET',
@@ -310,4 +312,128 @@ test('inventory science Worker routes, Web Worker compute, snapshot idempotency,
   assert.equal(poListRes.status, 200);
   const listed = poListRes.data.purchase_orders as Array<{ id: string; status: string }>;
   assert.ok(listed.some((p) => p.id === pos[0].id && p.status === 'DRAFT'));
+
+  // Branch B reads and writes must remain isolated from Main while sharing the
+  // business-wide SKU and supplier catalogues.
+  sqlite.prepare(
+    `INSERT INTO branches (
+       business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at
+     ) VALUES ('biz_sci_a', 'branch_b', 'ent_biz_sci_a', 'BR-B', 'Branch B', 0, 1, ?, ?)`
+  ).run(nowIso, nowIso);
+  const userRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('biz_sci_a') as { vendor_profile: string };
+  const vendorProfile = JSON.parse(userRow.vendor_profile) as Record<string, unknown>;
+  vendorProfile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(vendorProfile), 'biz_sci_a');
+
+  seedTestStaff(sqlite, { businessId: 'biz_sci_a', staffId: 'stf_sci_branch_b', role: 'manager' });
+  sqlite.prepare(
+    `UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_b'
+     WHERE business_id = 'biz_sci_a' AND staff_id = 'stf_sci_branch_b'`
+  ).run();
+
+  sqlite.prepare(
+    `INSERT INTO vendor_stock_levels (
+       business_id, sku_id, branch_id, warehouse_id, qty, initial_qty,
+       safety_buffer, reorder_level, reserved_qty, rev, updated_at
+     ) VALUES ('biz_sci_a', 'sku_rice', 'branch_b', 'default', 18, 18, 0, 10, 2, 1, ?)`
+  ).run(nowIso);
+  sqlite.prepare(
+    `INSERT INTO warehouse_reorder_rules (
+       id, business_id, branch_id, warehouse_id, sku_id, min_qty, reorder_point,
+       reorder_qty, max_qty, preferred_supplier, lead_time_days, effective_from,
+       verification_status, active, created_at, updated_at
+     ) VALUES ('wrr_rice_b', 'biz_sci_a', 'branch_b', 'default', 'sku_rice',
+               5, 10, 20, 120, 'sup_mwea', 5, '2025-01-01',
+               'NEEDS_VERIFICATION', 1, ?, ?)`
+  ).run(nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO daily_sku_branch_summary (
+       business_id, branch_id, business_date, sku_id, sku_name, category,
+       qty_sold, qty_returned, qty_restocked, qty_adjusted, revenue_minor,
+       cogs_minor, discount_minor, tax_minor, gross_profit_minor, tx_count, updated_at
+     ) VALUES ('biz_sci_a', 'branch_b', '2026-03-30', 'sku_rice',
+               'Pishori Rice 5kg', 'Groceries', 7, 0, 0, 0, 840000,
+               630000, 0, 0, 210000, 3, ?)`
+  ).run(nowIso);
+  sqlite.prepare(
+    `INSERT INTO supplier_price_history (
+       id, business_id, branch_id, supplier_id, supplier_name, sku_id, item_name,
+       unit_cost_minor, currency, source_type, effective_date, created_by, created_at
+     ) VALUES ('sph_branch_b', 'biz_sci_a', 'branch_b', 'sup_mwea',
+               'Mwea Rice Millers', 'sku_rice', 'Pishori Rice 5kg',
+               88000, 'KES', 'QUOTE', '2026-03-30', 'biz_sci_a', ?)`
+  ).run(nowIso);
+  sqlite.prepare(
+    `INSERT INTO inventory_science_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('isr_main_branch_b_test', 'biz_sci_a', 'main',
+               'DEAD_STOCK_DAYS', 111, 'days', '2025-01-01',
+               'VERIFIED', 1, 'biz_sci_a', ?, ?)`
+  ).run(nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO inventory_science_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('isr_branch_b_test', 'biz_sci_a', 'branch_b',
+               'DEAD_STOCK_DAYS', 45, 'days', '2025-01-01',
+               'VERIFIED', 1, 'biz_sci_a', ?, ?)`
+  ).run(nowIso, nowIso);
+
+  const branchRules = await apiJson(env, 'tok_sci_a', '/api/v2/inventory-science/rules', {
+    headers: { 'x-staff-id': 'stf_sci_branch_b' },
+  });
+  assert.equal(branchRules.status, 200);
+  const visibleRules = branchRules.data.rules as InventoryScienceRuleRecord[];
+  assert.ok(visibleRules.every((rule) => rule.branch_id === '*' || rule.branch_id === 'branch_b'));
+  assert.ok(!visibleRules.some((rule) => rule.branch_id === 'main'));
+
+  const branchInputs = await apiJson(
+    env,
+    'tok_sci_a',
+    '/api/v2/inventory-science/inputs?as_of_date=2026-03-30&window_days=30',
+    { headers: { 'x-staff-id': 'stf_sci_branch_b' } }
+  );
+  assert.equal(branchInputs.status, 200);
+  const branchDataset = branchInputs.data.dataset as InventoryScienceDatasetPayload;
+  assert.equal(branchDataset.skus.length, 1);
+  assert.equal(branchDataset.skus[0].qty_on_hand, 18);
+  assert.equal(branchDataset.daily_demand.length, 1);
+  assert.equal(branchDataset.supplier_quotes.length, 1);
+  assert.equal(branchDataset.supplier_quotes[0].unit_cost_minor, 88000);
+  assert.equal(branchDataset.supplier_scores.length, 0);
+
+  const deniedBranchInputs = await apiJson(
+    env,
+    'tok_sci_a',
+    '/api/v2/inventory-science/inputs?branch_id=main',
+    { headers: { 'x-staff-id': 'stf_sci_branch_b' } }
+  );
+  assert.equal(deniedBranchInputs.status, 403);
+  const deniedGlobalRule = await apiJson(env, 'tok_sci_a', '/api/v2/inventory-science/rules', {
+    method: 'POST',
+    headers: { 'x-staff-id': 'stf_sci_branch_b', 'Idempotency-Key': 'branch-b-global-rule-denied' },
+    body: { rule_key: 'DEAD_STOCK_DAYS', value_int: 90, branch_id: '*' },
+  });
+  assert.equal(deniedGlobalRule.status, 403);
+
+  const branchSave = await apiJson(env, 'tok_sci_a', '/api/v2/inventory-science/snapshots', {
+    method: 'POST',
+    headers: { 'x-staff-id': 'stf_sci_branch_b', 'Idempotency-Key': 'idem_snap_1' },
+    body: { branch_id: 'branch_b', warehouse_id: 'default', metrics: workerOut.result.metrics },
+  });
+  assert.equal(branchSave.status, 201);
+  assert.equal(branchSave.data.deduplicated, undefined);
+  const branchSnapshots = await apiJson(
+    env,
+    'tok_sci_a',
+    '/api/v2/inventory-science/snapshots',
+    { headers: { 'x-staff-id': 'stf_sci_branch_b' } }
+  );
+  assert.equal(branchSnapshots.status, 200);
+  const branchSnapshotRows = branchSnapshots.data.snapshots as Array<Record<string, unknown>>;
+  assert.equal(branchSnapshotRows.length, 1);
+  assert.equal(branchSnapshotRows[0].branch_id, 'branch_b');
 });

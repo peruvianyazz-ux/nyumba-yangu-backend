@@ -737,6 +737,181 @@ test('Worker pricing-analytics endpoints enforce tenancy, idempotent refresh, an
   const bundlesCheck = await apiReq(env, 'GET', '/api/v2/pricing-analytics/bundles', alphaAuth);
   assert.equal(bundlesCheck.status, 200);
   assert.equal((bundlesCheck.data.bundles as unknown[]).length, 1);
+
+  // Branch B must see only its own pricing analytics resources and must not
+  // trigger the consolidated refresh pipeline.
+  sqlite.prepare(
+    `INSERT INTO branches (
+       business_id, id, legal_entity_id, code, name, county, town,
+       is_default, active, created_at, updated_at
+     ) VALUES ('biz_alpha', 'branch_b', 'ent_biz_alpha', 'BR-B', 'Branch B',
+               'Nairobi', 'Westlands', 0, 1, ?, ?)`
+  ).run(nowIso, nowIso);
+  const userRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('biz_alpha') as { vendor_profile: string };
+  const vendorProfile = JSON.parse(userRow.vendor_profile) as Record<string, unknown>;
+  vendorProfile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(vendorProfile), 'biz_alpha');
+
+  sqlite.prepare(
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_pa_branch_owner', 'biz_alpha', 'biz_alpha', 'user', NULL,
+               'owner', 'branch', 'branch_b', 1, 'biz_alpha', ?, ?)`
+  ).run(nowIso, nowIso);
+
+  for (const [id, code, name] of [
+    ['sku_branch_b1', 'BB1', 'Branch B Item One'],
+    ['sku_branch_b2', 'BB2', 'Branch B Item Two'],
+  ]) {
+    sqlite.prepare(
+      `INSERT INTO vendor_skus (
+         business_id, id, branch_id, sku_code, name, category, unit,
+         cost_price_minor, sell_price_minor, updated_at
+       ) VALUES ('biz_alpha', ?, 'branch_b', ?, ?, 'Groceries', 'pcs', 1000, 1500, ?)`
+    ).run(id, code, name, nowIso);
+  }
+
+  sqlite.prepare(
+    `INSERT INTO pricing_analytics_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('par_main_branch_test', 'biz_alpha', 'main',
+               'TARGET_MIN_GROSS_MARGIN_BPS', 7100, 'bps', '2025-01-01',
+               'VERIFIED', 1, 'biz_alpha', ?, ?)`
+  ).run(nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO pricing_analytics_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('par_branch_b_test', 'biz_alpha', 'branch_b',
+               'TARGET_MIN_GROSS_MARGIN_BPS', 6500, 'bps', '2025-01-01',
+               'VERIFIED', 1, 'biz_alpha', ?, ?)`
+  ).run(nowIso, nowIso);
+
+  sqlite.prepare(
+    `INSERT INTO sku_bundles (
+       id, business_id, branch_id, bundle_code, bundle_name, sku_ids_json,
+       sku_names_json, regular_total_minor, bundle_price_minor, discount_bps,
+       estimated_margin_minor, active, created_by, created_at, updated_at
+     ) VALUES ('bnd_branch_b_test', 'biz_alpha', 'branch_b', 'BR-B-BND',
+               'Branch B Bundle', '["sku_branch_b1","sku_branch_b2"]',
+               '["Branch B Item One","Branch B Item Two"]', 3000, 2700, 1000,
+               800, 1, 'biz_alpha', ?, ?)`
+  ).run(nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO pricing_suggestion_decisions (
+       id, business_id, branch_id, suggestion_type, target_id, target_label,
+       action_taken, previous_value_json, applied_value_json, data_used_json,
+       confidence_level, applied_by_uid, idempotency_key, created_at
+     ) VALUES ('pdec_branch_b_test', 'biz_alpha', 'branch_b', 'CUSTOMER_ACTION',
+               'cust_branch_b', 'Branch B Customer', 'DISMISSED', '{}', '{}',
+               '{"metrics_summary":"branch B evidence"}', 'MEDIUM', 'biz_alpha',
+               'idem_branch_b_decision', ?)`
+  ).run(nowIso);
+
+  sqlite.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at)
+     VALUES ( 'owner', ?, ?), ( 'owner', ?, ?), ( 'owner', ?, ?), ( 'owner', ?, ?)`
+  ).run('reports.view', nowIso, 'branches.manage', nowIso, 'inventory.adjust', nowIso, 'sales.create', nowIso);
+
+  const branchHeaders = alphaAuth;
+  const branchRules = await apiReq(env, 'GET', '/api/v2/pricing-analytics/rules', branchHeaders);
+  assert.equal(branchRules.status, 200);
+  const visibleRules = branchRules.data.rules as Array<Record<string, unknown>>;
+  assert.ok(visibleRules.every((rule) => rule.branch_id === '*' || rule.branch_id === 'branch_b'));
+  assert.ok(!visibleRules.some((rule) => rule.branch_id === 'main'));
+
+  const branchInputs = await apiReq(env, 'GET', '/api/v2/pricing-analytics/inputs', branchHeaders);
+  assert.equal(branchInputs.status, 200);
+  const branchDataset = branchInputs.data.dataset as Record<string, unknown>;
+  const branchSkus = branchDataset.skus as Array<Record<string, unknown>>;
+  assert.equal(branchSkus.length, 2);
+  assert.ok(branchSkus.every((sku) => sku.branch_id === 'branch_b'));
+  const branchBundlesInInputs = branchInputs.data.bundles as Array<Record<string, unknown>>;
+  assert.equal(branchBundlesInInputs.length, 1);
+  assert.equal(branchBundlesInInputs[0].id, 'bnd_branch_b_test');
+  const branchDecisionsInInputs = branchInputs.data.recent_decisions as Array<Record<string, unknown>>;
+  assert.equal(branchDecisionsInInputs.length, 1);
+  assert.equal(branchDecisionsInInputs[0].id, 'pdec_branch_b_test');
+
+  const branchBundles = await apiReq(env, 'GET', '/api/v2/pricing-analytics/bundles', branchHeaders);
+  assert.equal(branchBundles.status, 200);
+  assert.deepEqual((branchBundles.data.bundles as Array<Record<string, unknown>>).map((row) => row.id), ['bnd_branch_b_test']);
+  const branchDecisions = await apiReq(env, 'GET', '/api/v2/pricing-analytics/decisions', branchHeaders);
+  assert.equal(branchDecisions.status, 200);
+  assert.deepEqual((branchDecisions.data.decisions as Array<Record<string, unknown>>).map((row) => row.id), ['pdec_branch_b_test']);
+
+  for (const path of [
+    '/api/v2/pricing-analytics/inputs?branch_id=main',
+    '/api/v2/pricing-analytics/inputs?branch_id=*',
+    '/api/v2/pricing-analytics/bundles?branch_id=main',
+    '/api/v2/pricing-analytics/decisions?branch_id=main',
+  ]) {
+    const denied = await apiReq(env, 'GET', path, branchHeaders);
+    assert.equal(denied.status, 403, `branch B must not access another pricing scope through ${path}`);
+  }
+
+  const globalRuleWrite = await apiReq(
+    env,
+    'POST',
+    '/api/v2/pricing-analytics/rules',
+    { ...branchHeaders, 'Idempotency-Key': 'branch-b-global-rule-denied' },
+    {
+      rule_key: 'TARGET_MIN_GROSS_MARGIN_BPS',
+      value_int: 7000,
+      branch_id: '*',
+    }
+  );
+  assert.equal(globalRuleWrite.status, 403);
+
+  const foreignSkuPriceChange = await apiReq(
+    env,
+    'POST',
+    '/api/v2/pricing-analytics/decisions',
+    { ...branchHeaders, 'Idempotency-Key': 'branch-b-foreign-sku-denied' },
+    {
+      suggestion_type: 'PRICE_CHANGE',
+      target_id: 'sku_tea',
+      target_label: 'Foreign branch SKU',
+      action_taken: 'APPLIED',
+      applied_value: { sell_price_minor: 24000 },
+      data_used: { metrics_summary: 'foreign SKU access attempt' },
+      confidence_level: 'HIGH',
+    }
+  );
+  assert.equal(foreignSkuPriceChange.status, 404);
+
+  const foreignBundleCreate = await apiReq(
+    env,
+    'POST',
+    '/api/v2/pricing-analytics/decisions',
+    { ...branchHeaders, 'Idempotency-Key': 'branch-b-foreign-bundle-denied' },
+    {
+      suggestion_type: 'BUNDLE_CREATE',
+      target_id: 'foreign_bundle',
+      target_label: 'Foreign branch bundle',
+      action_taken: 'APPLIED',
+      applied_value: {
+        sku_ids: ['sku_tea', 'sku_milk'],
+        bundle_price_minor: 25000,
+      },
+      data_used: { metrics_summary: 'foreign bundle SKU access attempt' },
+      confidence_level: 'HIGH',
+    }
+  );
+  assert.equal(foreignBundleCreate.status, 404);
+
+  const branchRefresh = await apiReq(
+    env,
+    'POST',
+    '/api/v2/pricing-analytics/refresh',
+    { ...branchHeaders, 'Idempotency-Key': 'branch-b-refresh-denied' },
+    {}
+  );
+  assert.equal(branchRefresh.status, 403);
 });
 
 test('Platform SaaS metrics compute MRR, ARR, growth, expansion/contraction waterfall, CAC, LTV, LTV:CAC, GRR/NRR, cohorts & renewal probability', () => {

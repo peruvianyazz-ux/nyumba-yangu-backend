@@ -851,11 +851,20 @@ export const engineSwitchesModule: WorkerModule = {
   register(router) {
     router.get('/api/v2/engines/switches', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 16) || todayIsoDate();
-      const rows = await loadBusinessSwitches(env.DB, businessId);
+      await loadBusinessSwitches(env.DB, businessId);
+      const rowsRes = await env.DB.prepare(
+        `SELECT id, business_id, branch_id, engine_key, vertical_id, enabled,
+                effective_from, effective_to, verification_status, config_json, notes,
+                updated_by, created_at, updated_at
+         FROM engine_feature_switches
+         WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')
+         ORDER BY effective_from DESC LIMIT 60`
+      ).bind(businessId, branchId).all<EngineFeatureSwitchRecord>();
+      const rows = rowsRes.results || [];
       const keys: ReusableEngineKey[] = ['FULFILLMENT', 'BOM_PRODUCTION', 'PROJECTS'];
       const effective: Record<ReusableEngineKey, ResolvedEngineState> = {
         FULFILLMENT: resolveEffectiveEngineSwitch(rows, {
@@ -889,11 +898,11 @@ export const engineSwitchesModule: WorkerModule = {
 
     router.post('/api/v2/engines/switches', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'branches.manage', branchId);
+      const idempotencyKey = `${branchId}:engines:switches:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 

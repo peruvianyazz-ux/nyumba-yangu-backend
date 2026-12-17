@@ -81,6 +81,33 @@ function handleDomainError(err: unknown): never {
   rethrowDomainError(err);
 }
 
+function scopeAgrovetIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const safeOperation = cleanText(operation, 120) || 'operation';
+  const safeBranch = cleanText(branchId, 64) || 'main';
+  return `agrovet:${safeOperation}:${safeBranch}:${rawKey}`.slice(0, 240);
+}
+
+function assertAgrovetBranchMatch(
+  auth: Awaited<ReturnType<typeof requireBusiness>>,
+  resourceBranchId: string | null | undefined,
+  requestedBranchId: string,
+  resourceLabel: string
+): void {
+  const actualBranchId = cleanText(resourceBranchId, 64) || 'main';
+  if (actualBranchId === requestedBranchId) return;
+
+  try {
+    resolveBranchId(auth, actualBranchId);
+  } catch {
+    throw new GuardError(404, 'AGROVET_RESOURCE_NOT_FOUND', `${resourceLabel} not found.`);
+  }
+  throw new GuardError(
+    409,
+    'AGROVET_BRANCH_CONFLICT',
+    `${resourceLabel} belongs to another branch and cannot be reassigned.`
+  );
+}
+
 const VALID_CATEGORIES = new Set<AgrovetProductCategory>([
   'SEED',
   'FERTILIZER',
@@ -220,7 +247,8 @@ function parseOptionalInt(val: unknown): number | null {
 
 async function ensureAgrovetCoaAndPolicySeeds(
   db: Env['DB'],
-  businessId: string
+  businessId: string,
+  branchId: string
 ): Promise<void> {
   const nowIso = new Date().toISOString();
   const accts: Array<[string, string, string, string, string, string]> = [
@@ -302,26 +330,29 @@ async function ensureAgrovetCoaAndPolicySeeds(
     ],
   ];
 
-  for (const [key, valInt, textVal, note] of policySeeds) {
-    stmts.push(
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO agrovet_policy_rules (
-            id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
-            effective_to, verification_status, active, notes, updated_by, created_at, updated_at
-          ) VALUES (?, ?, 'main', ?, ?, ?, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, ?, 'system_seed', ?, ?)`
-        )
-        .bind(
-          `agpol_${key.toLowerCase()}_${businessId}`,
-          businessId,
-          key,
-          valInt,
-          textVal,
-          note,
-          nowIso,
-          nowIso
-        )
-    );
+  if (branchId === 'main') {
+    for (const [key, valInt, textVal, note] of policySeeds) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO agrovet_policy_rules (
+              id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
+              effective_to, verification_status, active, notes, updated_by, created_at, updated_at
+            ) VALUES (?, ?, 'main', ?, ?, ?, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, ?, 'system_seed', ?, ?)`
+          )
+          .bind(
+            `agpol_${key.toLowerCase()}_${businessId}`,
+            businessId,
+            key,
+            valInt,
+            textVal,
+            note,
+            nowIso,
+            nowIso
+          )
+      );
+    }
+  
   }
 
   await runBatches(db, stmts);
@@ -329,18 +360,19 @@ async function ensureAgrovetCoaAndPolicySeeds(
 
 async function loadAgrovetPolicyRules(
   db: Env['DB'],
-  businessId: string
+  businessId: string,
+  branchId: string
 ): Promise<AgrovetPolicyRuleRecord[]> {
   const res = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
               effective_to, verification_status, active, notes, updated_by, created_at, updated_at
        FROM agrovet_policy_rules
-       WHERE business_id IN (?, '*')
+       WHERE business_id IN (?, '*') AND branch_id IN (?, 'main', '*')
        ORDER BY effective_from DESC
        LIMIT 120`
     )
-    .bind(businessId)
+    .bind(businessId, branchId)
     .all<AgrovetPolicyRuleRecord>()
     .catch(() => ({ results: [] as AgrovetPolicyRuleRecord[] }));
   return res.results || [];
@@ -353,12 +385,12 @@ export const agrovetModule: WorkerModule = {
     router.get('/api/v2/agrovet/bootstrap', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const businessId = resolveBusinessId(auth, ctx.url.searchParams.get('business_id'));
         const branchId = resolveBranchId(auth, ctx.url.searchParams.get('branch_id'));
+        requirePermission(auth, 'reports.view', branchId);
         const asOfDate = cleanText(ctx.url.searchParams.get('as_of_date'), 16) || todayIsoDate();
 
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const [
           policies,
@@ -373,56 +405,56 @@ export const agrovetModule: WorkerModule = {
           writeoffsRes,
           plansRes,
         ] = await Promise.all([
-          loadAgrovetPolicyRules(ctx.env.DB, businessId),
+          loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_products WHERE business_id = ? ORDER BY product_name ASC LIMIT 250`
+            `SELECT * FROM agrovet_products WHERE business_id = ? AND branch_id = ? ORDER BY product_name ASC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetProductRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_batches WHERE business_id = ? ORDER BY expiry_date ASC, created_at DESC LIMIT 300`
+            `SELECT * FROM agrovet_batches WHERE business_id = ? AND branch_id = ? ORDER BY expiry_date ASC, created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetBatchRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_farmers WHERE business_id = ? ORDER BY full_name ASC LIMIT 250`
+            `SELECT * FROM agrovet_farmers WHERE business_id = ? AND branch_id = ? ORDER BY full_name ASC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetFarmerRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_sales WHERE business_id = ? ORDER BY sale_date DESC, created_at DESC LIMIT 250`
+            `SELECT * FROM agrovet_sales WHERE business_id = ? AND branch_id = ? ORDER BY sale_date DESC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetSaleRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_recalls WHERE business_id = ? ORDER BY recall_date DESC, created_at DESC LIMIT 120`
+            `SELECT * FROM agrovet_recalls WHERE business_id = ? AND branch_id = ? ORDER BY recall_date DESC, created_at DESC LIMIT 120`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetRecallRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_recall_notifications WHERE business_id = ? ORDER BY updated_at DESC LIMIT 300`
+            `SELECT * FROM agrovet_recall_notifications WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetRecallNotificationRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? ORDER BY expected_harvest_date ASC, created_at DESC LIMIT 250`
+            `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? ORDER BY expected_harvest_date ASC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetSeasonalCreditRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_credit_payments WHERE business_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 250`
+            `SELECT * FROM agrovet_credit_payments WHERE business_id = ? AND branch_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetCreditPaymentRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_batch_writeoffs WHERE business_id = ? ORDER BY writeoff_date DESC, created_at DESC LIMIT 150`
+            `SELECT * FROM agrovet_batch_writeoffs WHERE business_id = ? AND branch_id = ? ORDER BY writeoff_date DESC, created_at DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetBatchWriteoffRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_planting_plans WHERE business_id = ? ORDER BY updated_at DESC LIMIT 200`
+            `SELECT * FROM agrovet_planting_plans WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 200`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetPlantingPlanRecord>(),
         ]);
 
@@ -486,6 +518,8 @@ export const agrovetModule: WorkerModule = {
         return jsonResponse(
           {
             ok: true,
+            business_id: businessId,
+            branch_id: branchId,
             resolved_policy: resolvedPolicy,
             policies,
             products,
@@ -512,14 +546,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/products', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'inventory.adjust', branchId);
 
         const productName = cleanText(body.product_name, 120);
         if (!productName) {
@@ -606,13 +637,22 @@ export const agrovetModule: WorkerModule = {
           if (!existing) {
             throw new GuardError(404, 'PRODUCT_NOT_FOUND', 'Agricultural product not found.');
           }
+          assertAgrovetBranchMatch(auth, existing.branch_id, branchId, 'Agricultural product');
         }
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          existing ? `product:${existing.id}` : 'product:create',
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         const productId = existing ? existing.id : nextId('agprod');
         const record: AgrovetProductRecord = {
           id: productId,
           business_id: businessId,
-          branch_id: branchId,
+          branch_id: existing?.branch_id || branchId,
           product_code: existing ? existing.product_code : productCode,
           product_name: productName,
           category: catRaw,
@@ -669,7 +709,7 @@ export const agrovetModule: WorkerModule = {
                 target_species_or_crop = ?, withdrawal_phi_note = ?, preferred_season = ?,
                 default_cost_minor = ?, default_price_minor = ?, apply_vat = ?,
                 reorder_level_qty = ?, active = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               record.product_name,
               record.category,
@@ -706,6 +746,7 @@ export const agrovetModule: WorkerModule = {
               record.active,
               record.updated_at,
               businessId,
+              branchId,
               record.id
             )
           : ctx.env.DB.prepare(
@@ -802,16 +843,12 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/batches', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        requirePermission(auth, 'ledger.post', branchId);
 
         const productId = cleanText(body.product_id, 64);
         if (!productId) {
@@ -826,6 +863,13 @@ export const agrovetModule: WorkerModule = {
         if (!product) {
           throw new GuardError(404, 'PRODUCT_NOT_FOUND', 'Agricultural product not found.');
         }
+        assertAgrovetBranchMatch(auth, product.branch_id, branchId, 'Agricultural product');
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`batch:${product.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const batchNo = cleanText(body.batch_no, 64)?.toUpperCase();
         const lotNo = cleanText(body.lot_no, 64)?.toUpperCase() || '';
@@ -859,7 +903,7 @@ export const agrovetModule: WorkerModule = {
         const supplierName = cleanText(body.supplier_name, 100);
         const notes = cleanText(body.notes, 240);
 
-        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveAgrovetPolicy(policies, businessId, branchId, receivedDate);
         const status = evaluateBatchStatus({
           expiry_date: expiryDate,
@@ -1003,15 +1047,12 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/batches/:id/status', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const batchId = ctx.params.id;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const batch = await ctx.env.DB.prepare(
           `SELECT * FROM agrovet_batches WHERE business_id = ? AND id = ? LIMIT 1`
@@ -1021,6 +1062,11 @@ export const agrovetModule: WorkerModule = {
         if (!batch) {
           throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
         }
+        assertAgrovetBranchMatch(auth, batch.branch_id, branchId, 'Batch');
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`batch-status:${batch.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
         if (batch.status === 'RECALLED' || batch.recall_id) {
           throw new GuardError(
             409,
@@ -1030,7 +1076,7 @@ export const agrovetModule: WorkerModule = {
         }
 
         const requested = String(body.status || 'QUARANTINED').trim().toUpperCase();
-        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveAgrovetPolicy(policies, businessId, branchId);
         const nextStatus: AgrovetBatchStatus =
           requested === 'QUARANTINED'
@@ -1047,8 +1093,8 @@ export const agrovetModule: WorkerModule = {
 
         await runBatches(ctx.env.DB, [
           ctx.env.DB.prepare(
-            `UPDATE agrovet_batches SET status = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(nextStatus, nowIso, businessId, batch.id),
+            `UPDATE agrovet_batches SET status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nextStatus, nowIso, businessId, branchId, batch.id),
           buildIdempotencyStatement(
             ctx.env.DB,
             businessId,
@@ -1080,17 +1126,13 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/batches/:id/writeoff', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        requirePermission(auth, 'ledger.post', branchId);
         const batchId = ctx.params.id;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
 
         const batch = await ctx.env.DB.prepare(
           `SELECT * FROM agrovet_batches WHERE business_id = ? AND id = ? LIMIT 1`
@@ -1100,6 +1142,12 @@ export const agrovetModule: WorkerModule = {
         if (!batch) {
           throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
         }
+        assertAgrovetBranchMatch(auth, batch.branch_id, branchId, 'Batch');
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`batch-writeoff:${batch.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const qty = clampNonNegInt(body.qty, batch.remaining_qty);
         if (qty <= 0 || qty > batch.remaining_qty) {
@@ -1120,7 +1168,7 @@ export const agrovetModule: WorkerModule = {
         const notes = cleanText(body.notes, 240);
         const lossMinor = qty * Math.max(0, batch.unit_cost_minor);
 
-        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveAgrovetPolicy(policies, businessId, branchId, writeoffDate);
         const newRemaining = batch.remaining_qty - qty;
         const nextStatus: AgrovetBatchStatus =
@@ -1219,8 +1267,8 @@ export const agrovetModule: WorkerModule = {
             writeoffRecord.created_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE agrovet_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(newRemaining, nextStatus, nowIso, businessId, batch.id),
+            `UPDATE agrovet_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newRemaining, nextStatus, nowIso, businessId, branchId, batch.id),
           ...journalStatements,
           buildIdempotencyStatement(
             ctx.env.DB,
@@ -1253,16 +1301,12 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/sales', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'sales.create');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
+        requirePermission(auth, 'sales.create', branchId);
+        requirePermission(auth, 'ledger.post', branchId);
 
         const batchId = cleanText(body.batch_id, 64);
         if (!batchId) {
@@ -1277,6 +1321,7 @@ export const agrovetModule: WorkerModule = {
         if (!batch) {
           throw new GuardError(404, 'BATCH_NOT_FOUND', 'Selected batch not found.');
         }
+        assertAgrovetBranchMatch(auth, batch.branch_id, branchId, 'Batch');
 
         const product = await ctx.env.DB.prepare(
           `SELECT * FROM agrovet_products WHERE business_id = ? AND id = ? LIMIT 1`
@@ -1286,6 +1331,7 @@ export const agrovetModule: WorkerModule = {
         if (!product) {
           throw new GuardError(404, 'PRODUCT_NOT_FOUND', 'Product for this batch not found.');
         }
+        assertAgrovetBranchMatch(auth, product.branch_id, branchId, 'Agricultural product');
 
         const farmerId = cleanText(body.farmer_id, 64);
         let farmer: AgrovetFarmerRecord | null = null;
@@ -1298,7 +1344,18 @@ export const agrovetModule: WorkerModule = {
           if (!farmer) {
             throw new GuardError(404, 'FARMER_NOT_FOUND', 'Selected farmer record not found.');
           }
+          assertAgrovetBranchMatch(auth, farmer.branch_id, branchId, 'Farmer');
         }
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          `sale:${batch.id}:${farmer?.id || 'walk-in'}`,
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const customerName =
           cleanText(body.customer_name, 100) || farmer?.full_name || null;
@@ -1324,7 +1381,7 @@ export const agrovetModule: WorkerModule = {
         const cropName = cleanText(body.crop_name, 80) || farmer?.primary_crops || product.seed_crop;
         const notes = cleanText(body.notes, 240);
 
-        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveAgrovetPolicy(policies, businessId, branchId, saleDate);
 
         const calc = computeBatchSaleCheckAndTotals({
@@ -1452,8 +1509,8 @@ export const agrovetModule: WorkerModule = {
             saleRecord.created_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE agrovet_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(calc.new_remaining_qty, calc.next_batch_status, nowIso, businessId, batch.id),
+            `UPDATE agrovet_batches SET remaining_qty = ?, status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(calc.new_remaining_qty, calc.next_batch_status, nowIso, businessId, branchId, batch.id),
         ];
 
         if (
@@ -1523,8 +1580,8 @@ export const agrovetModule: WorkerModule = {
                SET outstanding_credit_minor = outstanding_credit_minor + ?,
                    expected_harvest_date = COALESCE(expected_harvest_date, ?),
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(calc.total_minor, calc.expected_harvest_date, nowIso, businessId, farmer.id)
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(calc.total_minor, calc.expected_harvest_date, nowIso, businessId, branchId, farmer.id)
           );
         }
 
@@ -1579,14 +1636,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/recalls', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'inventory.adjust', branchId);
 
         const batchId = cleanText(body.batch_id, 64);
         const recallReason = cleanText(body.recall_reason, 240);
@@ -1602,11 +1656,16 @@ export const agrovetModule: WorkerModule = {
         if (!batch) {
           throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
         }
+        assertAgrovetBranchMatch(auth, batch.branch_id, branchId, 'Batch');
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`recall:${batch.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         const salesRes = await ctx.env.DB.prepare(
-          `SELECT * FROM agrovet_sales WHERE business_id = ? AND batch_id = ? ORDER BY sale_date DESC LIMIT 500`
+          `SELECT * FROM agrovet_sales WHERE business_id = ? AND branch_id = ? AND batch_id = ? ORDER BY sale_date DESC LIMIT 500`
         )
-          .bind(businessId, batch.id)
+          .bind(businessId, branchId, batch.id)
           .all<AgrovetSaleRecord>();
         const batchSales = salesRes.results || [];
 
@@ -1689,8 +1748,8 @@ export const agrovetModule: WorkerModule = {
             recallRecord.updated_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE agrovet_batches SET status = 'RECALLED', recall_id = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(recallId, nowIso, businessId, batch.id),
+            `UPDATE agrovet_batches SET status = 'RECALLED', recall_id = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(recallId, nowIso, businessId, branchId, batch.id),
         ];
 
         for (const n of notifications) {
@@ -1763,15 +1822,12 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/recalls/:recallId/notifications/:notifId', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const { recallId, notifId } = ctx.params;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const [recall, notif] = await Promise.all([
           ctx.env.DB.prepare(
@@ -1789,12 +1845,18 @@ export const agrovetModule: WorkerModule = {
         if (!recall || !notif) {
           throw new GuardError(404, 'RECALL_NOTIF_NOT_FOUND', 'Recall or customer notification not found.');
         }
+        assertAgrovetBranchMatch(auth, recall.branch_id, branchId, 'Recall');
+        assertAgrovetBranchMatch(auth, notif.branch_id, branchId, 'Recall notification');
 
         const sale = await ctx.env.DB.prepare(
-          `SELECT * FROM agrovet_sales WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM agrovet_sales WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, notif.sale_id)
+          .bind(businessId, branchId, notif.sale_id)
           .first<AgrovetSaleRecord>();
+        if (!sale) {
+          throw new GuardError(404, 'SALE_NOT_FOUND', 'Recall sale not found.');
+        }
+        assertAgrovetBranchMatch(auth, sale.branch_id, branchId, 'Sale');
 
         const statusRaw = String(body.status || 'CONTACTED').trim().toUpperCase() as AgrovetRecallNotifStatus;
         if (!VALID_NOTIF_STATUS.has(statusRaw)) {
@@ -1805,6 +1867,17 @@ export const agrovetModule: WorkerModule = {
           clampNonNegInt(body.returned_qty, statusRaw === 'RETURNED_REPLACED' ? notif.qty_bought : notif.returned_qty)
         );
         const refundMinor = clampNonNegInt(body.refund_minor, notif.refund_minor);
+        if (statusRaw === 'RETURNED_REPLACED' && refundMinor > 0) {
+          requirePermission(auth, 'ledger.post', branchId);
+        }
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          `recall-notification:${recall.id}:${notif.id}`,
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
         const refundDate = cleanText(body.refund_date, 16) || todayIsoDate();
         const refundMethod = parseSaleMethod(
           body.refund_method,
@@ -1856,11 +1929,20 @@ export const agrovetModule: WorkerModule = {
 
           if (refundMethod === 'seasonal_credit' && sale?.credit_id) {
             const cred = await ctx.env.DB.prepare(
-              `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND id = ? LIMIT 1`
+              `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
             )
-              .bind(businessId, sale.credit_id)
+              .bind(businessId, branchId, sale.credit_id)
               .first<AgrovetSeasonalCreditRecord>();
             if (cred && cred.balance_minor > 0) {
+              const creditFarmer = await ctx.env.DB.prepare(
+                `SELECT * FROM agrovet_farmers WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
+              )
+                .bind(businessId, branchId, cred.farmer_id)
+                .first<AgrovetFarmerRecord>();
+              if (!creditFarmer) {
+                throw new GuardError(404, 'FARMER_NOT_FOUND', 'Seasonal credit farmer not found.');
+              }
+              assertAgrovetBranchMatch(auth, creditFarmer.branch_id, branchId, 'Farmer');
               const applyCredit = Math.min(cred.balance_minor, refundMinor);
               const nextBalance = cred.balance_minor - applyCredit;
               const nextPaid = cred.paid_minor + applyCredit;
@@ -1869,13 +1951,13 @@ export const agrovetModule: WorkerModule = {
                 ctx.env.DB.prepare(
                   `UPDATE agrovet_seasonal_credits
                    SET paid_minor = ?, balance_minor = ?, status = ?, last_payment_date = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
-                ).bind(nextPaid, nextBalance, nextCredStatus, refundDate, nowIso, businessId, cred.id),
+                   WHERE business_id = ? AND branch_id = ? AND id = ?`
+                ).bind(nextPaid, nextBalance, nextCredStatus, refundDate, nowIso, businessId, branchId, cred.id),
                 ctx.env.DB.prepare(
                   `UPDATE agrovet_farmers
                    SET outstanding_credit_minor = MAX(0, outstanding_credit_minor - ?), updated_at = ?
-                   WHERE business_id = ? AND id = ?`
-                ).bind(applyCredit, nowIso, businessId, cred.farmer_id)
+                   WHERE business_id = ? AND branch_id = ? AND id = ?`
+                ).bind(applyCredit, nowIso, businessId, branchId, cred.farmer_id)
               );
             }
           }
@@ -1885,7 +1967,7 @@ export const agrovetModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE agrovet_recall_notifications
              SET status = ?, returned_qty = ?, refund_minor = ?, return_journal_id = ?, notes = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           ).bind(
             statusRaw,
             returnedQty,
@@ -1894,6 +1976,7 @@ export const agrovetModule: WorkerModule = {
             notes,
             nowIso,
             businessId,
+            branchId,
             notif.id
           ),
           ...creditAdjustStatements,
@@ -1903,8 +1986,8 @@ export const agrovetModule: WorkerModule = {
         if (body.resolve_recall === true) {
           stmts.push(
             ctx.env.DB.prepare(
-              `UPDATE agrovet_recalls SET status = 'RESOLVED', updated_at = ? WHERE business_id = ? AND id = ?`
-            ).bind(nowIso, businessId, recall.id)
+              `UPDATE agrovet_recalls SET status = 'RESOLVED', updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(nowIso, businessId, branchId, recall.id)
           );
         }
 
@@ -1951,14 +2034,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/farmers', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'sales.create');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'sales.create', branchId);
 
         const fullName = cleanText(body.full_name, 100);
         if (!fullName) {
@@ -1976,7 +2056,16 @@ export const agrovetModule: WorkerModule = {
           if (!existing) {
             throw new GuardError(404, 'FARMER_NOT_FOUND', 'Farmer record not found.');
           }
+          assertAgrovetBranchMatch(auth, existing.branch_id, branchId, 'Farmer');
         }
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          existing ? `farmer:${existing.id}` : 'farmer:create',
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         const nowIso = new Date().toISOString();
         const farmerId = existing ? existing.id : nextId('agfrm');
@@ -2003,7 +2092,7 @@ export const agrovetModule: WorkerModule = {
         const farmerRecord: AgrovetFarmerRecord = {
           id: farmerId,
           business_id: businessId,
-          branch_id: branchId,
+          branch_id: existing?.branch_id || branchId,
           farmer_no: farmerNo,
           full_name: fullName,
           phone,
@@ -2031,7 +2120,7 @@ export const agrovetModule: WorkerModule = {
                 full_name = ?, phone = ?, national_id_or_ref = ?, ward_location = ?,
                 farm_size_acres_x100 = ?, primary_crops = ?, preferred_season = ?,
                 expected_harvest_date = ?, credit_limit_minor = ?, status = ?, notes = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               farmerRecord.full_name,
               farmerRecord.phone,
@@ -2046,6 +2135,7 @@ export const agrovetModule: WorkerModule = {
               farmerRecord.notes,
               farmerRecord.updated_at,
               businessId,
+              branchId,
               farmerRecord.id
             )
           : ctx.env.DB.prepare(
@@ -2115,17 +2205,13 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/credits/:id/repay', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'sales.create');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'sales.create', branchId);
+        requirePermission(auth, 'ledger.post', branchId);
         const creditId = ctx.params.id;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId);
 
         const credit = await ctx.env.DB.prepare(
           `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND id = ? LIMIT 1`
@@ -2135,15 +2221,24 @@ export const agrovetModule: WorkerModule = {
         if (!credit) {
           throw new GuardError(404, 'CREDIT_NOT_FOUND', 'Seasonal credit record not found.');
         }
+        assertAgrovetBranchMatch(auth, credit.branch_id, branchId, 'Seasonal credit');
         if (credit.balance_minor <= 0 || credit.status === 'SETTLED') {
           throw new GuardError(409, 'CREDIT_ALREADY_SETTLED', 'Seasonal credit is already settled.');
         }
 
         const farmer = await ctx.env.DB.prepare(
-          `SELECT * FROM agrovet_farmers WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM agrovet_farmers WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, credit.farmer_id)
+          .bind(businessId, branchId, credit.farmer_id)
           .first<AgrovetFarmerRecord>();
+        if (!farmer) throw new GuardError(404, 'FARMER_NOT_FOUND', 'Credit farmer not found.');
+        assertAgrovetBranchMatch(auth, farmer.branch_id, branchId, 'Farmer');
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`credit-repay:${credit.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const amountMinor = clampNonNegInt(body.amount_minor, 0);
         if (amountMinor <= 0 || amountMinor > credit.balance_minor) {
@@ -2248,13 +2343,13 @@ export const agrovetModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE agrovet_seasonal_credits
              SET paid_minor = ?, balance_minor = ?, status = ?, last_payment_date = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nextPaid, nextBalance, nextStatus, paymentDate, nowIso, businessId, credit.id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nextPaid, nextBalance, nextStatus, paymentDate, nowIso, businessId, branchId, credit.id),
           ctx.env.DB.prepare(
             `UPDATE agrovet_farmers
              SET outstanding_credit_minor = MAX(0, outstanding_credit_minor - ?), updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(amountMinor, nowIso, businessId, credit.farmer_id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(amountMinor, nowIso, businessId, branchId, credit.farmer_id),
           ...journalStatements,
           buildIdempotencyStatement(
             ctx.env.DB,
@@ -2287,20 +2382,21 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/credits/evaluate', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'reports.view', branchId);
         const asOfDate = cleanText(body.as_of_date, 16) || todayIsoDate();
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`credits-evaluate:${asOfDate}`, branchId, rawIdempotencyKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay, 200);
 
         const creditsRes = await ctx.env.DB.prepare(
-          `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND status != 'SETTLED' LIMIT 300`
+          `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? AND status != 'SETTLED' LIMIT 300`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<AgrovetSeasonalCreditRecord>();
 
         const patches = evaluateSeasonalCredits(creditsRes.results || [], asOfDate);
@@ -2308,8 +2404,8 @@ export const agrovetModule: WorkerModule = {
 
         const stmts: D1Statement[] = patches.map((p) =>
           ctx.env.DB.prepare(
-            `UPDATE agrovet_seasonal_credits SET status = ?, updated_at = ? WHERE business_id = ? AND id = ?`
-          ).bind(p.status, nowIso, businessId, p.credit_id)
+            `UPDATE agrovet_seasonal_credits SET status = ?, updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(p.status, nowIso, businessId, branchId, p.credit_id)
         );
 
         const result = {
@@ -2351,14 +2447,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/planting-plans', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'inventory.adjust', branchId);
 
         const productId = cleanText(body.product_id, 64);
         const cropName = cleanText(body.crop_name, 80);
@@ -2367,16 +2460,24 @@ export const agrovetModule: WorkerModule = {
         }
 
         const prod = await ctx.env.DB.prepare(
-          `SELECT id FROM agrovet_products WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM agrovet_products WHERE business_id = ? AND id = ? LIMIT 1`
         )
           .bind(businessId, productId)
-          .first<{ id: string }>();
+          .first<AgrovetProductRecord>();
         if (!prod) {
           throw new GuardError(404, 'PRODUCT_NOT_FOUND', 'Selected agricultural product not found.');
         }
+        assertAgrovetBranchMatch(auth, prod.branch_id, branchId, 'Agricultural product');
 
         const seasonWindow = parseSeason(body.season_window, 'LONG_RAINS_MAM');
         const seasonCode = cleanText(body.season_code, 32) || `${seasonWindow}_${todayIsoDate().slice(0, 4)}`;
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          `planting-plan:${prod.id}:${seasonCode}`,
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
         const targetAcresX100 = clampNonNegInt(body.target_acres_x100, 0);
         const plannedQty = clampNonNegInt(body.planned_qty, 0);
         const notes = cleanText(body.notes, 240);
@@ -2447,14 +2548,11 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/policies', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
+        requirePermission(auth, 'branches.manage', branchId);
 
         const ruleKey = String(body.rule_key || '').trim().toUpperCase() as AgrovetPolicyRuleKey;
         if (!VALID_POLICY_KEYS.has(ruleKey)) {
@@ -2473,20 +2571,33 @@ export const agrovetModule: WorkerModule = {
         const actorUid = effectiveActorUid(auth);
 
         const requestedId = cleanText(body.id, 64);
-        const policyId = requestedId || nextId('agpol');
-
-        const existing = requestedId
+        const existingRaw = requestedId
           ? await ctx.env.DB.prepare(
-              `SELECT id, created_at FROM agrovet_policy_rules WHERE business_id = ? AND id = ? LIMIT 1`
+              `SELECT id, business_id, branch_id, created_at FROM agrovet_policy_rules WHERE id = ? LIMIT 1`
             )
-              .bind(businessId, requestedId)
-              .first<{ id: string; created_at: string }>()
+              .bind(requestedId)
+              .first<{ id: string; business_id: string; branch_id: string; created_at: string }>()
           : null;
+        if (existingRaw && existingRaw.business_id !== businessId) {
+          throw new GuardError(404, 'POLICY_NOT_FOUND', 'Agrovet policy rule not found.');
+        }
+        if (existingRaw) {
+          assertAgrovetBranchMatch(auth, existingRaw.branch_id, branchId, 'Agrovet policy');
+        }
+        const existing = existingRaw;
+        const idempotencyKey = scopeAgrovetIdempotencyKey(
+          `policy:${ruleKey}:${effectiveFrom}:${requestedId || 'new'}`,
+          branchId,
+          rawIdempotencyKey
+        );
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+        const policyId = requestedId || nextId('agpol');
 
         const record: AgrovetPolicyRuleRecord = {
           id: existing ? existing.id : policyId,
           business_id: businessId,
-          branch_id: branchId,
+          branch_id: existing?.branch_id || branchId,
           rule_key: ruleKey,
           value_int: valueInt,
           text_value: textValue,
@@ -2505,11 +2616,10 @@ export const agrovetModule: WorkerModule = {
         const stmt = existing
           ? ctx.env.DB.prepare(
               `UPDATE agrovet_policy_rules
-               SET branch_id = ?, rule_key = ?, value_int = ?, text_value = ?, effective_from = ?,
+               SET rule_key = ?, value_int = ?, text_value = ?, effective_from = ?,
                    effective_to = ?, verification_status = ?, active = ?, notes = ?, updated_by = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
-              record.branch_id,
               record.rule_key,
               record.value_int,
               record.text_value,
@@ -2521,6 +2631,7 @@ export const agrovetModule: WorkerModule = {
               record.updated_by,
               record.updated_at,
               businessId,
+              branchId,
               record.id
             )
           : ctx.env.DB.prepare(

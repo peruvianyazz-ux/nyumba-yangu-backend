@@ -38,6 +38,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -71,6 +72,47 @@ const RULE_UNIT_MAP: Record<InventoryScienceRuleKey, InventoryScienceRuleUnit> =
   ANALYSIS_WINDOW_DAYS: 'days',
   MIN_SAMPLE_DAYS: 'count',
 };
+
+function isInventoryScienceBranchRestricted(ctx: Parameters<typeof resolveConsolidatedOrBranchScope>[0]): boolean {
+  const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+  return (
+    ctx.role === 'cashier' ||
+    (activeAssignments.length > 0 && !activeAssignments.some((assignment) => assignment.scope_type !== 'branch'))
+  );
+}
+
+async function scopeInventoryScienceIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchId: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchId}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function loadScienceRulesForBranch(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchId: string
+): Promise<InventoryScienceRuleRecord[]> {
+  if (branchId === '*') {
+    return ensureDefaultScienceRulesSeeded(db, businessId, actorUid);
+  }
+  const res = await db.prepare(
+    `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+            effective_from, effective_to, verification_status, active, note,
+            created_by, created_at, updated_at
+     FROM inventory_science_rules
+     WHERE business_id = ? AND branch_id IN ('*', ?)
+     ORDER BY effective_from DESC, rule_key ASC
+     LIMIT 100`
+  ).bind(businessId, branchId).all<InventoryScienceRuleRecord>();
+  return res.results || [];
+}
 
 const DEFAULT_SEED_SCIENCE_RULES: ReadonlyArray<{
   key: InventoryScienceRuleKey;
@@ -414,17 +456,21 @@ export const inventoryScienceModule: WorkerModule = {
     // 1. Effective-dated Inventory Science Rules
     router.get('/api/v2/inventory-science/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(
+        ctx, url.searchParams.get('branch_id'), { allowStar: true }
+      );
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
+      requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
       try {
-        const rules = await ensureDefaultScienceRulesSeeded(
+        const rules = await loadScienceRulesForBranch(
           env.DB,
           businessId,
-          effectiveActorUid(ctx)
+          effectiveActorUid(ctx),
+          branchId
         );
         const policy = resolveInventorySciencePolicyBundle(rules, {
           business_id: businessId,
@@ -443,13 +489,13 @@ export const inventoryScienceModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const requestedBranch = cleanText(body.branch_id, 48);
       const branchId =
-        requestedBranch === '*' ? '*' : resolveBranchId(ctx, requestedBranch);
+        requestedBranch === '*'
+          ? (resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true }) === '__consolidated__' ? '*' : resolveBranchId(ctx, undefined))
+          : resolveBranchId(ctx, requestedBranch);
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
       await ensureInventoryScienceSchema(env.DB, env);
 
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const ruleKey = String(body.rule_key || '').trim().toUpperCase() as InventoryScienceRuleKey;
@@ -462,6 +508,11 @@ export const inventoryScienceModule: WorkerModule = {
         }
 
         const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
+        const idempotencyKey = await scopeInventoryScienceIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+        );
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
         const effectiveTo = cleanText(body.effective_to, 10);
         const verStatus =
           body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -504,7 +555,10 @@ export const inventoryScienceModule: WorkerModule = {
             ),
         ]);
 
-        const rules = await ensureDefaultScienceRulesSeeded(env.DB, businessId, actorUid);
+        const allRules = await ensureDefaultScienceRulesSeeded(env.DB, businessId, actorUid);
+        const rules = branchId === '*'
+          ? allRules
+          : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
         const policy = resolveInventorySciencePolicyBundle(rules, {
           business_id: businessId,
           branch_id: branchId === '*' ? 'main' : branchId,
@@ -531,16 +585,17 @@ export const inventoryScienceModule: WorkerModule = {
     // 2. Bounded Inputs for Client Web Worker (ZERO heavy math inside Cloudflare Worker)
     router.get('/api/v2/inventory-science/inputs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
+      const branchRestricted = isInventoryScienceBranchRestricted(ctx);
 
       try {
-        const rules = await ensureDefaultScienceRulesSeeded(env.DB, businessId, actorUid);
+        const rules = await loadScienceRulesForBranch(env.DB, businessId, actorUid, branchId);
         const policy = resolveInventorySciencePolicyBundle(rules, {
           business_id: businessId,
           branch_id: branchId,
@@ -672,6 +727,10 @@ export const inventoryScienceModule: WorkerModule = {
                JOIN goods_received_notes grn ON grn.id = grnl.grn_id AND grn.business_id = grnl.business_id
                JOIN purchase_orders po ON po.id = grn.po_id AND po.business_id = grn.business_id
                WHERE grnl.business_id = ?
+                 AND grn.branch_id = ?
+                 AND grn.warehouse_id = ?
+                 AND po.branch_id = ?
+                 AND po.warehouse_id = ?
                  AND grn.status != 'VOID'
                  AND grn.received_date >= ?
                  AND grn.received_date <= ?
@@ -679,7 +738,10 @@ export const inventoryScienceModule: WorkerModule = {
                ORDER BY grn.received_date DESC
                LIMIT 300`
             )
-            .bind(businessId, addIsoDays(sampleEndDate, -180), sampleEndDate)
+            .bind(
+              businessId, branchId, warehouseId, branchId, warehouseId,
+              addIsoDays(sampleEndDate, -180), sampleEndDate
+            )
             .all<GrnLeadTimeSampleInput>(),
           env.DB
             .prepare(
@@ -714,7 +776,9 @@ export const inventoryScienceModule: WorkerModule = {
             )
             .bind(businessId, branchId, warehouseId, sampleStartDate, sampleEndDate)
             .all<InventoryAdjustmentLossInput>(),
-          env.DB
+          branchRestricted
+            ? Promise.resolve({ results: [] as SupplierReliabilityInput[] })
+            : env.DB
             .prepare(
               `SELECT supplier_id, supplier_name, grn_count, on_time_count,
                       total_delivered_qty, total_accepted_qty,
@@ -730,11 +794,11 @@ export const inventoryScienceModule: WorkerModule = {
             .prepare(
               `SELECT supplier_id, supplier_name, sku_id, unit_cost_minor, lead_time_days, effective_date
                FROM supplier_price_history
-               WHERE business_id = ?
+               WHERE business_id = ? AND branch_id = ?
                ORDER BY effective_date DESC, created_at DESC
                LIMIT 300`
             )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<SupplierQuoteOptionInput>(),
           env.DB
             .prepare('SELECT id, name FROM ap_suppliers WHERE business_id = ? LIMIT 100')
@@ -825,10 +889,10 @@ export const inventoryScienceModule: WorkerModule = {
     // 3. Read & Persist Client-Computed Inventory Science Snapshots
     router.get('/api/v2/inventory-science/snapshots', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
 
       try {
@@ -861,9 +925,7 @@ export const inventoryScienceModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       await ensureInventoryScienceSchema(env.DB, env);
 
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
@@ -876,6 +938,29 @@ export const inventoryScienceModule: WorkerModule = {
         if (metrics.length > 250) {
           throw new GuardError(400, 'BATCH_TOO_LARGE', 'Maximum 250 SKU snapshots per request.');
         }
+        const requestedSkuIds = metrics.map((metric) =>
+          metric && typeof metric === 'object' ? cleanText(metric.sku_id, 80) : null
+        );
+        if (requestedSkuIds.some((skuId) => !skuId) || new Set(requestedSkuIds).size !== metrics.length) {
+          throw new GuardError(400, 'INVALID_METRICS', 'Each snapshot must reference one distinct valid sku_id.');
+        }
+        const skuIds = requestedSkuIds.filter((skuId): skuId is string => Boolean(skuId));
+        const placeholders = skuIds.map(() => '?').join(', ');
+        const skuRes = await env.DB.prepare(
+          `SELECT id, name FROM vendor_skus
+           WHERE business_id = ? AND deleted_at IS NULL AND id IN (${placeholders})`
+        )
+          .bind(businessId, ...skuIds)
+          .all<{ id: string; name: string }>();
+        if ((skuRes.results || []).length !== skuIds.length) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'Every snapshot SKU must belong to this business.');
+        }
+        const skuNameById = new Map((skuRes.results || []).map((sku) => [sku.id, sku.name]));
+        const idempotencyKey = await scopeInventoryScienceIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'snapshots:save', warehouseId
+        );
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const nowIso = new Date().toISOString();
         const actorUid = effectiveActorUid(ctx);
@@ -883,8 +968,13 @@ export const inventoryScienceModule: WorkerModule = {
 
         for (const m of metrics) {
           const skuId = cleanText(m.sku_id, 80);
-          const skuName = cleanText(m.sku_name, 160);
-          if (!skuId || !skuName) continue;
+          if (!skuId) {
+            throw new GuardError(400, 'INVALID_METRICS', 'Each snapshot must include a valid sku_id.');
+          }
+          const skuName = skuNameById.get(skuId);
+          if (!skuName) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${skuId}' does not belong to this business.`);
+          }
           const snapId = `iss_${businessId.slice(0, 10)}_${branchId.slice(0, 8)}_${warehouseId.slice(0, 8)}_${skuId.slice(0, 24)}`;
           stmts.push(
             env.DB
@@ -1087,12 +1177,13 @@ export const inventoryScienceModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create', branchId);
       await ensureInventoryScienceSchema(env.DB, env);
 
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+        const idempotencyKey = await scopeInventoryScienceIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'draft-pos:create', warehouseId
+        );
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.as_of_date, 10) || nowIso.slice(0, 10);
         const actorUid = effectiveActorUid(ctx);
@@ -1123,6 +1214,9 @@ export const inventoryScienceModule: WorkerModule = {
 
         const supMap = new Map((suppliersRes.results || []).map((s) => [s.id, s]));
         const skuMap = new Map((skusRes.results || []).map((s) => [s.id, s]));
+        if (selectedSkuIds?.some((skuId) => !skuMap.has(skuId))) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'Every selected SKU must belong to this business.');
+        }
 
         let plans: ScienceDraftPoPlan[] = [];
         if (Array.isArray(body.plans) && body.plans.length > 0) {
@@ -1163,9 +1257,17 @@ export const inventoryScienceModule: WorkerModule = {
           const cleanLines = (p.lines || [])
             .map((l) => {
               const sku = skuMap.get(String(l.sku_id || '').trim());
-              if (!sku) return null;
+              if (!sku) {
+                throw new GuardError(
+                  404,
+                  'SKU_NOT_FOUND',
+                  `SKU '${String(l.sku_id || '')}' does not belong to this business.`
+                );
+              }
               const qty = Number(l.suggested_order_qty || 0);
-              if (!Number.isFinite(qty) || qty <= 0) return null;
+              if (!Number.isFinite(qty) || qty <= 0) {
+                throw new GuardError(400, 'INVALID_ORDER_QTY', 'Suggested order quantities must be positive.');
+              }
               return {
                 ...l,
                 sku_id: sku.id,
@@ -1188,6 +1290,9 @@ export const inventoryScienceModule: WorkerModule = {
             lines: cleanLines,
           });
         }
+
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const createdDraftPos: PurchaseOrderRecord[] = [];
         const stmts: D1Statement[] = [];

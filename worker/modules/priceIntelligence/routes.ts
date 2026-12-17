@@ -33,7 +33,9 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  requirePlatformAdmin,
   requireSessionIdentity,
+  resolveConsolidatedOrBranchScope,
   type SessionIdentity,
 } from '../_shared/guards.ts';
 import {
@@ -55,6 +57,18 @@ import {
   loadActivePriceIntelligenceRules,
   runPriceAlertEvaluation,
 } from './alertJob.ts';
+
+async function scopePriceIntelligenceIdempotencyKey(
+  rawKey: string,
+  scopeId: string,
+  branchScope: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${scopeId}:${branchScope}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 const VALID_RULE_KEYS = new Set<PriceIntelligenceRuleKey>([
   'FRESHNESS_LIVE_MAX_HOURS',
@@ -414,21 +428,17 @@ export const priceIntelligenceModule: WorkerModule = {
     // 2. Effective-dated Rules (Upsert - admin or business manager)
     router.post('/api/v2/price-intelligence/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const requestedBiz = cleanText(body.business_id, 96);
       const businessId =
         requestedBiz === '*' && ctx.is_platform_admin
           ? '*'
           : resolveBusinessId(ctx, requestedBiz);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
       const branchId =
-        cleanText(body.branch_id, 48) === '*' && (ctx.is_platform_admin || businessId === ctx.business_id)
-          ? '*'
-          : resolveBranchId(ctx, body.branch_id);
-
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+        businessId === '*' || branchScope === '__consolidated__' ? '*' : branchScope;
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const ruleKey = String(body.rule_key || '').trim() as PriceIntelligenceRuleKey;
       if (!VALID_RULE_KEYS.has(ruleKey)) {
@@ -447,6 +457,14 @@ export const priceIntelligenceModule: WorkerModule = {
 
       const effectiveFrom = cleanText(body.effective_from, 16) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 16);
+      if (effectiveTo && effectiveTo < effectiveFrom) {
+        throw new GuardError(400, 'INVALID_EFFECTIVE_WINDOW', 'effective_to cannot precede effective_from.');
+      }
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const verStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === false || body.active === 0 ? 0 : 1;
@@ -682,20 +700,53 @@ export const priceIntelligenceModule: WorkerModule = {
     // 4. Record Price Observation (Seller / Business POS or Listing update; triggers price_alert_eval job)
     router.post('/api/v2/price-intelligence/observations', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const actorScope = resolveConsolidatedOrBranchScope(ctx, null);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const canonicalId = cleanText(body.canonical_id, 96);
       const shopName = cleanText(body.shop_name, 120) || ctx.username;
       if (!canonicalId) {
         throw new GuardError(400, 'MISSING_CANONICAL_ID', 'canonical_id is required.');
       }
+      const canonical = await env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1')
+        .bind(canonicalId)
+        .first<{ id: string }>();
+      if (!canonical) throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
+
+      const listingId = cleanText(body.listing_id, 96);
+      if (listingId) {
+        const [networkListing, legacyListing] = await Promise.all([
+          env.DB.prepare(
+            `SELECT business_id, branch_id, canonical_id FROM commerce_network_listings
+             WHERE id = ? AND business_id = ? LIMIT 1`
+          ).bind(listingId, businessId).first<{ business_id: string; branch_id: string; canonical_id: string }>(),
+          env.DB.prepare(
+            `SELECT id FROM vendor_listings WHERE id = ? AND vendor_uid = ? LIMIT 1`
+          ).bind(listingId, businessId).first<{ id: string }>(),
+        ]);
+        if (!networkListing && !legacyListing) {
+          throw new GuardError(404, 'LISTING_NOT_FOUND', 'Listing does not exist for this business.');
+        }
+        if (networkListing && networkListing.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Listing belongs to another branch.');
+        }
+        if (networkListing && networkListing.canonical_id !== canonicalId) {
+          throw new GuardError(400, 'LISTING_CANONICAL_MISMATCH', 'Observation canonical_id does not match the listing.');
+        }
+        if (legacyListing && actorScope !== '__consolidated__') {
+          throw new GuardError(403, 'FORBIDDEN', 'Legacy business-wide listings can only be updated by an unscoped business owner.');
+        }
+      }
+
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'observations:create', listingId || canonicalId
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const priceMinor = Math.trunc(Number(body.price_minor));
       if (!Number.isFinite(priceMinor) || priceMinor < 0) {
@@ -728,7 +779,6 @@ export const priceIntelligenceModule: WorkerModule = {
         ? sourceRaw
         : 'LISTING_UPDATE';
 
-      const listingId = cleanText(body.listing_id, 96);
       const county = cleanText(body.county, 64);
       const town = cleanText(body.town, 64);
       const reportedQty =
@@ -781,8 +831,8 @@ export const priceIntelligenceModule: WorkerModule = {
                  reported_available_qty = COALESCE(?, reported_available_qty),
                  last_price_verified_at = ?,
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(priceMinor, promoPriceMinor, reportedQty, observedAt, nowIso, listingId, businessId)
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(priceMinor, promoPriceMinor, reportedQty, observedAt, nowIso, listingId, businessId, branchId)
         );
         stmts.push(
           env.DB.prepare(
@@ -887,12 +937,9 @@ export const priceIntelligenceModule: WorkerModule = {
 
     // 6. Create/Update Curated Substitute Mapping (Business/Admin)
     router.post('/api/v2/price-intelligence/substitutes', async ({ request, env }) => {
-      const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
+      const admin = await requirePlatformAdmin(request, env);
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const canonicalId = cleanText(body.canonical_id, 96);
       const subCanonicalId = cleanText(body.substitute_canonical_id, 96);
@@ -902,6 +949,13 @@ export const priceIntelligenceModule: WorkerModule = {
           'INVALID_SUBSTITUTE_PAIR',
           'Distinct canonical_id and substitute_canonical_id are required.'
         );
+      }
+      const [canonical, substitute] = await Promise.all([
+        env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1').bind(canonicalId).first<{ id: string }>(),
+        env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1').bind(subCanonicalId).first<{ id: string }>(),
+      ]);
+      if (!canonical || !substitute) {
+        throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Both canonical products must exist.');
       }
 
       const relationRaw = String(body.relation_type || 'ALTERNATIVE_BRAND').trim() as SubstitutionRelationType;
@@ -917,6 +971,18 @@ export const priceIntelligenceModule: WorkerModule = {
       const reason = cleanText(body.reason, 200);
       const effectiveFrom = cleanText(body.effective_from, 16) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 16);
+      if (effectiveTo && effectiveTo < effectiveFrom) {
+        throw new GuardError(400, 'INVALID_EFFECTIVE_WINDOW', 'effective_to cannot precede effective_from.');
+      }
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey,
+        admin.uid,
+        '__platform__',
+        'substitutes:upsert',
+        `${canonicalId}:${subCanonicalId}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, admin.uid, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const verStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const nowIso = new Date().toISOString();
@@ -968,13 +1034,13 @@ export const priceIntelligenceModule: WorkerModule = {
           effectiveFrom,
           effectiveTo,
           verStatus,
-          effectiveActorUid(ctx),
+          admin.uid,
           nowIso,
           nowIso
         ),
         buildIdempotencyStatement(
           env.DB,
-          ctx.business_id,
+          admin.uid,
           idempotencyKey,
           'canonical_product_substitutes',
           id,
@@ -1024,10 +1090,8 @@ export const priceIntelligenceModule: WorkerModule = {
     router.post('/api/v2/price-intelligence/alerts', async ({ request, env }) => {
       const user = await requireSessionUser(request, env);
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const idemBiz = `usr_${user.uid}`;
-      const replay = await checkIdempotencyReplay(env.DB, idemBiz, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const canonicalId = cleanText(body.canonical_id, 96);
       const productName = cleanText(body.product_name_snapshot || body.product_name, 140);
@@ -1038,6 +1102,10 @@ export const priceIntelligenceModule: WorkerModule = {
           'canonical_id and product_name_snapshot are required.'
         );
       }
+      const canonical = await env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1')
+        .bind(canonicalId)
+        .first<{ id: string }>();
+      if (!canonical) throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
 
       const alertTypeRaw = String(body.alert_type || 'TARGET_PRICE').trim() as PriceAlertType;
       const alertType: PriceAlertType = VALID_ALERT_TYPES.has(alertTypeRaw)
@@ -1070,6 +1138,11 @@ export const priceIntelligenceModule: WorkerModule = {
         ? channelRaw
         : 'in_app';
       const recipientContact = cleanText(body.recipient_contact, 120);
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey, idemBiz, '__user__', 'alerts:create', `${canonicalId}:${alertType}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, idemBiz, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const id = nextId('palrt');
 
@@ -1152,10 +1225,8 @@ export const priceIntelligenceModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_ALERT_ID', 'Alert ID is required.');
       }
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const idemBiz = `usr_${user.uid}`;
-      const replay = await checkIdempotencyReplay(env.DB, idemBiz, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const existing = await env.DB.prepare(
         'SELECT * FROM price_alerts WHERE id = ? AND owner_uid = ? LIMIT 1'
@@ -1165,6 +1236,11 @@ export const priceIntelligenceModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'NOT_FOUND', 'Price alert not found.');
       }
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey, idemBiz, '__user__', 'alerts:update', alertId
+      );
+      const replay = await checkIdempotencyReplay(env.DB, idemBiz, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const nextStatus =
         typeof body.status === 'string' && VALID_ALERT_STATUSES.has(body.status as PriceAlertStatus)
@@ -1227,6 +1303,12 @@ export const priceIntelligenceModule: WorkerModule = {
       const user = await requireSessionUser(request, env);
       const body = await readJsonBody(request);
       const canonicalId = cleanText(body.canonical_id, 96);
+      if (canonicalId) {
+        const canonical = await env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1')
+          .bind(canonicalId)
+          .first<{ id: string }>();
+        if (!canonical) throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
+      }
       const nowIso = new Date().toISOString();
       const res = await runPriceAlertEvaluation(env, {
         canonicalId,

@@ -209,6 +209,22 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   const tokenB = 'tok_hlkf_tenant_b';
   seedTenant(sqlite, { uid: 'biz_hlkf_a', username: 'nyumba_living', token: tokenA, businessType: 'Furniture' });
   seedTenant(sqlite, { uid: 'biz_hlkf_b', username: 'other_decor', token: tokenB, businessType: 'Home Accessories' });
+  const profileRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('biz_hlkf_a') as { vendor_profile: string };
+  const profile = JSON.parse(profileRow.vendor_profile) as Record<string, unknown>;
+  profile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(profile), 'biz_hlkf_a');
+  const branchNow = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'branch_b', ?, 'B', 'Branch B Home & Kitchen', 0, 1, ?, ?)`)
+    .run('biz_hlkf_a', 'ent_biz_hlkf_a', branchNow, branchNow);
+  for (const skuId of ['biz_hlkf_a_sku_pot24', 'biz_hlkf_a_sku_lid24', 'biz_hlkf_a_sku_mvule']) {
+    sqlite.prepare(`INSERT INTO vendor_stock_levels (
+      business_id, sku_id, branch_id, warehouse_id, qty, initial_qty, updated_at
+    ) VALUES (?, ?, 'branch_b', 'default', 20, 20, ?)`)
+      .run('biz_hlkf_a', skuId, branchNow);
+  }
 
   // 1. Bootstrap seeds NEEDS_VERIFICATION policies; verify updating a policy works
   const boot1 = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/bootstrap');
@@ -519,6 +535,280 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   assert.equal(report.kitchen_sets_summary.sets_count, 1);
   assert.equal(report.kitchen_sets_summary.breakage_incidents_count, 1);
   assert.equal(report.linen_yield_summary.usable_offcuts_count, 1);
+
+  // 5b. Branch B isolation: same raw keys, direct-ID parents, nested rows and reports.
+  const mainPolicy = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/policies', {
+    id: 'hlkf_policy_main_branch',
+    branch_id: 'main',
+    rule_key: 'FURNITURE_WARRANTY_RESERVE_BPS',
+    value_int: 200,
+    unit: 'bps',
+    effective_from: '2026-02-01',
+    verification_status: 'VERIFIED',
+  }, 'idem_hlkf_policy_main_branch');
+  assert.equal(mainPolicy.status, 201);
+  const branchBPolicyCollision = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/policies', {
+    id: 'hlkf_policy_main_branch',
+    branch_id: 'branch_b',
+    rule_key: 'FURNITURE_WARRANTY_RESERVE_BPS',
+    value_int: 500,
+    unit: 'bps',
+    effective_from: '2026-02-01',
+    verification_status: 'VERIFIED',
+  }, 'idem_hlkf_policy_branch_collision');
+  assert.equal(branchBPolicyCollision.status, 404);
+  const branchBPolicy = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/policies', {
+    id: 'hlkf_policy_branch_b',
+    branch_id: 'branch_b',
+    rule_key: 'FURNITURE_WARRANTY_RESERVE_BPS',
+    value_int: 250,
+    unit: 'bps',
+    effective_from: '2026-02-01',
+    verification_status: 'VERIFIED',
+  }, 'idem_hlkf_policy_branch_b');
+  assert.equal(branchBPolicy.status, 201);
+
+  const branchBRollRes = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/rolls', {
+    branch_id: 'branch_b',
+    roll_code: 'ROLL-BR-01',
+    item_name: 'Branch B Cotton Jacquard',
+    fabric_type: 'Cotton',
+    sell_mode: 'BOTH',
+    width_cm: 150,
+    initial_length_cm: 1200,
+    cost_per_metre_minor: 60000,
+    sell_price_per_metre_minor: 120000,
+  }, 'idem_hlkf_shared_roll_key');
+  assert.equal(branchBRollRes.status, 201);
+  const branchBRoll = branchBRollRes.data.roll as { id: string };
+  const mainSameRawRoll = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/rolls', {
+    branch_id: 'main',
+    roll_code: 'ROLL-MAIN-02',
+    item_name: 'Main Branch Cotton Jacquard',
+    fabric_type: 'Cotton',
+    sell_mode: 'BOTH',
+    width_cm: 150,
+    initial_length_cm: 1200,
+    cost_per_metre_minor: 60000,
+    sell_price_per_metre_minor: 120000,
+  }, 'idem_hlkf_shared_roll_key');
+  assert.equal(mainSameRawRoll.status, 201);
+  assert.notEqual((mainSameRawRoll.data.roll as { id: string }).id, branchBRoll.id);
+
+  const branchBCut = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/rolls/' + branchBRoll.id + '/cut?branch_id=branch_b',
+    { cut_length_cm: 300, scrap_cm: 10, create_offcut_roll: false, record_counter_sale: false },
+    'idem_hlkf_branch_b_cut');
+  assert.equal(branchBCut.status, 201);
+  const foreignRollCut = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/rolls/' + branchBRoll.id + '/cut?branch_id=main',
+    { cut_length_cm: 100, create_offcut_roll: false, record_counter_sale: false },
+    'idem_hlkf_foreign_roll_cut');
+  assert.equal(foreignRollCut.status, 404);
+
+  const branchBLinenOrder = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/custom-orders', {
+    branch_id: 'branch_b',
+    order_category: 'CURTAINS',
+    customer_name: 'Branch B Customer',
+    roll_id: branchBRoll.id,
+    width_cm: 180,
+    drop_cm: 220,
+    fullness_ratio_bps: 20000,
+    panels_count: 2,
+    quoted_total_minor: 900000,
+  }, 'idem_hlkf_branch_b_linen_order');
+  assert.equal(branchBLinenOrder.status, 201);
+  const branchBLinenOrderId = (branchBLinenOrder.data.order as { id: string }).id;
+  const foreignRollOrder = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/custom-orders', {
+    branch_id: 'main',
+    order_category: 'CURTAINS',
+    customer_name: 'Invalid Main Customer',
+    roll_id: branchBRoll.id,
+    width_cm: 100,
+    drop_cm: 100,
+    quoted_total_minor: 100000,
+  }, 'idem_hlkf_foreign_roll_order');
+  assert.equal(foreignRollOrder.status, 404);
+  const foreignLinenStatus = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/custom-orders/' + branchBLinenOrderId + '/status?branch_id=main',
+    { status: 'CUTTING' },
+    'idem_hlkf_foreign_linen_status');
+  assert.equal(foreignLinenStatus.status, 404);
+  const branchBLinenStatus = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/custom-orders/' + branchBLinenOrderId + '/status?branch_id=branch_b',
+    { status: 'CUTTING' },
+    'idem_hlkf_branch_linen_status');
+  assert.equal(branchBLinenStatus.status, 200);
+
+  const branchBBedding = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/bedding-sets', {
+    branch_id: 'branch_b',
+    set_code: 'BED-BR-01',
+    name: 'Branch B Duvet Set',
+    bed_size: '6x6 King',
+    dimensions_label: '180 x 190 cm',
+    material: 'Cotton',
+    thread_count: 300,
+    gsm: 140,
+    pieces_count: 4,
+    stock_qty: 5,
+    cost_minor: 300000,
+    sell_price_minor: 550000,
+  }, 'idem_hlkf_branch_b_bedding');
+  assert.equal(branchBBedding.status, 201);
+
+  const branchBKitchenSet = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/kitchen-sets', {
+    branch_id: 'branch_b',
+    set_code: 'KSET-BR-01',
+    name: 'Branch B Granite Set',
+    category_tag: 'Cookware',
+    material: 'Granite',
+    heat_compatibility: 'Gas',
+    set_sell_price_minor: 900000,
+    components: [
+      { component_sku_id: 'biz_hlkf_a_sku_pot24', component_name: '24cm Granite Casserole', qty_per_set: 2, unit_cost_minor: 280000 },
+      { component_sku_id: 'biz_hlkf_a_sku_lid24', component_name: '24cm Glass Lid', qty_per_set: 2, unit_cost_minor: 85000 },
+    ],
+  }, 'idem_hlkf_branch_b_kitchen_set');
+  assert.equal(branchBKitchenSet.status, 201);
+  const branchBKitchenSetId = (branchBKitchenSet.data.kitchen_set as { id: string }).id;
+  const foreignKitchenAssembly = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/kitchen-sets/' + branchBKitchenSetId + '/assemble?branch_id=main',
+    { action: 'ASSEMBLE', qty: 1 },
+    'idem_hlkf_foreign_kitchen_assembly');
+  assert.equal(foreignKitchenAssembly.status, 404);
+  const branchBAssembly = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/kitchen-sets/' + branchBKitchenSetId + '/assemble?branch_id=branch_b',
+    { action: 'ASSEMBLE', qty: 1 },
+    'idem_hlkf_branch_b_assembly');
+  assert.equal(branchBAssembly.status, 200);
+  const foreignKitchenBreakage = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/kitchen-breakage', {
+    branch_id: 'main',
+    set_id: branchBKitchenSetId,
+    component_sku_id: 'biz_hlkf_a_sku_lid24',
+    item_name: '24cm Glass Lid',
+    qty_broken: 1,
+    reason: 'SUPPLIER_DEFECT',
+    resolution_action: 'SUPPLIER_CLAIM',
+    unit_cost_minor: 85000,
+  }, 'idem_hlkf_foreign_kitchen_breakage');
+  assert.equal(foreignKitchenBreakage.status, 404);
+  const branchBKitchenBreakage = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/kitchen-breakage', {
+    branch_id: 'branch_b',
+    set_id: branchBKitchenSetId,
+    component_sku_id: 'biz_hlkf_a_sku_lid24',
+    item_name: '24cm Glass Lid',
+    qty_broken: 1,
+    reason: 'SUPPLIER_DEFECT',
+    resolution_action: 'SUPPLIER_CLAIM',
+    unit_cost_minor: 85000,
+  }, 'idem_hlkf_branch_b_kitchen_breakage');
+  assert.equal(branchBKitchenBreakage.status, 201);
+
+  const branchBFurniture = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/furniture-orders', {
+    branch_id: 'branch_b',
+    customer_name: 'Branch B Customer',
+    piece_name: 'Branch B Dining Table',
+    piece_category: 'TABLE',
+    primary_material: 'Mvule',
+    qty: 1,
+    quoted_price_minor: 3500000,
+    deposit_paid_minor: 500000,
+    payment_method: 'cash',
+    materials: [
+      { material_sku_id: 'biz_hlkf_a_sku_mvule', material_sku_name: 'Seasoned Mvule Plank', qty_per_batch_milli: 1000, unit: 'plank', std_unit_cost_minor: 450000 },
+    ],
+    operations: [
+      { operation_name: 'Joinery', work_centre: 'Branch B Workshop', std_hours_milli: 1000, labour_rate_minor_per_hr: 50000, overhead_bps: 1000 },
+    ],
+  }, 'idem_hlkf_branch_b_furniture');
+  assert.equal(branchBFurniture.status, 201);
+  const branchBFurnitureId = (branchBFurniture.data.furniture_order as { id: string }).id;
+  const branchBFurnitureLinks = sqlite.prepare(
+    'SELECT production_order_id, project_id FROM furniture_custom_orders WHERE business_id = ? AND id = ? AND branch_id = ?'
+  ).get('biz_hlkf_a', branchBFurnitureId, 'branch_b') as { production_order_id: string; project_id: string };
+  const foreignFurnitureStage = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/furniture-orders/' + branchBFurnitureId + '/stage?branch_id=main',
+    { to_stage: 'TIMBER_CUTTING', materials_used: [] },
+    'idem_hlkf_foreign_furniture_stage');
+  assert.equal(foreignFurnitureStage.status, 404);
+  const foreignFurnitureSchedule = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/furniture-orders/' + branchBFurnitureId + '/schedule-delivery?branch_id=main',
+    { scheduled_delivery_date: '2026-12-20', delivery_address: 'Main Branch' },
+    'idem_hlkf_foreign_furniture_schedule');
+  assert.equal(foreignFurnitureSchedule.status, 404);
+  const foreignFurnitureComplete = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/furniture-orders/' + branchBFurnitureId + '/complete?branch_id=main',
+    { installed_date: '2026-12-20', final_payment_method: 'cash' },
+    'idem_hlkf_foreign_furniture_complete');
+  assert.equal(foreignFurnitureComplete.status, 404);
+
+  const branchBFurnitureStage = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/furniture-orders/' + branchBFurnitureId + '/stage?branch_id=branch_b',
+    {
+      to_stage: 'TIMBER_CUTTING',
+      assigned_staff: 'Branch B Fundi',
+      hours_milli: 1000,
+      hourly_rate_minor: 50000,
+      labour_cost_minor: 50000,
+      overhead_cost_minor: 5000,
+      materials_used: [{ material_sku_id: 'biz_hlkf_a_sku_mvule', qty: 1, unit_cost_minor: 450000 }],
+    },
+    'idem_hlkf_branch_b_furniture_stage');
+  assert.equal(branchBFurnitureStage.status, 200);
+  const branchBFurnitureSchedule = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/furniture-orders/' + branchBFurnitureId + '/schedule-delivery?branch_id=branch_b',
+    { scheduled_delivery_date: '2026-12-20', delivery_address: 'Branch B' },
+    'idem_hlkf_branch_b_furniture_schedule');
+  assert.equal(branchBFurnitureSchedule.status, 200);
+  const branchBFurnitureComplete = await apiCall(env, tokenA, 'POST',
+    '/api/v2/home-kitchen-furniture/furniture-orders/' + branchBFurnitureId + '/complete?branch_id=branch_b',
+    { installed_date: '2026-12-20', final_payment_method: 'cash' },
+    'idem_hlkf_branch_b_furniture_complete');
+  assert.equal(branchBFurnitureComplete.status, 200);
+
+  const branchBBootstrap = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/bootstrap?branch_id=branch_b');
+  assert.equal(branchBBootstrap.status, 200);
+  assert.ok((branchBBootstrap.data.rolls as Array<{ id: string }>).some((x) => x.id === branchBRoll.id));
+  assert.ok((branchBBootstrap.data.cut_logs as Array<{ roll_id: string }>).some((x) => x.roll_id === branchBRoll.id));
+  assert.ok((branchBBootstrap.data.linen_orders as Array<{ id: string }>).some((x) => x.id === branchBLinenOrderId));
+  assert.ok((branchBBootstrap.data.bedding_sets as Array<{ set_code: string }>).some((x) => x.set_code === 'BED-BR-01'));
+  assert.ok((branchBBootstrap.data.kitchen_sets as Array<{ id: string }>).some((x) => x.id === branchBKitchenSetId));
+  assert.ok((branchBBootstrap.data.breakage_logs as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId));
+  assert.ok((branchBBootstrap.data.furniture_orders as Array<{ id: string }>).some((x) => x.id === branchBFurnitureId));
+  assert.ok((branchBBootstrap.data.production_orders as Array<{ id: string }>).some((x) => x.id === branchBFurnitureLinks.production_order_id));
+  assert.ok((branchBBootstrap.data.projects as Array<{ id: string }>).some((x) => x.id === branchBFurnitureLinks.project_id));
+  assert.ok((branchBBootstrap.data.production_variances as Array<{ production_order_id: string }>).some((x) => x.production_order_id === branchBFurnitureLinks.production_order_id));
+  assert.ok((branchBBootstrap.data.policies as Array<{ id: string }>).some((x) => x.id === 'hlkf_policy_branch_b'));
+  assert.ok((branchBBootstrap.data.kitchen_set_components as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId));
+  const branchBSku = (branchBBootstrap.data.skus as Array<{ id: string; total_stock_qty: number }>).find((x) => x.id === 'biz_hlkf_a_sku_mvule');
+  assert.equal(branchBSku?.total_stock_qty, 19);
+  const mainBranchBootstrap = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/bootstrap?branch_id=main');
+  assert.equal((mainBranchBootstrap.data.rolls as Array<{ id: string }>).some((x) => x.id === branchBRoll.id), false);
+  assert.equal((mainBranchBootstrap.data.cut_logs as Array<{ roll_id: string }>).some((x) => x.roll_id === branchBRoll.id), false);
+  assert.equal((mainBranchBootstrap.data.linen_orders as Array<{ id: string }>).some((x) => x.id === branchBLinenOrderId), false);
+  assert.equal((mainBranchBootstrap.data.bedding_sets as Array<{ set_code: string }>).some((x) => x.set_code === 'BED-BR-01'), false);
+  assert.equal((mainBranchBootstrap.data.kitchen_sets as Array<{ id: string }>).some((x) => x.id === branchBKitchenSetId), false);
+  assert.equal((mainBranchBootstrap.data.breakage_logs as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId), false);
+  assert.equal((mainBranchBootstrap.data.furniture_orders as Array<{ id: string }>).some((x) => x.id === branchBFurnitureId), false);
+  assert.equal((mainBranchBootstrap.data.production_orders as Array<{ id: string }>).some((x) => x.id === branchBFurnitureLinks.production_order_id), false);
+  assert.equal((mainBranchBootstrap.data.projects as Array<{ id: string }>).some((x) => x.id === branchBFurnitureLinks.project_id), false);
+  assert.equal((mainBranchBootstrap.data.production_variances as Array<{ production_order_id: string }>).some((x) => x.production_order_id === branchBFurnitureLinks.production_order_id), false);
+  assert.equal((mainBranchBootstrap.data.policies as Array<{ id: string }>).some((x) => x.id === 'hlkf_policy_branch_b'), false);
+  assert.equal((mainBranchBootstrap.data.kitchen_set_components as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId), false);
+  const mainBranchSku = (mainBranchBootstrap.data.skus as Array<{ id: string; total_stock_qty: number }>).find((x) => x.id === 'biz_hlkf_a_sku_mvule');
+  assert.equal(mainBranchSku?.total_stock_qty, 18);
+
+  const branchBReport = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/reports?branch_id=branch_b');
+  assert.equal(branchBReport.status, 200);
+  const branchBReportData = branchBReport.data.report as {
+    custom_order_profitability: { order_count: number };
+    manufacturing_variances: { order_count: number };
+    kitchen_sets_summary: { sets_count: number; breakage_incidents_count: number };
+  };
+  assert.equal(branchBReportData.custom_order_profitability.order_count, 2);
+  assert.equal(branchBReportData.manufacturing_variances.order_count, 1);
+  assert.equal(branchBReportData.kitchen_sets_summary.sets_count, 1);
+  assert.equal(branchBReportData.kitchen_sets_summary.breakage_incidents_count, 1);
 
   // 6. Verify every GL journal posted for Tenant A is strictly balanced
   const unbalanced = sqlite

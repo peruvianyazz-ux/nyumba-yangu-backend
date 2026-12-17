@@ -469,3 +469,474 @@ test('04B-2: a branch-scoped manager cannot read or reverse another branch journ
     0
   );
 });
+
+
+test('04B-2: accounting COA, periods, suspense, recurring and integrity routes stay within verified business context', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const coaRead = await apiJson(env, token, '/api/v2/accounting/coa');
+    assert.equal(coaRead.status, 200);
+    assert.equal(coaRead.data.business_id, businessId);
+
+    const createAccount = await apiJson(env, token, '/api/v2/accounting/coa', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `coa-${businessId}` },
+      body: {
+        account_code: '98765',
+        name: `Tenant ${businessId} Account`,
+        account_type: 'ASSET',
+        normal_side: 'DEBIT',
+      },
+    });
+    assert.equal(createAccount.status, 200, JSON.stringify(createAccount.data));
+
+    const lock = await apiJson(env, token, '/api/v2/accounting/periods/lock', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `period-${businessId}` },
+      body: { period_ym: '2026-12', status: 'LOCKED', reason: `Close ${businessId}` },
+    });
+    assert.equal(lock.status, 200, JSON.stringify(lock.data));
+
+    const integrity = await apiJson(env, token, '/api/v2/accounting/integrity/check', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `integrity-${businessId}` },
+      body: { period_ym: '2026-12' },
+    });
+    assert.equal(integrity.status, 200, JSON.stringify(integrity.data));
+
+    for (const path of [
+      '/api/v2/accounting/periods',
+      '/api/v2/accounting/suspense',
+      '/api/v2/accounting/recurring',
+      '/api/v2/accounting/integrity/runs',
+    ]) {
+      const read = await apiJson(env, token, path);
+      assert.equal(read.status, 200, `${businessId} ${path}: ${JSON.stringify(read.data)}`);
+      assert.equal(read.data.business_id, businessId);
+    }
+  }
+
+  const accounts = sqlite.prepare(
+    'SELECT business_id, name FROM coa_accounts WHERE account_code = ? ORDER BY business_id'
+  ).all('98765') as Array<{ business_id: string; name: string }>;
+  assert.deepEqual(accounts.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', name: 'Tenant biz_a Account' },
+    { business_id: 'biz_b', name: 'Tenant biz_b Account' },
+  ]);
+
+  const periods = sqlite.prepare(
+    'SELECT business_id, status, lock_reason FROM accounting_periods WHERE period_ym = ? ORDER BY business_id'
+  ).all('2026-12') as Array<{ business_id: string; status: string; lock_reason: string }>;
+  assert.deepEqual(periods.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', status: 'LOCKED', lock_reason: 'Close biz_a' },
+    { business_id: 'biz_b', status: 'LOCKED', lock_reason: 'Close biz_b' },
+  ]);
+
+  const spoofedPeriod = await apiJson(env, 'tok_a', '/api/v2/accounting/periods/lock', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'period-cross-tenant' },
+    body: { business_id: 'biz_b', period_ym: '2027-01', status: 'LOCKED' },
+  });
+  assert.equal(spoofedPeriod.status, 403);
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM accounting_periods WHERE business_id = ? AND period_ym = ?')
+      .get('biz_b', '2027-01') as { c: number }).c,
+    0
+  );
+});
+
+
+test('04B-2: COA templates, details, roles, CSV import and export remain tenant-scoped', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  const templates = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/templates');
+  assert.equal(templates.status, 200);
+  assert.ok((templates.data.templates as Array<Record<string, unknown>>).length > 0);
+
+  for (const [token, businessId, accountName] of [
+    ['tok_a', 'biz_a', 'A Exported Account'],
+    ['tok_b', 'biz_b', 'B Exported Account'],
+  ] as const) {
+    const create = await apiJson(env, token, '/api/v2/accounting/coa', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `coa-export-${businessId}` },
+      body: {
+        account_code: '98766',
+        name: accountName,
+        account_type: 'ASSET',
+        normal_side: 'DEBIT',
+      },
+    });
+    assert.equal(create.status, 200, JSON.stringify(create.data));
+
+    const details = await apiJson(env, token, '/api/v2/accounting/coa/details');
+    assert.equal(details.status, 200);
+    assert.equal(details.data.business_id, businessId);
+    assert.ok((details.data.coa as Array<{ account_code: string }>).some((row) => row.account_code === '98766'));
+
+    const roles = await apiJson(env, token, '/api/v2/accounting/coa/system-roles', {
+      method: 'PUT',
+      headers: { 'Idempotency-Key': 'same-system-role-key' },
+      body: { roles: { cash: '1010' } },
+    });
+    assert.equal(roles.status, 200, JSON.stringify(roles.data));
+    assert.equal(roles.data.business_id, businessId);
+  }
+
+  const roleRows = sqlite.prepare(
+    'SELECT business_id, account_code FROM coa_system_roles WHERE role_key = ? ORDER BY business_id'
+  ).all('cash') as Array<{ business_id: string; account_code: string }>;
+  assert.deepEqual(roleRows.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', account_code: '1010' },
+    { business_id: 'biz_b', account_code: '1010' },
+  ]);
+
+  const bBeforeTemplate = (sqlite.prepare(
+    'SELECT COUNT(*) AS c FROM coa_accounts WHERE business_id = ?'
+  ).get('biz_b') as { c: number }).c;
+  const applyA = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/apply-template', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'apply-template-a' },
+    body: { business_type: 'retail_duka' },
+  });
+  assert.equal(applyA.status, 200, JSON.stringify(applyA.data));
+  assert.equal(applyA.data.business_id, 'biz_a');
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM coa_accounts WHERE business_id = ?')
+      .get('biz_b') as { c: number }).c,
+    bBeforeTemplate
+  );
+
+  const exportA = await workerApp.fetch(
+    new Request('https://example.workers.dev/api/v2/accounting/coa/export.csv', {
+      headers: { Authorization: 'Bearer tok_a' },
+    }),
+    env
+  );
+  const exportB = await workerApp.fetch(
+    new Request('https://example.workers.dev/api/v2/accounting/coa/export.csv', {
+      headers: { Authorization: 'Bearer tok_b' },
+    }),
+    env
+  );
+  assert.equal(exportA.status, 200);
+  assert.equal(exportB.status, 200);
+  const csvA = await exportA.text();
+  const csvB = await exportB.text();
+  assert.ok(csvA.includes('A Exported Account'));
+  assert.ok(!csvA.includes('B Exported Account'));
+  assert.ok(csvB.includes('B Exported Account'));
+  assert.ok(!csvB.includes('A Exported Account'));
+
+  const importA = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/import-csv', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'coa-csv-import-a' },
+    body: { csv_text: csvA.replace('A Exported Account', 'A Imported Account') },
+  });
+  assert.equal(importA.status, 200, JSON.stringify(importA.data));
+  assert.equal(
+    (sqlite.prepare('SELECT name FROM coa_accounts WHERE business_id = ? AND account_code = ?')
+      .get('biz_a', '98766') as { name: string }).name,
+    'A Imported Account'
+  );
+  assert.equal(
+    (sqlite.prepare('SELECT name FROM coa_accounts WHERE business_id = ? AND account_code = ?')
+      .get('biz_b', '98766') as { name: string }).name,
+    'B Exported Account'
+  );
+});
+
+
+test('04B-2: accounting close read models and rules are isolated by business', async () => {
+  const { sqlite, env } = seedTwoTenants();
+  const readPaths = [
+    '/api/v2/accounting/close/overview?period_ym=2026-12',
+    '/api/v2/accounting/close/checklist?period_ym=2026-12',
+    '/api/v2/accounting/close/prior-period-adjustments',
+    '/api/v2/accounting/close/schedules',
+    '/api/v2/accounting/close/provisions',
+    '/api/v2/accounting/close/equity',
+  ];
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    for (const path of readPaths) {
+      const read = await apiJson(env, token, path);
+      assert.equal(read.status, 200, `${businessId} ${path}: ${JSON.stringify(read.data)}`);
+      assert.equal(read.data.business_id, businessId);
+    }
+
+    const rule = await apiJson(env, token, '/api/v2/accounting/close/rules', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `close-rule-${businessId}` },
+      body: {
+        rule_code: 'TEST_CASH_BUFFER',
+        rule_name: `Cash buffer ${businessId}`,
+        numeric_value: businessId === 'biz_a' ? 1000 : 2000,
+        effective_from: '2026-01-01',
+      },
+    });
+    assert.equal(rule.status, 200, JSON.stringify(rule.data));
+    assert.equal(rule.data.business_id, businessId);
+  }
+
+  const rules = sqlite.prepare(
+    'SELECT business_id, numeric_value FROM accounting_close_rules WHERE rule_code = ? ORDER BY business_id'
+  ).all('TEST_CASH_BUFFER') as Array<{ business_id: string; numeric_value: number }>;
+  assert.deepEqual(rules.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', numeric_value: 1000 },
+    { business_id: 'biz_b', numeric_value: 2000 },
+  ]);
+
+  const spoof = await apiJson(env, 'tok_a', '/api/v2/accounting/close/rules', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'close-rule-spoof' },
+    body: {
+      business_id: 'biz_b',
+      rule_code: 'FOREIGN_RULE',
+      rule_name: 'Foreign rule',
+      numeric_value: 1,
+    },
+  });
+  assert.equal(spoof.status, 403);
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM accounting_close_rules WHERE business_id = ? AND rule_code = ?')
+      .get('biz_b', 'FOREIGN_RULE') as { c: number }).c,
+    0
+  );
+});
+
+
+test('04B-2: accounting schedules, provisions and equity writes stay tenant-bound', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const coa = await apiJson(env, token, '/api/v2/accounting/coa');
+    assert.equal(coa.status, 200);
+
+    const schedule = await apiJson(env, token, '/api/v2/accounting/close/schedules', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `schedule-${businessId}` },
+      body: {
+        schedule_type: 'ACCRUAL',
+        title: `Accrual ${businessId}`,
+        total_minor: 12000,
+        start_period_ym: '2026-12',
+        periods_total: 2,
+        cadence: 'monthly',
+        release_day: 28,
+      },
+    });
+    assert.equal(schedule.status, 201, JSON.stringify(schedule.data));
+    assert.equal(schedule.data.business_id, businessId);
+
+    const release = await apiJson(env, token, '/api/v2/accounting/close/schedules/release-due', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `release-${businessId}` },
+      body: { as_of_date: '2026-12-01' },
+    });
+    assert.equal(release.status, 200, JSON.stringify(release.data));
+    assert.equal(release.data.business_id, businessId);
+
+    const provision = await apiJson(env, token, '/api/v2/accounting/close/provisions', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `provision-${businessId}` },
+      body: {
+        kind: 'CONTINGENT_ASSET',
+        title: `Contingent asset ${businessId}`,
+        amount_minor: 50000,
+        probability_bps: 1000,
+        effective_date: '2026-12-01',
+      },
+    });
+    assert.equal(provision.status, 201, JSON.stringify(provision.data));
+    assert.equal(provision.data.business_id, businessId);
+
+    const equity = await apiJson(env, token, '/api/v2/accounting/close/equity', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `equity-${businessId}` },
+      body: {
+        tx_type: 'CAPITAL_CONTRIBUTION',
+        amount_minor: 10000,
+        tx_date: '2026-12-16',
+        stakeholder_name: businessId,
+      },
+    });
+    assert.equal(equity.status, 201, JSON.stringify(equity.data));
+    assert.equal(equity.data.business_id, businessId);
+  }
+
+  for (const [token, businessId, foreignId] of [
+    ['tok_a', 'biz_a', 'biz_b'],
+    ['tok_b', 'biz_b', 'biz_a'],
+  ] as const) {
+    const schedules = await apiJson(env, token, '/api/v2/accounting/close/schedules');
+    const provisions = await apiJson(env, token, '/api/v2/accounting/close/provisions');
+    const equity = await apiJson(env, token, '/api/v2/accounting/close/equity');
+    assert.equal(schedules.data.business_id, businessId);
+    assert.equal(provisions.data.business_id, businessId);
+    assert.equal(equity.data.business_id, businessId);
+    assert.ok(!(schedules.data.schedules as Array<{ title: string }>).some((r) => r.title.includes(foreignId)));
+    assert.ok(!(provisions.data.provisions as Array<{ title: string }>).some((r) => r.title.includes(foreignId)));
+    assert.ok(!(equity.data.transactions as Array<{ stakeholder_name: string }>).some((r) => r.stakeholder_name === foreignId));
+  }
+
+  for (const table of ['accounting_schedules', 'provisions', 'equity_transactions']) {
+    const rows = sqlite.prepare(`SELECT business_id, COUNT(*) AS c FROM ${table} GROUP BY business_id ORDER BY business_id`)
+      .all() as Array<{ business_id: string; c: number }>;
+    assert.deepEqual(rows.map((r) => ({ ...r })), [
+      { business_id: 'biz_a', c: 1 },
+      { business_id: 'biz_b', c: 1 },
+    ], table);
+  }
+});
+
+
+test('04B-2: daily, monthly and annual closes are recorded only for the authenticated business', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const daily = await apiJson(env, token, '/api/v2/accounting/close/daily', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `daily-${businessId}` },
+      body: {
+        close_date: '2026-12-16',
+        branch_id: 'main',
+        force_override: true,
+        notes: `Daily close ${businessId}`,
+      },
+    });
+    assert.equal(daily.status, 201, JSON.stringify(daily.data));
+    assert.equal(daily.data.business_id, businessId);
+
+    const monthly = await apiJson(env, token, '/api/v2/accounting/close/monthly', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `monthly-${businessId}` },
+      body: {
+        period_ym: '2026-12',
+        target_status: 'LOCKED',
+        force_override: true,
+      },
+    });
+    assert.equal(monthly.status, 200, JSON.stringify(monthly.data));
+    assert.equal(monthly.data.business_id, businessId);
+
+    const annual = await apiJson(env, token, '/api/v2/accounting/close/annual', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `annual-${businessId}` },
+      body: { fiscal_year: 2026, force_override: true },
+    });
+    assert.equal(annual.status, 201, JSON.stringify(annual.data));
+    assert.equal(annual.data.business_id, businessId);
+  }
+
+  for (const table of ['daily_closes', 'annual_closes']) {
+    const rows = sqlite.prepare(`SELECT business_id, COUNT(*) AS c FROM ${table} GROUP BY business_id ORDER BY business_id`)
+      .all() as Array<{ business_id: string; c: number }>;
+    assert.deepEqual(rows.map((r) => ({ ...r })), [
+      { business_id: 'biz_a', c: 1 },
+      { business_id: 'biz_b', c: 1 },
+    ], table);
+  }
+  const periodRows = sqlite.prepare(
+    'SELECT business_id, status FROM accounting_periods WHERE period_ym = ? ORDER BY business_id'
+  ).all('2026-12') as Array<{ business_id: string; status: string }>;
+  assert.deepEqual(periodRows.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', status: 'LOCKED' },
+    { business_id: 'biz_b', status: 'LOCKED' },
+  ]);
+});
+
+
+test('04B-2: inter-branch journals require authorization for both participating branches', async () => {
+  const { sqlite, env } = seedTwoTenants();
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+     VALUES ('biz_a', 'br_west', 'ent_biz_a', 'WEST', 'West', 0, 1, ?, ?)`
+  ).run(nowIso, nowIso);
+
+  seedTestStaff(sqlite, { businessId: 'biz_a', staffId: 'stf_west_interbranch', role: 'accountant' });
+  sqlite.prepare(
+    "UPDATE role_assignments SET scope_type = 'branch', scope_id = 'br_west' WHERE staff_id = ?"
+  ).run('stf_west_interbranch');
+  const headers = await signStaffHeaders(env, {
+    Authorization: 'Bearer tok_a',
+    'x-staff-id': 'stf_west_interbranch',
+  });
+  const beforeA = snapshot(sqlite, 'biz_a');
+  const beforeB = snapshot(sqlite, 'biz_b');
+
+  const denied = await apiJson(env, 'tok_a', '/api/v2/accounting/journals/inter-branch', {
+    method: 'POST',
+    headers: { ...headers, 'Idempotency-Key': 'interbranch-cross-scope' },
+    body: {
+      from_branch_id: 'br_west',
+      to_branch_id: 'main',
+      transfer_id: 'transfer-cross-scope',
+      amount_minor: 5000,
+      from_account_code: '1010',
+      to_account_code: '1010',
+    },
+  });
+  assert.equal(denied.status, 403, JSON.stringify(denied.data));
+  assert.deepEqual(snapshot(sqlite, 'biz_a'), beforeA);
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), beforeB);
+});
+
+
+test('04B-2: prior-period adjustment journals are posted only to the authenticated business', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const coa = await apiJson(env, token, '/api/v2/accounting/coa');
+    assert.equal(coa.status, 200);
+
+    const adjustment = await apiJson(env, token, '/api/v2/accounting/close/prior-period-adjustments', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `ppa-${businessId}` },
+      body: {
+        target_period_ym: '2026-11',
+        adjustment_date: '2026-12-16',
+        adjustment_type: 'PRIOR_PERIOD_CORRECTION',
+        debit_account_code: '1010',
+        credit_account_code: '3010',
+        amount_minor: 2500,
+        description: `Correction ${businessId}`,
+      },
+    });
+    assert.equal(adjustment.status, 201, JSON.stringify(adjustment.data));
+    assert.equal(adjustment.data.business_id, businessId);
+  }
+
+  const rows = sqlite.prepare(
+    'SELECT business_id, description FROM prior_period_adjustments ORDER BY business_id'
+  ).all() as Array<{ business_id: string; description: string }>;
+  assert.deepEqual(rows.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', description: 'Correction biz_a' },
+    { business_id: 'biz_b', description: 'Correction biz_b' },
+  ]);
+
+  const beforeB = snapshot(sqlite, 'biz_b');
+  const spoofed = await apiJson(env, 'tok_a', '/api/v2/accounting/close/prior-period-adjustments', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'ppa-cross-tenant-spoof' },
+    body: {
+      business_id: 'biz_b',
+      target_period_ym: '2026-11',
+      adjustment_date: '2026-12-16',
+      adjustment_type: 'PRIOR_PERIOD_CORRECTION',
+      debit_account_code: '1010',
+      credit_account_code: '3010',
+      amount_minor: 2500,
+      description: 'Foreign tenant correction',
+    },
+  });
+  assert.equal(spoofed.status, 403);
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), beforeB);
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM prior_period_adjustments WHERE business_id = ? AND description = ?')
+      .get('biz_b', 'Foreign tenant correction') as { c: number }).c,
+    0
+  );
+});

@@ -38,6 +38,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -81,6 +82,20 @@ function resolveBusinessId(ctx: BusinessContext, requested: unknown): string {
 
 function assertBranchBelongsToBusiness(ctx: BusinessContext, branchId: unknown): string {
   return resolveTenantBranchId(ctx, branchId);
+}
+
+function assertResourceBranch(authorizedBranchId: string, resourceBranchId: unknown, resourceName: string): void {
+  const storedBranchId = typeof resourceBranchId === 'string' && resourceBranchId.trim() ? resourceBranchId.trim() : 'main';
+  if (storedBranchId !== authorizedBranchId) {
+    throw new GuardError(403, 'FORBIDDEN', `${resourceName} belongs to a different branch.`);
+  }
+}
+
+async function assertCostAccountingSkuBranch(db: Env['DB'], businessId: string, skuId: string | null, branchId: string): Promise<void> {
+  if (!skuId) return;
+  const row = await db.prepare('SELECT branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, skuId).first<{ branch_id: string | null }>();
+  if (row) assertResourceBranch(branchId, row.branch_id, 'SKU');
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -336,6 +351,10 @@ export const costAccountingModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const metaScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (metaScope !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Cost accounting metadata requires business, entity, or organisation scope.');
+      }
 
       const [branchesRes, deptsRes, centresRes, rulesRes, policiesRes, coa] = await Promise.all([
         env.DB.prepare(
@@ -411,6 +430,9 @@ export const costAccountingModule: WorkerModule = {
     router.post('/api/v2/cost-accounting/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'ledger.post');
+      if (resolveConsolidatedOrBranchScope(ctx, null) !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Cost accounting rules require business, entity, or organisation scope.');
+      }
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -429,6 +451,11 @@ export const costAccountingModule: WorkerModule = {
           ? 'VERIFIED'
           : 'NEEDS_VERIFICATION';
       const ruleId = cleanId(body.id, 'car');
+      const existingRule = await env.DB.prepare('SELECT business_id FROM cost_accounting_rules WHERE id = ? LIMIT 1')
+        .bind(ruleId).first<{ business_id: string }>();
+      if (existingRule && existingRule.business_id !== businessId) {
+        throw new GuardError(404, 'RULE_NOT_FOUND', 'Cost accounting rule not found.');
+      }
       const nowIso = new Date().toISOString();
 
       const ruleRecord: CostAccountingRuleRecord = {
@@ -503,9 +530,6 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const code = cleanText(body.code, 32);
       const name = cleanText(body.name, 120);
       if (!code || !name) {
@@ -526,6 +550,17 @@ export const costAccountingModule: WorkerModule = {
         ctx.branch_legal_entity_map[branchId] ||
         ctx.legal_entity_id;
       const departmentId = cleanText(body.department_id, 64);
+      if (departmentId) {
+        const department = await env.DB.prepare('SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, departmentId).first<{ branch_id: string | null }>();
+        if (!department) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'Department not found.');
+        if (department.branch_id) assertResourceBranch(branchId, department.branch_id, 'Department');
+      }
+      const existingCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND code = ? LIMIT 1')
+        .bind(businessId, code.toUpperCase()).first<{ branch_id: string }>();
+      if (existingCentre) assertResourceBranch(branchId, existingCentre.branch_id, 'Existing cost centre');
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const managerStaffId = cleanText(body.manager_staff_id, 64);
       const overheadAccount = cleanText(body.overhead_account_code, 16) || '5238';
       const active = body.active === false || body.active === 0 ? 0 : 1;
@@ -594,9 +629,6 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const fromId = cleanText(body.from_cost_centre_id, 64);
       const toId = cleanText(body.to_cost_centre_id, 64);
       const amountMinor = toInt(body.amount_minor);
@@ -620,6 +652,10 @@ export const costAccountingModule: WorkerModule = {
       if (!fromRow || !toRow) {
         throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'Source or destination cost centre not found.');
       }
+      assertResourceBranch(branchId, fromRow.branch_id, 'Source cost centre');
+      assertResourceBranch(branchId, toRow.branch_id, 'Destination cost centre');
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const entryDate = cleanText(body.entry_date, 10) || new Date().toISOString().slice(0, 10);
       const periodYm = periodYmFromDate(entryDate);
@@ -716,6 +752,10 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (branchScope !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Profitability reporting requires business, entity, or organisation scope until all source ledgers can be branch-filtered.');
+      }
       const datePrefix = `${periodYm}%`;
 
       const [
@@ -1272,34 +1312,35 @@ export const costAccountingModule: WorkerModule = {
     // 6. Job & Project Costing
     router.get('/api/v2/cost-accounting/jobs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const jobIdFilter = cleanText(url.searchParams.get('job_id'), 64);
 
       const [jobsRes, entriesRes] = await Promise.all([
         env.DB.prepare(
-          `SELECT * FROM cost_jobs WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100`
+          `SELECT * FROM cost_jobs WHERE business_id = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'} ORDER BY updated_at DESC LIMIT 100`
         )
-          .bind(businessId)
+          .bind(...(branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         jobIdFilter
           ? env.DB.prepare(
               `SELECT * FROM cost_job_entries
-               WHERE business_id = ? AND job_id = ?
+               WHERE business_id = ? AND job_id = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
                ORDER BY entry_date DESC, created_at DESC
                LIMIT 200`
             )
-              .bind(businessId, jobIdFilter)
+              .bind(...(branchScope === '__consolidated__' ? [businessId, jobIdFilter] : [businessId, jobIdFilter, branchScope]))
               .all<Record<string, unknown>>()
               .catch(() => ({ results: [] }))
           : env.DB.prepare(
               `SELECT * FROM cost_job_entries
-               WHERE business_id = ?
+               WHERE business_id = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
                ORDER BY entry_date DESC, created_at DESC
                LIMIT 250`
             )
-              .bind(businessId)
+              .bind(...(branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope]))
               .all<Record<string, unknown>>()
               .catch(() => ({ results: [] })),
       ]);
@@ -1335,9 +1376,6 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const jobCode = cleanText(body.job_code, 32);
       const name = cleanText(body.name, 140);
       if (!jobCode || !name) {
@@ -1358,15 +1396,35 @@ export const costAccountingModule: WorkerModule = {
         ctx.branch_legal_entity_map[branchId] ||
         ctx.legal_entity_id;
 
+      const existingJob = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND job_code = ? LIMIT 1')
+        .bind(businessId, jobCode.toUpperCase()).first<{ branch_id: string }>();
+      if (existingJob) assertResourceBranch(branchId, existingJob.branch_id, 'Existing cost job');
+      const customerId = cleanText(body.customer_id, 64);
+      if (customerId) {
+        const customer = await env.DB.prepare('SELECT branch_id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, customerId).first<{ branch_id: string | null }>();
+        if (!customer) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.');
+        assertResourceBranch(branchId, customer.branch_id, 'Customer');
+      }
+      const costCentreId = cleanText(body.cost_centre_id, 64);
+      if (costCentreId) {
+        const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, costCentreId).first<{ branch_id: string }>();
+        if (!costCentre) throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'Cost centre not found.');
+        assertResourceBranch(branchId, costCentre.branch_id, 'Cost centre');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       const jobRecord: CostJobRecord = {
         id: jobId,
         business_id: businessId,
         legal_entity_id: legalEntityId,
         branch_id: branchId,
-        cost_centre_id: cleanText(body.cost_centre_id, 64),
+        cost_centre_id: costCentreId,
         job_code: jobCode.toUpperCase(),
         name,
-        customer_id: cleanText(body.customer_id, 64),
+        customer_id: customerId,
         status,
         contract_price_minor: Math.max(0, toInt(body.contract_price_minor)),
         budget_material_minor: Math.max(0, toInt(body.budget_material_minor)),
@@ -1437,9 +1495,6 @@ export const costAccountingModule: WorkerModule = {
       const jobId = String(params.id || '').trim();
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const jobRow = await env.DB.prepare(
         'SELECT * FROM cost_jobs WHERE business_id = ? AND id = ? LIMIT 1'
       )
@@ -1450,7 +1505,10 @@ export const costAccountingModule: WorkerModule = {
       }
       const job = mapJobRow(jobRow);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || job.branch_id);
+      assertResourceBranch(branchId, job.branch_id, 'Cost job');
       requirePermission(ctx, 'ledger.post', branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const rawType = String(body.entry_type || 'MATERIAL').toUpperCase();
       if (
@@ -1564,27 +1622,28 @@ export const costAccountingModule: WorkerModule = {
     // 7. Activity-Based Costing (ABC)
     router.get('/api/v2/cost-accounting/abc', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const [poolsRes, allocsRes] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM abc_activity_pools
-           WHERE business_id = ? AND period_ym = ?
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY code ASC
            LIMIT 100`
         )
-          .bind(businessId, periodYm)
+          .bind(...(branchScope === '__consolidated__' ? [businessId, periodYm] : [businessId, periodYm, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT * FROM abc_allocations
-           WHERE business_id = ? AND period_ym = ?
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY created_at DESC
            LIMIT 250`
         )
-          .bind(businessId, periodYm)
+          .bind(...(branchScope === '__consolidated__' ? [businessId, periodYm] : [businessId, periodYm, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
       ]);
@@ -1606,9 +1665,6 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const code = cleanText(body.code, 32);
       const name = cleanText(body.name, 120);
       const driverName = cleanText(body.driver_name, 80);
@@ -1623,11 +1679,24 @@ export const costAccountingModule: WorkerModule = {
       const overheadAcct = cleanText(body.overhead_account_code, 16) || '5238';
       const nowIso = new Date().toISOString();
 
+      const existingPool = await env.DB.prepare('SELECT branch_id FROM abc_activity_pools WHERE business_id = ? AND code = ? AND period_ym = ? LIMIT 1')
+        .bind(businessId, code.toUpperCase(), periodYm).first<{ branch_id: string }>();
+      if (existingPool) assertResourceBranch(branchId, existingPool.branch_id, 'Existing ABC pool');
+      const poolCostCentreId = cleanText(body.cost_centre_id, 64);
+      if (poolCostCentreId) {
+        const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, poolCostCentreId).first<{ branch_id: string }>();
+        if (!costCentre) throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'Cost centre not found.');
+        assertResourceBranch(branchId, costCentre.branch_id, 'Cost centre');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       const pool = {
         id: poolId,
         business_id: businessId,
         branch_id: branchId,
-        cost_centre_id: cleanText(body.cost_centre_id, 64),
+        cost_centre_id: poolCostCentreId,
         code: code.toUpperCase(),
         name,
         driver_name: driverName,
@@ -1685,9 +1754,6 @@ export const costAccountingModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const poolId = cleanText(body.pool_id, 64);
       if (!poolId) {
         throw new GuardError(400, 'INVALID_ABC_ALLOCATION', 'pool_id is required.');
@@ -1703,8 +1769,15 @@ export const costAccountingModule: WorkerModule = {
       }
 
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || poolRow.branch_id);
+      assertResourceBranch(branchId, poolRow.branch_id, 'ABC activity pool');
       requirePermission(ctx, 'ledger.post', branchId);
-
+      const poolCostCentreId = cleanText(poolRow.cost_centre_id, 64);
+      if (poolCostCentreId) {
+        const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, poolCostCentreId).first<{ branch_id: string }>();
+        if (!costCentre) throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'ABC pool cost centre not found.');
+        assertResourceBranch(branchId, costCentre.branch_id, 'ABC pool cost centre');
+      }
       const rawTargets = Array.isArray(body.targets) ? body.targets : [];
       if (rawTargets.length === 0 || rawTargets.length > 50) {
         throw new GuardError(400, 'INVALID_TARGETS', 'Provide 1 to 50 allocation targets.');
@@ -1721,6 +1794,30 @@ export const costAccountingModule: WorkerModule = {
           driver_qty_milli: Math.max(0, toInt(rec.driver_qty_milli)),
         };
       });
+
+      for (const target of targets) {
+        if (target.target_type === 'JOB') {
+          const job = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, target.target_id).first<{ branch_id: string }>();
+          if (!job) throw new GuardError(404, 'JOB_NOT_FOUND', 'ABC allocation job target not found.');
+          assertResourceBranch(branchId, job.branch_id, 'ABC allocation job target');
+        } else if (target.target_type === 'PRODUCT') {
+          await assertCostAccountingSkuBranch(env.DB, businessId, target.target_id, branchId);
+        } else if (target.target_type === 'CUSTOMER') {
+          const customer = await env.DB.prepare('SELECT branch_id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, target.target_id).first<{ branch_id: string | null }>();
+          if (!customer) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'ABC allocation customer target not found.');
+          assertResourceBranch(branchId, customer.branch_id, 'ABC allocation customer target');
+        } else if (target.target_type === 'DEPARTMENT') {
+          const department = await env.DB.prepare('SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, target.target_id).first<{ branch_id: string | null }>();
+          if (!department) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'ABC allocation department target not found.');
+          if (department.branch_id) assertResourceBranch(branchId, department.branch_id, 'ABC allocation department target');
+        }
+      }
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const poolCostMinor =
         body.pool_cost_minor !== undefined
@@ -1824,27 +1921,28 @@ export const costAccountingModule: WorkerModule = {
     // 8. Standard Cost Cards & 8-Way Variance Analysis
     router.get('/api/v2/cost-accounting/standard-costs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const [cardsRes, varsRes] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM standard_cost_cards
-           WHERE business_id = ?
+           WHERE business_id = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY sku_name ASC, effective_from DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...(branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT * FROM standard_cost_variances
-           WHERE business_id = ? AND period_ym = ?
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY created_at DESC
            LIMIT 150`
         )
-          .bind(businessId, periodYm)
+          .bind(...(branchScope === '__consolidated__' ? [businessId, periodYm] : [businessId, periodYm, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
       ]);
@@ -1866,18 +1964,32 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const skuId = cleanText(body.sku_id, 64);
       const skuName = cleanText(body.sku_name, 140);
       if (!skuId || !skuName) {
         throw new GuardError(400, 'INVALID_CARD', 'sku_id and sku_name are required.');
       }
 
+      await assertCostAccountingSkuBranch(env.DB, businessId, skuId, branchId);
       const cardId = cleanId(body.id, 'scc');
       const nowIso = new Date().toISOString();
       const effectiveFrom = cleanText(body.effective_from, 10) || nowIso.slice(0, 10);
+
+      const existingCard = await env.DB.prepare('SELECT business_id, branch_id FROM standard_cost_cards WHERE id = ? LIMIT 1')
+        .bind(cardId).first<{ business_id: string; branch_id: string }>();
+      if (existingCard && existingCard.business_id !== businessId) {
+        throw new GuardError(404, 'CARD_NOT_FOUND', 'Standard cost card not found.');
+      }
+      if (existingCard) assertResourceBranch(branchId, existingCard.branch_id, 'Existing standard cost card');
+      const cardCostCentreId = cleanText(body.cost_centre_id, 64);
+      if (cardCostCentreId) {
+        const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, cardCostCentreId).first<{ branch_id: string }>();
+        if (!costCentre) throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'Cost centre not found.');
+        assertResourceBranch(branchId, costCentre.branch_id, 'Cost centre');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const card = {
         id: cardId,
@@ -1885,7 +1997,7 @@ export const costAccountingModule: WorkerModule = {
         branch_id: branchId,
         sku_id: skuId,
         sku_name: skuName,
-        cost_centre_id: cleanText(body.cost_centre_id, 64),
+        cost_centre_id: cardCostCentreId,
         effective_from: effectiveFrom,
         effective_to: cleanText(body.effective_to, 10),
         std_material_qty_milli: Math.max(0, toInt(body.std_material_qty_milli, 1000)),
@@ -1949,35 +2061,44 @@ export const costAccountingModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const cardId = cleanText(body.card_id, 64);
       if (!cardId) {
         throw new GuardError(400, 'INVALID_CARD_ID', 'card_id is required.');
       }
 
-      const [cardRow, rulesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM standard_cost_cards WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, cardId)
-          .first<Record<string, unknown>>(),
-        env.DB.prepare(
-          `SELECT * FROM cost_accounting_rules
-           WHERE business_id = ? AND rule_code = 'STANDARD_COST_VARIANCE_ALERT_BPS'
-           ORDER BY effective_from DESC
-           LIMIT 20`
-        )
-          .bind(businessId)
-          .all<Record<string, unknown>>()
-          .catch(() => ({ results: [] })),
-      ]);
+      const cardRow = await env.DB.prepare(
+        'SELECT * FROM standard_cost_cards WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, cardId)
+        .first<Record<string, unknown>>();
 
       if (!cardRow) {
         throw new GuardError(404, 'CARD_NOT_FOUND', `Standard cost card ${cardId} not found.`);
       }
 
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || cardRow.branch_id);
+      assertResourceBranch(branchId, cardRow.branch_id, 'Standard cost card');
       requirePermission(ctx, 'ledger.post', branchId);
+      const branchEntityId = ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id;
+      const rulesRes = await env.DB.prepare(
+        `SELECT * FROM cost_accounting_rules
+         WHERE business_id = ? AND rule_code = 'STANDARD_COST_VARIANCE_ALERT_BPS'
+           AND (legal_entity_id IS NULL OR legal_entity_id = ?)
+         ORDER BY effective_from DESC
+         LIMIT 20`
+      )
+        .bind(businessId, branchEntityId)
+        .all<Record<string, unknown>>()
+        .catch(() => ({ results: [] }));
+      const jobId = cleanText(body.job_id, 64);
+      if (jobId) {
+        const jobRow = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, jobId).first<{ branch_id: string }>();
+        if (!jobRow) throw new GuardError(404, 'JOB_NOT_FOUND', 'Cost job not found.');
+        assertResourceBranch(branchId, jobRow.branch_id, 'Cost job');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const entryDate = cleanText(body.entry_date, 10) || new Date().toISOString().slice(0, 10);
       const periodYm = periodYmFromDate(entryDate);
@@ -2059,7 +2180,7 @@ export const costAccountingModule: WorkerModule = {
             branchId,
             cardId,
             String(cardRow.sku_id),
-            cleanText(body.job_id, 64),
+            jobId,
             periodYm,
             Math.max(0, toInt(body.actual_units_milli)),
             breakdown.material_price_var_minor,
@@ -2121,7 +2242,7 @@ export const costAccountingModule: WorkerModule = {
             branchId,
             cardId,
             String(cardRow.sku_id),
-            cleanText(body.job_id, 64),
+            jobId,
             periodYm,
             Math.max(0, toInt(body.actual_units_milli)),
             breakdown.material_price_var_minor,
@@ -2160,9 +2281,10 @@ export const costAccountingModule: WorkerModule = {
     // 9. Transfer Pricing Policies & Inter-Branch Transfer Posting
     router.get('/api/v2/cost-accounting/transfer-pricing', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
       const [policiesRes, transfersRes] = await Promise.all([
         env.DB.prepare(
@@ -2176,11 +2298,11 @@ export const costAccountingModule: WorkerModule = {
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT * FROM branch_transfer_pricings
-           WHERE business_id = ? AND period_ym = ?
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND (from_branch_id = ? OR to_branch_id = ?)'}
            ORDER BY entry_date DESC, created_at DESC
            LIMIT 150`
         )
-          .bind(businessId, periodYm)
+          .bind(...(branchScope === '__consolidated__' ? [businessId, periodYm] : [businessId, periodYm, branchScope, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
       ]);
@@ -2189,7 +2311,7 @@ export const costAccountingModule: WorkerModule = {
         ok: true,
         business_id: businessId,
         period_ym: periodYm,
-        policies: (policiesRes.results || []).map(mapTpPolicyRow),
+        policies: branchScope === '__consolidated__' ? (policiesRes.results || []).map(mapTpPolicyRow) : [],
         transfers: transfersRes.results || [],
       });
     });
@@ -2197,6 +2319,9 @@ export const costAccountingModule: WorkerModule = {
     router.post('/api/v2/cost-accounting/transfer-pricing/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'ledger.post');
+      if (resolveConsolidatedOrBranchScope(ctx, null) !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Transfer pricing policies require business, entity, or organisation scope.');
+      }
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -2300,10 +2425,11 @@ export const costAccountingModule: WorkerModule = {
       }
       requirePermission(ctx, 'ledger.post', fromBranchId);
       requirePermission(ctx, 'ledger.post', toBranchId);
+      const fromEntityId = ctx.branch_legal_entity_map[fromBranchId] || ctx.legal_entity_id;
+      const toEntityId = ctx.branch_legal_entity_map[toBranchId] || ctx.legal_entity_id;
+      const transferSkuId = cleanText(body.sku_id, 64);
+      await assertCostAccountingSkuBranch(env.DB, businessId, transferSkuId, fromBranchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const baseCostMinor = Math.max(0, toInt(body.base_cost_minor));
       if (baseCostMinor <= 0) {
@@ -2336,21 +2462,27 @@ export const costAccountingModule: WorkerModule = {
         env.DB.prepare(
           `SELECT * FROM cost_accounting_rules
            WHERE business_id = ? AND rule_code IN ('INTERBRANCH_TRANSFER_TAX_BPS', 'TRANSFER_PRICING_MARKUP_CAP_BPS')
+             AND (legal_entity_id IS NULL OR legal_entity_id = ? OR legal_entity_id = ?)
            ORDER BY effective_from DESC
            LIMIT 40`
         )
-          .bind(businessId)
+          .bind(businessId, fromEntityId, toEntityId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         policyId
           ? env.DB.prepare(
-              'SELECT * FROM transfer_pricing_policies WHERE business_id = ? AND id = ? LIMIT 1'
+              'SELECT * FROM transfer_pricing_policies WHERE business_id = ? AND id = ? AND (legal_entity_id IS NULL OR legal_entity_id = ? OR legal_entity_id = ?) LIMIT 1'
             )
-              .bind(businessId, policyId)
+              .bind(businessId, policyId, fromEntityId, toEntityId)
               .first<Record<string, unknown>>()
           : Promise.resolve(null),
       ]);
 
+      if (policyId && !policyRow) {
+        throw new GuardError(404, 'TRANSFER_POLICY_NOT_FOUND', 'Transfer pricing policy not found for the authorised legal entity.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (dupRow) {
         throw new GuardError(409, 'DUPLICATE_IDEMPOTENCY_KEY', 'Transfer pricing request already applied.');
       }
@@ -2424,7 +2556,7 @@ export const costAccountingModule: WorkerModule = {
           from_branch_id: fromBranchId,
           to_branch_id: toBranchId,
           policy_id: policyId,
-          sku_id: cleanText(body.sku_id, 64),
+          sku_id: transferSkuId,
           description,
           entry_date: entryDate,
           period_ym: periodYm,

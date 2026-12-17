@@ -316,7 +316,7 @@ async function setup() {
   });
   const owner = { Authorization: 'Bearer tok_mx_a', 'X-Requested-With': 'maze-web' };
   const west = { ...owner, 'x-staff-token': staffToken };
-  return { env, owner, west };
+  return { sqlite, env, owner, west };
 }
 
 test('04B matrix: every business route allows same-tenant owner and denies cross-tenant requests', async () => {
@@ -424,4 +424,249 @@ test('04B matrix: unsigned x-staff headers are rejected on every business route'
     }
   }
   assert.deepEqual(failures, [], `${failures.length} route(s) failed:\n${failures.slice(0, 25).join('\n')}`);
+});
+
+
+test('04B resource authorization: Simulation Lab isolates rules, digital twins and scenarios by branch', async () => {
+  const { sqlite, env, owner, west } = await setup();
+  const nowIso = new Date().toISOString();
+
+  const rulesBootstrap = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/rules`, { headers: owner }),
+    env
+  );
+  assert.equal(rulesBootstrap.status, 200);
+
+  for (const [id, branchId, value] of [
+    ['slr_main_scope', 'main', 91],
+    ['slr_west_scope', 'br_west', 45],
+    ['slr_cbd_scope', 'br_cbd', 60],
+  ]) {
+    sqlite.prepare(
+      `INSERT INTO simulation_lab_rules (
+         id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+         verification_status, active, note, created_by, created_at, updated_at
+       ) VALUES (?, 'biz_mx_a', ?, 'SIM_DEFAULT_HORIZON_DAYS', ?, 'days',
+                 '2025-01-01', 'VERIFIED', 1, NULL, 'biz_mx_a', ?, ?)`
+    ).run(id, branchId, value, nowIso, nowIso);
+  }
+
+  for (const [id, branchId, name] of [
+    ['simscen_west', 'br_west', 'West Scenario'],
+    ['simscen_cbd', 'br_cbd', 'CBD Scenario'],
+  ]) {
+    sqlite.prepare(
+      `INSERT INTO simulation_scenarios (
+         id, business_id, branch_id, name, scenario_preset, notes, seed,
+         run_count, horizon_days, levers_json, twin_snapshot_json,
+         baseline_summary_json, scenario_summary_json, delta_summary_json,
+         idempotency_key, created_by, created_at, updated_at
+       ) VALUES (?, 'biz_mx_a', ?, ?, 'custom', NULL, 20260401,
+                 500, 30, '{}', '{}', '{}', '{}', '{}', ?, 'biz_mx_a', ?, ?)`
+    ).run(id, branchId, name, `idem_${id}`, nowIso, nowIso);
+  }
+
+  const inputsOwner = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/inputs`, { headers: owner }),
+    env
+  );
+  assert.equal(inputsOwner.status, 200);
+  const ownerInputs = (await inputsOwner.json()) as { twin: Record<string, unknown> };
+  const twin = ownerInputs.twin;
+  assert.ok(twin.inventory && twin.staff);
+
+  const saveConsolidatedTwin = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/twin`, {
+      method: 'POST',
+      headers: { ...owner, 'Content-Type': 'application/json', 'Idempotency-Key': 'sim-twin-shared-key' },
+      body: JSON.stringify({ twin }),
+    }),
+    env
+  );
+  assert.equal(saveConsolidatedTwin.status, 200);
+
+  const saveWestTwin = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/twin`, {
+      method: 'POST',
+      headers: { ...owner, 'Content-Type': 'application/json', 'Idempotency-Key': 'sim-twin-shared-key' },
+      body: JSON.stringify({ branch_id: 'br_west', twin: { ...twin, branch_id: 'br_west' } }),
+    }),
+    env
+  );
+  assert.equal(saveWestTwin.status, 200);
+  const westTwinJson = (await saveWestTwin.json()) as { twin: { branch_id: string } };
+  assert.equal(westTwinJson.twin.branch_id, 'br_west');
+
+  sqlite.prepare(
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_sim_branch_owner', 'biz_mx_a', 'biz_mx_a', 'user', NULL,
+               'owner', 'branch', 'br_west', 1, 'biz_mx_a', ?, ?)`
+  ).run(nowIso, nowIso);
+  const branchOwner = owner;
+
+  const westRulesRes = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/rules`, { headers: branchOwner }),
+    env
+  );
+  assert.equal(westRulesRes.status, 200);
+  const westRulesJson = (await westRulesRes.json()) as { rules: Array<{ branch_id: string }> };
+  assert.ok(westRulesJson.rules.every((rule) => rule.branch_id === '*' || rule.branch_id === 'br_west'));
+  assert.ok(!westRulesJson.rules.some((rule) => rule.branch_id === 'main' || rule.branch_id === 'br_cbd'));
+
+  const westInputsRes = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/inputs`, { headers: branchOwner }),
+    env
+  );
+  assert.equal(westInputsRes.status, 200);
+  const westInputsJson = (await westInputsRes.json()) as {
+    branches: Array<{ id: string }>;
+    twin: { branch_id: string };
+    has_saved_twin: boolean;
+  };
+  assert.deepEqual(westInputsJson.branches.map((row) => row.id), ['br_west']);
+  assert.equal(westInputsJson.twin.branch_id, 'br_west');
+  assert.equal(westInputsJson.has_saved_twin, true);
+
+  const westScenariosRes = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/scenarios`, { headers: branchOwner }),
+    env
+  );
+  assert.equal(westScenariosRes.status, 200);
+  const westScenariosJson = (await westScenariosRes.json()) as {
+    scenarios: Array<{ id: string; branch_id: string }>;
+  };
+  assert.deepEqual(westScenariosJson.scenarios.map((row) => row.id), ['simscen_west']);
+  assert.equal(westScenariosJson.scenarios[0].branch_id, 'br_west');
+
+  const denyGlobalRule = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/rules`, {
+      method: 'POST',
+      headers: { ...branchOwner, 'Content-Type': 'application/json', 'Idempotency-Key': 'west-global-rule-denied' },
+      body: JSON.stringify({ branch_id: '*', rule_key: 'SIM_DEFAULT_HORIZON_DAYS', value_int: 30 }),
+    }),
+    env
+  );
+  assert.equal(denyGlobalRule.status, 403);
+
+  const denyOtherScenario = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/scenarios/simscen_cbd`, {
+      method: 'DELETE',
+      headers: branchOwner,
+    }),
+    env
+  );
+  assert.equal(denyOtherScenario.status, 403);
+
+  const deleteOwnScenario = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/simulation-lab/scenarios/simscen_west`, {
+      method: 'DELETE',
+      headers: branchOwner,
+    }),
+    env
+  );
+  assert.equal(deleteOwnScenario.status, 200);
+});
+
+
+test('04B resource authorization: Price Intelligence alerts and deliveries are isolated by session owner', async () => {
+  const { sqlite, env } = await setup();
+  seedAccount(sqlite, { uid: 'usr_mx_other', username: 'mx_other', token: 'tok_mx_other', role: 'consumer' });
+  const nowIso = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO canonical_catalog (id, name, canonical_key, department, category, unit, ref_price)
+     VALUES ('can_alert_scope', 'Scope Test Sugar', 'scope_test_sugar', 'Food', 'Sugar', '1kg', 100)`
+  ).run();
+
+  const ownerHeaders = { Authorization: 'Bearer tok_mx_c', 'X-Requested-With': 'maze-web' };
+  const otherHeaders = { Authorization: 'Bearer tok_mx_other', 'X-Requested-With': 'maze-web' };
+  const create = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts`, {
+      method: 'POST',
+      headers: { ...ownerHeaders, 'Content-Type': 'application/json', 'Idempotency-Key': 'alert-owner-scope-create' },
+      body: JSON.stringify({
+        canonical_id: 'can_alert_scope',
+        product_name_snapshot: 'Scope Test Sugar',
+        alert_type: 'TARGET_PRICE',
+        target_price_minor: 9000,
+      }),
+    }),
+    env
+  );
+  assert.equal(create.status, 201);
+  const created = (await create.json()) as { alert: { id: string; owner_uid: string } };
+  assert.equal(created.alert.owner_uid, 'usr_mx_consumer');
+
+  const ownerList = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts`, { headers: ownerHeaders }),
+    env
+  );
+  assert.equal(ownerList.status, 200);
+  const ownerListJson = (await ownerList.json()) as { alerts: Array<{ id: string }> };
+  assert.ok(ownerListJson.alerts.some((row) => row.id === created.alert.id));
+
+  const otherList = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts`, { headers: otherHeaders }),
+    env
+  );
+  assert.equal(otherList.status, 200);
+  const otherListJson = (await otherList.json()) as { alerts: Array<{ id: string }> };
+  assert.ok(!otherListJson.alerts.some((row) => row.id === created.alert.id));
+
+  const otherPatch = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts/${created.alert.id}`, {
+      method: 'PATCH',
+      headers: { ...otherHeaders, 'Content-Type': 'application/json', 'Idempotency-Key': 'alert-other-owner-patch' },
+      body: JSON.stringify({ status: 'PAUSED' }),
+    }),
+    env
+  );
+  assert.equal(otherPatch.status, 404);
+
+  sqlite.prepare(
+    `INSERT INTO price_alert_deliveries (
+       id, alert_id, owner_uid, canonical_id, shop_name, triggered_price_minor,
+       message, idempotency_key, created_at
+     ) VALUES ('delivery_owner_scope', ?, 'usr_mx_consumer', 'can_alert_scope',
+               'Scope Test Shop', 8500, 'Test delivery', 'delivery-owner-scope', ?)`
+  ).run(created.alert.id, nowIso);
+
+  const otherRead = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts/deliveries/delivery_owner_scope/read`, {
+      method: 'POST',
+      headers: otherHeaders,
+    }),
+    env
+  );
+  assert.equal(otherRead.status, 200);
+  const stillUnread = sqlite.prepare(
+    'SELECT read_at FROM price_alert_deliveries WHERE id = ?'
+  ).get('delivery_owner_scope') as { read_at: string | null };
+  assert.equal(stillUnread.read_at, null);
+
+  const ownerRead = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts/deliveries/delivery_owner_scope/read`, {
+      method: 'POST',
+      headers: ownerHeaders,
+    }),
+    env
+  );
+  assert.equal(ownerRead.status, 200);
+  const markedRead = sqlite.prepare(
+    'SELECT read_at FROM price_alert_deliveries WHERE id = ?'
+  ).get('delivery_owner_scope') as { read_at: string | null };
+  assert.ok(markedRead.read_at);
+
+  const otherEvaluate = await workerApp.fetch(
+    new Request(`${BASE}/api/v2/price-intelligence/alerts/evaluate`, {
+      method: 'POST',
+      headers: { ...otherHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canonical_id: 'can_alert_scope' }),
+    }),
+    env
+  );
+  assert.equal(otherEvaluate.status, 200);
+  const evaluation = (await otherEvaluate.json()) as { evaluated_alerts: number };
+  assert.equal(evaluation.evaluated_alerts, 0);
 });

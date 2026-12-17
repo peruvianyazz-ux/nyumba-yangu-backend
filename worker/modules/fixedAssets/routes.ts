@@ -35,6 +35,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -72,6 +73,16 @@ function assertBranchBelongsToBusiness(
   branchId: unknown
 ): string {
   return resolveTenantBranchId(ctx, branchId);
+}
+
+function requireConsolidatedScope(ctx: BusinessContext): void {
+  if (resolveConsolidatedOrBranchScope(ctx, undefined) !== '__consolidated__') {
+    throw new GuardError(403, 'FORBIDDEN', 'This fixed-asset operation requires consolidated business access.');
+  }
+}
+
+function branchScopedIdempotencyKey(branchId: string, key: string): string {
+  return `${branchId}:${key}`;
 }
 
 function requireIdempotencyKey(
@@ -377,14 +388,16 @@ export async function runFixedAssetMonthlyDepreciation(
     throw new GuardError(400, 'INVALID_PERIOD', 'period_ym must be YYYY-MM.');
   }
 
+  const runBranchId = opts.branchId || 'main';
+  const runIdempotencyKey = opts.idempotencyKey;
   const dup = await db
     .prepare(
       `SELECT id, asset_count, total_depreciation_minor
        FROM fixed_asset_depreciation_runs
-       WHERE business_id = ? AND idempotency_key = ?
+       WHERE business_id = ? AND branch_id = ? AND idempotency_key = ?
        LIMIT 1`
     )
-    .bind(opts.businessId, opts.idempotencyKey)
+    .bind(opts.businessId, runBranchId, runIdempotencyKey)
     .first<{ id: string; asset_count: number; total_depreciation_minor: number }>()
     .catch(() => null);
 
@@ -404,19 +417,20 @@ export async function runFixedAssetMonthlyDepreciation(
     db
       .prepare(
         `SELECT * FROM fixed_assets
-         WHERE business_id = ? AND status IN ('ACTIVE', 'IMPAIRED')
+         WHERE business_id = ? AND branch_id = ? AND status IN ('ACTIVE', 'IMPAIRED')
          ORDER BY purchase_date ASC
          LIMIT 50`
       )
-      .bind(opts.businessId)
+      .bind(opts.businessId, runBranchId)
       .all<Record<string, unknown>>(),
     db
       .prepare(
-        `SELECT asset_id FROM fixed_asset_depreciation_lines
-         WHERE business_id = ? AND period_ym = ?
+        `SELECT l.asset_id FROM fixed_asset_depreciation_lines l
+         INNER JOIN fixed_assets a ON a.id = l.asset_id AND a.business_id = l.business_id
+         WHERE l.business_id = ? AND l.period_ym = ? AND a.branch_id = ?
          LIMIT 200`
       )
-      .bind(opts.businessId, periodYm)
+      .bind(opts.businessId, periodYm, runBranchId)
       .all<{ asset_id: string }>()
       .catch(() => ({ results: [] as { asset_id: string }[] })),
     ensureSettingsAndRules(db, opts.businessId, nowIso),
@@ -534,7 +548,7 @@ export async function runFixedAssetMonthlyDepreciation(
                last_depreciated_ym = ?,
                status = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         )
         .bind(
           newAccumMinor,
@@ -546,7 +560,8 @@ export async function runFixedAssetMonthlyDepreciation(
           newStatus,
           nowIso,
           asset.id,
-          opts.businessId
+          opts.businessId,
+          runBranchId
         )
     );
 
@@ -625,13 +640,13 @@ export async function runFixedAssetMonthlyDepreciation(
       .bind(
         runId,
         opts.businessId,
-        opts.branchId || 'main',
+        runBranchId,
         periodYm,
         entryDate,
         postedLines.length,
         totalDepMinor,
         opts.triggeredBy || 'manual',
-        opts.idempotencyKey,
+        runIdempotencyKey,
         opts.actorUid || 'system:dep',
         nowIso
       )
@@ -655,8 +670,10 @@ export const fixedAssetsModule: WorkerModule = {
     // 1. Overview (assets, categories, locations, leases, runs, events, settings, rules, deferred tax snapshots)
     router.get('/api/v2/fixed-assets/overview', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
       const periodYm =
         (url.searchParams.get('period_ym') || '').trim().slice(0, 7) ||
         new Date().toISOString().slice(0, 7);
@@ -685,64 +702,65 @@ export const fixedAssetsModule: WorkerModule = {
           .catch(() => ({ results: [] as FixedAssetCategoryRow[] })),
         env.DB.prepare(
           `SELECT * FROM fixed_asset_locations
-           WHERE business_id = ? AND active = 1
+           WHERE business_id = ? AND active = 1 AND (? IS NULL OR branch_id = ?)
            ORDER BY branch_id ASC, name ASC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<FixedAssetLocationRow>()
           .catch(() => ({ results: [] as FixedAssetLocationRow[] })),
         env.DB.prepare(
           `SELECT * FROM fixed_assets
-           WHERE business_id = ?
+           WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
            ORDER BY purchase_date DESC, created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>(),
         env.DB.prepare(
           `SELECT * FROM fixed_asset_leases
-           WHERE business_id = ?
+           WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
            ORDER BY start_date DESC, created_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<LeaseEntityRow>()
           .catch(() => ({ results: [] as LeaseEntityRow[] })),
         env.DB.prepare(
-          `SELECT * FROM fixed_asset_lease_schedule_lines
-           WHERE business_id = ?
-           ORDER BY lease_id ASC, seq ASC
+          `SELECT lsl.* FROM fixed_asset_lease_schedule_lines lsl
+           INNER JOIN fixed_asset_leases l ON l.id = lsl.lease_id AND l.business_id = lsl.business_id
+           WHERE lsl.business_id = ? AND (? IS NULL OR l.branch_id = ?)
+           ORDER BY lsl.lease_id ASC, lsl.seq ASC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
         env.DB.prepare(
           `SELECT * FROM fixed_asset_depreciation_runs
-           WHERE business_id = ?
+           WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
            ORDER BY period_ym DESC, created_at DESC
            LIMIT 24`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
         env.DB.prepare(
           `SELECT * FROM fixed_asset_events
-           WHERE business_id = ?
+           WHERE business_id = ? AND (? IS NULL OR branch_id = ?)
            ORDER BY event_date DESC, created_at DESC
            LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
         env.DB.prepare(
           `SELECT * FROM deferred_tax_snapshots
-           WHERE business_id = ?
+           WHERE business_id = ? AND ? IS NULL
            ORDER BY period_ym DESC, created_at DESC
            LIMIT 12`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
       ]);
@@ -784,9 +802,10 @@ export const fixedAssetsModule: WorkerModule = {
     // 2. Categories upsert
     router.post('/api/v2/fixed-assets/categories', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireConsolidatedScope(ctx);
+      requirePermission(ctx, 'ledger.post');
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_categories', idempotencyKey);
@@ -809,6 +828,11 @@ export const fixedAssetsModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const nowIso = new Date().toISOString();
       const id = String(body.id || makeEntityId('facat')).slice(0, 64);
+      const existingId = await env.DB.prepare('SELECT business_id FROM fixed_asset_categories WHERE id = ? LIMIT 1')
+        .bind(id).first<{ business_id: string }>();
+      if (existingId && existingId.business_id !== businessId) {
+        throw new GuardError(409, 'ID_CONFLICT', 'Category ID is already used by another business.');
+      }
 
       await execBatches(env.DB, [
         env.DB.prepare(
@@ -866,7 +890,7 @@ export const fixedAssetsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = branchScopedIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_locations', idempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
@@ -882,6 +906,18 @@ export const fixedAssetsModule: WorkerModule = {
           : null;
       const nowIso = new Date().toISOString();
       const id = String(body.id || makeEntityId('faloc')).slice(0, 64);
+      const [existingId, existingCode] = await Promise.all([
+        env.DB.prepare('SELECT business_id FROM fixed_asset_locations WHERE id = ? LIMIT 1')
+          .bind(id).first<{ business_id: string }>(),
+        env.DB.prepare('SELECT branch_id FROM fixed_asset_locations WHERE business_id = ? AND code = ? LIMIT 1')
+          .bind(businessId, code).first<{ branch_id: string }>(),
+      ]);
+      if (existingId && existingId.business_id !== businessId) {
+        throw new GuardError(409, 'ID_CONFLICT', 'Location ID is already used by another business.');
+      }
+      if (existingCode && existingCode.branch_id !== branchId) {
+        throw new GuardError(409, 'LOCATION_BRANCH_CONFLICT', 'An existing location cannot be reassigned to another branch.');
+      }
 
       await execBatches(env.DB, [
         env.DB.prepare(
@@ -917,9 +953,10 @@ export const fixedAssetsModule: WorkerModule = {
     // 4. Settings & Effective-dated Rules
     router.post('/api/v2/fixed-assets/settings', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireConsolidatedScope(ctx);
+      requirePermission(ctx, 'ledger.post');
       const idempotencyKey = requireIdempotencyKey(request, body);
       const nowIso = new Date().toISOString();
 
@@ -987,9 +1024,10 @@ export const fixedAssetsModule: WorkerModule = {
 
     router.post('/api/v2/fixed-assets/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireConsolidatedScope(ctx);
+      requirePermission(ctx, 'ledger.post');
       const idempotencyKey = requireIdempotencyKey(request, body);
       const nowIso = new Date().toISOString();
 
@@ -1001,6 +1039,11 @@ export const fixedAssetsModule: WorkerModule = {
       }
 
       const id = String(body.id || makeEntityId('farule')).slice(0, 64);
+      const existingId = await env.DB.prepare('SELECT business_id FROM fixed_asset_rules WHERE id = ? LIMIT 1')
+        .bind(id).first<{ business_id: string }>();
+      if (existingId && existingId.business_id !== businessId) {
+        throw new GuardError(409, 'ID_CONFLICT', 'Rule ID is already used by another business.');
+      }
       const numericVal = Math.max(0, Math.trunc(Number(body.numeric_value ?? 0)));
       const effectiveTo =
         typeof body.effective_to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.effective_to)
@@ -1023,7 +1066,8 @@ export const fixedAssetsModule: WorkerModule = {
             effective_to = excluded.effective_to,
             verification_status = excluded.verification_status,
             note = excluded.note,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE fixed_asset_rules.business_id = excluded.business_id`
         ).bind(
           id,
           businessId,
@@ -1057,7 +1101,7 @@ export const fixedAssetsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = branchScopedIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_assets', idempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
@@ -1106,6 +1150,16 @@ export const fixedAssetsModule: WorkerModule = {
         typeof body.location_id === 'string' && body.location_id.trim()
           ? body.location_id.trim().slice(0, 64)
           : null;
+      if (categoryId) {
+        const category = await env.DB.prepare('SELECT id FROM fixed_asset_categories WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, categoryId).first<{ id: string }>();
+        if (!category) throw new GuardError(404, 'CATEGORY_NOT_FOUND', 'Fixed asset category not found for this business.');
+      }
+      if (locationId) {
+        const location = await env.DB.prepare('SELECT id FROM fixed_asset_locations WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, locationId, branchId).first<{ id: string }>();
+        if (!location) throw new GuardError(404, 'LOCATION_NOT_FOUND', 'Fixed asset location not found in this branch.');
+      }
       const assetCategory = String(body.asset_category || 'General PPE').trim().slice(0, 64);
       const assetAcct = String(body.asset_account_code || '1500').trim().slice(0, 16);
       const accumAcct = String(body.accum_dep_account_code || '1510').trim().slice(0, 16);
@@ -1230,9 +1284,6 @@ export const fixedAssetsModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const assetId = params.id;
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_reval', idempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
       const raw = await env.DB.prepare(
         `SELECT * FROM fixed_assets WHERE business_id = ? AND id = ? LIMIT 1`
       )
@@ -1241,6 +1292,10 @@ export const fixedAssetsModule: WorkerModule = {
       if (!raw) throw new GuardError(404, 'ASSET_NOT_FOUND', 'Fixed asset not found.');
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
+      const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_reval', scopedIdempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
+
 
       const revalDate = String(body.reval_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const fairValueMinor = parseMinor(body.fair_value_minor, body.fair_value_kes);
@@ -1265,7 +1320,7 @@ export const fixedAssetsModule: WorkerModule = {
                impairment_loss_minor = ?,
                carrying_amount_minor = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           calc.new_net_revaluation_minor,
           calc.new_revaluation_reserve_minor,
@@ -1273,7 +1328,8 @@ export const fixedAssetsModule: WorkerModule = {
           calc.fair_value_minor,
           nowIso,
           asset.id,
-          businessId
+          businessId,
+          asset.branch_id
         );
 
         const evStmt = env.DB.prepare(
@@ -1297,7 +1353,7 @@ export const fixedAssetsModule: WorkerModule = {
           calc.reserve_delta_minor,
           journal ? journal.id! : null,
           reason,
-          `ev_rev:${idempotencyKey}`,
+          `ev_rev:${scopedIdempotencyKey}`,
           actor,
           nowIso
         );
@@ -1313,7 +1369,7 @@ export const fixedAssetsModule: WorkerModule = {
         const idemStmt = buildSyncIdempotencyStmt(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fixed_asset_reval',
           asset.id,
           resultPayload,
@@ -1321,7 +1377,7 @@ export const fixedAssetsModule: WorkerModule = {
         );
 
         if (journal) {
-          await postJournal(env.DB, journal, `fa_rev:${idempotencyKey}`, {
+          await postJournal(env.DB, journal, `fa_rev:${scopedIdempotencyKey}`, {
             allowAdjustingInSoftLock: true,
             extraStatements: [updateStmt, evStmt, idemStmt],
           });
@@ -1343,9 +1399,6 @@ export const fixedAssetsModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const assetId = params.id;
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_impair', idempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
       const raw = await env.DB.prepare(
         `SELECT * FROM fixed_assets WHERE business_id = ? AND id = ? LIMIT 1`
       )
@@ -1354,6 +1407,9 @@ export const fixedAssetsModule: WorkerModule = {
       if (!raw) throw new GuardError(404, 'ASSET_NOT_FOUND', 'Fixed asset not found.');
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
+      const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_impair', scopedIdempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
       const testDate = String(body.test_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const fvlcdMinor = parseMinor(body.fair_value_less_costs_minor, body.fair_value_less_costs_kes);
@@ -1393,7 +1449,7 @@ export const fixedAssetsModule: WorkerModule = {
                carrying_amount_minor = ?,
                status = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           calc.new_impairment_loss_minor,
           calc.new_revaluation_reserve_minor,
@@ -1401,7 +1457,8 @@ export const fixedAssetsModule: WorkerModule = {
           newStatus,
           nowIso,
           asset.id,
-          businessId
+          businessId,
+          asset.branch_id
         );
 
         const evType = calc.outcome === 'REVERSED' ? 'IMPAIRMENT_REVERSAL' : 'IMPAIRMENT';
@@ -1428,7 +1485,7 @@ export const fixedAssetsModule: WorkerModule = {
           calc.recoverable_amount_minor,
           journal ? journal.id! : null,
           notes || `Impairment test (${calc.outcome})`,
-          `ev_imp:${idempotencyKey}`,
+          `ev_imp:${scopedIdempotencyKey}`,
           actor,
           nowIso
         );
@@ -1445,7 +1502,7 @@ export const fixedAssetsModule: WorkerModule = {
         const idemStmt = buildSyncIdempotencyStmt(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fixed_asset_impair',
           asset.id,
           resultPayload,
@@ -1453,7 +1510,7 @@ export const fixedAssetsModule: WorkerModule = {
         );
 
         if (journal) {
-          await postJournal(env.DB, journal, `fa_imp:${idempotencyKey}`, {
+          await postJournal(env.DB, journal, `fa_imp:${scopedIdempotencyKey}`, {
             allowAdjustingInSoftLock: true,
             extraStatements: [updateStmt, evStmt, idemStmt],
           });
@@ -1475,9 +1532,6 @@ export const fixedAssetsModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const assetId = params.id;
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_disposal', idempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
       const raw = await env.DB.prepare(
         `SELECT * FROM fixed_assets WHERE business_id = ? AND id = ? LIMIT 1`
       )
@@ -1486,6 +1540,9 @@ export const fixedAssetsModule: WorkerModule = {
       if (!raw) throw new GuardError(404, 'ASSET_NOT_FOUND', 'Fixed asset not found.');
       const asset = normalizeAssetRow(raw);
       requirePermission(ctx, 'ledger.post', asset.branch_id);
+      const scopedIdempotencyKey = branchScopedIdempotencyKey(asset.branch_id, idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_disposal', scopedIdempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
 
       const disposalDate = String(body.disposal_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const proceedsMinor = Math.max(0, parseMinor(body.proceeds_minor, body.proceeds_kes));
@@ -1515,7 +1572,7 @@ export const fixedAssetsModule: WorkerModule = {
                disposal_gain_loss_minor = ?,
                disposal_journal_id = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           disposalDate,
           calc.proceeds_minor,
@@ -1523,7 +1580,8 @@ export const fixedAssetsModule: WorkerModule = {
           journal.id!,
           nowIso,
           asset.id,
-          businessId
+          businessId,
+          asset.branch_id
         );
 
         const evStmt = env.DB.prepare(
@@ -1546,7 +1604,7 @@ export const fixedAssetsModule: WorkerModule = {
           -calc.reserve_release_minor,
           journal.id!,
           notes || `Disposed for ${calc.proceeds_minor} minor`,
-          `ev_disp:${idempotencyKey}`,
+          `ev_disp:${scopedIdempotencyKey}`,
           actor,
           nowIso
         );
@@ -1561,14 +1619,14 @@ export const fixedAssetsModule: WorkerModule = {
         const idemStmt = buildSyncIdempotencyStmt(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'fixed_asset_disposal',
           asset.id,
           resultPayload,
           nowIso
         );
 
-        await postJournal(env.DB, journal, `fa_disp:${idempotencyKey}`, {
+        await postJournal(env.DB, journal, `fa_disp:${scopedIdempotencyKey}`, {
           extraStatements: [updateStmt, evStmt, idemStmt],
         });
 
@@ -1585,7 +1643,7 @@ export const fixedAssetsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = branchScopedIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const periodYm =
         typeof body.period_ym === 'string' && /^\d{4}-\d{2}$/.test(body.period_ym.trim())
@@ -1632,7 +1690,7 @@ export const fixedAssetsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = branchScopedIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_leases', idempotencyKey);
       if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
@@ -1672,6 +1730,14 @@ export const fixedAssetsModule: WorkerModule = {
         typeof body.lease_code === 'string' && body.lease_code.trim()
           ? body.lease_code.trim().toUpperCase().slice(0, 24)
           : `LSE-${leaseId.slice(-6).toUpperCase()}`;
+      const locationId = typeof body.location_id === 'string' && body.location_id.trim()
+        ? body.location_id.trim().slice(0, 64)
+        : null;
+      if (locationId) {
+        const location = await env.DB.prepare('SELECT id FROM fixed_asset_locations WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, locationId, branchId).first<{ id: string }>();
+        if (!location) throw new GuardError(404, 'LOCATION_NOT_FOUND', 'Lease location not found in this branch.');
+      }
       const actor = ctx.staff_id || ctx.uid;
       const verification =
         body.discount_rate_bps !== undefined || ibrRule?.verification_status === 'VERIFIED'
@@ -1715,9 +1781,7 @@ export const fixedAssetsModule: WorkerModule = {
           leaseId,
           businessId,
           branchId,
-          typeof body.location_id === 'string' && body.location_id.trim()
-            ? body.location_id.trim()
-            : null,
+          locationId,
           leaseCode,
           lessorName,
           assetDesc,
@@ -1797,35 +1861,34 @@ export const fixedAssetsModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const leaseId = params.id;
 
-      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_lease_post', idempotencyKey);
-      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
-
-      const [lease, nextLine] = await Promise.all([
-        env.DB.prepare(
-          `SELECT * FROM fixed_asset_leases WHERE business_id = ? AND id = ? LIMIT 1`
-        )
-          .bind(businessId, leaseId)
-          .first<LeaseEntityRow>(),
-        body.line_id
-          ? env.DB.prepare(
-              `SELECT * FROM fixed_asset_lease_schedule_lines
-               WHERE business_id = ? AND lease_id = ? AND id = ?
-               LIMIT 1`
-            )
-              .bind(businessId, leaseId, String(body.line_id))
-              .first<LeaseScheduleLineGenerated & { id: string; status: string }>()
-          : env.DB.prepare(
-              `SELECT * FROM fixed_asset_lease_schedule_lines
-               WHERE business_id = ? AND lease_id = ? AND status = 'PENDING'
-               ORDER BY seq ASC
-               LIMIT 1`
-            )
-              .bind(businessId, leaseId)
-              .first<LeaseScheduleLineGenerated & { id: string; status: string }>(),
-      ]);
+      const lease = await env.DB.prepare(
+        `SELECT * FROM fixed_asset_leases WHERE business_id = ? AND id = ? LIMIT 1`
+      )
+        .bind(businessId, leaseId)
+        .first<LeaseEntityRow>();
 
       if (!lease) throw new GuardError(404, 'LEASE_NOT_FOUND', 'Lease not found.');
       requirePermission(ctx, 'ledger.post', lease.branch_id);
+      const scopedIdempotencyKey = branchScopedIdempotencyKey(lease.branch_id, idempotencyKey);
+      const prior = await checkSyncIdempotency(env.DB, businessId, 'fixed_asset_lease_post', scopedIdempotencyKey);
+      if (prior) return jsonResponse({ ok: true, deduplicated: true, ...prior });
+
+      const nextLine = body.line_id
+        ? await env.DB.prepare(
+            `SELECT * FROM fixed_asset_lease_schedule_lines
+             WHERE business_id = ? AND lease_id = ? AND id = ?
+             LIMIT 1`
+          )
+            .bind(businessId, leaseId, String(body.line_id))
+            .first<LeaseScheduleLineGenerated & { id: string; status: string }>()
+        : await env.DB.prepare(
+            `SELECT * FROM fixed_asset_lease_schedule_lines
+             WHERE business_id = ? AND lease_id = ? AND status = 'PENDING'
+             ORDER BY seq ASC
+             LIMIT 1`
+          )
+            .bind(businessId, leaseId)
+            .first<LeaseScheduleLineGenerated & { id: string; status: string }>();
       if (!nextLine) throw new GuardError(404, 'SCHEDULE_COMPLETE', 'No pending lease schedule line found.');
       if (nextLine.status === 'POSTED') {
         throw new GuardError(409, 'ALREADY_POSTED', 'Lease period is already posted.');
@@ -1889,13 +1952,13 @@ export const fixedAssetsModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE fixed_asset_lease_schedule_lines
              SET status = 'POSTED', payment_journal_id = ?, dep_journal_id = ?, posted_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(payValidated.entry.id, depJournalId, nowIso, nextLine.id, businessId),
+             WHERE id = ? AND business_id = ? AND lease_id = ?`
+          ).bind(payValidated.entry.id, depJournalId, nowIso, nextLine.id, businessId, lease.id),
           env.DB.prepare(
             `UPDATE fixed_asset_leases
              SET rou_accum_dep_minor = ?, liability_balance_minor = ?, status = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(newRouAccum, newLiabBal, newStatus, nowIso, lease.id, businessId)
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(newRouAccum, newLiabBal, newStatus, nowIso, lease.id, businessId, lease.branch_id)
         );
 
         const resultPayload = {
@@ -1910,7 +1973,7 @@ export const fixedAssetsModule: WorkerModule = {
           buildSyncIdempotencyStmt(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'fixed_asset_lease_post',
             nextLine.id,
             resultPayload,
@@ -1930,6 +1993,7 @@ export const fixedAssetsModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      requireConsolidatedScope(ctx);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -2077,8 +2141,10 @@ export const fixedAssetsModule: WorkerModule = {
     // 13. Asset Register Report & Depreciation Schedule Export Data
     router.get('/api/v2/fixed-assets/reports/register', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
       const periodYm =
         (url.searchParams.get('period_ym') || '').trim().slice(0, 7) ||
         new Date().toISOString().slice(0, 7);
@@ -2086,12 +2152,12 @@ export const fixedAssetsModule: WorkerModule = {
 
       const [assetRes, locRes, catRes, histRes, leaseRes] = await Promise.all([
         env.DB.prepare(
-          `SELECT * FROM fixed_assets WHERE business_id = ? ORDER BY asset_category ASC, name ASC LIMIT 200`
+          `SELECT * FROM fixed_assets WHERE business_id = ? AND (? IS NULL OR branch_id = ?) ORDER BY asset_category ASC, name ASC LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>(),
-        env.DB.prepare(`SELECT id, code, name, branch_id FROM fixed_asset_locations WHERE business_id = ? LIMIT 100`)
-          .bind(businessId)
+        env.DB.prepare(`SELECT id, code, name, branch_id FROM fixed_asset_locations WHERE business_id = ? AND (? IS NULL OR branch_id = ?) LIMIT 100`)
+          .bind(businessId, branchId, branchId)
           .all<{ id: string; code: string; name: string; branch_id: string }>()
           .catch(() => ({ results: [] as { id: string; code: string; name: string; branch_id: string }[] })),
         env.DB.prepare(`SELECT id, code, name FROM fixed_asset_categories WHERE business_id = ? LIMIT 100`)
@@ -2102,15 +2168,16 @@ export const fixedAssetsModule: WorkerModule = {
           `SELECT l.asset_id, l.period_ym, l.method, l.units_used, l.opening_nbv_minor,
                   l.depreciation_minor, l.closing_nbv_minor, l.journal_id
            FROM fixed_asset_depreciation_lines l
-           WHERE l.business_id = ?
+           INNER JOIN fixed_assets a ON a.id = l.asset_id AND a.business_id = l.business_id
+           WHERE l.business_id = ? AND (? IS NULL OR a.branch_id = ?)
            ORDER BY l.period_ym DESC, l.asset_id ASC
            LIMIT 300`
         )
-          .bind(businessId)
+          .bind(businessId, branchId, branchId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] as Record<string, unknown>[] })),
-        env.DB.prepare(`SELECT * FROM fixed_asset_leases WHERE business_id = ? LIMIT 100`)
-          .bind(businessId)
+        env.DB.prepare(`SELECT * FROM fixed_asset_leases WHERE business_id = ? AND (? IS NULL OR branch_id = ?) LIMIT 100`)
+          .bind(businessId, branchId, branchId)
           .all<LeaseEntityRow>()
           .catch(() => ({ results: [] as LeaseEntityRow[] })),
       ]);

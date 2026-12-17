@@ -43,6 +43,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
@@ -64,6 +65,86 @@ import {
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
+
+const WARRANTY_RESOURCE_TABLES = new Set([
+  'item_serial_units',
+  'warranty_registrations',
+  'accessory_compatibility_links',
+  'repair_orders',
+  'refurbished_gradings',
+  'warranty_replacements',
+  'supplier_warranty_claims',
+  'provisions',
+  'ap_suppliers',
+]);
+
+function warrantyIdempotencyKey(branchId: string, key: string): string {
+  return `${branchId}:${key}`;
+}
+
+async function loadWarrantyResource(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  id: string
+): Promise<Record<string, unknown>> {
+  if (!WARRANTY_RESOURCE_TABLES.has(table)) {
+    throw new GuardError(500, 'INVALID_RESOURCE_TABLE', 'Unsupported warranty resource table.');
+  }
+  const row = await db
+    .prepare(`SELECT * FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<Record<string, unknown>>();
+  if (!row) throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Related warranty resource not found.');
+  return row;
+}
+
+async function assertWarrantyResourceBranch(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  id: string,
+  branchId: string
+): Promise<Record<string, unknown>> {
+  const row = await loadWarrantyResource(db, businessId, table, id);
+  const resourceBranch = String(row.branch_id || 'main');
+  if (resourceBranch !== branchId) {
+    throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Related warranty resource not found in this branch.');
+  }
+  return row;
+}
+
+async function assertWarrantySkuBranchIfExists(
+  db: Env['DB'],
+  businessId: string,
+  skuId: string | null,
+  branchId: string
+): Promise<void> {
+  if (!skuId) return;
+  const row = await db
+    .prepare('SELECT branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, skuId)
+    .first<{ branch_id: string | null }>();
+  if (row && String(row.branch_id || 'main') !== branchId) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+  }
+}
+
+async function assertWarrantySupplierBranchIfExists(
+  db: Env['DB'],
+  businessId: string,
+  supplierId: string | null,
+  branchId: string
+): Promise<void> {
+  if (!supplierId) return;
+  const row = await db
+    .prepare('SELECT branch_id FROM ap_suppliers WHERE business_id = ? AND id = ? LIMIT 1')
+    .bind(businessId, supplierId)
+    .first<{ branch_id: string | null }>();
+  if (row && String(row.branch_id || 'main') !== branchId) {
+    throw new GuardError(404, 'SUPPLIER_NOT_FOUND', 'Supplier not found in this branch.');
+  }
+}
 
 const VALID_RULE_KEYS = new Set<WarrantyPolicyRuleKey>([
   'DEFAULT_WARRANTY_MONTHS',
@@ -237,16 +318,19 @@ async function ensureWarrantyDefaultsSeeded(
 
 async function fetchWarrantyRules(
   db: Env['DB'],
-  businessId: string
+  businessId: string,
+  branchId: string
 ): Promise<WarrantyPolicyRuleRecord[]> {
+  const branchFilter = branchId === '__consolidated__' ? '' : " AND branch_id IN ('*', ?)";
+  const values = branchId === '__consolidated__' ? [businessId] : [businessId, branchId];
   const res = await db
     .prepare(
       `SELECT * FROM warranty_policy_rules
-       WHERE business_id = ?
+       WHERE business_id = ?${branchFilter}
        ORDER BY effective_from DESC, updated_at DESC
        LIMIT 60`
     )
-    .bind(businessId)
+    .bind(...values)
     .all<WarrantyPolicyRuleRecord>()
     .catch(() => ({ results: [] as WarrantyPolicyRuleRecord[] }));
   return res.results || [];
@@ -357,6 +441,9 @@ async function fetchWarrantyDataset(
   branchId: string,
   asOfDate: string
 ) {
+  const branchFilter = branchId === '__consolidated__' ? '' : ' AND branch_id = ?';
+  const bindBranch = branchId === '__consolidated__' ? [businessId] : [businessId, branchId];
+  const lineBranchFilter = branchId === '__consolidated__' ? '' : ' AND r.branch_id = ?';
   const [
     rules,
     serialsRes,
@@ -369,95 +456,96 @@ async function fetchWarrantyDataset(
     claimsRes,
     provisionsRes,
   ] = await Promise.all([
-    fetchWarrantyRules(db, businessId),
+    fetchWarrantyRules(db, businessId, branchId),
     db
       .prepare(
         `SELECT * FROM item_serial_units
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY updated_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM warranty_registrations
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY warranty_expiry_date ASC, updated_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM accessory_compatibility_links
-         WHERE business_id = ? AND active = 1
+         WHERE business_id = ? AND active = 1${branchFilter}
          ORDER BY primary_sku_name ASC, accessory_sku_name ASC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM repair_orders
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY opened_date DESC, updated_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
-        `SELECT * FROM repair_order_lines
-         WHERE business_id = ?
-         ORDER BY created_at ASC
+        `SELECT l.* FROM repair_order_lines l
+         INNER JOIN repair_orders r ON r.business_id = l.business_id AND r.id = l.repair_order_id
+         WHERE l.business_id = ?${lineBranchFilter}
+         ORDER BY l.created_at ASC
          LIMIT 250`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM refurbished_gradings
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY grading_date DESC, created_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM warranty_replacements
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY replacement_date DESC, created_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM supplier_warranty_claims
-         WHERE business_id = ?
+         WHERE business_id = ?${branchFilter}
          ORDER BY claim_date DESC, updated_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
       .prepare(
         `SELECT * FROM provisions
-         WHERE business_id = ? AND (LOWER(category) LIKE '%warranty%' OR LOWER(title) LIKE '%warranty%')
+         WHERE business_id = ?${branchFilter} AND (LOWER(category) LIKE '%warranty%' OR LOWER(title) LIKE '%warranty%')
          ORDER BY updated_at DESC
          LIMIT 50`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<ProvisionDbRow>()
       .catch(() => ({ results: [] as ProvisionDbRow[] })),
   ]);
@@ -697,21 +785,21 @@ async function applyPrompt13ProvisionUtilisation(opts: {
     ? await opts.db
         .prepare(
           `SELECT * FROM provisions
-           WHERE business_id = ? AND id = ? AND status = 'ACTIVE' AND remaining_minor > 0
+           WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'ACTIVE' AND remaining_minor > 0
            LIMIT 1`
         )
-        .bind(opts.businessId, opts.provisionId)
+        .bind(opts.businessId, opts.branchId, opts.provisionId)
         .first<ProvisionDbRow>()
         .catch(() => null)
     : await opts.db
         .prepare(
           `SELECT * FROM provisions
-           WHERE business_id = ? AND status = 'ACTIVE' AND remaining_minor > 0
+           WHERE business_id = ? AND branch_id = ? AND status = 'ACTIVE' AND remaining_minor > 0
              AND (LOWER(category) LIKE '%warranty%' OR LOWER(title) LIKE '%warranty%')
            ORDER BY effective_date ASC, updated_at ASC
            LIMIT 1`
         )
-        .bind(opts.businessId)
+        .bind(opts.businessId, opts.branchId)
         .first<ProvisionDbRow>()
         .catch(() => null);
 
@@ -784,9 +872,9 @@ async function applyPrompt13ProvisionUtilisation(opts: {
              remaining_minor = remaining_minor - ?,
              status = ?,
              updated_at = ?
-         WHERE business_id = ? AND id = ? AND remaining_minor >= ?`
+         WHERE business_id = ? AND branch_id = ? AND id = ? AND remaining_minor >= ?`
       )
-      .bind(utiliseMinor, utiliseMinor, nextStatus, opts.nowIso, opts.businessId, provRow.id, utiliseMinor),
+      .bind(utiliseMinor, utiliseMinor, nextStatus, opts.nowIso, opts.businessId, opts.branchId, provRow.id, utiliseMinor),
     opts.db
       .prepare(
         `INSERT INTO provision_movements (
@@ -825,9 +913,9 @@ export const warrantyModule: WorkerModule = {
     // 1. Bootstrap & Reports
     router.get('/api/v2/warranty/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
@@ -857,9 +945,9 @@ export const warrantyModule: WorkerModule = {
 
     router.get('/api/v2/warranty/reports', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       await ensureWarrantyDefaultsSeeded(env.DB, businessId, effectiveActorUid(ctx));
       const ds = await fetchWarrantyDataset(env.DB, businessId, branchId, asOfDate);
@@ -877,12 +965,10 @@ export const warrantyModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId =
-        typeof body.branch_id === 'string' && body.branch_id.trim() === '*'
-          ? '*'
-          : resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'ledger.post', branchId === '*' ? 'main' : branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const resolvedScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+      const branchId = resolvedScope === '__consolidated__' ? '*' : resolvedScope;
+      requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
@@ -899,6 +985,13 @@ export const warrantyModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const notes = cleanText(body.notes, 240);
       const ruleId = cleanText(body.id, 64) || nextId('wpr');
+      const existingRule = await env.DB
+        .prepare('SELECT branch_id FROM warranty_policy_rules WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, ruleId)
+        .first<{ branch_id: string | null }>();
+      if (existingRule && String(existingRule.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'RULE_NOT_FOUND', 'Warranty policy rule not found in this scope.');
+      }
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
 
@@ -917,7 +1010,8 @@ export const warrantyModule: WorkerModule = {
             effective_to = excluded.effective_to,
             verification_status = excluded.verification_status,
             notes = excluded.notes,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE warranty_policy_rules.branch_id = excluded.branch_id`
         ).bind(
           ruleId,
           businessId,
@@ -959,9 +1053,7 @@ export const warrantyModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_CAPTURE_MODE', 'capture_mode must be RECEIPT or SALE.');
       }
       requirePermission(ctx, captureMode === 'SALE' ? 'sales.create' : 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const validation = validateSerialAndImeis({
         serial_no: String(body.serial_no || ''),
@@ -977,29 +1069,40 @@ export const warrantyModule: WorkerModule = {
       if (!skuId) {
         throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      const supplierId = cleanText(body.supplier_id, 64);
+      await assertWarrantySupplierBranchIfExists(env.DB, businessId, supplierId, branchId);
 
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
 
+      const existingUnitsRes = await env.DB
+        .prepare(
+          `SELECT * FROM item_serial_units
+           WHERE business_id = ? AND (serial_no = ? OR (? IS NOT NULL AND imei_1 = ?))
+           ORDER BY updated_at DESC
+           LIMIT 20`
+        )
+        .bind(businessId, validation.serial_no, validation.imei_1, validation.imei_1)
+        .all<Record<string, unknown>>()
+        .catch(() => ({ results: [] as Record<string, unknown>[] }));
+      const existingUnits = existingUnitsRes.results || [];
+      if (existingUnits.some((row) => String(row.branch_id || 'main') !== branchId)) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
+      }
+      const existingUnit = existingUnits[0] || null;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+
       await ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid);
-      const rules = await fetchWarrantyRules(env.DB, businessId);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
       const defaultMonths =
         resolveEffectiveWarrantyRule(rules, 'DEFAULT_WARRANTY_MONTHS', today, branchId)?.value_int ?? 12;
       const warrantyMonths =
         body.warranty_months !== undefined && body.warranty_months !== null && body.warranty_months !== ''
           ? Math.max(0, cleanInt(body.warranty_months, defaultMonths))
           : defaultMonths;
-
-      const existingUnit = await env.DB
-        .prepare(
-          `SELECT * FROM item_serial_units
-           WHERE business_id = ? AND (serial_no = ? OR (? IS NOT NULL AND imei_1 = ?))
-           LIMIT 1`
-        )
-        .bind(businessId, validation.serial_no, validation.imei_1, validation.imei_1)
-        .first<Record<string, unknown>>()
-        .catch(() => null);
 
       const stmts: D1Statement[] = [];
       let serialUnitId = existingUnit ? String(existingUnit.id) : nextId('ser');
@@ -1009,7 +1112,6 @@ export const warrantyModule: WorkerModule = {
       if (captureMode === 'RECEIPT') {
         const receiptDate = cleanIsoDate(body.receipt_date, today);
         const unitCostMinor = Math.max(0, cleanInt(body.unit_cost_minor, 0));
-        const supplierId = cleanText(body.supplier_id, 64);
         const supplierName = cleanText(body.supplier_name, 120);
         const restockId = cleanText(body.restock_id, 64);
         const notes = cleanText(body.notes, 200);
@@ -1024,7 +1126,7 @@ export const warrantyModule: WorkerModule = {
                    supplier_id = COALESCE(?, supplier_id), supplier_name = COALESCE(?, supplier_name),
                    unit_cost_minor = CASE WHEN ? > 0 THEN ? ELSE unit_cost_minor END,
                    notes = COALESCE(?, notes), updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               branchId,
               skuId,
@@ -1041,6 +1143,7 @@ export const warrantyModule: WorkerModule = {
               notes,
               nowIso,
               businessId,
+              branchId,
               serialUnitId
             )
           );
@@ -1107,7 +1210,7 @@ export const warrantyModule: WorkerModule = {
                    customer_id = ?, customer_name = ?, customer_phone = ?,
                    imei_1 = COALESCE(?, imei_1), imei_2 = COALESCE(?, imei_2),
                    warranty_months = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               saleId,
               receiptNo,
@@ -1120,6 +1223,7 @@ export const warrantyModule: WorkerModule = {
               warrantyMonths,
               nowIso,
               businessId,
+              branchId,
               serialUnitId
             )
           );
@@ -1223,10 +1327,10 @@ export const warrantyModule: WorkerModule = {
       const compatRes = await env.DB
         .prepare(
           `SELECT * FROM accessory_compatibility_links
-           WHERE business_id = ? AND primary_sku_id = ? AND active = 1
+           WHERE business_id = ? AND branch_id = ? AND primary_sku_id = ? AND active = 1
            LIMIT 20`
         )
-        .bind(businessId, skuId)
+        .bind(businessId, branchId, skuId)
         .all<Record<string, unknown>>()
         .catch(() => ({ results: [] as Record<string, unknown>[] }));
 
@@ -1248,9 +1352,7 @@ export const warrantyModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1258,6 +1360,9 @@ export const warrantyModule: WorkerModule = {
 
       if (typeof body.warranty_id === 'string' && body.warranty_id.trim() && body.status) {
         const wId = body.warranty_id.trim();
+        await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', wId, branchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
         const nextStatus = String(body.status).trim().toUpperCase() as WarrantyStatus;
         if (!['ACTIVE', 'EXPIRED', 'CLAIMED', 'REPLACED', 'VOIDED'].includes(nextStatus)) {
           throw new GuardError(400, 'INVALID_STATUS', `Invalid warranty status '${nextStatus}'.`);
@@ -1265,8 +1370,8 @@ export const warrantyModule: WorkerModule = {
         await runBatches(env.DB, [
           env.DB.prepare(
             `UPDATE warranty_registrations SET status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nextStatus, nowIso, businessId, wId),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nextStatus, nowIso, businessId, branchId, wId),
           buildIdempotencyStatement(
             env.DB,
             businessId,
@@ -1294,12 +1399,15 @@ export const warrantyModule: WorkerModule = {
             .first<Record<string, unknown>>()
         : null;
 
-      if (!serialRow) {
-        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found for warranty registration.');
+      if (!serialRow || String(serialRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch for warranty registration.');
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, String(serialRow.sku_id || ''), branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       await ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid);
-      const rules = await fetchWarrantyRules(env.DB, businessId);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
       const startDate = cleanIsoDate(body.warranty_start_date || body.purchase_date, today);
       const purchaseDate = cleanIsoDate(body.purchase_date, startDate);
       const defaultMonths =
@@ -1376,28 +1484,29 @@ export const warrantyModule: WorkerModule = {
     // 5. Accessory Compatibility Links
     router.get('/api/v2/warranty/accessories', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const skuId = cleanText(url.searchParams.get('sku_id'), 64);
 
       const res = skuId
         ? await env.DB
             .prepare(
               `SELECT * FROM accessory_compatibility_links
-               WHERE business_id = ? AND primary_sku_id = ? AND active = 1
+               WHERE business_id = ? AND branch_id = ? AND primary_sku_id = ? AND active = 1
                ORDER BY compatibility_type ASC, accessory_sku_name ASC
                LIMIT 50`
             )
-            .bind(businessId, skuId)
+            .bind(businessId, branchId, skuId)
             .all<Record<string, unknown>>()
         : await env.DB
             .prepare(
               `SELECT * FROM accessory_compatibility_links
-               WHERE business_id = ? AND active = 1
+               WHERE business_id = ? AND branch_id = ? AND active = 1
                ORDER BY primary_sku_name ASC, accessory_sku_name ASC
                LIMIT 100`
             )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<Record<string, unknown>>();
 
       return jsonResponse({ ok: true, business_id: businessId, links: res.results || [] });
@@ -1409,9 +1518,7 @@ export const warrantyModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const primarySkuId = cleanText(body.primary_sku_id, 64);
       const primarySkuName = cleanText(body.primary_sku_name, 140) || primarySkuId || '';
@@ -1424,6 +1531,17 @@ export const warrantyModule: WorkerModule = {
           'Distinct primary_sku_id and accessory_sku_id are required.'
         );
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, primarySkuId, branchId);
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, accessorySkuId, branchId);
+      const existingLink = await env.DB
+        .prepare('SELECT branch_id FROM accessory_compatibility_links WHERE business_id = ? AND primary_sku_id = ? AND accessory_sku_id = ? LIMIT 1')
+        .bind(businessId, primarySkuId, accessorySkuId)
+        .first<{ branch_id: string | null }>();
+      if (existingLink && String(existingLink.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'ACCESSORY_LINK_NOT_FOUND', 'Accessory compatibility link not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const compatType = String(body.compatibility_type || 'RECOMMENDED').trim().toUpperCase() as AccessoryCompatibilityType;
       if (!VALID_ACCESSORY_TYPES.has(compatType)) {
@@ -1448,7 +1566,8 @@ export const warrantyModule: WorkerModule = {
             compatibility_type = excluded.compatibility_type,
             notes = excluded.notes,
             active = 1,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE accessory_compatibility_links.branch_id = excluded.branch_id`
         ).bind(
           linkId,
           businessId,
@@ -1481,21 +1600,23 @@ export const warrantyModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'inventory.adjust');
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
-
       const linkId = cleanText(body.id, 64);
       if (!linkId) {
         throw new GuardError(400, 'MISSING_ID', 'Accessory link id is required.');
       }
+      const existing = await loadWarrantyResource(env.DB, businessId, 'accessory_compatibility_links', linkId);
+      const branchId = resolveBranchId(ctx, existing.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+
       const nowIso = new Date().toISOString();
       await runBatches(env.DB, [
         env.DB.prepare(
           `UPDATE accessory_compatibility_links SET active = 0, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nowIso, businessId, linkId),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nowIso, businessId, branchId, linkId),
         buildIdempotencyStatement(
           env.DB,
           businessId,
@@ -1517,18 +1638,11 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
       const openedDate = cleanIsoDate(body.opened_date, todayIsoDate());
-
-      await Promise.all([
-        ensureWarrantyCoaAccounts(env.DB, businessId),
-        ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid),
-      ]);
 
       const serialUnitId = cleanText(body.serial_unit_id, 64);
       const serialRow = serialUnitId
@@ -1542,21 +1656,47 @@ export const warrantyModule: WorkerModule = {
       const warrantyId = cleanText(body.warranty_registration_id, 64);
       const warrantyRow = warrantyId
         ? await env.DB
-            .prepare('SELECT * FROM warranty_registrations WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, warrantyId)
+            .prepare('SELECT * FROM warranty_registrations WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, warrantyId)
             .first<Record<string, unknown>>()
             .catch(() => null)
         : serialUnitId
         ? await env.DB
             .prepare(
               `SELECT * FROM warranty_registrations
-               WHERE business_id = ? AND serial_unit_id = ? AND status IN ('ACTIVE', 'CLAIMED')
+               WHERE business_id = ? AND branch_id = ? AND serial_unit_id = ? AND status IN ('ACTIVE', 'CLAIMED')
                ORDER BY warranty_expiry_date DESC LIMIT 1`
             )
-            .bind(businessId, serialUnitId)
+            .bind(businessId, branchId, serialUnitId)
             .first<Record<string, unknown>>()
             .catch(() => null)
         : null;
+
+      if (serialUnitId && (!serialRow || String(serialRow.branch_id || 'main') !== branchId)) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
+      }
+      if (warrantyId && (!warrantyRow || String(warrantyRow.branch_id || 'main') !== branchId)) {
+        throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration not found in this branch.');
+      }
+      if (warrantyRow?.serial_unit_id) {
+        await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(warrantyRow.serial_unit_id), branchId);
+      }
+      if (serialRow && warrantyRow && String(warrantyRow.serial_unit_id) !== String(serialRow.id)) {
+        throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the selected serial unit.');
+      }
+      const linkedSkuId = cleanText(body.sku_id, 64) || (serialRow?.sku_id ? String(serialRow.sku_id) : null);
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, linkedSkuId, branchId);
+      for (const ln of Array.isArray(body.lines) ? body.lines as Array<Record<string, unknown>> : []) {
+        await assertWarrantySkuBranchIfExists(env.DB, businessId, cleanText(ln.sku_id, 64), branchId);
+      }
+      const provisionId = cleanText(body.provision_id, 64) || (warrantyRow?.provision_id ? String(warrantyRow.provision_id) : null);
+      if (provisionId) await assertWarrantyResourceBranch(env.DB, businessId, 'provisions', provisionId, branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      await Promise.all([
+        ensureWarrantyCoaAccounts(env.DB, businessId),
+        ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid),
+      ]);
 
       let isWarrantyCovered = Boolean(body.is_warranty_covered);
       if (warrantyRow && body.is_warranty_covered === undefined) {
@@ -1587,7 +1727,7 @@ export const warrantyModule: WorkerModule = {
         );
       }
 
-      const rules = await fetchWarrantyRules(env.DB, businessId);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
       const taxRateBps =
         body.tax_rate_bps !== undefined && body.tax_rate_bps !== null
           ? Math.max(0, cleanInt(body.tax_rate_bps, 0))
@@ -1711,8 +1851,8 @@ export const warrantyModule: WorkerModule = {
         stmts.push(
           env.DB.prepare(
             `UPDATE item_serial_units SET status = 'MAINTENANCE', updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nowIso, businessId, String(serialRow.id))
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nowIso, businessId, branchId, String(serialRow.id))
         );
       }
 
@@ -1720,8 +1860,8 @@ export const warrantyModule: WorkerModule = {
         stmts.push(
           env.DB.prepare(
             `UPDATE warranty_registrations SET status = 'CLAIMED', updated_at = ?
-             WHERE business_id = ? AND id = ? AND status = 'ACTIVE'`
-          ).bind(nowIso, businessId, String(warrantyRow.id))
+             WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'ACTIVE'`
+          ).bind(nowIso, businessId, branchId, String(warrantyRow.id))
         );
       }
 
@@ -1753,9 +1893,7 @@ export const warrantyModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const repairId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const requestKey = requireIdempotencyKey(request, body);
 
       const existing = await env.DB
         .prepare('SELECT * FROM repair_orders WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1765,9 +1903,24 @@ export const warrantyModule: WorkerModule = {
         throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', `Repair order ${repairId} not found.`);
       }
 
-      const branchId = String(existing.branch_id || 'main');
+      const branchId = resolveBranchId(ctx, existing.branch_id);
       const legalEntityId = String(existing.legal_entity_id || resolveLegalEntityId(ctx, branchId));
       requirePermission(ctx, 'inventory.adjust', branchId);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requestKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      if (existing.serial_unit_id) {
+        await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(existing.serial_unit_id), branchId);
+      }
+      if (existing.warranty_registration_id) {
+        const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', String(existing.warranty_registration_id), branchId);
+        if (existing.serial_unit_id && String(warranty.serial_unit_id) !== String(existing.serial_unit_id)) {
+          throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Repair warranty does not belong to its serial unit.');
+        }
+        if (warranty.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(warranty.serial_unit_id), branchId);
+      }
+      const existingProvisionId = cleanText(existing.provision_id, 64) || cleanText(body.provision_id, 64);
+      if (existingProvisionId) await assertWarrantyResourceBranch(env.DB, businessId, 'provisions', existingProvisionId, branchId);
 
       const nextStatus = String(body.status || existing.status).trim().toUpperCase() as RepairOrderStatus;
       if (!VALID_REPAIR_STATUSES.has(nextStatus)) {
@@ -1826,6 +1979,10 @@ export const warrantyModule: WorkerModule = {
           unit_price_minor: Math.max(0, cleanInt(ln.unit_price_minor, 0)),
           deduct_stock: Boolean(ln.deduct_stock ?? (lType === 'PART')),
         });
+      }
+
+      for (const ln of allLineInputs) {
+        await assertWarrantySkuBranchIfExists(env.DB, businessId, ln.sku_id, branchId);
       }
 
       const isWarrantyCovered =
@@ -1888,8 +2045,8 @@ export const warrantyModule: WorkerModule = {
         for (const ln of allLineInputs) {
           if (ln.line_type === 'PART' && ln.deduct_stock && ln.sku_id && ln.qty > 0) {
             const skuExists = await env.DB
-              .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
-              .bind(businessId, ln.sku_id)
+              .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+              .bind(businessId, branchId, ln.sku_id)
               .first<{ id: string }>()
               .catch(() => null);
             if (skuExists) {
@@ -2044,7 +2201,7 @@ export const warrantyModule: WorkerModule = {
                revenue_journal_id = COALESCE(?, revenue_journal_id),
                provision_movement_id = COALESCE(?, provision_movement_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextStatus,
           cleanText(body.diagnosis_notes, 300),
@@ -2065,6 +2222,7 @@ export const warrantyModule: WorkerModule = {
           provisionMovementId,
           nowIso,
           businessId,
+          branchId,
           repairId
         )
       );
@@ -2075,8 +2233,8 @@ export const warrantyModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE item_serial_units
              SET status = CASE WHEN sale_id IS NOT NULL THEN 'SOLD' ELSE ? END, updated_at = ?
-             WHERE business_id = ? AND id = ? AND status = 'MAINTENANCE'`
-          ).bind(restoreStatus, nowIso, businessId, String(existing.serial_unit_id))
+             WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'MAINTENANCE'`
+          ).bind(restoreStatus, nowIso, businessId, branchId, String(existing.serial_unit_id))
         );
       }
 
@@ -2118,9 +2276,7 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const serialUnitId = cleanText(body.serial_unit_id, 64);
       const grade = String(body.condition_grade || 'GRADE_B').trim().toUpperCase() as RefurbConditionGrade;
@@ -2132,9 +2288,19 @@ export const warrantyModule: WorkerModule = {
         .prepare('SELECT * FROM item_serial_units WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, serialUnitId)
         .first<Record<string, unknown>>();
-      if (!serialRow) {
-        throw new GuardError(404, 'SERIAL_NOT_FOUND', `Serial unit ${serialUnitId} not found.`);
+      if (!serialRow || String(serialRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, String(serialRow.sku_id || ''), branchId);
+      const repairOrderId = cleanText(body.repair_order_id, 64);
+      if (repairOrderId) {
+        const repairOrder = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', repairOrderId, branchId);
+        if (repairOrder.serial_unit_id && String(repairOrder.serial_unit_id) !== serialUnitId) {
+          throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Repair order does not belong to this serial unit.');
+        }
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -2144,7 +2310,7 @@ export const warrantyModule: WorkerModule = {
         ensureWarrantyCoaAccounts(env.DB, businessId),
         ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid),
       ]);
-      const rules = await fetchWarrantyRules(env.DB, businessId);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
 
       const originalCostMinor = Math.max(
         0,
@@ -2217,7 +2383,7 @@ export const warrantyModule: WorkerModule = {
           String(serialRow.serial_no),
           String(serialRow.sku_id),
           String(serialRow.item_name || serialRow.sku_id),
-          cleanText(body.repair_order_id, 64),
+          repairOrderId,
           grade,
           gradingDate,
           cleanText(body.inspector_name, 80),
@@ -2238,7 +2404,7 @@ export const warrantyModule: WorkerModule = {
                unit_cost_minor = ?, resale_price_minor = ?, status = ?,
                sale_id = CASE WHEN ? = 'IN_STOCK' THEN NULL ELSE sale_id END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           grade,
           grade,
@@ -2249,6 +2415,7 @@ export const warrantyModule: WorkerModule = {
           nextSerialStatus,
           nowIso,
           businessId,
+          branchId,
           serialUnitId
         )
       );
@@ -2285,9 +2452,7 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const origId = cleanText(body.original_serial_unit_id, 64);
       const repId = cleanText(body.replacement_serial_unit_id, 64);
@@ -2310,9 +2475,33 @@ export const warrantyModule: WorkerModule = {
           .first<Record<string, unknown>>(),
       ]);
 
-      if (!origRow || !repRow) {
-        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Original or replacement serial unit not found.');
+      if (
+        !origRow || !repRow ||
+        String(origRow.branch_id || 'main') !== branchId ||
+        String(repRow.branch_id || 'main') !== branchId
+      ) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Original or replacement serial unit not found in this branch.');
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, String(origRow.sku_id || ''), branchId);
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, String(repRow.sku_id || ''), branchId);
+      const warrantyId = cleanText(body.warranty_registration_id, 64);
+      const repairOrderId = cleanText(body.repair_order_id, 64);
+      let provisionId = cleanText(body.provision_id, 64);
+      if (warrantyId) {
+        const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', warrantyId, branchId);
+        if (String(warranty.serial_unit_id) !== origId) {
+          throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the original serial unit.');
+        }
+      }
+      if (repairOrderId) {
+        const repair = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', repairOrderId, branchId);
+        if (repair.serial_unit_id && String(repair.serial_unit_id) !== origId) {
+          throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Repair order does not belong to the original serial unit.');
+        }
+      }
+      if (provisionId) await assertWarrantyResourceBranch(env.DB, businessId, 'provisions', provisionId, branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
       if (String(repRow.status) !== 'IN_STOCK') {
         throw new GuardError(
           409,
@@ -2333,10 +2522,6 @@ export const warrantyModule: WorkerModule = {
         0,
         cleanInt(body.replacement_cost_minor, Number(repRow.unit_cost_minor || 0))
       );
-      const warrantyId = cleanText(body.warranty_registration_id, 64);
-      const repairOrderId = cleanText(body.repair_order_id, 64);
-      let provisionId = cleanText(body.provision_id, 64);
-
       await ensureWarrantyCoaAccounts(env.DB, businessId);
       const stmts: D1Statement[] = [];
       let provisionMovementId: string | null = null;
@@ -2428,8 +2613,8 @@ export const warrantyModule: WorkerModule = {
         ),
         env.DB.prepare(
           `UPDATE item_serial_units SET status = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(disposition, nowIso, businessId, origId),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(disposition, nowIso, businessId, branchId, origId),
         env.DB.prepare(
           `UPDATE item_serial_units
            SET status = 'SOLD',
@@ -2441,7 +2626,7 @@ export const warrantyModule: WorkerModule = {
                customer_phone = ?,
                replacement_for_serial_id = ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           origRow.sale_id || null,
           origRow.receipt_no || null,
@@ -2452,6 +2637,7 @@ export const warrantyModule: WorkerModule = {
           origId,
           nowIso,
           businessId,
+          branchId,
           repId
         )
       );
@@ -2461,8 +2647,8 @@ export const warrantyModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE warranty_registrations
              SET status = 'REPLACED', serial_unit_id = ?, serial_no = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(repId, String(repRow.serial_no), nowIso, businessId, warrantyId)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(repId, String(repRow.serial_no), nowIso, businessId, branchId, warrantyId)
         );
       }
 
@@ -2498,9 +2684,7 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const supplierName = cleanText(body.supplier_name, 120);
       const itemName = cleanText(body.item_name, 140);
@@ -2512,6 +2696,42 @@ export const warrantyModule: WorkerModule = {
           'supplier_name, item_name, and defect_summary are required.'
         );
       }
+
+      const serialUnitId = cleanText(body.serial_unit_id, 64);
+      const warrantyId = cleanText(body.warranty_registration_id, 64);
+      const repairOrderId = cleanText(body.repair_order_id, 64);
+      const skuId = cleanText(body.sku_id, 64);
+      const supplierId = cleanText(body.supplier_id, 64);
+      if (serialUnitId) {
+        await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', serialUnitId, branchId);
+      } else {
+        const serialNo = cleanText(body.serial_no, 80);
+        if (serialNo) {
+          const serial = await env.DB.prepare('SELECT branch_id FROM item_serial_units WHERE business_id = ? AND serial_no = ? LIMIT 1')
+            .bind(businessId, serialNo).first<{ branch_id: string | null }>();
+          if (serial && String(serial.branch_id || 'main') !== branchId) {
+            throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
+          }
+        }
+      }
+      if (warrantyId) {
+        const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', warrantyId, branchId);
+        if (warranty.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(warranty.serial_unit_id), branchId);
+        if (serialUnitId && String(warranty.serial_unit_id) !== serialUnitId) {
+          throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the selected serial unit.');
+        }
+      }
+      if (repairOrderId) {
+        const repair = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', repairOrderId, branchId);
+        if (repair.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(repair.serial_unit_id), branchId);
+        if (serialUnitId && repair.serial_unit_id && String(repair.serial_unit_id) !== serialUnitId) {
+          throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Repair order does not belong to the selected serial unit.');
+        }
+      }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      await assertWarrantySupplierBranchIfExists(env.DB, businessId, supplierId, branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const claimDate = cleanIsoDate(body.claim_date, todayIsoDate());
       const expectedMinor = Math.max(0, cleanInt(body.expected_recovery_minor, 0));
@@ -2565,14 +2785,14 @@ export const warrantyModule: WorkerModule = {
           branchId,
           legalEntityId,
           rmaNo,
-          cleanText(body.supplier_id, 64),
+          supplierId,
           supplierName,
-          cleanText(body.serial_unit_id, 64),
+          serialUnitId,
           cleanText(body.serial_no, 80),
-          cleanText(body.sku_id, 64),
+          skuId,
           itemName,
-          cleanText(body.warranty_registration_id, 64),
-          cleanText(body.repair_order_id, 64),
+          warrantyId,
+          repairOrderId,
           claimDate,
           defectSummary,
           expectedMinor,
@@ -2612,9 +2832,7 @@ export const warrantyModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const claimId = String(params.id || '').trim();
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const requestKey = requireIdempotencyKey(request, body);
 
       const claim = await env.DB
         .prepare('SELECT * FROM supplier_warranty_claims WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2628,9 +2846,28 @@ export const warrantyModule: WorkerModule = {
         throw new GuardError(409, 'CLAIM_CLOSED', `Claim ${claim.rma_no} is already ${curStatus}.`);
       }
 
-      const branchId = String(claim.branch_id || 'main');
+      const branchId = resolveBranchId(ctx, claim.branch_id);
       const legalEntityId = String(claim.legal_entity_id || resolveLegalEntityId(ctx, branchId));
       requirePermission(ctx, 'ledger.post', branchId);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requestKey);
+      if (claim.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(claim.serial_unit_id), branchId);
+      if (claim.warranty_registration_id) {
+        const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', String(claim.warranty_registration_id), branchId);
+        if (warranty.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(warranty.serial_unit_id), branchId);
+        if (claim.serial_unit_id && String(warranty.serial_unit_id) !== String(claim.serial_unit_id)) {
+          throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Claim warranty does not belong to its serial unit.');
+        }
+      }
+      if (claim.repair_order_id) {
+        const repair = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', String(claim.repair_order_id), branchId);
+        if (repair.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(repair.serial_unit_id), branchId);
+        if (claim.serial_unit_id && repair.serial_unit_id && String(repair.serial_unit_id) !== String(claim.serial_unit_id)) {
+          throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Claim repair order does not belong to its serial unit.');
+        }
+      }
+      if (claim.supplier_id) await assertWarrantySupplierBranchIfExists(env.DB, businessId, String(claim.supplier_id), branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const method = String(body.settlement_method || 'CREDIT_NOTE').trim().toUpperCase() as SupplierClaimSettlementMethod;
       if (!['CREDIT_NOTE', 'CASH_REFUND', 'REPLACEMENT_UNIT'].includes(method)) {
@@ -2707,7 +2944,7 @@ export const warrantyModule: WorkerModule = {
                status = ?,
                settlement_journal_id = COALESCE(?, settlement_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           totalRecovered,
           totalWrittenOff,
@@ -2719,6 +2956,7 @@ export const warrantyModule: WorkerModule = {
           settlementJournalId,
           nowIso,
           businessId,
+          branchId,
           claimId
         )
       );
@@ -2754,7 +2992,7 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
@@ -2957,8 +3195,8 @@ export const warrantyModule: WorkerModule = {
                  remaining_minor = remaining_minor - ?,
                  status = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ? AND remaining_minor >= ?`
-          ).bind(releaseAmt, releaseAmt, nextStatus, nowIso, businessId, activeProv.id, releaseAmt),
+             WHERE business_id = ? AND branch_id = ? AND id = ? AND remaining_minor >= ?`
+          ).bind(releaseAmt, releaseAmt, nextStatus, nowIso, businessId, branchId, activeProv.id, releaseAmt),
           env.DB.prepare(
             `INSERT INTO provision_movements (
               id, business_id, provision_id, movement_type, amount_minor,

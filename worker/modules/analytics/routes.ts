@@ -21,6 +21,8 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
+  resolvePlatformTargetBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
 import {
@@ -30,7 +32,6 @@ import {
   nextId,
   readJsonBody,
   requireIdempotencyKey,
-  resolveBranchId,
   resolveBusinessId,
   rethrowDomainError,
   runBatches,
@@ -110,10 +111,43 @@ interface AnalyticsApiKeyDbRow {
   created_at: string;
 }
 
+function isAnalyticsBranchRestricted(ctx: BusinessContext): boolean {
+  const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+  return (
+    ctx.role === 'cashier' ||
+    (activeAssignments.length > 0 && !activeAssignments.some((assignment) => assignment.scope_type !== 'branch'))
+  );
+}
+
+function resolveAnalyticsBranchScope(
+  ctx: BusinessContext,
+  requestedBranchId?: string | null
+): string {
+  const requested = typeof requestedBranchId === 'string' && requestedBranchId.trim()
+    ? requestedBranchId.trim()
+    : undefined;
+  if (requested) return resolveConsolidatedOrBranchScope(ctx, requested);
+
+  if (isAnalyticsBranchRestricted(ctx)) {
+    const branchIds: string[] = Array.from(
+      new Set(
+        ctx.assignments
+          .filter((assignment) => assignment.active && assignment.scope_type === 'branch')
+          .map((assignment) => typeof assignment.scope_id === 'string' ? assignment.scope_id : '')
+          .filter((branchId) => branchId.length > 0)
+      )
+    );
+    if (branchIds.length === 1) return resolveConsolidatedOrBranchScope(ctx, branchIds[0]);
+  }
+
+  return resolveConsolidatedOrBranchScope(ctx, undefined);
+}
+
 interface ResolvedAnalyticsPrincipal {
   kind: 'api_key' | 'session';
   businessId: string;
   branchId: string | null;
+  isConsolidated: boolean;
   actorUid: string;
   isAdmin: boolean;
   ctx?: BusinessContext;
@@ -138,7 +172,7 @@ async function resolveAnalyticsPrincipal(
   opts: {
     requiredScope: AnalyticsScope;
     requestedBusinessId?: unknown;
-    requestedBranchId?: unknown;
+    requestedBranchId?: string | null;
   }
 ): Promise<ResolvedAnalyticsPrincipal> {
   const apiKey = extractScopedApiKey(request);
@@ -215,6 +249,17 @@ async function resolveAnalyticsPrincipal(
         `API key is scoped to branch '${keyRow.branch_id}'.`
       );
     }
+    const effectiveKeyBranch = keyRow.branch_id || reqBranch;
+    if (effectiveKeyBranch) {
+      const branch = await env.DB.prepare(
+        'SELECT id FROM branches WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1'
+      )
+        .bind(resolvedBiz, effectiveKeyBranch)
+        .first<{ id: string }>();
+      if (!branch) {
+        throw new GuardError(404, 'BRANCH_NOT_FOUND', 'Requested analytics branch was not found for this business.');
+      }
+    }
 
     await env.DB.prepare('UPDATE analytics_api_keys SET last_used_at = ? WHERE id = ?')
       .bind(new Date().toISOString(), keyRow.id)
@@ -225,33 +270,33 @@ async function resolveAnalyticsPrincipal(
       kind: 'api_key',
       businessId: resolvedBiz,
       branchId: keyRow.branch_id || reqBranch,
+      isConsolidated: !keyRow.branch_id,
       actorUid: `apikey:${keyRow.id}`,
       isAdmin: keyRow.business_id === '*',
     };
   }
 
   const ctx = await requireBusiness(request, env);
-  if (opts.requiredScope === 'analytics:read') {
-    requirePermission(ctx, 'reports.view');
-  } else {
-    if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Only Business Owners or Platform Admins can ingest analytics models or manage API keys.'
-      );
-    }
-  }
   const businessId = resolveBusinessId(ctx, opts.requestedBusinessId);
-  const reqBranch =
-    typeof opts.requestedBranchId === 'string' && opts.requestedBranchId.trim()
-      ? resolveBranchId(ctx, opts.requestedBranchId)
-      : null;
+  const branchRestricted = isAnalyticsBranchRestricted(ctx);
+  const branchScope = resolveAnalyticsBranchScope(ctx, opts.requestedBranchId);
+  const reqBranch = branchScope === '__consolidated__' ? null : branchScope;
+
+  if (opts.requiredScope === 'analytics:read') {
+    requirePermission(ctx, 'reports.view', reqBranch || undefined);
+  } else if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
+    throw new GuardError(
+      403,
+      'FORBIDDEN',
+      'Only Business Owners or Platform Admins can ingest analytics models or manage API keys.'
+    );
+  }
 
   return {
     kind: 'session',
     businessId,
     branchId: reqBranch,
+    isConsolidated: !branchRestricted,
     actorUid: effectiveActorUid(ctx),
     isAdmin: ctx.is_platform_admin,
     ctx,
@@ -286,7 +331,20 @@ export const analyticsModule: WorkerModule = {
   name: 'analytics',
   register(router) {
     // 1. Cheap bounded read of incremental aggregate tables (never scans raw receipts)
-    router.get('/api/v2/analytics/aggregates', async ({ request, env, url }) => {
+    async function scopeAnalyticsIdempotencyKey(
+      rawKey: string,
+      idempotencyBusinessId: string,
+      resourceBusinessId: string,
+      branchId: string | null,
+      operation: string,
+      resourceId = ''
+    ): Promise<string> {
+      return sha256Hex(
+        `${idempotencyBusinessId}:${resourceBusinessId}:${branchId ?? '__consolidated__'}:${operation}:${resourceId}:${rawKey}`
+      );
+    }
+
+  router.get('/api/v2/analytics/aggregates', async ({ request, env, url }) => {
       const principal = await resolveAnalyticsPrincipal(request, env, {
         requiredScope: 'analytics:read',
         requestedBusinessId: url.searchParams.get('business_id'),
@@ -345,16 +403,27 @@ export const analyticsModule: WorkerModule = {
         : env.DB.prepare(cashSql).bind(principal.businessId, fromDate, toDate, limit);
 
       const stockQuery = includeStock
-        ? env.DB.prepare(
-            `SELECT sl.sku_id, k.name AS sku_name, k.category, sl.branch_id,
-                    sl.qty AS qty_on_hand, sl.reorder_level
-             FROM vendor_stock_levels sl
-             LEFT JOIN vendor_skus k ON k.business_id = sl.business_id AND k.id = sl.sku_id
-             WHERE sl.business_id = ? AND sl.deleted_at IS NULL
-             ORDER BY sl.updated_at DESC
-             LIMIT 300`
+        ? (branchId
+            ? env.DB.prepare(
+                `SELECT sl.sku_id, k.name AS sku_name, k.category, sl.branch_id,
+                        sl.qty AS qty_on_hand, sl.reorder_level
+                 FROM vendor_stock_levels sl
+                 LEFT JOIN vendor_skus k ON k.business_id = sl.business_id AND k.id = sl.sku_id
+                 WHERE sl.business_id = ? AND sl.branch_id = ? AND sl.deleted_at IS NULL
+                 ORDER BY sl.updated_at DESC
+                 LIMIT 300`
+              )
+                .bind(principal.businessId, branchId)
+            : env.DB.prepare(
+                `SELECT sl.sku_id, k.name AS sku_name, k.category, sl.branch_id,
+                        sl.qty AS qty_on_hand, sl.reorder_level
+                 FROM vendor_stock_levels sl
+                 LEFT JOIN vendor_skus k ON k.business_id = sl.business_id AND k.id = sl.sku_id
+                 WHERE sl.business_id = ? AND sl.deleted_at IS NULL
+                 ORDER BY sl.updated_at DESC
+                 LIMIT 300`
+              ).bind(principal.businessId)
           )
-            .bind(principal.businessId)
             .all<SkuStockSnapshot>()
             .catch(() => ({ results: [] as SkuStockSnapshot[] }))
         : Promise.resolve({ results: [] as SkuStockSnapshot[] });
@@ -450,6 +519,7 @@ export const analyticsModule: WorkerModule = {
       const principal = await resolveAnalyticsPrincipal(request, env, {
         requiredScope: 'analytics:read',
         requestedBusinessId: url.searchParams.get('business_id'),
+        requestedBranchId: url.searchParams.get('branch_id'),
       });
       const res = await env.DB.prepare(
         `SELECT * FROM model_registry
@@ -473,9 +543,11 @@ export const analyticsModule: WorkerModule = {
       const principal = await resolveAnalyticsPrincipal(request, env, {
         requiredScope: 'analytics:ingest',
         requestedBusinessId: body.business_id,
-        requestedBranchId: body.branch_id,
+        requestedBranchId: cleanText(body.branch_id, 48),
       });
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const defaultBranchId = principal.branchId || cleanText(body.branch_id, 48) || 'main';
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, principal.businessId, principal.businessId, defaultBranchId, 'ingest');
       const replay = await checkIdempotencyReplay(
         env.DB,
         principal.businessId,
@@ -496,12 +568,33 @@ export const analyticsModule: WorkerModule = {
           'Provide at least a model registry entry or non-empty forecasts array.'
         );
       }
+      if (principal.branchId) {
+        if (modelRaw && !principal.isConsolidated) {
+          throw new GuardError(
+            403,
+            'CONSOLIDATED_SCOPE_REQUIRED',
+            'Business-wide model registry updates require consolidated analytics scope.'
+          );
+        }
+        const hasForeignForecast = forecastsRaw.some((value) => {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+          const rowBranchId = cleanText((value as Record<string, unknown>).branch_id, 48);
+          return Boolean(rowBranchId && rowBranchId !== principal.branchId);
+        });
+        if (hasForeignForecast) {
+          throw new GuardError(
+            403,
+            'BRANCH_SCOPE_MISMATCH',
+            'A branch-scoped analytics principal cannot ingest forecasts for another branch.'
+          );
+        }
+      }
 
       if (body.async_job === true) {
         const bus = new D1JobBus(env.DB);
         const queued = await bus.enqueue({
           business_id: principal.businessId,
-          branch_id: principal.branchId || 'main',
+          branch_id: defaultBranchId,
           type: 'forecast_ingest',
           payload: {
             source: 'api_ingest',
@@ -524,7 +617,7 @@ export const analyticsModule: WorkerModule = {
       try {
         const result = await ingestForecastsAndModel(env.DB, {
           businessId: principal.businessId,
-          defaultBranchId: principal.branchId || cleanText(body.branch_id, 48) || 'main',
+          defaultBranchId,
           actorUid: principal.actorUid,
           modelRaw,
           forecastsRaw,
@@ -547,9 +640,18 @@ export const analyticsModule: WorkerModule = {
       if (ctx.role === 'auditor' || ctx.role === 'cashier') {
         throw new GuardError(403, 'FORBIDDEN', 'Read-only or cashier roles cannot run aggregate refresh.');
       }
+      const analyticsScope = resolveAnalyticsBranchScope(ctx, undefined);
+      if (analyticsScope !== '__consolidated__' && !ctx.is_platform_admin) {
+        throw new GuardError(
+          403,
+          'CONSOLIDATED_SCOPE_REQUIRED',
+          'Aggregate refresh is business-wide and requires consolidated analytics scope.'
+        );
+      }
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, businessId, businessId, null, 'refresh');
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -597,6 +699,9 @@ export const analyticsModule: WorkerModule = {
       const includePlatform =
         ctx.is_platform_admin && url.searchParams.get('scope') === 'all';
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = ctx.is_platform_admin
+        ? '__consolidated__'
+        : resolveAnalyticsBranchScope(ctx, url.searchParams.get('branch_id') || undefined);
 
       const res = includePlatform
         ? await env.DB.prepare(
@@ -606,16 +711,27 @@ export const analyticsModule: WorkerModule = {
              ORDER BY created_at DESC
              LIMIT 100`
           ).all<AnalyticsApiKeyDbRow>()
-        : await env.DB.prepare(
-            `SELECT id, business_id, branch_id, name, key_prefix, scopes_json,
-                    active, last_used_at, expires_at, revoked_at, created_by, created_at
-             FROM analytics_api_keys
-             WHERE business_id = ?
-             ORDER BY created_at DESC
-             LIMIT 50`
-          )
-            .bind(businessId)
-            .all<AnalyticsApiKeyDbRow>();
+        : branchScope === '__consolidated__'
+          ? await env.DB.prepare(
+              `SELECT id, business_id, branch_id, name, key_prefix, scopes_json,
+                      active, last_used_at, expires_at, revoked_at, created_by, created_at
+               FROM analytics_api_keys
+               WHERE business_id = ?
+               ORDER BY created_at DESC
+               LIMIT 50`
+            )
+              .bind(businessId)
+              .all<AnalyticsApiKeyDbRow>()
+          : await env.DB.prepare(
+              `SELECT id, business_id, branch_id, name, key_prefix, scopes_json,
+                      active, last_used_at, expires_at, revoked_at, created_by, created_at
+               FROM analytics_api_keys
+               WHERE business_id = ? AND branch_id = ?
+               ORDER BY created_at DESC
+               LIMIT 50`
+            )
+              .bind(businessId, branchScope)
+              .all<AnalyticsApiKeyDbRow>();
 
       return jsonResponse({
         ok: true,
@@ -638,10 +754,20 @@ export const analyticsModule: WorkerModule = {
         }
         targetBusinessId = '*';
       } else {
-        targetBusinessId = resolveBusinessId(ctx, requestedBiz);
+        targetBusinessId = ctx.is_platform_admin
+          ? resolvePlatformTargetBusinessId(ctx, requestedBiz)
+          : resolveBusinessId(ctx, requestedBiz);
       }
 
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const requestedBranchId = cleanText(body.branch_id, 48);
+      const branchScope =
+        ctx.is_platform_admin || targetBusinessId === '*'
+          ? '__consolidated__'
+          : resolveAnalyticsBranchScope(ctx, requestedBranchId || undefined);
+      const branchId =
+        targetBusinessId === '*' || branchScope === '__consolidated__' ? null : branchScope;
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, ctx.business_id, targetBusinessId, branchId, 'api-key:create');
       const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -650,12 +776,6 @@ export const analyticsModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_KEY_NAME', 'name is required for the analytics API key.');
       }
 
-      const branchId =
-        targetBusinessId === '*'
-          ? null
-          : typeof body.branch_id === 'string' && body.branch_id.trim()
-            ? resolveBranchId(ctx, body.branch_id)
-            : null;
       const scopes = normalizeScopes(body.scopes);
       const expiresDays =
         body.expires_in_days !== undefined && body.expires_in_days !== null && body.expires_in_days !== ''
@@ -733,15 +853,11 @@ export const analyticsModule: WorkerModule = {
       if (!keyId) {
         throw new GuardError(400, 'MISSING_KEY_ID', 'API key id is required.');
       }
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const existing = await env.DB.prepare(
-        'SELECT id, business_id FROM analytics_api_keys WHERE id = ? LIMIT 1'
+        'SELECT id, business_id, branch_id FROM analytics_api_keys WHERE id = ? LIMIT 1'
       )
         .bind(keyId)
-        .first<{ id: string; business_id: string }>();
+        .first<{ id: string; business_id: string; branch_id: string | null }>();
 
       if (!existing) {
         throw new GuardError(404, 'API_KEY_NOT_FOUND', 'Analytics API key not found.');
@@ -749,6 +865,18 @@ export const analyticsModule: WorkerModule = {
       if (!ctx.is_platform_admin && existing.business_id !== ctx.business_id) {
         throw new GuardError(403, 'FORBIDDEN', 'Tenancy violation: cannot revoke another business key.');
       }
+      const revokeUrl = new URL(request.url);
+      const requestedBranchId = cleanText(body.branch_id, 48) || revokeUrl.searchParams.get('branch_id');
+      const branchScope = ctx.is_platform_admin
+        ? '__consolidated__'
+        : resolveAnalyticsBranchScope(ctx, requestedBranchId || undefined);
+      if (branchScope !== '__consolidated__' && existing.branch_id !== branchScope) {
+        throw new GuardError(404, 'API_KEY_NOT_FOUND', 'Analytics API key not found in the active branch scope.');
+      }
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, ctx.business_id, existing.business_id, existing.branch_id, 'api-key:revoke', keyId);
+      const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
       const result = {
@@ -762,9 +890,9 @@ export const analyticsModule: WorkerModule = {
           .prepare(
             `UPDATE analytics_api_keys
              SET active = 0, revoked_at = COALESCE(revoked_at, ?)
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id IS ?`
           )
-          .bind(nowIso, keyId, existing.business_id),
+          .bind(nowIso, keyId, existing.business_id, existing.branch_id),
         buildIdempotencyStatement(
           env.DB,
           ctx.business_id,
@@ -784,10 +912,15 @@ export const analyticsModule: WorkerModule = {
       const principal = await resolveAnalyticsPrincipal(request, env, {
         requiredScope: 'analytics:read',
         requestedBusinessId: url.searchParams.get('business_id'),
+        requestedBranchId: url.searchParams.get('branch_id'),
       });
       const eventType = cleanText(url.searchParams.get('event_type'), 24);
       const clauses = ["business_id IN (?, '*')", 'active = 1'];
       const bindings: unknown[] = [principal.businessId];
+      if (principal.branchId) {
+        clauses.push("branch_id IN (?, '*')");
+        bindings.push(principal.branchId);
+      }
       if (eventType && ['public_holiday', 'school_term', 'month_end'].includes(eventType)) {
         clauses.push('event_type = ?');
         bindings.push(eventType);
@@ -843,7 +976,22 @@ export const analyticsModule: WorkerModule = {
       }
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const requestedBranchId = cleanText(body.branch_id, 48);
+      const branchScope = resolveConsolidatedOrBranchScope(
+        ctx,
+        requestedBranchId && requestedBranchId !== '*' ? requestedBranchId : undefined
+      );
+      if (requestedBranchId === '*' && branchScope !== '__consolidated__') {
+        throw new GuardError(
+          403,
+          'CONSOLIDATED_SCOPE_REQUIRED',
+          'Only consolidated analytics scope can create a business-wide calendar rule.'
+        );
+      }
+      const branchId =
+        requestedBranchId === '*' || branchScope === '__consolidated__' ? '*' : branchScope;
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, ctx.business_id, businessId, branchId, 'calendar-rule:create');
       const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -887,10 +1035,6 @@ export const analyticsModule: WorkerModule = {
         body.weight !== undefined && Number.isFinite(Number(body.weight))
           ? Math.max(0.1, Math.min(5, Number(body.weight)))
           : 1.0;
-      const branchId =
-        typeof body.branch_id === 'string' && body.branch_id.trim()
-          ? resolveBranchId(ctx, body.branch_id)
-          : '*';
       const notes = cleanText(body.notes, 240) || null;
       const nowIso = new Date().toISOString();
       const ruleId = nextId('fcal');

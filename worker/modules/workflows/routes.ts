@@ -84,10 +84,7 @@ export const workflowsModule: WorkerModule = {
       requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
 
       const workflowCode = cleanText(body.workflow_code, 64)?.toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
       const name = cleanText(body.name, 140);
@@ -111,6 +108,7 @@ export const workflowsModule: WorkerModule = {
       }
 
       const branchId = cleanText(body.branch_id, 48) || '*';
+      if (branchId !== '*') resolveBranchId(ctx, branchId);
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
@@ -120,9 +118,28 @@ export const workflowsModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_DATE', 'effective_to must be YYYY-MM-DD.');
       }
 
+      const idempotencyKey = `${branchId}:workflows:definitions:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const workflowId = cleanText(body.id, 64) || nextId('wf');
+      const existingWorkflow = await env.DB.prepare(
+        'SELECT business_id, workflow_code FROM workflow_definitions WHERE id = ? LIMIT 1'
+      ).bind(workflowId).first<{ business_id: string; workflow_code: string }>();
+      if (existingWorkflow && existingWorkflow.business_id !== businessId) {
+        throw new GuardError(409, 'WORKFLOW_ID_CONFLICT', 'Workflow ID already belongs to another business.');
+      }
+      if (existingWorkflow && existingWorkflow.workflow_code !== workflowCode) {
+        throw new GuardError(409, 'WORKFLOW_IDENTITY_CONFLICT', 'Workflow ID is already assigned to a different workflow code.');
+      }
+      const workflowCodeConflict = await env.DB.prepare(
+        'SELECT id FROM workflow_definitions WHERE business_id = ? AND workflow_code = ? AND effective_from = ? LIMIT 1'
+      ).bind(businessId, workflowCode, effectiveFrom).first<{ id: string }>();
+      if (workflowCodeConflict && workflowCodeConflict.id !== workflowId) {
+        throw new GuardError(409, 'WORKFLOW_CODE_CONFLICT', 'Workflow code already exists for this business and effective date.');
+      }
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === false || body.active === 0 ? 0 : 1;
@@ -166,6 +183,20 @@ export const workflowsModule: WorkerModule = {
           updated_at: nowIso,
         };
       });
+
+      const seenStepNumbers = new Set<number>();
+      for (const step of parsedSteps) {
+        if (seenStepNumbers.has(step.step_no)) {
+          throw new GuardError(400, 'DUPLICATE_STEP_NUMBER', 'Workflow step numbers must be unique.');
+        }
+        seenStepNumbers.add(step.step_no);
+        const existingStep = await env.DB.prepare(
+          'SELECT business_id, workflow_id FROM workflow_steps WHERE id = ? LIMIT 1'
+        ).bind(step.id).first<{ business_id: string; workflow_id: string }>();
+        if (existingStep && (existingStep.business_id !== businessId || existingStep.workflow_id !== workflowId)) {
+          throw new GuardError(409, 'WORKFLOW_STEP_ID_CONFLICT', 'Workflow step ID already belongs to another workflow or business.');
+        }
+      }
 
       const defRecord: WorkflowDefinitionRecord = {
         id: workflowId,
@@ -343,11 +374,11 @@ export const workflowsModule: WorkerModule = {
 
     router.post('/api/v2/workflows/instances', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = `${branchId}:workflows:instances:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
@@ -420,7 +451,10 @@ export const workflowsModule: WorkerModule = {
       requirePermission(ctx, 'purchases.approve');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = extractIdempotencyKey(request, body);
+      const rawIdempotencyKey = extractIdempotencyKey(request, body);
+      const idempotencyKey = rawIdempotencyKey
+        ? `${businessId}:workflows:escalate-due:${rawIdempotencyKey}`
+        : '';
       if (idempotencyKey) {
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });

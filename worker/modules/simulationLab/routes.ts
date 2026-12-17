@@ -291,8 +291,41 @@ async function ensureDefaultSimulationRulesSeeded(
   return reloaded.results || [];
 }
 
+async function scopeSimulationIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchScope: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchScope}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function loadSimulationRulesForScope(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchScope: string
+): Promise<SimulationLabRuleRecord[]> {
+  if (branchScope === '__consolidated__') {
+    return ensureDefaultSimulationRulesSeeded(db, businessId, actorUid);
+  }
+  const res = await db.prepare(
+    `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+            effective_from, effective_to, verification_status, active, note,
+            created_by, created_at, updated_at
+     FROM simulation_lab_rules
+     WHERE business_id = ? AND branch_id IN ('*', ?)
+     ORDER BY effective_from DESC, rule_key ASC
+     LIMIT 150`
+  ).bind(businessId, branchScope).all<SimulationLabRuleRecord>();
+  return res.results || [];
+}
+
 function resolveScopeBranch(ctx: BusinessContext, requestedBranch: unknown): string {
-  return resolveConsolidatedOrBranchScope(ctx, requestedBranch);
+  return resolveConsolidatedOrBranchScope(ctx, requestedBranch, { allowStar: true });
 }
 
 function addDaysIso(isoDate: string, days: number): string {
@@ -424,10 +457,8 @@ export const simulationLabModule: WorkerModule = {
       await ensureSimulationLabSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
-      const rules = await ensureDefaultSimulationRulesSeeded(
-        env.DB,
-        businessId,
-        effectiveActorUid(ctx)
+      const rules = await loadSimulationRulesForScope(
+        env.DB, businessId, effectiveActorUid(ctx), branchScope
       );
       const policy = resolveSimulationPolicyBundle(rules, {
         business_id: businessId,
@@ -443,18 +474,13 @@ export const simulationLabModule: WorkerModule = {
       await ensureSimulationLabSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? (resolveScopeBranch(ctx, rawBranch), '*')
-          : resolveBranchId(ctx, rawBranch);
+      const branchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as SimulationRuleKey;
       if (!(ruleKey in RULE_UNIT_MAP)) {
@@ -471,6 +497,11 @@ export const simulationLabModule: WorkerModule = {
           ? Math.max(-30000, Math.min(0, rawVal))
           : Math.max(0, rawVal);
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
+      const idempotencyKey = await scopeSimulationIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
       const effectiveTo = cleanText(body.effective_to, 10);
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -509,7 +540,10 @@ export const simulationLabModule: WorkerModule = {
       );
 
       await runBatches(env.DB, [stmt]);
-      const rules = await ensureDefaultSimulationRulesSeeded(env.DB, businessId, actor);
+      const allRules = await ensureDefaultSimulationRulesSeeded(env.DB, businessId, actor);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
       const policy = resolveSimulationPolicyBundle(rules, {
         business_id: businessId,
         branch_id: branchId === '*' ? 'main' : branchId,
@@ -556,7 +590,7 @@ export const simulationLabModule: WorkerModule = {
       const historyFrom = addDaysIso(asOfDate, -90);
       const actor = effectiveActorUid(ctx);
 
-      const rules = await ensureDefaultSimulationRulesSeeded(env.DB, businessId, actor);
+      const rules = await loadSimulationRulesForScope(env.DB, businessId, actor, branchScope);
       const policy = resolveSimulationPolicyBundle(rules, {
         business_id: businessId,
         branch_id: singleBranch || 'main',
@@ -602,12 +636,17 @@ export const simulationLabModule: WorkerModule = {
           .first<{ presentation_currency: string }>()
           .catch(() => null),
 
-        env.DB.prepare(
-          `SELECT id, code, name, is_default FROM branches
-           WHERE business_id = ? AND active = 1
-           ORDER BY is_default DESC, name ASC LIMIT 50`
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1`
+            ).bind(businessId, singleBranch)
+          : env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND active = 1
+               ORDER BY is_default DESC, name ASC LIMIT 50`
+            ).bind(businessId)
         )
-          .bind(businessId)
           .all<{ id: string; code: string; name: string; is_default: number }>()
           .catch(() => ({ results: [] })),
 
@@ -1225,7 +1264,7 @@ export const simulationLabModule: WorkerModule = {
       await ensureSimulationLabSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawTwin = body.twin as BusinessDigitalTwin | undefined;
@@ -1240,9 +1279,12 @@ export const simulationLabModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, body.branch_id ?? rawTwin.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
+      const sanitized = sanitizeDigitalTwin(rawTwin, businessId, branchScope);
+      const idempotencyKey = await scopeSimulationIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'twin:save'
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
-      const sanitized = sanitizeDigitalTwin(rawTwin, businessId, branchScope);
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
       const twinId = `twin_${businessId}_${branchScope}`;
@@ -1311,9 +1353,8 @@ export const simulationLabModule: WorkerModule = {
     router.get('/api/v2/simulation-lab/scenarios', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchScope = url.searchParams.get('branch_id')
-        ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
-        : (resolveScopeBranch(ctx, null), null);
+      const resolvedScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      const branchScope = resolvedScope === '__consolidated__' ? null : resolvedScope;
       requirePermission(ctx, 'reports.view', branchScope && branchScope !== '__consolidated__' ? branchScope : undefined);
       await ensureSimulationLabSchema(env.DB, env);
 
@@ -1386,7 +1427,7 @@ export const simulationLabModule: WorkerModule = {
       await ensureSimulationLabSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const name = cleanText(body.name, 120);
@@ -1401,8 +1442,6 @@ export const simulationLabModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
       const seed = Math.trunc(Number(body.seed ?? 20260401)) || 20260401;
       const runCount = Math.max(50, Math.min(20000, Math.round(Number(body.run_count || 5000))));
       const horizonDays = Math.max(7, Math.min(365, Math.round(Number(body.horizon_days || 90))));
@@ -1426,6 +1465,18 @@ export const simulationLabModule: WorkerModule = {
           'Levers, digital twin snapshot, and computed baseline/scenario distributions are required.'
         );
       }
+      if (twinSnapshot.business_id !== businessId || twinSnapshot.branch_id !== branchScope) {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          'Simulation twin snapshots must belong to the selected business and branch scope.'
+        );
+      }
+      const idempotencyKey = await scopeSimulationIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'scenarios:create'
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
 
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1532,15 +1583,17 @@ export const simulationLabModule: WorkerModule = {
       if (!existing) {
         throw new GuardError(404, 'NOT_FOUND', 'Simulation scenario not found.');
       }
+      const branchScope = resolveScopeBranch(ctx, existing.branch_id);
       requirePermission(
         ctx,
         'reports.view',
-        existing.branch_id && existing.branch_id !== '*' && existing.branch_id !== '__consolidated__'
-          ? existing.branch_id
-          : undefined
+        branchScope === '__consolidated__' ? undefined : branchScope
       );
 
-      const idemKey = extractIdempotencyKey(request, {});
+      const rawIdemKey = extractIdempotencyKey(request, {});
+      const idemKey = rawIdemKey
+        ? await scopeSimulationIdempotencyKey(rawIdemKey, businessId, branchScope, 'scenarios:delete', scenarioId)
+        : null;
       if (idemKey) {
         const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
         if (replay) return jsonResponse(replay, 200);
@@ -1549,10 +1602,9 @@ export const simulationLabModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const responsePayload = { ok: true, deleted_id: scenarioId };
       const stmts: D1Statement[] = [
-        env.DB.prepare(`DELETE FROM simulation_scenarios WHERE id = ? AND business_id = ?`).bind(
-          scenarioId,
-          businessId
-        ),
+        env.DB.prepare(
+          `DELETE FROM simulation_scenarios WHERE id = ? AND business_id = ? AND branch_id = ?`
+        ).bind(scenarioId, businessId, existing.branch_id),
       ];
       if (idemKey) {
         stmts.push(

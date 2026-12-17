@@ -573,6 +573,91 @@ test('Worker API enforces tenancy/idempotency, evaluates price alerts via D1 job
     )
     .run(nowIso, nowIso, nowIso, nowIso, nowIso, nowIso);
 
+  // Resource authorization: price rules must remain isolated by tenant, branch and idempotency scope.
+  const sellerProfileRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+    .get('seller_a') as { vendor_profile: string };
+  const sellerProfile = JSON.parse(sellerProfileRow.vendor_profile) as Record<string, unknown>;
+  sellerProfile.branch_ids = ['main', 'branch_b'];
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+    .run(JSON.stringify(sellerProfile), 'seller_a');
+  sqlite.prepare(`
+    INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES ('seller_a', 'branch_b', 'ent_seller_a', 'BR-B', 'Branch B', 0, 1, ?, ?)
+  `).run(nowIso, nowIso);
+
+  const mainRuleWrite = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/rules',
+    token: 'tok_a',
+    idempotencyKey: 'shared-price-rule-key',
+    body: {
+      branch_id: 'main',
+      rule_key: 'FRESHNESS_LIVE_MAX_HOURS',
+      value_int: 36,
+      unit: 'hours',
+      effective_from: '2026-12-01',
+    },
+  });
+  const branchBRuleWrite = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/rules',
+    token: 'tok_a',
+    idempotencyKey: 'shared-price-rule-key',
+    body: {
+      branch_id: 'branch_b',
+      rule_key: 'FRESHNESS_LIVE_MAX_HOURS',
+      value_int: 48,
+      unit: 'hours',
+      effective_from: '2026-12-01',
+    },
+  });
+  assert.equal(mainRuleWrite.status, 201, JSON.stringify(mainRuleWrite.data));
+  assert.equal(branchBRuleWrite.status, 201, JSON.stringify(branchBRuleWrite.data));
+  const priceRuleRows = sqlite.prepare(
+    `SELECT branch_id, value_int FROM price_intelligence_rules
+     WHERE business_id = 'seller_a' AND rule_key = 'FRESHNESS_LIVE_MAX_HOURS'
+       AND effective_from = '2026-12-01' ORDER BY branch_id`
+  ).all() as Array<{ branch_id: string; value_int: number }>;
+  assert.deepEqual(priceRuleRows.map((row) => ({ ...row })), [
+    { branch_id: 'branch_b', value_int: 48 },
+    { branch_id: 'main', value_int: 36 },
+  ]);
+
+  const branchBReplay = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/rules',
+    token: 'tok_a',
+    idempotencyKey: 'shared-price-rule-key',
+    body: {
+      branch_id: 'branch_b',
+      rule_key: 'FRESHNESS_LIVE_MAX_HOURS',
+      value_int: 72,
+      unit: 'hours',
+      effective_from: '2026-12-01',
+    },
+  });
+  assert.equal(branchBReplay.status, 200, JSON.stringify(branchBReplay.data));
+  assert.equal(
+    (branchBReplay.data.rule as { value_int: number }).value_int,
+    48,
+    'same-branch replay must return the original result rather than apply a changed payload'
+  );
+  const foreignPriceRule = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/rules',
+    token: 'tok_a',
+    idempotencyKey: 'foreign-price-rule',
+    body: {
+      business_id: 'seller_b',
+      branch_id: 'main',
+      rule_key: 'FRESHNESS_LIVE_MAX_HOURS',
+      value_int: 72,
+      unit: 'hours',
+      effective_from: '2026-12-01',
+    },
+  });
+  assert.equal(foreignPriceRule.status, 403);
+
   // 1. Verify rules read back NEEDS_VERIFICATION
   const rulesRes = await callApi(env, { method: 'GET', path: '/api/v2/price-intelligence/rules' });
   assert.equal(rulesRes.status, 200);

@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -78,6 +79,142 @@ function handleDomainError(err: unknown): never {
     throw new GuardError(err.status, err.code, err.message);
   }
   rethrowDomainError(err);
+}
+
+const EVENTS_BRANCH_TABLES = new Set([
+  'event_policy_rules', 'erp_events', 'event_ticket_categories', 'event_ticket_orders',
+  'event_qr_tickets', 'event_guests', 'event_sponsors', 'event_vendors',
+  'event_budget_lines', 'event_expenses', 'event_refunds', 'event_promo_campaigns',
+]);
+
+const EVENTS_PARENT_LINKS: Record<string, Array<[string, string, string]>> = {
+  event_ticket_categories: [['erp_events', 'event_id', 'Event']],
+  event_ticket_orders: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_ticket_categories', 'category_id', 'Ticket category'],
+    ['event_promo_campaigns', 'promo_campaign_id', 'Promotion campaign'],
+  ],
+  event_qr_tickets: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_ticket_categories', 'category_id', 'Ticket category'],
+    ['event_ticket_orders', 'order_id', 'Ticket order'],
+  ],
+  event_guests: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_qr_tickets', 'ticket_id', 'QR ticket'],
+  ],
+  event_sponsors: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_promo_campaigns', 'promo_campaign_id', 'Promotion campaign'],
+  ],
+  event_vendors: [['erp_events', 'event_id', 'Event']],
+  event_budget_lines: [['erp_events', 'event_id', 'Event']],
+  event_expenses: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_budget_lines', 'budget_line_id', 'Budget line'],
+    ['event_vendors', 'vendor_id', 'Vendor'],
+  ],
+  event_refunds: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_ticket_orders', 'order_id', 'Ticket order'],
+    ['event_qr_tickets', 'ticket_id', 'QR ticket'],
+  ],
+  event_promo_campaigns: [['erp_events', 'event_id', 'Event']],
+};
+
+async function assertEventsResourceBranch(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  resourceId: string | null | undefined,
+  branchId: string,
+  label: string,
+  visited = new Set<string>(),
+  mustExist = false
+): Promise<void> {
+  if (!resourceId) return;
+  if (!EVENTS_BRANCH_TABLES.has(table)) {
+    throw new GuardError(500, 'INVALID_RESOURCE_TABLE', 'Unsupported Events ERP resource table.');
+  }
+  const visitKey = `${table}:${resourceId}`;
+  if (visited.has(visitKey)) return;
+  visited.add(visitKey);
+  const row = await db
+    .prepare(`SELECT * FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<Record<string, unknown>>();
+  if (!row) {
+    if (mustExist) throw new GuardError(404, 'RESOURCE_NOT_FOUND', `${label} not found.`);
+    return;
+  }
+  if (String(row.branch_id || 'main') !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', `${label} belongs to another branch.`);
+  }
+  for (const [parentTable, parentColumn, parentLabel] of EVENTS_PARENT_LINKS[table] || []) {
+    const parentId = typeof row[parentColumn] === 'string' ? String(row[parentColumn]) : '';
+    if (parentId) {
+      await assertEventsResourceBranch(
+        db, businessId, parentTable, parentId, branchId, parentLabel, visited, true
+      );
+    }
+  }
+}
+
+function resolveEventsBranchId(
+  ctx: Parameters<typeof resolveBranchId>[0],
+  storedBranchId: string,
+  requestedBranchId?: unknown
+): string {
+  const resolved = resolveBranchId(ctx, requestedBranchId || storedBranchId);
+  if (resolved !== storedBranchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Event resource belongs to another branch.');
+  }
+  return resolved;
+}
+
+async function getEventsResourceBranchId(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  resourceId: string,
+  label: string
+): Promise<string> {
+  if (!EVENTS_BRANCH_TABLES.has(table)) {
+    throw new GuardError(500, 'INVALID_RESOURCE_TABLE', 'Unsupported Events ERP resource table.');
+  }
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<{ branch_id: string | null }>();
+  if (!row) throw new GuardError(404, 'RESOURCE_NOT_FOUND', `${label} not found.`);
+  return String(row.branch_id || 'main');
+}
+
+async function resolveEventsEventBranchId(
+  db: Env['DB'],
+  ctx: Parameters<typeof resolveBranchId>[0],
+  businessId: string,
+  eventId: string,
+  requestedBranchId?: unknown
+): Promise<string> {
+  const storedBranchId = await getEventsResourceBranchId(db, businessId, 'erp_events', eventId, 'Event');
+  return resolveEventsBranchId(ctx, storedBranchId, requestedBranchId);
+}
+
+function scopeEventsIdempotencyKey(branchId: string, operation: string, key: string): string {
+  return `events-erp:${branchId}:${operation}:${key}`;
+}
+
+async function assertConsumerEventOwnership(
+  db: Env['DB'],
+  ownerUid: string,
+  consumerEventId: string | null | undefined
+): Promise<void> {
+  if (!consumerEventId) return;
+  const row = await db.prepare('SELECT id FROM events WHERE owner_uid = ? AND id = ? LIMIT 1')
+    .bind(ownerUid, consumerEventId)
+    .first<{ id: string }>();
+  if (!row) throw new GuardError(404, 'CONSUMER_EVENT_NOT_FOUND', 'Linked consumer event not found.');
 }
 
 const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set(['cash', 'mpesa', 'bank', 'credit']);
@@ -148,18 +285,19 @@ async function ensureEventCoaAccounts(db: Env['DB'], businessId: string): Promis
 async function ensureEventPolicySeeds(
   db: Env['DB'],
   businessId: string,
-  actorUid: string
+  actorUid: string,
+  branchId?: string
 ): Promise<EventPolicyRuleRecord[]> {
   const existing = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, text_value, unit,
               effective_from, effective_to, verification_status, notes, created_by, created_at, updated_at
        FROM event_policy_rules
-       WHERE business_id = ?
+       WHERE business_id = ?${branchId ? " AND branch_id IN (?, 'main')" : ''}
        ORDER BY effective_from DESC
        LIMIT 60`
     )
-    .bind(businessId)
+    .bind(...(branchId ? [businessId, branchId] : [businessId]))
     .all<EventPolicyRuleRecord>()
     .catch(() => ({ results: [] as EventPolicyRuleRecord[] }));
 
@@ -200,7 +338,7 @@ async function ensureEventPolicySeeds(
        ORDER BY effective_from DESC
        LIMIT 60`
     )
-    .bind(businessId)
+    .bind(...(branchId ? [businessId, branchId] : [businessId]))
     .all<EventPolicyRuleRecord>()
     .catch(() => ({ results: [] as EventPolicyRuleRecord[] }));
   return reloaded.results || [];
@@ -219,9 +357,9 @@ async function loadTaxRules(db: Env['DB']): Promise<TaxRateRuleRow[]> {
   return res.results || [];
 }
 
-async function loadEventsPolicyAndTax(db: Env['DB'], businessId: string, actorUid: string) {
+async function loadEventsPolicyAndTax(db: Env['DB'], businessId: string, actorUid: string, branchId?: string) {
   const [policies, taxRules] = await Promise.all([
-    ensureEventPolicySeeds(db, businessId, actorUid),
+    ensureEventPolicySeeds(db, businessId, actorUid, branchId),
     loadTaxRules(db),
   ]);
   return { policies, taxRules };
@@ -241,7 +379,7 @@ async function syncConsumerEventMetrics(
 ): Promise<void> {
   const evt = await db
     .prepare(
-      'SELECT id, consumer_event_id, capacity, budget_minor FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+      'SELECT id, consumer_event_id, capacity, budget_minor, branch_id FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
     )
     .bind(businessId, eventId)
     .first<{
@@ -249,6 +387,7 @@ async function syncConsumerEventMetrics(
       consumer_event_id: string | null;
       capacity: number;
       budget_minor: number;
+      branch_id: string;
     }>()
     .catch(() => null);
   if (!evt || !evt.consumer_event_id) return;
@@ -261,9 +400,9 @@ async function syncConsumerEventMetrics(
            COALESCE(SUM(sold_count), 0) AS total_sold,
            MIN(CASE WHEN active = 1 THEN price_minor END) AS min_price_minor
          FROM event_ticket_categories
-         WHERE business_id = ? AND event_id = ?`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ?`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ active_cap: number; total_sold: number; min_price_minor: number | null }>()
       .catch(() => null),
     db
@@ -272,36 +411,36 @@ async function syncConsumerEventMetrics(
            COALESCE(SUM(net_minor), 0) AS total_net,
            COALESCE(SUM(CASE WHEN vendor_id IS NOT NULL AND vendor_id != '' THEN net_minor ELSE 0 END), 0) AS vendor_expensed
          FROM event_expenses
-         WHERE business_id = ? AND event_id = ? AND status != 'VOID'`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ? AND status != 'VOID'`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ total_net: number; vendor_expensed: number }>()
       .catch(() => null),
     db
       .prepare(
         `SELECT COALESCE(SUM(contracted_minor), 0) AS contracted
          FROM event_vendors
-         WHERE business_id = ? AND event_id = ?`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ?`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ contracted: number }>()
       .catch(() => null),
     db
       .prepare(
         `SELECT COALESCE(SUM(spend_minor + CASE WHEN boost_status = 'FEATURED' THEN boost_fee_minor ELSE 0 END), 0) AS total_spend
          FROM event_promo_campaigns
-         WHERE business_id = ? AND event_id = ?`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ?`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ total_spend: number }>()
       .catch(() => null),
     db
       .prepare(
         `SELECT COUNT(*) AS cnt
          FROM event_ticket_orders
-         WHERE business_id = ? AND event_id = ?`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ?`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ cnt: number }>()
       .catch(() => null),
   ]);
@@ -360,9 +499,13 @@ export const eventsErpModule: WorkerModule = {
     // -----------------------------------------------------------------------
     router.get('/api/v2/events-erp/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? undefined : scope;
+      requirePermission(ctx, 'reports.view', branchId);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const actorUid = effectiveActorUid(ctx);
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
+      const scopedArgs = branchId ? [businessId, branchId] : [businessId];
       await ensureEventCoaAccounts(env.DB, businessId);
 
       const [
@@ -382,125 +525,125 @@ export const eventsErpModule: WorkerModule = {
         branchesRes,
         consumerEventsRes,
       ] = await Promise.all([
-        loadEventsPolicyAndTax(env.DB, businessId, actorUid),
+        loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
         env.DB.prepare(
           `SELECT * FROM erp_events
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY event_date DESC, updated_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<ErpEventRecord>()
           .catch(() => ({ results: [] as ErpEventRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_ticket_categories
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY sort_order ASC, created_at ASC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventTicketCategoryRecord>()
           .catch(() => ({ results: [] as EventTicketCategoryRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_ticket_orders
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventTicketOrderRecord>()
           .catch(() => ({ results: [] as EventTicketOrderRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_qr_tickets
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY issued_at DESC
            LIMIT 500`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventQrTicketRecord>()
           .catch(() => ({ results: [] as EventQrTicketRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_guests
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY full_name ASC
            LIMIT 300`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventGuestRecord>()
           .catch(() => ({ results: [] as EventGuestRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_sponsors
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventSponsorRecord>()
           .catch(() => ({ results: [] as EventSponsorRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_vendors
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventVendorRecord>()
           .catch(() => ({ results: [] as EventVendorRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_budget_lines
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY category ASC, line_name ASC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventBudgetLineRecord>()
           .catch(() => ({ results: [] as EventBudgetLineRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_expenses
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY expense_date DESC, created_at DESC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventExpenseRecord>()
           .catch(() => ({ results: [] as EventExpenseRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_refunds
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventRefundRecord>()
           .catch(() => ({ results: [] as EventRefundRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_promo_campaigns
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventPromoCampaignRecord>()
           .catch(() => ({ results: [] as EventPromoCampaignRecord[] })),
         env.DB.prepare(
           `SELECT id, title, source_account_code, recognition_account_code,
                   total_minor, recognized_minor, next_release_date, status
            FROM accounting_schedules
-           WHERE business_id = ? AND schedule_type = 'DEFERRED_REVENUE'
+           WHERE business_id = ? AND schedule_type = 'DEFERRED_REVENUE'${branchId ? ' AND branch_id = ?' : ''}
            ORDER BY next_release_date ASC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventDeferredScheduleSummary>()
           .catch(() => ({ results: [] as EventDeferredScheduleSummary[] })),
         env.DB.prepare(
           `SELECT id, name, code AS branch_code
            FROM branches
-           WHERE business_id = ? AND active = 1
+           WHERE business_id = ? AND active = 1${branchId ? ' AND id = ?' : ''}
            ORDER BY is_default DESC, name ASC
            LIMIT 30`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<{ id: string; name: string; branch_code?: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; name: string; branch_code?: string }> })),
         env.DB.prepare(
@@ -509,11 +652,11 @@ export const eventsErpModule: WorkerModule = {
                   tickets_sold, setup_cost_kes, description, organizer_name,
                   is_featured, mpesa_receipt, created, updated
            FROM events
-           WHERE owner_uid = ?
+           WHERE owner_uid = ?${branchId ? ' AND id IN (SELECT consumer_event_id FROM erp_events WHERE business_id = ? AND branch_id = ?)' : ''}
            ORDER BY event_date DESC
            LIMIT 50`
         )
-          .bind(ctx.uid)
+          .bind(...(branchId ? [ctx.uid, businessId, branchId] : [ctx.uid]))
           .all<{
             id: string;
             owner_uid: string;
@@ -611,9 +754,9 @@ export const eventsErpModule: WorkerModule = {
       // Auto-materialize any events published via "Publish Event & Seats" (/api/events)
       // into erp_events + a default sellable ticket category so tickets can be sold immediately.
       const nowIso = new Date().toISOString();
-      const legalEntityId = resolveLegalEntityId(ctx, 'main');
+      const legalEntityId = resolveLegalEntityId(ctx, branchId || 'main');
       const defaultTicketTaxPol = resolveEffectiveEventPolicy(policyTax.policies, {
-        branch_id: 'main',
+        branch_id: branchId || 'main',
         rule_key: 'DEFAULT_TICKET_TAX_TY_CD',
         as_of_date: nowIso.slice(0, 10),
       });
@@ -629,7 +772,7 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const materializeStmts: D1Statement[] = [];
-      for (const ce of consumerEventsRes.results || []) {
+      for (const ce of (branchId ? [] : consumerEventsRes.results || [])) {
         if (erpByConsumerId.has(ce.id)) continue;
         const cleanSlug = ce.id.replace(/^evt_/, '').replace(/[^a-zA-Z0-9_-]/g, '');
         const newEventId = `eevt_${cleanSlug || ce.id}`;
@@ -790,6 +933,7 @@ export const eventsErpModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
+        branch_id: branchId || '__consolidated__',
         policies: policyTax.policies,
         tax_rules: policyTax.taxRules,
         events,
@@ -818,7 +962,8 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'policies', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'event_policy_rules', cleanText(body.id, 64), branchId, 'Event policy');
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -910,9 +1055,22 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = cleanText(body.id, 64)
+        ? await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.id, 64) as string, body.branch_id)
+        : resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'events', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.id, 64), branchId, 'Event', new Set(), true);
+      await assertConsumerEventOwnership(env.DB, ctx.uid, cleanText(body.consumer_event_id, 64));
+      const existingEventIdForLink = cleanText(body.id, 64);
+      if (existingEventIdForLink) {
+        const existingConsumerLink = await env.DB.prepare(
+          'SELECT consumer_event_id FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, existingEventIdForLink).first<{ consumer_event_id: string | null }>();
+        if (existingConsumerLink?.consumer_event_id) {
+          await assertConsumerEventOwnership(env.DB, ctx.uid, existingConsumerLink.consumer_event_id);
+        }
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -931,13 +1089,13 @@ export const eventsErpModule: WorkerModule = {
       const [existing, policyTax] = await Promise.all([
         existingId
           ? env.DB.prepare(
-              'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+              'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
             )
-              .bind(businessId, existingId)
+              .bind(businessId, branchId, existingId)
               .first<ErpEventRecord>()
               .catch(() => null)
           : Promise.resolve(null),
-        loadEventsPolicyAndTax(env.DB, businessId, effectiveActorUid(ctx)),
+        loadEventsPolicyAndTax(env.DB, businessId, effectiveActorUid(ctx), branchId),
       ]);
 
       const eventId = existing ? existing.id : existingId || nextId('eevt');
@@ -991,9 +1149,9 @@ export const eventsErpModule: WorkerModule = {
 
       const existingCatsAgg = existing
         ? await env.DB.prepare(
-            'SELECT COUNT(*) AS cnt FROM event_ticket_categories WHERE business_id = ? AND event_id = ?'
+            'SELECT COUNT(*) AS cnt FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND event_id = ?'
           )
-            .bind(businessId, eventId)
+            .bind(businessId, branchId, eventId)
             .first<{ cnt: number }>()
             .catch(() => ({ cnt: 0 }))
         : { cnt: 0 };
@@ -1103,7 +1261,8 @@ export const eventsErpModule: WorkerModule = {
               description = excluded.description,
               organizer_name = excluded.organizer_name,
               updated = excluded.updated,
-              expires_at = excluded.expires_at`
+              expires_at = excluded.expires_at
+            WHERE events.owner_uid = excluded.owner_uid`
           ).bind(
             consumerEventId,
             ctx.uid,
@@ -1265,9 +1424,20 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.event_id, 64) || '', body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'ticket-categories', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_categories', cleanText(body.id, 64), branchId, 'Ticket category', new Set(), true);
+      const existingCategoryId = cleanText(body.id, 64);
+      if (existingCategoryId) {
+        const existingCategoryLink = await env.DB.prepare(
+          'SELECT event_id FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, existingCategoryId).first<{ event_id: string }>();
+        if (existingCategoryLink && existingCategoryLink.event_id !== cleanText(body.event_id, 64)) {
+          throw new GuardError(403, 'FORBIDDEN', 'Ticket category cannot be moved to another event.');
+        }
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1278,16 +1448,16 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) {
         throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
       }
 
       const actorUid = effectiveActorUid(ctx);
-      const { policies } = await loadEventsPolicyAndTax(env.DB, businessId, actorUid);
+      const { policies } = await loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId);
       const nowIso = new Date().toISOString();
       const defaultTaxPolicy = resolveEffectiveEventPolicy(policies, {
         branch_id: branchId,
@@ -1299,9 +1469,9 @@ export const eventsErpModule: WorkerModule = {
       const existingId = cleanText(body.id, 64);
       const existing = existingId
         ? await env.DB.prepare(
-            'SELECT * FROM event_ticket_categories WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT * FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
           )
-            .bind(businessId, existingId)
+            .bind(businessId, branchId, existingId)
             .first<EventTicketCategoryRecord>()
             .catch(() => null)
         : null;
@@ -1417,9 +1587,9 @@ export const eventsErpModule: WorkerModule = {
         const catStats = await env.DB.prepare(
           `SELECT COALESCE(SUM(capacity), 0) AS total_cap
            FROM event_ticket_categories
-           WHERE business_id = ? AND event_id = ? AND active = 1`
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND active = 1`
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .first<{ total_cap: number }>()
           .catch(() => null);
         const totalCap = Math.max(0, Number(catStats?.total_cap || 0));
@@ -1428,9 +1598,9 @@ export const eventsErpModule: WorkerModule = {
            SET capacity = CASE WHEN ? > capacity OR capacity = 0 THEN ? ELSE capacity END,
                status = CASE WHEN status IN ('DRAFT', 'PUBLISHED') THEN 'ON_SALE' ELSE status END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         )
-          .bind(totalCap, totalCap, nowIso, businessId, eventId)
+          .bind(totalCap, totalCap, nowIso, businessId, branchId, eventId)
           .run()
           .catch(() => undefined);
       }
@@ -1446,9 +1616,23 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.event_id, 64) || '', body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'orders', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_categories', cleanText(body.category_id, 64), branchId, 'Ticket category', new Set(), true);
+      const categoryLink = await env.DB.prepare(
+        'SELECT id FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, branchId, cleanText(body.event_id, 64), cleanText(body.category_id, 64)).first<{ id: string }>();
+      if (!categoryLink) throw new GuardError(404, 'CATEGORY_NOT_FOUND', 'Ticket category does not belong to this event.');
+      await assertEventsResourceBranch(env.DB, businessId, 'event_promo_campaigns', cleanText(body.promo_campaign_id, 64), branchId, 'Promotion campaign', new Set(), true);
+      const promoCampaignId = cleanText(body.promo_campaign_id, 64);
+      if (promoCampaignId) {
+        const campaignLink = await env.DB.prepare(
+          'SELECT id FROM event_promo_campaigns WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), promoCampaignId).first<{ id: string }>();
+        if (!campaignLink) throw new GuardError(404, 'CAMPAIGN_NOT_FOUND', 'Promotion campaign does not belong to this event.');
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1466,15 +1650,15 @@ export const eventsErpModule: WorkerModule = {
 
       const actorUid = effectiveActorUid(ctx);
       const [evt, cat, policyTax] = await Promise.all([
-        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, eventId)
+        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, eventId)
           .first<ErpEventRecord>(),
         env.DB.prepare(
-          'SELECT * FROM event_ticket_categories WHERE business_id = ? AND event_id = ? AND id = ? LIMIT 1'
+          'SELECT * FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
         )
-          .bind(businessId, eventId, categoryId)
+          .bind(businessId, branchId, eventId, categoryId)
           .first<EventTicketCategoryRecord>(),
-        loadEventsPolicyAndTax(env.DB, businessId, actorUid),
+        loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
 
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
@@ -1495,9 +1679,9 @@ export const eventsErpModule: WorkerModule = {
         const soldAgg = await env.DB.prepare(
           `SELECT COALESCE(SUM(sold_count), 0) AS total_sold
            FROM event_ticket_categories
-           WHERE business_id = ? AND event_id = ?`
+           WHERE business_id = ? AND branch_id = ? AND event_id = ?`
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .first<{ total_sold: number }>()
           .catch(() => ({ total_sold: 0 }));
         const totalSold = Number(soldAgg?.total_sold || 0);
@@ -1515,18 +1699,18 @@ export const eventsErpModule: WorkerModule = {
       if (promoCodeInput) {
         promoCampaign = await env.DB.prepare(
           `SELECT * FROM event_promo_campaigns
-           WHERE business_id = ? AND event_id = ? AND UPPER(promo_code) = ? AND status = 'ACTIVE'
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND UPPER(promo_code) = ? AND status = 'ACTIVE'
            LIMIT 1`
         )
-          .bind(businessId, eventId, promoCodeInput)
+          .bind(businessId, branchId, eventId, promoCodeInput)
           .first<EventPromoCampaignRecord>()
           .catch(() => null);
       } else if (cleanText(body.promo_campaign_id, 64)) {
         promoCampaign = await env.DB.prepare(
           `SELECT * FROM event_promo_campaigns
-           WHERE business_id = ? AND event_id = ? AND id = ? LIMIT 1`
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, eventId, cleanText(body.promo_campaign_id, 64))
+          .bind(businessId, branchId, eventId, cleanText(body.promo_campaign_id, 64))
           .first<EventPromoCampaignRecord>()
           .catch(() => null);
       }
@@ -1824,8 +2008,8 @@ export const eventsErpModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE event_ticket_categories
            SET sold_count = sold_count + ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(qty, nowIso, businessId, categoryId)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(qty, nowIso, businessId, branchId, categoryId)
       );
 
       if (promoCampaign) {
@@ -1835,8 +2019,8 @@ export const eventsErpModule: WorkerModule = {
              SET attributed_orders = attributed_orders + 1,
                  attributed_revenue_minor = attributed_revenue_minor + ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(pricing.total_minor, nowIso, businessId, promoCampaign.id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(pricing.total_minor, nowIso, businessId, branchId, promoCampaign.id)
         );
       }
 
@@ -1882,16 +2066,46 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const storedBranchId = await getEventsResourceBranchId(env.DB, businessId, 'erp_events', params.id, 'Event');
+      const branchId = resolveEventsBranchId(ctx, storedBranchId, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', params.id, branchId, 'Event', new Set(), true);
+      const preflightEvent = await env.DB.prepare(
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, branchId, params.id).first<ErpEventRecord>();
+      if (!preflightEvent) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+      const [preflightOrderSchedules, preflightSponsorSchedules] = await Promise.all([
+        env.DB.prepare(
+          'SELECT id, schedule_id FROM event_ticket_orders WHERE business_id = ? AND branch_id = ? AND event_id = ? AND deferred_status = \'DEFERRED\' AND schedule_id IS NOT NULL LIMIT 200'
+        ).bind(businessId, branchId, params.id).all<{ id: string; schedule_id: string }>(),
+        env.DB.prepare(
+          'SELECT id, schedule_id FROM event_sponsors WHERE business_id = ? AND branch_id = ? AND event_id = ? AND schedule_id IS NOT NULL AND payment_status != \'CANCELLED\' LIMIT 50'
+        ).bind(businessId, branchId, params.id).all<{ id: string; schedule_id: string }>(),
+      ]);
+      for (const row of preflightOrderSchedules.results || []) {
+        await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_orders', row.id, branchId, 'Ticket order', new Set(), true);
+        const schedule = await env.DB.prepare(
+          'SELECT id FROM accounting_schedules WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, row.schedule_id).first<{ id: string }>();
+        if (!schedule) throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Deferred revenue schedule not found in this branch.');
+      }
+      for (const row of preflightSponsorSchedules.results || []) {
+        await assertEventsResourceBranch(env.DB, businessId, 'event_sponsors', row.id, branchId, 'Sponsor', new Set(), true);
+        const schedule = await env.DB.prepare(
+          'SELECT id FROM accounting_schedules WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, row.schedule_id).first<{ id: string }>();
+        if (!schedule) throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Deferred revenue schedule not found in this branch.');
+      }
+
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'recognize-revenue', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const eventId = params.id;
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
@@ -1908,18 +2122,18 @@ export const eventsErpModule: WorkerModule = {
         env.DB.prepare(
           `SELECT id, schedule_id
            FROM event_ticket_orders
-           WHERE business_id = ? AND event_id = ? AND deferred_status = 'DEFERRED' AND schedule_id IS NOT NULL
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND deferred_status = 'DEFERRED' AND schedule_id IS NOT NULL
            LIMIT 200`
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<{ id: string; schedule_id: string }>(),
         env.DB.prepare(
           `SELECT id, schedule_id
            FROM event_sponsors
-           WHERE business_id = ? AND event_id = ? AND schedule_id IS NOT NULL AND payment_status != 'CANCELLED'
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND schedule_id IS NOT NULL AND payment_status != 'CANCELLED'
            LIMIT 50`
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<{ id: string; schedule_id: string }>(),
       ]);
 
@@ -1956,8 +2170,8 @@ export const eventsErpModule: WorkerModule = {
                      release_journal_id = ?,
                      revenue_recognized_at = ?,
                      updated_at = ?
-                 WHERE business_id = ? AND id = ?`
-              ).bind(item.journal_id || null, nowIso, nowIso, businessId, row.id)
+                 WHERE business_id = ? AND branch_id = ? AND id = ?`
+              ).bind(item.journal_id || null, nowIso, nowIso, businessId, branchId, row.id)
             );
           }
         }
@@ -1990,8 +2204,8 @@ export const eventsErpModule: WorkerModule = {
                recognized_at = COALESCE(recognized_at, ?),
                status = CASE WHEN status IN ('DRAFT','PUBLISHED','ON_SALE','CHECKIN_OPEN') THEN 'COMPLETED' ELSE status END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nowIso, nowIso, businessId, eventId)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nowIso, nowIso, businessId, branchId, eventId)
       );
 
       const result = {
@@ -2026,25 +2240,29 @@ export const eventsErpModule: WorkerModule = {
       requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const eventId = params.id;
+      const storedBranchId = await getEventsResourceBranchId(env.DB, businessId, 'erp_events', eventId, 'Event');
+      const branchId = resolveEventsBranchId(ctx, storedBranchId, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', eventId, branchId, 'Event', new Set(), true);
 
       const [evt, catsRes, ticketsRes, guestsRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, eventId)
+        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, eventId)
           .first<ErpEventRecord>(),
         env.DB.prepare(
-          'SELECT * FROM event_ticket_categories WHERE business_id = ? AND event_id = ? LIMIT 100'
+          'SELECT * FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND event_id = ? LIMIT 100'
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<EventTicketCategoryRecord>(),
         env.DB.prepare(
-          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND event_id = ? ORDER BY issued_at ASC LIMIT 1000'
+          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? ORDER BY issued_at ASC LIMIT 1000'
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<EventQrTicketRecord>(),
         env.DB.prepare(
-          'SELECT * FROM event_guests WHERE business_id = ? AND event_id = ? ORDER BY full_name ASC LIMIT 500'
+          'SELECT * FROM event_guests WHERE business_id = ? AND branch_id = ? AND event_id = ? ORDER BY full_name ASC LIMIT 500'
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<EventGuestRecord>(),
       ]);
 
@@ -2065,17 +2283,13 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
-      const batchIdemKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, batchIdemKey);
-      if (replay) return jsonResponse(replay);
-
-      const rawScans: OfflineCheckInScanItem[] = Array.isArray(body.scans)
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const parsedScans: OfflineCheckInScanItem[] = Array.isArray(body.scans)
         ? (body.scans as OfflineCheckInScanItem[]).slice(0, 100)
         : body.event_id && body.scan_input
           ? [
               {
-                idempotency_key: batchIdemKey,
+                idempotency_key: rawIdempotencyKey,
                 event_id: String(body.event_id),
                 scan_input: String(body.scan_input),
                 scanned_at: cleanText(body.scanned_at, 40) || new Date().toISOString(),
@@ -2085,20 +2299,40 @@ export const eventsErpModule: WorkerModule = {
             ]
           : [];
 
-      if (rawScans.length === 0) {
+      if (parsedScans.length === 0) {
         throw new GuardError(400, 'EMPTY_SCANS', 'Provide scans array or event_id + scan_input.');
       }
+      if (parsedScans.some((scan) => !cleanText(scan.event_id, 64))) {
+        throw new GuardError(400, 'INVALID_SCAN_EVENT', 'Every scan must include an event_id.');
+      }
 
-      const eventIds = [...new Set(rawScans.map((s) => s.event_id))];
+      const eventIds = [...new Set(parsedScans.map((scan) => cleanText(scan.event_id, 64) as string))];
+      if (eventIds.length > 5) {
+        throw new GuardError(400, 'TOO_MANY_EVENTS', 'A check-in batch may contain at most five events.');
+      }
+      const firstEventBranch = await getEventsResourceBranchId(env.DB, businessId, 'erp_events', eventIds[0], 'Event');
+      const branchId = resolveEventsBranchId(ctx, firstEventBranch, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      for (const evtId of eventIds) {
+        await assertEventsResourceBranch(env.DB, businessId, 'erp_events', evtId, branchId, 'Event', new Set(), true);
+      }
+      const batchIdemKey = scopeEventsIdempotencyKey(branchId, 'checkin-sync', rawIdempotencyKey);
+      const rawScans: OfflineCheckInScanItem[] = parsedScans.map((scan) => ({
+        ...scan,
+        event_id: cleanText(scan.event_id, 64) as string,
+        idempotency_key: scopeEventsIdempotencyKey(branchId, 'checkin-scan', scan.idempotency_key || rawIdempotencyKey),
+      }));
+      const replay = await checkIdempotencyReplay(env.DB, businessId, batchIdemKey);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const allTickets: EventQrTicketRecord[] = [];
 
       for (const evtId of eventIds.slice(0, 5)) {
         const res = await env.DB.prepare(
-          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND event_id = ? LIMIT 1000'
+          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? LIMIT 1000'
         )
-          .bind(businessId, evtId)
+          .bind(businessId, branchId, evtId)
           .all<EventQrTicketRecord>();
         allTickets.push(...(res.results || []));
       }
@@ -2120,7 +2354,7 @@ export const eventsErpModule: WorkerModule = {
                    checkin_mode = ?,
                    checkin_idempotency_key = ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ? AND status = 'VALID'`
+               WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'VALID'`
             ).bind(
               tk.checked_in_at || nowIso,
               tk.checked_in_by || actorUid,
@@ -2129,13 +2363,14 @@ export const eventsErpModule: WorkerModule = {
               tk.checkin_idempotency_key || batchIdemKey,
               nowIso,
               businessId,
+              branchId,
               tk.id
             ),
             env.DB.prepare(
               `UPDATE event_guests
                SET checked_in = 1, checked_in_at = COALESCE(checked_in_at, ?), updated_at = ?
-               WHERE business_id = ? AND ticket_id = ?`
-            ).bind(tk.checked_in_at || nowIso, nowIso, businessId, tk.id)
+               WHERE business_id = ? AND branch_id = ? AND event_id = ? AND ticket_id = ?`
+            ).bind(tk.checked_in_at || nowIso, nowIso, businessId, branchId, tk.event_id, tk.id)
           );
         }
       }
@@ -2168,9 +2403,28 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.event_id, 64) || '', body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'guests', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_qr_tickets', cleanText(body.ticket_id, 64), branchId, 'QR ticket', new Set(), true);
+      const requestedTicketId = cleanText(body.ticket_id, 64);
+      if (requestedTicketId) {
+        const ticketLink = await env.DB.prepare(
+          'SELECT id FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), requestedTicketId).first<{ id: string }>();
+        if (!ticketLink) throw new GuardError(404, 'TICKET_NOT_FOUND', 'QR ticket does not belong to this event.');
+      }
+      await assertEventsResourceBranch(env.DB, businessId, 'event_guests', cleanText(body.id, 64), branchId, 'Guest', new Set(), true);
+      const existingGuestId = cleanText(body.id, 64);
+      if (existingGuestId) {
+        const existingGuestLink = await env.DB.prepare(
+          'SELECT event_id FROM event_guests WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, existingGuestId).first<{ event_id: string }>();
+        if (existingGuestLink && existingGuestLink.event_id !== cleanText(body.event_id, 64)) {
+          throw new GuardError(403, 'FORBIDDEN', 'Guest cannot be moved to another event.');
+        }
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2188,9 +2442,9 @@ export const eventsErpModule: WorkerModule = {
       const existingId = cleanText(body.id, 64);
       const existing = existingId
         ? await env.DB.prepare(
-            'SELECT * FROM event_guests WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT * FROM event_guests WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
           )
-            .bind(businessId, existingId)
+            .bind(businessId, branchId, existingId)
             .first<EventGuestRecord>()
             .catch(() => null)
         : null;
@@ -2299,9 +2553,18 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.event_id, 64) || '', body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'sponsors', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_promo_campaigns', cleanText(body.promo_campaign_id, 64), branchId, 'Promotion campaign', new Set(), true);
+      const promoCampaignId = cleanText(body.promo_campaign_id, 64);
+      if (promoCampaignId) {
+        const campaignLink = await env.DB.prepare(
+          'SELECT id FROM event_promo_campaigns WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), promoCampaignId).first<{ id: string }>();
+        if (!campaignLink) throw new GuardError(404, 'CAMPAIGN_NOT_FOUND', 'Promotion campaign does not belong to this event.');
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2312,14 +2575,14 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
       const actorUid = effectiveActorUid(ctx);
-      const { policies } = await loadEventsPolicyAndTax(env.DB, businessId, actorUid);
+      const { policies } = await loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId);
       const nowIso = new Date().toISOString();
       const entryDate = cleanText(body.entry_date, 16) || nowIso.slice(0, 10);
       const legalEntityId = resolveLegalEntityId(ctx, evt.branch_id);
@@ -2544,22 +2807,26 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const storedBranchId = await getEventsResourceBranchId(env.DB, businessId, 'event_sponsors', params.id, 'Sponsor');
+      const branchId = resolveEventsBranchId(ctx, storedBranchId, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_sponsors', params.id, branchId, 'Sponsor', new Set(), true);
+      
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'sponsor-collect', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const sp = await env.DB.prepare(
-        'SELECT * FROM event_sponsors WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_sponsors WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, params.id)
+        .bind(businessId, branchId, params.id)
         .first<EventSponsorRecord>();
       if (!sp) throw new GuardError(404, 'SPONSOR_NOT_FOUND', 'Sponsor not found.');
 
       const evt = await env.DB.prepare(
-        'SELECT id, title FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT id, title FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, sp.event_id)
+        .bind(businessId, branchId, sp.event_id)
         .first<{ id: string; title: string }>();
 
       const addCollectedMinor = Math.max(0, Math.trunc(Number(body.amount_minor || 0)));
@@ -2615,7 +2882,7 @@ export const eventsErpModule: WorkerModule = {
                deliverables_completed_pct = ?,
                receipt_journal_id = COALESCE(?, receipt_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextCollected,
           nextStatus,
@@ -2623,6 +2890,7 @@ export const eventsErpModule: WorkerModule = {
           rcptJournalId,
           nowIso,
           businessId,
+          branchId,
           sp.id
         )
       );
@@ -2657,9 +2925,10 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.event_id, 64) || '', body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'vendors', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2669,9 +2938,9 @@ export const eventsErpModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_VENDOR', 'event_id and vendor_name are required.');
       }
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
@@ -2825,15 +3094,19 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const storedBranchId = await getEventsResourceBranchId(env.DB, businessId, 'event_vendors', params.id, 'Vendor');
+      const branchId = resolveEventsBranchId(ctx, storedBranchId, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_vendors', params.id, branchId, 'Vendor', new Set(), true);
+      
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'vendor-pay', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const vnd = await env.DB.prepare(
-        'SELECT * FROM event_vendors WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_vendors WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, params.id)
+        .bind(businessId, branchId, params.id)
         .first<EventVendorRecord>();
       if (!vnd) throw new GuardError(404, 'VENDOR_NOT_FOUND', 'Vendor not found.');
 
@@ -2887,7 +3160,7 @@ export const eventsErpModule: WorkerModule = {
                delivery_status = ?,
                payment_journal_id = COALESCE(?, payment_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextPaid,
           nextStatus,
@@ -2895,6 +3168,7 @@ export const eventsErpModule: WorkerModule = {
           payJournalId,
           nowIso,
           businessId,
+          branchId,
           vnd.id
         )
       );
@@ -2929,9 +3203,10 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.event_id, 64) || '', body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'budget-lines', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -3005,9 +3280,26 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.event_id, 64) || '', body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'expenses', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_budget_lines', cleanText(body.budget_line_id, 64), branchId, 'Budget line', new Set(), true);
+      const preflightBudgetLineId = cleanText(body.budget_line_id, 64);
+      if (preflightBudgetLineId) {
+        const budgetLink = await env.DB.prepare(
+          'SELECT id FROM event_budget_lines WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), preflightBudgetLineId).first<{ id: string }>();
+        if (!budgetLink) throw new GuardError(404, 'BUDGET_LINE_NOT_FOUND', 'Budget line does not belong to this event.');
+      }
+      await assertEventsResourceBranch(env.DB, businessId, 'event_vendors', cleanText(body.vendor_id, 64), branchId, 'Vendor', new Set(), true);
+      const expenseVendorId = cleanText(body.vendor_id, 64);
+      if (expenseVendorId) {
+        const vendorLink = await env.DB.prepare(
+          'SELECT id FROM event_vendors WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), expenseVendorId).first<{ id: string }>();
+        if (!vendorLink) throw new GuardError(404, 'VENDOR_NOT_FOUND', 'Vendor does not belong to this event.');
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -3025,10 +3317,10 @@ export const eventsErpModule: WorkerModule = {
 
       const actorUid = effectiveActorUid(ctx);
       const [evt, policyTax] = await Promise.all([
-        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, eventId)
+        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, eventId)
           .first<ErpEventRecord>(),
-        loadEventsPolicyAndTax(env.DB, businessId, actorUid),
+        loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
@@ -3194,8 +3486,8 @@ export const eventsErpModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE event_budget_lines
              SET actual_minor = actual_minor + ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(pricing.total_minor, nowIso, businessId, budgetLineId)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(pricing.total_minor, nowIso, businessId, branchId, budgetLineId)
         );
       }
 
@@ -3236,15 +3528,19 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'ledger.post');
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const storedBranchId = await getEventsResourceBranchId(env.DB, businessId, 'event_expenses', params.id, 'Event expense');
+      const branchId = resolveEventsBranchId(ctx, storedBranchId, body.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_expenses', params.id, branchId, 'Event expense', new Set(), true);
+      
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'expense-settle', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const exp = await env.DB.prepare(
-        'SELECT * FROM event_expenses WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_expenses WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, params.id)
+        .bind(businessId, branchId, params.id)
         .first<EventExpenseRecord>();
       if (!exp) throw new GuardError(404, 'EXPENSE_NOT_FOUND', 'Event expense not found.');
       if (exp.status === 'VOID') {
@@ -3255,9 +3551,9 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const evt = await env.DB.prepare(
-        'SELECT id, title, branch_id FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT id, title, branch_id FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, exp.event_id)
+        .bind(businessId, branchId, exp.event_id)
         .first<{ id: string; title: string; branch_id: string }>();
 
       const settleMethod = parsePaymentMethod(body.payment_method, 'mpesa');
@@ -3306,7 +3602,7 @@ export const eventsErpModule: WorkerModule = {
                settlement_method = ?,
                payment_reference = COALESCE(?, payment_reference),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nowIso,
           settlementJournalId,
@@ -3314,6 +3610,7 @@ export const eventsErpModule: WorkerModule = {
           paymentRef,
           nowIso,
           businessId,
+          branchId,
           exp.id
         )
       );
@@ -3351,45 +3648,56 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.void');
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const orderId = cleanText(body.order_id, 64);
+      if (!orderId) throw new GuardError(400, 'INVALID_REFUND', 'order_id is required.');
+      const authOrder = await env.DB.prepare(
+        'SELECT * FROM event_ticket_orders WHERE business_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, orderId).first<EventTicketOrderRecord>();
+      if (!authOrder) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Ticket order not found.');
+      const branchId = resolveEventsBranchId(ctx, authOrder.branch_id, body.branch_id);
+      requirePermission(ctx, 'sales.void', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_orders', orderId, branchId, 'Ticket order', new Set(), true);
+      const requestedTicketId = cleanText(body.ticket_id, 64);
+      if (requestedTicketId) {
+        await assertEventsResourceBranch(env.DB, businessId, 'event_qr_tickets', requestedTicketId, branchId, 'QR ticket', new Set(), true);
+        const ticketLink = await env.DB.prepare(
+          'SELECT id FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? AND order_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, authOrder.event_id, orderId, requestedTicketId).first<{ id: string }>();
+        if (!ticketLink) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket does not belong to this order.');
+      }
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'refunds', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
-      const orderId = cleanText(body.order_id, 64);
       const reason = cleanText(body.reason, 200) || 'Attendee refund requested';
-      if (!orderId) {
-        throw new GuardError(400, 'INVALID_REFUND', 'order_id is required.');
-      }
 
       const actorUid = effectiveActorUid(ctx);
       const [order, orderTicketsRes, policyTax] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM event_ticket_orders WHERE business_id = ? AND id = ? LIMIT 1'
+          'SELECT * FROM event_ticket_orders WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
         )
-          .bind(businessId, orderId)
+          .bind(businessId, branchId, orderId)
           .first<EventTicketOrderRecord>(),
         env.DB.prepare(
           `SELECT * FROM event_qr_tickets
-           WHERE business_id = ? AND order_id = ? AND status IN ('VALID', 'CHECKED_IN')
+           WHERE business_id = ? AND branch_id = ? AND order_id = ? AND status IN ('VALID', 'CHECKED_IN')
            ORDER BY issued_at ASC
            LIMIT 50`
         )
-          .bind(businessId, orderId)
+          .bind(businessId, branchId, orderId)
           .all<EventQrTicketRecord>(),
-        loadEventsPolicyAndTax(env.DB, businessId, actorUid),
+        loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
 
       if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Ticket order not found.');
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, order.event_id)
+        .bind(businessId, branchId, order.event_id)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
       const availableTickets = orderTicketsRes.results || [];
-      const requestedTicketId = cleanText(body.ticket_id, 64);
       let targetTickets: EventQrTicketRecord[] = [];
       if (requestedTicketId) {
         const match = availableTickets.find((t) => t.id === requestedTicketId);
@@ -3490,26 +3798,38 @@ export const eventsErpModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE accounting_schedule_lines
                SET status = 'CANCELLED', amount_minor = 0
-               WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'`
-            ).bind(businessId, order.schedule_id),
+               WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'
+                 AND EXISTS (
+                   SELECT 1 FROM accounting_schedules s
+                   WHERE s.business_id = accounting_schedule_lines.business_id
+                     AND s.id = accounting_schedule_lines.schedule_id
+                     AND s.branch_id = ?
+                 )`
+            ).bind(businessId, order.schedule_id, branchId),
             env.DB.prepare(
               `UPDATE accounting_schedules
                SET status = 'CANCELLED', total_minor = 0, updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(nowIso, businessId, order.schedule_id)
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(nowIso, businessId, branchId, order.schedule_id)
           );
         } else {
           stmts.push(
             env.DB.prepare(
               `UPDATE accounting_schedule_lines
                SET amount_minor = MAX(0, amount_minor - ?)
-               WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'`
-            ).bind(netReversedMinor, businessId, order.schedule_id),
+               WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'
+                 AND EXISTS (
+                   SELECT 1 FROM accounting_schedules s
+                   WHERE s.business_id = accounting_schedule_lines.business_id
+                     AND s.id = accounting_schedule_lines.schedule_id
+                     AND s.branch_id = ?
+                 )`
+            ).bind(netReversedMinor, businessId, order.schedule_id, branchId),
             env.DB.prepare(
               `UPDATE accounting_schedules
                SET total_minor = MAX(0, total_minor - ?), updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(netReversedMinor, nowIso, businessId, order.schedule_id)
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(netReversedMinor, nowIso, businessId, branchId, order.schedule_id)
           );
         }
       }
@@ -3519,8 +3839,8 @@ export const eventsErpModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE event_qr_tickets
              SET status = 'REFUNDED', updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nowIso, businessId, tk.id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nowIso, businessId, branchId, tk.id)
         );
       }
 
@@ -3536,7 +3856,7 @@ export const eventsErpModule: WorkerModule = {
                status = ?,
                deferred_status = CASE WHEN ? = 1 AND deferred_status = 'DEFERRED' THEN 'REFUNDED' ELSE deferred_status END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextRefundedQty,
           nextRefundedMinor,
@@ -3544,6 +3864,7 @@ export const eventsErpModule: WorkerModule = {
           isFullyRefunded ? 1 : 0,
           nowIso,
           businessId,
+          branchId,
           order.id
         ),
         env.DB.prepare(
@@ -3551,8 +3872,8 @@ export const eventsErpModule: WorkerModule = {
            SET sold_count = MAX(0, sold_count - ?),
                refunded_count = refunded_count + ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(qtyRefunded, qtyRefunded, nowIso, businessId, order.category_id)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(qtyRefunded, qtyRefunded, nowIso, businessId, branchId, order.category_id)
       );
 
       if (evt.consumer_event_id) {
@@ -3639,9 +3960,11 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const branchId = await resolveEventsEventBranchId(env.DB, ctx, businessId, cleanText(body.event_id, 64) || '', body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'campaigns', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertConsumerEventOwnership(env.DB, ctx.uid, cleanText(body.consumer_event_id, 64));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -3656,9 +3979,9 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
@@ -3786,15 +4109,27 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.create');
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const storedBranchId = await getEventsResourceBranchId(env.DB, businessId, 'event_promo_campaigns', params.id, 'Promotion campaign');
+      const branchId = resolveEventsBranchId(ctx, storedBranchId, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_promo_campaigns', params.id, branchId, 'Promotion campaign', new Set(), true);
+      const campaignConsumerLink = await env.DB.prepare(
+        'SELECT consumer_event_id FROM event_promo_campaigns WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, branchId, params.id).first<{ consumer_event_id: string | null }>();
+      await assertConsumerEventOwnership(
+        env.DB,
+        ctx.uid,
+        cleanText(body.consumer_event_id, 64) || campaignConsumerLink?.consumer_event_id
+      );
+      
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'campaign-link-boost', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const cmp = await env.DB.prepare(
-        'SELECT * FROM event_promo_campaigns WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_promo_campaigns WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, params.id)
+        .bind(businessId, branchId, params.id)
         .first<EventPromoCampaignRecord>();
       if (!cmp) throw new GuardError(404, 'CAMPAIGN_NOT_FOUND', 'Promotion campaign not found.');
 
@@ -3815,9 +4150,9 @@ export const eventsErpModule: WorkerModule = {
 
       if (consumerEventId) {
         const ce = await env.DB.prepare(
-          'SELECT id, is_featured, mpesa_receipt FROM events WHERE id = ? LIMIT 1'
+          'SELECT id, is_featured, mpesa_receipt FROM events WHERE id = ? AND owner_uid = ? LIMIT 1'
         )
-          .bind(consumerEventId)
+          .bind(consumerEventId, ctx.uid)
           .first<{ id: string; is_featured: number; mpesa_receipt: string | null }>()
           .catch(() => null);
         if (ce?.is_featured) {
@@ -3870,7 +4205,7 @@ export const eventsErpModule: WorkerModule = {
                boost_status = ?,
                journal_id = COALESCE(?, journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           consumerEventId,
           boostFeeMinor,
@@ -3881,6 +4216,7 @@ export const eventsErpModule: WorkerModule = {
           journalId,
           nowIso,
           businessId,
+          branchId,
           cmp.id
         )
       );
@@ -3893,8 +4229,8 @@ export const eventsErpModule: WorkerModule = {
                  consumer_published = 1,
                  consumer_featured = CASE WHEN ? = 'FEATURED' THEN 1 ELSE consumer_featured END,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(consumerEventId, boostStatus, nowIso, businessId, cmp.event_id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(consumerEventId, boostStatus, nowIso, businessId, branchId, cmp.event_id)
         );
       }
 

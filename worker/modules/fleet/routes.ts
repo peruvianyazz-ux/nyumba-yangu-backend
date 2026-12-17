@@ -170,6 +170,81 @@ function genFleetNo(prefix: string): string {
   return `${prefix}-${stamp}-${rand}`;
 }
 
+
+type FleetBranchOwnedTable =
+  | 'fleet_maintenance_schedules'
+  | 'fleet_trips'
+  | 'fleet_policy_rules'
+  | 'fleet_tax_rules'
+  | 'fleet_vehicles'
+  | 'fleet_drivers'
+  | 'fleet_tyres'
+  | 'fleet_routes'
+  | 'fleet_fare_tables'
+  | 'fleet_commission_rules';
+
+async function assertFleetUpsertBranch(
+  db: Env['DB'],
+  ctx: Parameters<typeof resolveBranchId>[0],
+  businessId: string,
+  table: FleetBranchOwnedTable,
+  id: string,
+  targetBranchId: string
+): Promise<void> {
+  const existing = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, id)
+    .first<{ branch_id: string }>();
+  if (!existing) return;
+
+  const storedBranchId = String(existing.branch_id || '');
+  if (storedBranchId === '*') {
+    if (targetBranchId !== '*') {
+      throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', 'Fleet resource not found.');
+    }
+    return;
+  }
+  const authorizedBranchId = resolveBranchId(ctx, storedBranchId);
+  if (targetBranchId !== '*' && authorizedBranchId !== targetBranchId) {
+    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', 'Fleet resource not found.');
+  }
+}
+
+function assertFleetParentBranch(
+  ctx: Parameters<typeof resolveBranchId>[0],
+  expectedBranchId: string,
+  storedBranchId: unknown,
+  resource: string,
+  allowGlobal = false
+): void {
+  const cleanBranchId = cleanText(storedBranchId, 48);
+  if (cleanBranchId === '*' && allowGlobal) return;
+  if (!cleanBranchId || cleanBranchId === '*') {
+    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', `${resource} not found.`);
+  }
+  const authorizedBranchId = resolveBranchId(ctx, cleanBranchId);
+  if (authorizedBranchId !== expectedBranchId) {
+    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', `${resource} not found.`);
+  }
+}
+
+function assertFleetReferenceBranch(
+  ctx: Parameters<typeof resolveBranchId>[0],
+  expectedBranchId: string,
+  storedBranchId: unknown,
+  resource: string
+): void {
+  const cleanBranchId = cleanText(storedBranchId, 48);
+  if (!cleanBranchId) {
+    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', `${resource} not found.`);
+  }
+  if (expectedBranchId === '*') {
+    if (cleanBranchId !== '*') resolveBranchId(ctx, cleanBranchId);
+    return;
+  }
+  assertFleetParentBranch(ctx, expectedBranchId, cleanBranchId, resource, true);
+}
+
 async function ensureFleetCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
   const coa = await ensureBusinessCoa(db, businessId);
   const existing = new Set(coa.map((c) => c.account_code));
@@ -268,7 +343,7 @@ async function ensureFleetDefaultsSeeded(
   await runBatches(db, stmts);
 }
 
-async function loadFleetWorkspaceData(db: Env['DB'], businessId: string) {
+async function loadFleetWorkspaceData(db: Env['DB'], businessId: string, branchId: string) {
   const [
     policiesRes,
     taxRes,
@@ -288,85 +363,85 @@ async function loadFleetWorkspaceData(db: Env['DB'], businessId: string) {
   ] = await Promise.all([
     db
       .prepare(
-        'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 100'
+        "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetPolicyRuleRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 100'
+        "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetTaxRuleRecord>(),
     db
-      .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? ORDER BY reg_plate ASC LIMIT 100')
-      .bind(businessId)
+      .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND branch_id = ? ORDER BY reg_plate ASC LIMIT 100')
+      .bind(businessId, branchId)
       .all<FleetVehicleRecord>(),
     db
-      .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? ORDER BY full_name ASC LIMIT 100')
-      .bind(businessId)
+      .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND branch_id = ? ORDER BY full_name ASC LIMIT 100')
+      .bind(businessId, branchId)
       .all<FleetDriverRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_maintenance_schedules WHERE business_id = ? AND active = 1 ORDER BY next_due_km ASC LIMIT 150'
+        'SELECT * FROM fleet_maintenance_schedules WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY next_due_km ASC LIMIT 150'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetMaintenanceScheduleRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_service_logs WHERE business_id = ? ORDER BY service_date DESC, created_at DESC LIMIT 150'
+        'SELECT * FROM fleet_service_logs WHERE business_id = ? AND branch_id = ? ORDER BY service_date DESC, created_at DESC LIMIT 150'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetServiceLogRecord>(),
     db
-      .prepare('SELECT * FROM fleet_tyres WHERE business_id = ? ORDER BY created_at DESC LIMIT 150')
-      .bind(businessId)
+      .prepare('SELECT * FROM fleet_tyres WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 150')
+      .bind(businessId, branchId)
       .all<FleetTyreRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_fuel_logs WHERE business_id = ? ORDER BY fill_date DESC, odometer_km DESC LIMIT 200'
+        'SELECT * FROM fleet_fuel_logs WHERE business_id = ? AND branch_id = ? ORDER BY fill_date DESC, odometer_km DESC LIMIT 200'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetFuelLogRecord>(),
     db
-      .prepare('SELECT * FROM fleet_routes WHERE business_id = ? ORDER BY name ASC LIMIT 100')
-      .bind(businessId)
+      .prepare("SELECT * FROM fleet_routes WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') ORDER BY name ASC LIMIT 100")
+      .bind(businessId, branchId)
       .all<FleetRouteRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_route_stops WHERE business_id = ? ORDER BY route_id ASC, stop_order ASC LIMIT 400'
+        "SELECT * FROM fleet_route_stops WHERE business_id = ? AND route_id IN (SELECT id FROM fleet_routes WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')) ORDER BY route_id ASC, stop_order ASC LIMIT 400"
       )
-      .bind(businessId)
+      .bind(businessId, businessId, branchId)
       .all<FleetRouteStopRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 250'
+        "SELECT ft.* FROM fleet_fare_tables ft WHERE ft.business_id = ? AND ft.active = 1 AND (ft.branch_id = ? OR (ft.branch_id = '*' AND EXISTS (SELECT 1 FROM fleet_routes r WHERE r.business_id = ft.business_id AND r.id = ft.route_id AND (r.branch_id = ? OR r.branch_id = '*')))) ORDER BY ft.effective_from DESC LIMIT 250"
       )
-      .bind(businessId)
+      .bind(businessId, branchId, branchId)
       .all<FleetFareTableRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_trips WHERE business_id = ? ORDER BY trip_date DESC, departure_time DESC LIMIT 100'
+        'SELECT * FROM fleet_trips WHERE business_id = ? AND branch_id = ? ORDER BY trip_date DESC, departure_time DESC LIMIT 100'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetTripRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_tickets WHERE business_id = ? ORDER BY issued_at DESC, created_at DESC LIMIT 400'
+        'SELECT * FROM fleet_tickets WHERE business_id = ? AND branch_id = ? ORDER BY issued_at DESC, created_at DESC LIMIT 400'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetTicketRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 100'
+        "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetCommissionRuleRecord>(),
     db
       .prepare(
-        'SELECT * FROM fleet_commission_entries WHERE business_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 250'
+        'SELECT * FROM fleet_commission_entries WHERE business_id = ? AND branch_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 250'
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<FleetCommissionEntryRecord>(),
   ]);
 
@@ -404,7 +479,7 @@ export const fleetModule: WorkerModule = {
       await ensureFleetCoaAccounts(env.DB, businessId);
       await ensureFleetDefaultsSeeded(env.DB, businessId, actorUid);
 
-      const data = await loadFleetWorkspaceData(env.DB, businessId);
+      const data = await loadFleetWorkspaceData(env.DB, businessId, branchId);
       const alerts = computeComplianceAlerts({
         business_id: businessId,
         branch_id: branchId,
@@ -446,7 +521,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -465,6 +540,7 @@ export const fleetModule: WorkerModule = {
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const notes = cleanText(body.notes, 240);
       const id = cleanText(body.id, 64) || nextId('fpr');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_policy_rules', id, branchId);
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
 
@@ -544,7 +620,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -564,6 +640,7 @@ export const fleetModule: WorkerModule = {
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const notes = cleanText(body.notes, 240);
       const id = cleanText(body.id, 64) || nextId('ftr');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_tax_rules', id, branchId);
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
 
@@ -645,7 +722,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -673,6 +750,7 @@ export const fleetModule: WorkerModule = {
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const id = cleanText(body.id, 64) || nextId('fveh');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_vehicles', id, branchId);
       const nowIso = new Date().toISOString();
 
       const vehicle: FleetVehicleRecord = {
@@ -787,7 +865,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -807,6 +885,15 @@ export const fleetModule: WorkerModule = {
       const verificationStatus: FleetVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const id = cleanText(body.id, 64) || nextId('fdrv');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_drivers', id, branchId);
+      const assignedVehicleId = cleanText(body.assigned_vehicle_id, 64);
+      if (assignedVehicleId) {
+        const vehicle = await env.DB
+          .prepare('SELECT id FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, assignedVehicleId, branchId)
+          .first<{ id: string }>();
+        if (!vehicle) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
+      }
       const nowIso = new Date().toISOString();
 
       const driver: FleetDriverRecord = {
@@ -822,7 +909,7 @@ export const fleetModule: WorkerModule = {
         licence_expiry_date: cleanOptionalIsoDate(body.licence_expiry_date),
         psv_badge_no: cleanText(body.psv_badge_no, 48),
         psv_badge_expiry_date: cleanOptionalIsoDate(body.psv_badge_expiry_date),
-        assigned_vehicle_id: cleanText(body.assigned_vehicle_id, 64),
+        assigned_vehicle_id: assignedVehicleId,
         default_commission_bps: defaultCommBps,
         status,
         verification_status: verificationStatus,
@@ -902,7 +989,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -913,8 +1000,8 @@ export const fleetModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_SCHEDULE', 'vehicle_id and service_type are required.');
       }
       const veh = await env.DB
-        .prepare('SELECT id, current_odometer_km FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, vehicleId)
+        .prepare('SELECT id, current_odometer_km FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, vehicleId, branchId)
         .first<{ id: string; current_odometer_km: number }>();
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
 
@@ -929,6 +1016,7 @@ export const fleetModule: WorkerModule = {
       const estCostMinor = Math.max(0, cleanInt(body.est_cost_minor, 0));
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const id = cleanText(body.id, 64) || nextId('fmnt');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_maintenance_schedules', id, branchId);
       const nowIso = new Date().toISOString();
 
       const schedule: FleetMaintenanceScheduleRecord = {
@@ -1013,7 +1101,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1027,14 +1115,14 @@ export const fleetModule: WorkerModule = {
 
       const [veh, policiesRes] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, vehicleId)
+          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, vehicleId, branchId)
           .first<FleetVehicleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
       ]);
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
@@ -1156,19 +1244,23 @@ export const fleetModule: WorkerModule = {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE fleet_vehicles SET current_odometer_km = ?, updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE fleet_vehicles SET current_odometer_km = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?'
             )
-            .bind(odometerKm, nowIso, businessId, vehicleId)
+            .bind(odometerKm, nowIso, businessId, vehicleId, branchId)
         );
       }
 
       if (scheduleId) {
         const sched = await env.DB
           .prepare(
-            'SELECT * FROM fleet_maintenance_schedules WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT * FROM fleet_maintenance_schedules WHERE business_id = ? AND id = ? AND branch_id = ? AND vehicle_id = ? LIMIT 1'
           )
-          .bind(businessId, scheduleId)
+          .bind(businessId, scheduleId, branchId, vehicleId)
           .first<FleetMaintenanceScheduleRecord>();
+        if (!sched || sched.vehicle_id !== vehicleId) {
+          throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Maintenance schedule not found.');
+        }
+        assertFleetParentBranch(ctx, branchId, sched.branch_id, 'Maintenance schedule');
         if (sched) {
           const nextKm = odometerKm + Number(sched.interval_km || 0);
           const nextDate =
@@ -1180,9 +1272,9 @@ export const fleetModule: WorkerModule = {
               .prepare(
                 `UPDATE fleet_maintenance_schedules
                  SET last_service_km = ?, last_service_date = ?, next_due_km = ?, next_due_date = ?, updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND branch_id = ? AND vehicle_id = ?`
               )
-              .bind(odometerKm, serviceDate, nextKm, nextDate, nowIso, businessId, scheduleId)
+              .bind(odometerKm, serviceDate, nextKm, nextDate, nowIso, businessId, scheduleId, branchId, vehicleId)
           );
         }
       }
@@ -1212,7 +1304,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1230,8 +1322,8 @@ export const fleetModule: WorkerModule = {
       }
 
       const veh = await env.DB
-        .prepare('SELECT id, reg_plate, current_odometer_km FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, vehicleId)
+        .prepare('SELECT id, reg_plate, current_odometer_km FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, vehicleId, branchId)
         .first<{ id: string; reg_plate: string; current_odometer_km: number }>();
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
 
@@ -1242,6 +1334,7 @@ export const fleetModule: WorkerModule = {
             .bind(businessId, existingId)
             .first<FleetTyreRecord>()
         : null;
+      if (existing) assertFleetParentBranch(ctx, branchId, existing.branch_id, 'Tyre');
 
       const installDate = cleanIsoDate(body.install_date, todayIsoDate());
       const installOdo = Math.max(0, cleanInt(body.install_odometer_km, veh.current_odometer_km));
@@ -1380,7 +1473,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -1393,23 +1486,41 @@ export const fleetModule: WorkerModule = {
 
       const [veh, prevFuel, policiesRes] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, vehicleId)
+          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, vehicleId, branchId)
           .first<FleetVehicleRecord>(),
         env.DB
           .prepare(
-            'SELECT odometer_km FROM fleet_fuel_logs WHERE business_id = ? AND vehicle_id = ? ORDER BY odometer_km DESC LIMIT 1'
+            'SELECT odometer_km FROM fleet_fuel_logs WHERE business_id = ? AND vehicle_id = ? AND branch_id = ? ORDER BY odometer_km DESC LIMIT 1'
           )
-          .bind(businessId, vehicleId)
+          .bind(businessId, vehicleId, branchId)
           .first<{ odometer_km: number }>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
       ]);
       if (!veh) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
+      const driverId = cleanText(body.driver_id, 64);
+      const tripId = cleanText(body.trip_id, 64);
+      if (driverId) {
+        const driver = await env.DB
+          .prepare('SELECT id FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, driverId, branchId)
+          .first<{ id: string }>();
+        if (!driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Driver not found.');
+      }
+      if (tripId) {
+        const trip = await env.DB
+          .prepare('SELECT vehicle_id, driver_id FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, tripId, branchId)
+          .first<{ vehicle_id: string; driver_id: string | null }>();
+        if (!trip || trip.vehicle_id !== vehicleId || (driverId && trip.driver_id && trip.driver_id !== driverId)) {
+          throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
+        }
+      }
 
       const fillDate = cleanIsoDate(body.fill_date, todayIsoDate());
       const litresMilli = Math.max(1, cleanInt(body.litres_milli, 0));
@@ -1497,8 +1608,8 @@ export const fleetModule: WorkerModule = {
         business_id: businessId,
         branch_id: branchId,
         vehicle_id: vehicleId,
-        driver_id: cleanText(body.driver_id, 64),
-        trip_id: cleanText(body.trip_id, 64),
+        driver_id: driverId,
+        trip_id: tripId,
         fill_date: fillDate,
         station_name: cleanText(body.station_name, 80),
         fuel_type: fuelType,
@@ -1565,9 +1676,9 @@ export const fleetModule: WorkerModule = {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE fleet_vehicles SET current_odometer_km = ?, updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE fleet_vehicles SET current_odometer_km = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?'
             )
-            .bind(odometerKm, nowIso, businessId, vehicleId)
+            .bind(odometerKm, nowIso, businessId, vehicleId, branchId)
         );
       }
 
@@ -1594,7 +1705,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1614,6 +1725,7 @@ export const fleetModule: WorkerModule = {
       }
 
       const id = cleanText(body.id, 64) || nextId('frt');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_routes', id, branchId);
       const nowIso = new Date().toISOString();
       const route: FleetRouteRecord = {
         id,
@@ -1691,6 +1803,16 @@ export const fleetModule: WorkerModule = {
             created_at: nowIso,
           }
         );
+      }
+
+      for (const stop of stops) {
+        const existingStop = await env.DB
+          .prepare('SELECT route_id FROM fleet_route_stops WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, stop.id)
+          .first<{ route_id: string }>();
+        if (existingStop && existingStop.route_id !== id) {
+          throw new GuardError(404, 'ROUTE_STOP_NOT_FOUND', 'Route stop not found.');
+        }
       }
 
       const stmts: D1Statement[] = [
@@ -1796,7 +1918,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1817,6 +1939,7 @@ export const fleetModule: WorkerModule = {
         const c = CURATED_KENYA_ROUTES.find((item) => item.id === cid);
         if (!c) continue;
         const routeId = `frt_${businessId}_${cid}`;
+        await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_routes', routeId, branchId);
         const stopOrigId = `fstp_${businessId}_${cid}_1`;
         const stopDestId = `fstp_${businessId}_${cid}_2`;
         const fareStdId = `ffr_${businessId}_${cid}_std`;
@@ -1972,13 +2095,29 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const routeId = cleanText(body.route_id, 64);
       if (!routeId) throw new GuardError(400, 'INVALID_FARE', 'route_id is required.');
+      const parentRoute = await env.DB
+        .prepare("SELECT id, branch_id FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
+        .bind(businessId, routeId, branchId)
+        .first<{ id: string; branch_id: string }>();
+      if (!parentRoute) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Route not found.');
+      assertFleetParentBranch(ctx, branchId, parentRoute.branch_id, 'Route', true);
+      const originStopId = cleanText(body.origin_stop_id, 64) || '*';
+      const destinationStopId = cleanText(body.destination_stop_id, 64) || '*';
+      for (const stopId of [originStopId, destinationStopId]) {
+        if (stopId === '*') continue;
+        const stop = await env.DB
+          .prepare('SELECT id FROM fleet_route_stops WHERE business_id = ? AND route_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, routeId, stopId)
+          .first<{ id: string }>();
+        if (!stop) throw new GuardError(404, 'ROUTE_STOP_NOT_FOUND', 'Route stop not found.');
+      }
 
       const bandRaw = (cleanText(body.fare_band, 16) || 'STANDARD') as FleetFareBand;
       const fareBand = VALID_FARE_BANDS.has(bandRaw) ? bandRaw : 'STANDARD';
@@ -1991,6 +2130,7 @@ export const fleetModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const id = cleanText(body.id, 64) || nextId('ffr');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_fare_tables', id, branchId);
       const nowIso = new Date().toISOString();
 
       const fareRule: FleetFareTableRecord = {
@@ -1998,8 +2138,8 @@ export const fleetModule: WorkerModule = {
         business_id: businessId,
         branch_id: branchId,
         route_id: routeId,
-        origin_stop_id: cleanText(body.origin_stop_id, 64) || '*',
-        destination_stop_id: cleanText(body.destination_stop_id, 64) || '*',
+        origin_stop_id: originStopId,
+        destination_stop_id: destinationStopId,
         vehicle_class: cleanText(body.vehicle_class, 24) || '*',
         fare_band: fareBand,
         fare_minor: fareMinor,
@@ -2080,7 +2220,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2094,16 +2234,25 @@ export const fleetModule: WorkerModule = {
 
       const [route, vehicle] = await Promise.all([
         env.DB
-          .prepare('SELECT id FROM fleet_routes WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, routeId)
-          .first<{ id: string }>(),
+          .prepare("SELECT id, branch_id FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
+          .bind(businessId, routeId, branchId)
+          .first<{ id: string; branch_id: string }>(),
         env.DB
-          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, vehicleId)
+          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, vehicleId, branchId)
           .first<FleetVehicleRecord>(),
       ]);
       if (!route) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Route not found.');
+      assertFleetParentBranch(ctx, branchId, route.branch_id, 'Route', true);
       if (!vehicle) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Vehicle not found.');
+      const driverId = cleanText(body.driver_id, 64);
+      if (driverId) {
+        const driver = await env.DB
+          .prepare('SELECT id FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, driverId, branchId)
+          .first<{ id: string }>();
+        if (!driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Driver not found.');
+      }
 
       const tripDate = cleanIsoDate(body.trip_date, todayIsoDate());
       const departureTime = cleanText(body.departure_time, 16) || '08:00';
@@ -2122,6 +2271,7 @@ export const fleetModule: WorkerModule = {
         JSON.stringify(generateSeatLayout(seatsTotal, vehicle.vehicle_class));
       const tripNo = cleanText(body.trip_no, 32)?.toUpperCase() || genFleetNo('TRP');
       const id = cleanText(body.id, 64) || nextId('ftrp');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_trips', id, branchId);
       const nowIso = new Date().toISOString();
 
       const trip: FleetTripRecord = {
@@ -2131,7 +2281,7 @@ export const fleetModule: WorkerModule = {
         trip_no: tripNo,
         route_id: routeId,
         vehicle_id: vehicleId,
-        driver_id: cleanText(body.driver_id, 64),
+        driver_id: driverId,
         trip_date: tripDate,
         departure_time: departureTime,
         eta_time: etaTime,
@@ -2208,7 +2358,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2222,20 +2372,20 @@ export const fleetModule: WorkerModule = {
 
       const [trip, policiesRes, commRulesRes] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, tripId)
+          .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, tripId, branchId)
           .first<FleetTripRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
       ]);
       if (!trip) throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
@@ -2321,14 +2471,14 @@ export const fleetModule: WorkerModule = {
           if (rule && rule.commission_type === 'FLAT_PER_TRIP_MINOR') {
             const existingTripComm = await env.DB
               .prepare(
-                "SELECT id FROM fleet_commission_entries WHERE business_id = ? AND trip_id = ? AND ticket_id IS NULL AND status != 'REVERSED' LIMIT 1"
+                "SELECT id FROM fleet_commission_entries WHERE business_id = ? AND trip_id = ? AND branch_id = ? AND ticket_id IS NULL AND status != 'REVERSED' LIMIT 1"
               )
-              .bind(businessId, trip.id)
+              .bind(businessId, trip.id, branchId)
               .first<{ id: string }>();
             if (!existingTripComm) {
               const driver = await env.DB
-                .prepare('SELECT id, full_name FROM fleet_drivers WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, trip.driver_id)
+                .prepare('SELECT id, full_name FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+                .bind(businessId, trip.driver_id, branchId)
                 .first<{ id: string; full_name: string }>();
               if (driver) {
                 const comm = computeDriverCommissionMinor({
@@ -2393,7 +2543,7 @@ export const fleetModule: WorkerModule = {
             `UPDATE fleet_trips
              SET status = ?, start_odometer_km = ?, end_odometer_km = ?,
                  stage_levy_minor = ?, other_expense_minor = ?, expense_journal_id = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             statusRaw,
@@ -2404,7 +2554,8 @@ export const fleetModule: WorkerModule = {
             expenseJournalId ?? null,
             nowIso,
             businessId,
-            tripId
+            tripId,
+            branchId
           )
       );
 
@@ -2412,9 +2563,9 @@ export const fleetModule: WorkerModule = {
         stmts.push(
           env.DB
             .prepare(
-              'UPDATE fleet_vehicles SET current_odometer_km = MAX(current_odometer_km, ?), updated_at = ? WHERE business_id = ? AND id = ?'
+              'UPDATE fleet_vehicles SET current_odometer_km = MAX(current_odometer_km, ?), updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?'
             )
-            .bind(endOdo, nowIso, businessId, trip.vehicle_id)
+            .bind(endOdo, nowIso, businessId, trip.vehicle_id, branchId)
         );
       }
 
@@ -2474,9 +2625,9 @@ export const fleetModule: WorkerModule = {
       const ticketUuid = cleanText(opts.payload.ticket_uuid, 80) || nextId('tuuid');
       const existingSeat = await opts.db
         .prepare(
-          "SELECT id, ticket_uuid FROM fleet_tickets WHERE business_id = ? AND trip_id = ? AND seat_no = ? AND boarding_status != 'VOID' LIMIT 1"
+          "SELECT id, ticket_uuid FROM fleet_tickets WHERE business_id = ? AND branch_id = ? AND trip_id = ? AND seat_no = ? AND boarding_status != 'VOID' LIMIT 1"
         )
-        .bind(opts.businessId, opts.trip.id, seatNo)
+        .bind(opts.businessId, opts.branchId, opts.trip.id, seatNo)
         .first<{ id: string; ticket_uuid: string }>();
       if (existingSeat && existingSeat.ticket_uuid !== ticketUuid) {
         throw new FleetDomainError(
@@ -2776,7 +2927,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2790,47 +2941,67 @@ export const fleetModule: WorkerModule = {
 
       const [trip, policiesRes, taxRes, fareRes, commRulesRes] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, tripId)
+          .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, tripId, branchId)
           .first<FleetTripRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetTaxRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 100'
+            "SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 100"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetFareTableRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
       ]);
       if (!trip) throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
+      const [statusVehicle, statusRoute, statusDriver] = await Promise.all([
+        env.DB
+          .prepare('SELECT id FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, trip.vehicle_id, branchId)
+          .first<{ id: string }>(),
+        env.DB
+          .prepare("SELECT id, branch_id FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
+          .bind(businessId, trip.route_id, branchId)
+          .first<{ id: string; branch_id: string }>(),
+        trip.driver_id
+          ? env.DB
+              .prepare('SELECT id FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+              .bind(businessId, trip.driver_id, branchId)
+              .first<{ id: string }>()
+          : Promise.resolve(null),
+      ]);
+      if (!statusVehicle || !statusRoute || (trip.driver_id && !statusDriver)) {
+        throw new GuardError(404, 'TRIP_NOT_FOUND', 'Trip not found.');
+      }
+      assertFleetParentBranch(ctx, branchId, statusRoute.branch_id, 'Route', true);
       if (trip.status === 'CANCELLED') {
         throw new GuardError(409, 'TRIP_CANCELLED', 'Cannot issue tickets on a cancelled trip.');
       }
 
       const [vehicle, route, stopsRes, driver] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, trip.vehicle_id)
+          .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+          .bind(businessId, trip.vehicle_id, branchId)
           .first<FleetVehicleRecord>(),
         env.DB
-          .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, trip.route_id)
+          .prepare("SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
+          .bind(businessId, trip.route_id, branchId)
           .first<FleetRouteRecord>(),
         env.DB
           .prepare(
@@ -2840,13 +3011,15 @@ export const fleetModule: WorkerModule = {
           .all<FleetRouteStopRecord>(),
         trip.driver_id
           ? env.DB
-              .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? LIMIT 1')
-              .bind(businessId, trip.driver_id)
+              .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+              .bind(businessId, trip.driver_id, branchId)
               .first<FleetDriverRecord>()
           : Promise.resolve(null),
       ]);
       if (!vehicle) throw new GuardError(404, 'VEHICLE_NOT_FOUND', 'Trip vehicle not found.');
       if (!route) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Trip route not found.');
+      assertFleetParentBranch(ctx, branchId, route.branch_id, 'Route', true);
+      if (trip.driver_id && !driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Trip driver not found.');
 
       let out;
       try {
@@ -2899,7 +3072,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2918,27 +3091,27 @@ export const fleetModule: WorkerModule = {
       const [policiesRes, taxRes, fareRes, commRulesRes] = await Promise.all([
         env.DB
           .prepare(
-            'SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_policy_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetPolicyRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_tax_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetTaxRuleRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 120'
+            "SELECT * FROM fleet_fare_tables WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 120"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetFareTableRecord>(),
         env.DB
           .prepare(
-            'SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 ORDER BY effective_from DESC LIMIT 50'
+            "SELECT * FROM fleet_commission_rules WHERE business_id = ? AND active = 1 AND (branch_id = ? OR branch_id = '*') ORDER BY effective_from DESC LIMIT 50"
           )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<FleetCommissionRuleRecord>(),
       ]);
 
@@ -2961,6 +3134,7 @@ export const fleetModule: WorkerModule = {
             .bind(businessId, ticketUuid)
             .first<FleetTicketRecord>();
           if (existingByUuid) {
+            assertFleetParentBranch(ctx, branchId, existingByUuid.branch_id, 'Ticket');
             results.push({
               ticket_uuid: ticketUuid,
               status: 'SYNCED',
@@ -2984,8 +3158,8 @@ export const fleetModule: WorkerModule = {
             tripCache.set(
               tripId,
               await env.DB
-                .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, tripId)
+                .prepare('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+                .bind(businessId, tripId, branchId)
                 .first<FleetTripRecord>()
             );
           }
@@ -3004,8 +3178,8 @@ export const fleetModule: WorkerModule = {
             vehicleCache.set(
               trip.vehicle_id,
               await env.DB
-                .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, trip.vehicle_id)
+                .prepare('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+                .bind(businessId, trip.vehicle_id, branchId)
                 .first<FleetVehicleRecord>()
             );
           }
@@ -3013,8 +3187,8 @@ export const fleetModule: WorkerModule = {
             routeCache.set(
               trip.route_id,
               await env.DB
-                .prepare('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, trip.route_id)
+                .prepare("SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 1")
+                .bind(businessId, trip.route_id, branchId)
                 .first<FleetRouteRecord>()
             );
           }
@@ -3031,15 +3205,15 @@ export const fleetModule: WorkerModule = {
             driverCache.set(
               trip.driver_id,
               await env.DB
-                .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? LIMIT 1')
-                .bind(businessId, trip.driver_id)
+                .prepare('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+                .bind(businessId, trip.driver_id, branchId)
                 .first<FleetDriverRecord>()
             );
           }
 
           const vehicle = vehicleCache.get(trip.vehicle_id) || null;
           const route = routeCache.get(trip.route_id) || null;
-          if (!vehicle || !route) {
+          if (!vehicle || !route || (trip.driver_id && !driverCache.get(trip.driver_id))) {
             results.push({
               ticket_uuid: ticketUuid,
               status: 'FAILED',
@@ -3117,14 +3291,8 @@ export const fleetModule: WorkerModule = {
     // 16. Update Ticket Boarding Status
     router.post('/api/v2/fleet/tickets/boarding', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const ticketId = cleanText(body.ticket_id, 64);
       const statusRaw = cleanText(body.boarding_status, 16) as FleetBoardingStatus;
       if (!ticketId || !statusRaw || !VALID_BOARDING_STATUSES.has(statusRaw) || statusRaw === 'VOID') {
@@ -3136,35 +3304,27 @@ export const fleetModule: WorkerModule = {
         .bind(businessId, ticketId)
         .first<FleetTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
+      const branchId = resolveBranchId(ctx, ticket.branch_id);
+      if (body.branch_id != null && resolveBranchId(ctx, body.branch_id) !== branchId) {
+        throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
+      }
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (ticket.boarding_status === 'VOID') {
         throw new GuardError(409, 'TICKET_VOIDED', 'Cannot update boarding status on a voided ticket.');
       }
 
       const nowIso = new Date().toISOString();
-      const updated: FleetTicketRecord = {
-        ...ticket,
-        boarding_status: statusRaw,
-        updated_at: nowIso,
-      };
+      const updated: FleetTicketRecord = { ...ticket, boarding_status: statusRaw, updated_at: nowIso };
       const result = { ok: true, ticket: updated };
-
       await runBatches(env.DB, [
         env.DB
-          .prepare(
-            'UPDATE fleet_tickets SET boarding_status = ?, updated_at = ? WHERE business_id = ? AND id = ?'
-          )
-          .bind(statusRaw, nowIso, businessId, ticketId),
-        buildIdempotencyStatement(
-          env.DB,
-          businessId,
-          idempotencyKey,
-          'fleet_tickets',
-          ticketId,
-          result,
-          nowIso
-        ),
+          .prepare('UPDATE fleet_tickets SET boarding_status = ?, updated_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?')
+          .bind(statusRaw, nowIso, businessId, ticketId, branchId),
+        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'fleet_tickets', ticketId, result, nowIso),
       ]);
-
       return jsonResponse(result);
     });
 
@@ -3176,7 +3336,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -3187,10 +3347,15 @@ export const fleetModule: WorkerModule = {
       if (!ticketId) throw new GuardError(400, 'INVALID_VOID', 'ticket_id is required.');
 
       const ticket = await env.DB
-        .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, ticketId)
+        .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, ticketId, branchId)
         .first<FleetTicketRecord>();
       if (!ticket) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
+      const parentTrip = await env.DB
+        .prepare('SELECT id FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, ticket.trip_id, branchId)
+        .first<{ id: string }>();
+      if (!parentTrip) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket not found.');
       if (ticket.boarding_status === 'VOID') {
         throw new GuardError(409, 'ALREADY_VOIDED', 'Ticket is already voided.');
       }
@@ -3232,14 +3397,14 @@ export const fleetModule: WorkerModule = {
           .prepare(
             `UPDATE fleet_tickets
              SET boarding_status = 'VOID', void_journal_id = ?, void_reason = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(voidJournalId, voidReason, nowIso, businessId, ticketId),
+          .bind(voidJournalId, voidReason, nowIso, businessId, ticketId, branchId),
         env.DB
           .prepare(
-            "UPDATE fleet_commission_entries SET status = 'REVERSED' WHERE business_id = ? AND ticket_id = ? AND status = 'ACCRUED'"
+            "UPDATE fleet_commission_entries SET status = 'REVERSED' WHERE business_id = ? AND ticket_id = ? AND branch_id = ? AND status = 'ACCRUED'"
           )
-          .bind(businessId, ticketId)
+          .bind(businessId, ticketId, branchId)
       );
 
       const updated: FleetTicketRecord = {
@@ -3273,7 +3438,7 @@ export const fleetModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -3288,14 +3453,33 @@ export const fleetModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === 0 || body.active === false ? 0 : 1;
       const id = cleanText(body.id, 64) || nextId('fcr');
+      await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_commission_rules', id, branchId);
+      const driverId = cleanText(body.driver_id, 64) || '*';
+      const routeId = cleanText(body.route_id, 64) || '*';
+      if (driverId !== '*') {
+        const driver = await env.DB
+          .prepare('SELECT branch_id FROM fleet_drivers WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, driverId)
+          .first<{ branch_id: string }>();
+        if (!driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Driver not found.');
+        assertFleetReferenceBranch(ctx, branchId, driver.branch_id, 'Driver');
+      }
+      if (routeId !== '*') {
+        const route = await env.DB
+          .prepare('SELECT branch_id FROM fleet_routes WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, routeId)
+          .first<{ branch_id: string }>();
+        if (!route) throw new GuardError(404, 'ROUTE_NOT_FOUND', 'Route not found.');
+        assertFleetReferenceBranch(ctx, branchId, route.branch_id, 'Route');
+      }
       const nowIso = new Date().toISOString();
 
       const rule: FleetCommissionRuleRecord = {
         id,
         business_id: businessId,
         branch_id: branchId,
-        driver_id: cleanText(body.driver_id, 64) || '*',
-        route_id: cleanText(body.route_id, 64) || '*',
+        driver_id: driverId,
+        route_id: routeId,
         commission_type: commType,
         rate_bps: rateBps,
         flat_minor: flatMinor,
@@ -3369,7 +3553,7 @@ export const fleetModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:${requireIdempotencyKey(request, body)}`;
       const actorUid = effectiveActorUid(ctx);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -3377,6 +3561,11 @@ export const fleetModule: WorkerModule = {
 
       const driverId = cleanText(body.driver_id, 64);
       if (!driverId) throw new GuardError(400, 'INVALID_PAYOUT', 'driver_id is required.');
+      const driver = await env.DB
+        .prepare('SELECT id FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
+        .bind(businessId, driverId, branchId)
+        .first<{ id: string }>();
+      if (!driver) throw new GuardError(404, 'DRIVER_NOT_FOUND', 'Driver not found.');
 
       const payRaw = (cleanText(body.payment_method, 16) || 'mpesa') as FleetPayoutMethod;
       const payMethod = VALID_PAYOUT_METHODS.has(payRaw) ? payRaw : 'mpesa';
@@ -3384,9 +3573,9 @@ export const fleetModule: WorkerModule = {
 
       const accrued = await env.DB
         .prepare(
-          "SELECT * FROM fleet_commission_entries WHERE business_id = ? AND driver_id = ? AND status = 'ACCRUED' ORDER BY entry_date ASC LIMIT 200"
+          "SELECT * FROM fleet_commission_entries WHERE business_id = ? AND driver_id = ? AND branch_id = ? AND status = 'ACCRUED' ORDER BY entry_date ASC LIMIT 200"
         )
-        .bind(businessId, driverId)
+        .bind(businessId, driverId, branchId)
         .all<FleetCommissionEntryRecord>();
       const rows = accrued.results || [];
       if (rows.length === 0) {
@@ -3426,9 +3615,9 @@ export const fleetModule: WorkerModule = {
           stmts.push(
             env.DB
               .prepare(
-                "UPDATE fleet_commission_entries SET status = 'PAID', payout_journal_id = ?, paid_at = ? WHERE business_id = ? AND id = ?"
+                "UPDATE fleet_commission_entries SET status = 'PAID', payout_journal_id = ?, paid_at = ? WHERE business_id = ? AND id = ? AND branch_id = ?"
               )
-              .bind(payBuild.journal_id, nowIso, businessId, r.id)
+              .bind(payBuild.journal_id, nowIso, businessId, r.id, branchId)
           );
         }
         const result = {

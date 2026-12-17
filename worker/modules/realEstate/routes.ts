@@ -96,6 +96,71 @@ function handleDomainError(err: unknown): never {
   rethrowDomainError(err);
 }
 
+const REAL_ESTATE_BRANCH_TABLES = new Set([
+  're_landlords', 're_properties', 're_units', 're_tenants', 're_leases',
+  're_deposit_movements', 're_invoices', 're_payments', 're_meter_readings',
+  're_service_charge_pools', 're_arrears_reminders', 're_maintenance_requests',
+  're_landlord_statements', 're_tax_assessments', 're_policy_rules', 'jobs',
+]);
+
+const REAL_ESTATE_PARENT_LINKS: Record<string, Array<[string, string, string]>> = {
+  re_properties: [['re_landlords', 'landlord_id', 'Landlord']],
+  re_units: [['re_properties', 'property_id', 'Property']],
+  re_leases: [['re_properties', 'property_id', 'Property'], ['re_units', 'unit_id', 'Unit'], ['re_tenants', 'tenant_id', 'Tenant']],
+  re_deposit_movements: [['re_leases', 'lease_id', 'Lease'], ['re_tenants', 'tenant_id', 'Tenant'], ['re_invoices', 'invoice_id', 'Invoice']],
+  re_invoices: [['re_leases', 'lease_id', 'Lease'], ['re_properties', 'property_id', 'Property'], ['re_units', 'unit_id', 'Unit'], ['re_tenants', 'tenant_id', 'Tenant']],
+  re_payments: [['re_invoices', 'invoice_id', 'Invoice'], ['re_leases', 'lease_id', 'Lease'], ['re_tenants', 'tenant_id', 'Tenant']],
+  re_meter_readings: [['re_properties', 'property_id', 'Property'], ['re_units', 'unit_id', 'Unit'], ['re_leases', 'lease_id', 'Lease'], ['re_invoices', 'invoice_id', 'Invoice']],
+  re_service_charge_pools: [['re_properties', 'property_id', 'Property']],
+  re_arrears_reminders: [['re_invoices', 'invoice_id', 'Invoice'], ['re_leases', 'lease_id', 'Lease'], ['re_tenants', 'tenant_id', 'Tenant']],
+  re_maintenance_requests: [['re_properties', 'property_id', 'Property'], ['re_units', 'unit_id', 'Unit'], ['re_leases', 'lease_id', 'Lease'], ['re_invoices', 'invoice_id', 'Invoice']],
+  re_landlord_statements: [['re_landlords', 'landlord_id', 'Landlord'], ['re_properties', 'property_id', 'Property']],
+};
+
+async function assertRealEstateResourceBranch(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  resourceId: string | null | undefined,
+  branchId: string,
+  label: string,
+  visited = new Set<string>(),
+  mustExist = false
+): Promise<void> {
+  if (!resourceId) return;
+  if (!REAL_ESTATE_BRANCH_TABLES.has(table)) {
+    throw new GuardError(500, 'INVALID_RESOURCE_TABLE', 'Unsupported Real Estate resource table.');
+  }
+  const visitKey = `${table}:${resourceId}`;
+  if (visited.has(visitKey)) return;
+  visited.add(visitKey);
+  const row = await db
+    .prepare(`SELECT * FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<Record<string, unknown>>();
+  if (!row) {
+    if (mustExist) throw new GuardError(404, 'RESOURCE_NOT_FOUND', `${label} not found.`);
+    return;
+  }
+  if (String(row.business_id || '') !== businessId) {
+    throw new GuardError(403, 'FORBIDDEN', `${label} belongs to another business.`);
+  }
+  if (String(row.branch_id || 'main') !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', `${label} belongs to another branch.`);
+  }
+  for (const [parentTable, parentColumn, parentLabel] of REAL_ESTATE_PARENT_LINKS[table] || []) {
+    const parentId = typeof row[parentColumn] === 'string' ? String(row[parentColumn]) : '';
+    if (parentId) {
+      await assertRealEstateResourceBranch(db, businessId, parentTable, parentId, branchId, parentLabel, visited, true);
+    }
+  }
+}
+
+function scopeRealEstateIdempotencyKey(branchId: string, operation: string, key: string): string {
+  const prefix = `real-estate:${branchId}:${operation}:`;
+  return prefix + key;
+}
+
 const VALID_PAY_METHODS = new Set<RealEstatePaymentMethod>(['mpesa', 'cash', 'bank']);
 function parsePaymentMethod(val: unknown, fallback: RealEstatePaymentMethod = 'mpesa'): RealEstatePaymentMethod {
   const s = String(val || fallback).trim().toLowerCase() as RealEstatePaymentMethod;
@@ -261,18 +326,19 @@ async function ensureRealEstateCoaAccounts(db: Env['DB'], businessId: string): P
 
 async function loadRealEstatePolicyRules(
   db: Env['DB'],
-  businessId: string
+  businessId: string,
+  branchId = 'main'
 ): Promise<RealEstatePolicyRuleRecord[]> {
   const res = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
               effective_to, verification_status, active, notes, updated_by, created_at, updated_at
        FROM re_policy_rules
-       WHERE business_id IN (?, '*')
+       WHERE business_id IN (?, '*') AND branch_id IN (?, '*')
        ORDER BY effective_from DESC
        LIMIT 100`
     )
-    .bind(businessId)
+    .bind(businessId, branchId)
     .all<RealEstatePolicyRuleRecord>()
     .catch(() => ({ results: [] as RealEstatePolicyRuleRecord[] }));
   return res.results || [];
@@ -328,37 +394,37 @@ export async function runRealEstateMonthlyRentInvoicing(
       ? db
           .prepare(
             `SELECT * FROM re_leases
-             WHERE business_id = ? AND id = ? AND status = 'ACTIVE'
+             WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'ACTIVE'
              LIMIT 1`
           )
-          .bind(opts.businessId, opts.leaseId)
+          .bind(opts.businessId, opts.branchId || 'main', opts.leaseId)
           .all<RealEstateLeaseRecord>()
       : db
           .prepare(
             `SELECT * FROM re_leases
-             WHERE business_id = ?
-               AND status = 'ACTIVE'
+             WHERE business_id = ? AND branch_id = ?
+                AND status = 'ACTIVE'
                AND start_date <= ?
                AND end_date >= ?
                AND COALESCE(last_billed_period_ym, '') != ?
              ORDER BY billing_day ASC, lease_no ASC
              LIMIT 50`
           )
-          .bind(opts.businessId, periodEnd, periodStart, periodYm)
+          .bind(opts.businessId, opts.branchId || 'main', periodEnd, periodStart, periodYm)
           .all<RealEstateLeaseRecord>(),
     db
-      .prepare('SELECT * FROM re_properties WHERE business_id = ? LIMIT 200')
-      .bind(opts.businessId)
+      .prepare('SELECT * FROM re_properties WHERE business_id = ? AND branch_id = ? LIMIT 200')
+      .bind(opts.businessId, opts.branchId || 'main')
       .all<RealEstatePropertyRecord>(),
     db
-      .prepare('SELECT * FROM re_units WHERE business_id = ? LIMIT 400')
-      .bind(opts.businessId)
+      .prepare('SELECT * FROM re_units WHERE business_id = ? AND branch_id = ? LIMIT 400')
+      .bind(opts.businessId, opts.branchId || 'main')
       .all<RealEstateUnitRecord>(),
     db
-      .prepare('SELECT * FROM re_tenants WHERE business_id = ? LIMIT 400')
-      .bind(opts.businessId)
+      .prepare('SELECT * FROM re_tenants WHERE business_id = ? AND branch_id = ? LIMIT 400')
+      .bind(opts.businessId, opts.branchId || 'main')
       .all<RealEstateTenantRecord>(),
-    loadRealEstatePolicyRules(db, opts.businessId),
+    loadRealEstatePolicyRules(db, opts.businessId, opts.branchId || 'main'),
     loadTaxRateRules(db),
   ]);
 
@@ -369,10 +435,10 @@ export async function runRealEstateMonthlyRentInvoicing(
   const existingInvRes = await db
     .prepare(
       `SELECT lease_id FROM re_invoices
-       WHERE business_id = ? AND period_ym = ? AND invoice_kind = 'RENT' AND status != 'VOID'
+       WHERE business_id = ? AND branch_id = ? AND period_ym = ? AND invoice_kind = 'RENT' AND status != 'VOID'
        LIMIT 400`
     )
-    .bind(opts.businessId, periodYm)
+    .bind(opts.businessId, opts.branchId || 'main', periodYm)
     .all<{ lease_id: string }>();
   const alreadyInvoicedLeaseIds = new Set((existingInvRes.results || []).map((r) => r.lease_id));
 
@@ -562,57 +628,57 @@ export const realEstateModule: WorkerModule = {
         taxAssessRes,
         jobsRes,
       ] = await Promise.all([
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
         loadTaxRateRules(env.DB),
-        env.DB.prepare('SELECT * FROM re_landlords WHERE business_id = ? ORDER BY full_name ASC LIMIT 200')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_landlords WHERE business_id = ? AND branch_id = ? ORDER BY full_name ASC LIMIT 200')
+          .bind(businessId, branchId)
           .all<RealEstateLandlordRecord>(),
-        env.DB.prepare('SELECT * FROM re_properties WHERE business_id = ? ORDER BY created_at DESC LIMIT 200')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_properties WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 200')
+          .bind(businessId, branchId)
           .all<RealEstatePropertyRecord>(),
-        env.DB.prepare('SELECT * FROM re_units WHERE business_id = ? ORDER BY unit_code ASC LIMIT 400')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_units WHERE business_id = ? AND branch_id = ? ORDER BY unit_code ASC LIMIT 400')
+          .bind(businessId, branchId)
           .all<RealEstateUnitRecord>(),
-        env.DB.prepare('SELECT * FROM re_tenants WHERE business_id = ? ORDER BY full_name ASC LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_tenants WHERE business_id = ? AND branch_id = ? ORDER BY full_name ASC LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstateTenantRecord>(),
-        env.DB.prepare('SELECT * FROM re_leases WHERE business_id = ? ORDER BY end_date ASC LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_leases WHERE business_id = ? AND branch_id = ? ORDER BY end_date ASC LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstateLeaseRecord>(),
-        env.DB.prepare('SELECT * FROM re_deposit_movements WHERE business_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 200')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_deposit_movements WHERE business_id = ? AND branch_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 200')
+          .bind(businessId, branchId)
           .all<RealEstateDepositMovementRecord>(),
-        env.DB.prepare('SELECT * FROM re_invoices WHERE business_id = ? ORDER BY issue_date DESC, created_at DESC LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_invoices WHERE business_id = ? AND branch_id = ? ORDER BY issue_date DESC, created_at DESC LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstateInvoiceRecord>(),
-        env.DB.prepare('SELECT * FROM re_payments WHERE business_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_payments WHERE business_id = ? AND branch_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstatePaymentRecord>(),
-        env.DB.prepare('SELECT * FROM re_meter_readings WHERE business_id = ? ORDER BY reading_date DESC, created_at DESC LIMIT 250')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_meter_readings WHERE business_id = ? AND branch_id = ? ORDER BY reading_date DESC, created_at DESC LIMIT 250')
+          .bind(businessId, branchId)
           .all<RealEstateMeterReadingRecord>(),
-        env.DB.prepare('SELECT * FROM re_service_charge_pools WHERE business_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 150')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_service_charge_pools WHERE business_id = ? AND branch_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 150')
+          .bind(businessId, branchId)
           .all<RealEstateServiceChargePoolRecord>(),
-        env.DB.prepare('SELECT * FROM re_arrears_reminders WHERE business_id = ? ORDER BY sent_at DESC LIMIT 150')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_arrears_reminders WHERE business_id = ? AND branch_id = ? ORDER BY sent_at DESC LIMIT 150')
+          .bind(businessId, branchId)
           .all<RealEstateArrearsReminderRecord>(),
-        env.DB.prepare('SELECT * FROM re_maintenance_requests WHERE business_id = ? ORDER BY reported_date DESC, created_at DESC LIMIT 200')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_maintenance_requests WHERE business_id = ? AND branch_id = ? ORDER BY reported_date DESC, created_at DESC LIMIT 200')
+          .bind(businessId, branchId)
           .all<RealEstateMaintenanceRequestRecord>(),
-        env.DB.prepare('SELECT * FROM re_landlord_statements WHERE business_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 150')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_landlord_statements WHERE business_id = ? AND branch_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 150')
+          .bind(businessId, branchId)
           .all<RealEstateLandlordStatementRecord>(),
-        env.DB.prepare('SELECT * FROM re_tax_assessments WHERE business_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 60')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_tax_assessments WHERE business_id = ? AND branch_id = ? ORDER BY period_ym DESC, created_at DESC LIMIT 60')
+          .bind(businessId, branchId)
           .all<RealEstateTaxAssessmentRecord>(),
         env.DB.prepare(
           `SELECT * FROM jobs
-           WHERE business_id = ? AND type = 'real_estate_rent_invoicing'
+           WHERE business_id = ? AND branch_id = ? AND type = 'real_estate_rent_invoicing'
            ORDER BY created_at DESC
            LIMIT 30`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<JobRecord>(),
       ]);
 
@@ -652,7 +718,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'landlords', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.id, 64), branchId, 'Landlord', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -739,7 +806,9 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'properties', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.landlord_id, 64), branchId, 'Landlord', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.id, 64), branchId, 'Property', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -904,7 +973,9 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'units', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.id, 64), branchId, 'Unit', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1053,7 +1124,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'tenants', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_tenants', cleanText(body.id, 64), branchId, 'Tenant', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1135,7 +1207,9 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'leases', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.unit_id, 64), branchId, 'Unit', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_tenants', cleanText(body.tenant_id, 64), branchId, 'Tenant', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1182,10 +1256,10 @@ export const realEstateModule: WorkerModule = {
 
       const activeOnUnit = await env.DB.prepare(
         `SELECT id, lease_no FROM re_leases
-         WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE'
+         WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE'
          LIMIT 1`
       )
-        .bind(businessId, unitId)
+        .bind(businessId, branchId, unitId)
         .first<{ id: string; lease_no: string }>();
       if (activeOnUnit) {
         throw new GuardError(
@@ -1220,7 +1294,7 @@ export const realEstateModule: WorkerModule = {
       const escalationBps = Math.max(0, Math.trunc(Number(body.escalation_pct_bps || 0)));
 
       await ensureRealEstateCoaAccounts(env.DB, businessId);
-      const policyRules = await loadRealEstatePolicyRules(env.DB, businessId);
+      const policyRules = await loadRealEstatePolicyRules(env.DB, businessId, branchId);
       const policy = resolveEffectiveRealEstatePolicy(policyRules, businessId, branchId, startDate);
 
       const statements: D1Statement[] = [
@@ -1352,7 +1426,9 @@ export const realEstateModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const branchId = resolveBranchId(ctx, body.branch_id);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'lease-terminate', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', params.id, branchId, 'Lease', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1388,7 +1464,9 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'deposits', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', cleanText(body.lease_id, 64), branchId, 'Lease', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_invoices', cleanText(body.invoice_id, 64), branchId, 'Invoice', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1437,7 +1515,7 @@ export const realEstateModule: WorkerModule = {
       const moveId = nextId('redep');
 
       await ensureRealEstateCoaAccounts(env.DB, businessId);
-      const policyRules = await loadRealEstatePolicyRules(env.DB, businessId);
+      const policyRules = await loadRealEstatePolicyRules(env.DB, businessId, branchId);
       const policy = resolveEffectiveRealEstatePolicy(policyRules, businessId, branchId, entryDate);
 
       const statements: D1Statement[] = [];
@@ -1578,7 +1656,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'rent-invoicing', requireIdempotencyKey(request, body));
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', cleanText(body.lease_id, 64), branchId, 'Lease', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1649,7 +1728,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'invoices', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', cleanText(body.lease_id, 64), branchId, 'Lease', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1671,7 +1751,7 @@ export const realEstateModule: WorkerModule = {
           .bind(lease.tenant_id, businessId)
           .first<RealEstateTenantRecord>(),
         loadTaxRateRules(env.DB),
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
       ]);
 
       const issueDate = (cleanText(body.issue_date, 10) || todayIsoDate()).slice(0, 10);
@@ -1793,7 +1873,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'payments', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_invoices', cleanText(body.invoice_id, 64), branchId, 'Invoice', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1919,7 +2000,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'meters', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.unit_id, 64), branchId, 'Unit', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1941,14 +2023,14 @@ export const realEstateModule: WorkerModule = {
       const periodYm = (cleanText(body.period_ym, 7) || periodYmFromDate(readingDate)).slice(0, 7);
 
       const [policyRules, activeLease] = await Promise.all([
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
         env.DB.prepare(
           `SELECT * FROM re_leases
-           WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE'
+           WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE'
            ORDER BY start_date DESC
            LIMIT 1`
         )
-          .bind(businessId, unit.id)
+          .bind(businessId, branchId, unit.id)
           .first<RealEstateLeaseRecord>(),
       ]);
 
@@ -2123,7 +2205,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'meter-bill', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_meter_readings', params.id, branchId, 'Meter reading', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2141,13 +2224,13 @@ export const realEstateModule: WorkerModule = {
       }
 
       const activeLease = reading.lease_id
-        ? await env.DB.prepare('SELECT * FROM re_leases WHERE id = ? AND business_id = ? LIMIT 1')
-            .bind(reading.lease_id, businessId)
+        ? await env.DB.prepare('SELECT * FROM re_leases WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1')
+            .bind(reading.lease_id, businessId, branchId)
             .first<RealEstateLeaseRecord>()
         : await env.DB.prepare(
-            `SELECT * FROM re_leases WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
+            `SELECT * FROM re_leases WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
           )
-            .bind(businessId, reading.unit_id)
+            .bind(businessId, branchId, reading.unit_id)
             .first<RealEstateLeaseRecord>();
       if (!activeLease) {
         throw new GuardError(400, 'NO_ACTIVE_LEASE', 'No active lease found on unit to bill utility reading.');
@@ -2259,7 +2342,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'service-charges', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2289,20 +2373,20 @@ export const realEstateModule: WorkerModule = {
           .first<RealEstatePropertyRecord>(),
         env.DB.prepare(
           `SELECT * FROM re_units
-           WHERE business_id = ? AND property_id = ? AND active = 1 AND occupancy_status != 'LISTING_ONLY'
+           WHERE business_id = ? AND branch_id = ? AND property_id = ? AND active = 1 AND occupancy_status != 'LISTING_ONLY'
            LIMIT 200`
         )
-          .bind(businessId, propertyId)
+          .bind(businessId, branchId, propertyId)
           .all<RealEstateUnitRecord>(),
         env.DB.prepare(
           `SELECT * FROM re_leases
-           WHERE business_id = ? AND property_id = ? AND status = 'ACTIVE'
+           WHERE business_id = ? AND branch_id = ? AND property_id = ? AND status = 'ACTIVE'
            LIMIT 200`
         )
-          .bind(businessId, propertyId)
+          .bind(businessId, branchId, propertyId)
           .all<RealEstateLeaseRecord>(),
-        env.DB.prepare('SELECT * FROM re_tenants WHERE business_id = ? LIMIT 300')
-          .bind(businessId)
+        env.DB.prepare('SELECT * FROM re_tenants WHERE business_id = ? AND branch_id = ? LIMIT 300')
+          .bind(businessId, branchId)
           .all<RealEstateTenantRecord>(),
       ]);
 
@@ -2467,7 +2551,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'arrears-remind', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_invoices', cleanText(body.invoice_id, 64), branchId, 'Invoice', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2576,7 +2661,11 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'maintenance', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_maintenance_requests', cleanText(body.id, 64), branchId, 'Maintenance request', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.unit_id, 64), branchId, 'Unit', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', cleanText(body.lease_id, 64), branchId, 'Lease', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2610,9 +2699,9 @@ export const realEstateModule: WorkerModule = {
       let leaseId = cleanText(body.lease_id, 64) ?? existing?.lease_id ?? null;
       if (!leaseId && unitId) {
         const activeLease = await env.DB.prepare(
-          `SELECT id FROM re_leases WHERE business_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
+          `SELECT id FROM re_leases WHERE business_id = ? AND branch_id = ? AND unit_id = ? AND status = 'ACTIVE' LIMIT 1`
         )
-          .bind(businessId, unitId)
+          .bind(businessId, branchId, unitId)
           .first<{ id: string }>();
         leaseId = activeLease?.id ?? null;
       }
@@ -2857,7 +2946,9 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'landlord-statements', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.landlord_id, 64), branchId, 'Landlord', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2889,29 +2980,29 @@ export const realEstateModule: WorkerModule = {
       if (!landlord) throw new GuardError(404, 'LANDLORD_NOT_FOUND', 'Landlord not found.');
 
       const [policyRules, invRes, payRes, maintRes] = await Promise.all([
-        loadRealEstatePolicyRules(env.DB, businessId),
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
         env.DB.prepare(
           `SELECT * FROM re_invoices
-           WHERE business_id = ? AND property_id = ? AND period_ym = ? AND status != 'VOID'
+           WHERE business_id = ? AND branch_id = ? AND property_id = ? AND period_ym = ? AND status != 'VOID'
            LIMIT 300`
         )
-          .bind(businessId, prop.id, periodYm)
+          .bind(businessId, branchId, prop.id, periodYm)
           .all<RealEstateInvoiceRecord>(),
         env.DB.prepare(
           `SELECT p.* FROM re_payments p
            JOIN re_invoices i ON i.id = p.invoice_id AND i.business_id = p.business_id
-           WHERE p.business_id = ? AND i.property_id = ? AND SUBSTR(p.payment_date, 1, 7) = ?
+           WHERE p.business_id = ? AND p.branch_id = ? AND i.property_id = ? AND SUBSTR(p.payment_date, 1, 7) = ?
            LIMIT 300`
         )
-          .bind(businessId, prop.id, periodYm)
+          .bind(businessId, branchId, prop.id, periodYm)
           .all<RealEstatePaymentRecord>(),
         env.DB.prepare(
           `SELECT * FROM re_maintenance_requests
-           WHERE business_id = ? AND property_id = ? AND status = 'COMPLETED'
+           WHERE business_id = ? AND branch_id = ? AND property_id = ? AND status = 'COMPLETED'
              AND charge_to = 'LANDLORD' AND landlord_statement_id IS NULL
            LIMIT 100`
         )
-          .bind(businessId, prop.id)
+          .bind(businessId, branchId, prop.id)
           .all<RealEstateMaintenanceRequestRecord>(),
       ]);
 
@@ -3070,7 +3161,8 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'landlord-settle', requireIdempotencyKey(request, body));
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_landlord_statements', params.id, branchId, 'Landlord statement', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -3163,7 +3255,7 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'tax-assess', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -3171,16 +3263,16 @@ export const realEstateModule: WorkerModule = {
       const periodYm = (cleanText(body.period_ym, 7) || periodYmFromDate(entryDate)).slice(0, 7);
 
       const [policyRules, propsRes, invRes] = await Promise.all([
-        loadRealEstatePolicyRules(env.DB, businessId),
-        env.DB.prepare('SELECT id, property_type FROM re_properties WHERE business_id = ? LIMIT 200')
-          .bind(businessId)
+        loadRealEstatePolicyRules(env.DB, businessId, branchId),
+        env.DB.prepare('SELECT id, property_type FROM re_properties WHERE business_id = ? AND branch_id = ? LIMIT 200')
+          .bind(businessId, branchId)
           .all<{ id: string; property_type: string }>(),
         env.DB.prepare(
           `SELECT property_id, rent_minor FROM re_invoices
-           WHERE business_id = ? AND period_ym = ? AND status != 'VOID'
+           WHERE business_id = ? AND branch_id = ? AND period_ym = ? AND status != 'VOID'
            LIMIT 300`
         )
-          .bind(businessId, periodYm)
+          .bind(businessId, branchId, periodYm)
           .all<{ property_id: string; rent_minor: number }>(),
       ]);
 
@@ -3299,7 +3391,7 @@ export const realEstateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopeRealEstateIdempotencyKey(branchId, 'policies', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 

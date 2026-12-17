@@ -34,6 +34,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolvePlatformTargetBusinessId,
 } from '../_shared/guards.ts';
 import {
@@ -392,6 +393,18 @@ async function loadBoundedCandidatesForResolution(
   };
 }
 
+async function scopeCanonicalCatalogIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchId: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchId}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export const canonicalCatalogModule: WorkerModule = {
   name: 'canonical_catalog',
   register(router) {
@@ -671,7 +684,8 @@ export const canonicalCatalogModule: WorkerModule = {
     // 4. Canonical Catalog Items (Admin/Curator Management + Authenticated Lookup)
     router.get('/api/v2/canonical-catalog/items', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const readScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', readScope === '__consolidated__' ? undefined : readScope);
       const q = cleanText(url.searchParams.get('q'), 120) || '';
       const statusFilter = cleanText(url.searchParams.get('status'), 20);
       const limit = Math.min(80, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '40', 10) || 40));
@@ -897,7 +911,8 @@ export const canonicalCatalogModule: WorkerModule = {
     // 5. Aliases & Synonyms Management
     router.get('/api/v2/canonical-catalog/aliases', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const readScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', readScope === '__consolidated__' ? undefined : readScope);
       const canonicalId = cleanText(url.searchParams.get('canonical_id'), 64);
       const res = canonicalId
         ? await env.DB.prepare(
@@ -998,9 +1013,10 @@ export const canonicalCatalogModule: WorkerModule = {
       return jsonResponse(result, 201);
     });
 
-    router.get('/api/v2/canonical-catalog/synonyms', async ({ request, env }) => {
+    router.get('/api/v2/canonical-catalog/synonyms', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
+      const readScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', readScope === '__consolidated__' ? undefined : readScope);
       const res = await env.DB.prepare(
         `SELECT * FROM canonical_token_synonyms
          ORDER BY active DESC, synonym_type ASC, source_term ASC
@@ -1082,11 +1098,9 @@ export const canonicalCatalogModule: WorkerModule = {
     // 6. Seller / Partner Identifier Mapping (preserves seller original_description; auto-routes unmatched to moderation queue)
     router.get('/api/v2/canonical-catalog/seller-mappings', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = url.searchParams.get('branch_id')
-        ? resolveBranchId(ctx, url.searchParams.get('branch_id'))
-        : null;
+      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchId);
       const limit = Math.min(120, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '60', 10) || 60));
 
       const res = branchId
@@ -1116,13 +1130,11 @@ export const canonicalCatalogModule: WorkerModule = {
 
     router.post('/api/v2/canonical-catalog/seller-mappings', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const listingType = String(body.listing_type || 'direct_vendor').trim() as CommerceListingType;
       const idType = String(body.seller_identifier_type || 'SKU_CODE').trim().toUpperCase() as SellerIdentifierType;
@@ -1153,6 +1165,37 @@ export const canonicalCatalogModule: WorkerModule = {
       const unitPriceMinor = Math.max(0, Math.trunc(Number(body.unit_price_minor ?? 0) || 0));
       const categoryHint = cleanText(body.category_hint, 64);
       const preferredCanonicalId = cleanText(body.canonical_id, 64);
+      const existingMapping = await env.DB.prepare(
+        `SELECT * FROM canonical_seller_mappings
+         WHERE business_id = ? AND listing_type = ? AND seller_identifier_type = ? AND seller_identifier = ?
+         LIMIT 1`
+      )
+        .bind(businessId, listingType, idType, sellerIdentifier)
+        .first<RawSellerMappingRow>();
+      if (existingMapping && existingMapping.branch_id !== branchId) {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          'A seller mapping owned by another branch cannot be modified.'
+        );
+      }
+      const targetCat = preferredCanonicalId
+        ? await env.DB.prepare('SELECT * FROM canonical_catalog WHERE id = ? LIMIT 1')
+            .bind(preferredCanonicalId)
+            .first<RawCanonicalCatalogRow>()
+        : null;
+      if (preferredCanonicalId && !targetCat) {
+        throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Target canonical_id not found.');
+      }
+      const idempotencyKey = await scopeCanonicalCatalogIdempotencyKey(
+        rawIdempotencyKey,
+        businessId,
+        branchId,
+        'seller-mapping:upsert',
+        `${listingType}:${idType}:${sellerIdentifier}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
 
       const synonyms = await loadActiveSynonymsBounded(env.DB);
@@ -1167,10 +1210,11 @@ export const canonicalCatalogModule: WorkerModule = {
       const [existingRows, candData] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM canonical_seller_mappings
-           WHERE business_id = ? AND listing_type = ? AND seller_identifier_type = ? AND seller_identifier = ?
+           WHERE business_id = ? AND branch_id = ? AND listing_type = ?
+             AND seller_identifier_type = ? AND seller_identifier = ?
            LIMIT 1`
         )
-          .bind(businessId, listingType, idType, sellerIdentifier)
+          .bind(businessId, branchId, listingType, idType, sellerIdentifier)
           .all<RawSellerMappingRow>(),
         loadBoundedCandidatesForResolution(env.DB, {
           cleanGtin,
@@ -1182,12 +1226,6 @@ export const canonicalCatalogModule: WorkerModule = {
 
       // Allow explicit linking to an existing canonical_id if caller verified and provided it
       if (preferredCanonicalId) {
-        const targetCat = await env.DB.prepare('SELECT * FROM canonical_catalog WHERE id = ? LIMIT 1')
-          .bind(preferredCanonicalId)
-          .first<RawCanonicalCatalogRow>();
-        if (!targetCat) {
-          throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Target canonical_id not found.');
-        }
         const mapId = existingRows.results?.[0]?.id || nextId('cmap');
         const provenance = normalizeSourceProvenance(
           { source_system: partnerCode || listingType, verified_by: effectiveActorUid(ctx) },
@@ -1235,7 +1273,8 @@ export const canonicalCatalogModule: WorkerModule = {
               mapping_status = 'ACTIVE',
               match_method = 'MANUAL',
               confidence_bps = 10000,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE canonical_seller_mappings.branch_id = excluded.branch_id`
           ).bind(
             mapping.id,
             businessId,
@@ -1439,45 +1478,53 @@ export const canonicalCatalogModule: WorkerModule = {
     // 7. Moderation Queue Read & Resolution
     router.get('/api/v2/canonical-catalog/moderation-queue', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const requestedBiz = url.searchParams.get('business_id');
       const status = (cleanText(url.searchParams.get('status'), 24) || 'PENDING').toUpperCase();
       const limit = Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '50', 10) || 50));
 
       if (!ctx.is_platform_admin) {
         const businessId = resolveBusinessId(ctx, requestedBiz);
+        const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+        requirePermission(ctx, 'sales.read', branchScope === '__consolidated__' ? undefined : branchScope);
+        const branchClause = branchScope === '__consolidated__' ? '' : ' AND branch_id = ?';
+        const binds: unknown[] = [businessId, status, status];
+        if (branchScope !== '__consolidated__') binds.push(branchScope);
+        binds.push(limit);
         const res = await env.DB.prepare(
           `SELECT * FROM canonical_moderation_queue
-           WHERE business_id = ? AND (? = 'ALL' OR status = ?)
+           WHERE business_id = ? AND (? = 'ALL' OR status = ?)${branchClause}
            ORDER BY created_at DESC
            LIMIT ?`
         )
-          .bind(businessId, status, status, limit)
+          .bind(...binds)
           .all<RawModerationQueueRow>();
         return jsonResponse({
           ok: true,
           business_id: businessId,
+          branch_id: branchScope,
           queue: (res.results || []).map(hydrateQueueRow),
         });
       }
 
-      const res = requestedBiz
-        ? await env.DB.prepare(
-            `SELECT * FROM canonical_moderation_queue
-             WHERE business_id = ? AND (? = 'ALL' OR status = ?)
-             ORDER BY created_at DESC
-             LIMIT ?`
-          )
-            .bind(requestedBiz.trim(), status, status, limit)
-            .all<RawModerationQueueRow>()
-        : await env.DB.prepare(
-            `SELECT * FROM canonical_moderation_queue
-             WHERE (? = 'ALL' OR status = ?)
-             ORDER BY created_at DESC
-             LIMIT ?`
-          )
-            .bind(status, status, limit)
-            .all<RawModerationQueueRow>();
+      requirePermission(ctx, 'sales.read');
+      const requestedBranch = cleanText(url.searchParams.get('branch_id'), 48);
+      const where: string[] = ["(? = 'ALL' OR status = ?)"];
+      const binds: unknown[] = [status, status];
+      if (requestedBiz) {
+        where.unshift('business_id = ?');
+        binds.unshift(requestedBiz.trim());
+      }
+      if (requestedBranch) {
+        where.push('branch_id = ?');
+        binds.push(requestedBranch);
+      }
+      binds.push(limit);
+      const res = await env.DB.prepare(
+        `SELECT * FROM canonical_moderation_queue
+         WHERE ${where.join(' AND ')}
+         ORDER BY created_at DESC
+         LIMIT ?`
+      ).bind(...binds).all<RawModerationQueueRow>();
 
       return jsonResponse({
         ok: true,
@@ -1765,11 +1812,9 @@ export const canonicalCatalogModule: WorkerModule = {
     // 8. Commerce Network Listings (Three listing types: direct_vendor, partner, affiliate)
     router.get('/api/v2/canonical-catalog/listings', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = url.searchParams.get('branch_id')
-        ? resolveBranchId(ctx, url.searchParams.get('branch_id'))
-        : null;
+      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchId);
       const limit = Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '60', 10) || 60));
 
       const res = branchId
@@ -1799,13 +1844,11 @@ export const canonicalCatalogModule: WorkerModule = {
 
     router.post('/api/v2/canonical-catalog/listings', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const canonicalId = cleanText(body.canonical_id, 64);
       const sellerIdentifier = cleanText(body.seller_identifier, 120);
@@ -1826,13 +1869,43 @@ export const canonicalCatalogModule: WorkerModule = {
         throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
       }
 
+      const sellerMappingId = cleanText(body.seller_mapping_id, 64);
+      if (sellerMappingId) {
+        const sellerMapping = await env.DB.prepare(
+          `SELECT business_id, branch_id FROM canonical_seller_mappings WHERE id = ? LIMIT 1`
+        ).bind(sellerMappingId).first<{ business_id: string; branch_id: string }>();
+        if (!sellerMapping || sellerMapping.business_id !== businessId) {
+          throw new GuardError(404, 'SELLER_MAPPING_NOT_FOUND', 'Seller mapping does not exist for this business.');
+        }
+        if (sellerMapping.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Seller mapping belongs to another branch.');
+        }
+      }
+
+      const id = cleanText(body.id, 64) || nextId('nlst');
+      const existingListing = await env.DB.prepare(
+        `SELECT business_id, branch_id FROM commerce_network_listings WHERE id = ? LIMIT 1`
+      ).bind(id).first<{ business_id: string; branch_id: string }>();
+      if (existingListing && existingListing.business_id !== businessId) {
+        throw new GuardError(404, 'LISTING_NOT_FOUND', 'Listing does not exist for this business.');
+      }
+      if (existingListing && existingListing.branch_id !== branchId) {
+        throw new GuardError(403, 'FORBIDDEN', 'A listing owned by another branch cannot be modified.');
+      }
+
+      const idempotencyKey = await scopeCanonicalCatalogIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'listing:upsert', cleanText(body.id, 64) || ''
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       let validated: ReturnType<typeof buildValidatedNetworkListing>;
       try {
         validated = buildValidatedNetworkListing({
           business_id: businessId,
           branch_id: branchId,
           canonical_id: canonicalId,
-          seller_mapping_id: cleanText(body.seller_mapping_id, 64),
+          seller_mapping_id: sellerMappingId,
           listing_type: String(body.listing_type || 'direct_vendor').trim() as CommerceListingType,
           partner_code: cleanText(body.partner_code, 64),
           seller_identifier: sellerIdentifier,
@@ -1856,8 +1929,6 @@ export const canonicalCatalogModule: WorkerModule = {
         handleDomainErr(err);
       }
 
-      const id = cleanText(body.id, 64) || nextId('nlst');
-      const sellerMappingId = cleanText(body.seller_mapping_id, 64);
       const partnerCode = cleanText(body.partner_code, 64);
       const county = cleanText(body.county, 64);
       const town = cleanText(body.town, 64);
@@ -1922,7 +1993,9 @@ export const canonicalCatalogModule: WorkerModule = {
             disclosure_text = excluded.disclosure_text,
             attributes_json = excluded.attributes_json,
             status = excluded.status,
-            updated_at = excluded.updated_at`
+            updated_at = excluded.updated_at
+          WHERE commerce_network_listings.business_id = excluded.business_id
+            AND commerce_network_listings.branch_id = excluded.branch_id`
         ).bind(
           id,
           businessId,

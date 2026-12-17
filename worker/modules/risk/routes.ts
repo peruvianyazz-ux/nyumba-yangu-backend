@@ -279,8 +279,41 @@ async function ensureDefaultRiskRulesSeeded(
   return reloaded.results || [];
 }
 
+async function scopeRiskIdempotencyKey(
+  rawKey: string,
+  businessId: string,
+  branchScope: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${businessId}:${branchScope}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function loadRiskRulesForScope(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchScope: string
+): Promise<RiskRuleRecord[]> {
+  if (branchScope === '__consolidated__') {
+    return ensureDefaultRiskRulesSeeded(db, businessId, actorUid);
+  }
+  const res = await db.prepare(
+    `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+            effective_from, effective_to, verification_status, active, note,
+            created_by, created_at, updated_at
+     FROM risk_rules
+     WHERE business_id = ? AND branch_id IN ('*', ?)
+     ORDER BY effective_from DESC, rule_key ASC
+     LIMIT 150`
+  ).bind(businessId, branchScope).all<RiskRuleRecord>();
+  return res.results || [];
+}
+
 function resolveScopeBranch(ctx: BusinessContext, requestedBranch: unknown): string {
-  return resolveConsolidatedOrBranchScope(ctx, requestedBranch);
+  return resolveConsolidatedOrBranchScope(ctx, requestedBranch, { allowStar: true });
 }
 
 function addDaysIso(isoDate: string, days: number): string {
@@ -302,10 +335,8 @@ export const riskModule: WorkerModule = {
       await ensureRiskSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
-      const rules = await ensureDefaultRiskRulesSeeded(
-        env.DB,
-        businessId,
-        effectiveActorUid(ctx)
+      const rules = await loadRiskRulesForScope(
+        env.DB, businessId, effectiveActorUid(ctx), branchScope
       );
       const policyBranch = branchScope === '__consolidated__' ? 'main' : branchScope;
       const policy = resolveRiskPolicyBundle(rules, {
@@ -328,18 +359,13 @@ export const riskModule: WorkerModule = {
       await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? (resolveScopeBranch(ctx, rawBranch), '*')
-          : resolveBranchId(ctx, rawBranch);
+      const branchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as RiskRuleKey;
       if (!(ruleKey in RULE_UNIT_MAP)) {
@@ -348,6 +374,11 @@ export const riskModule: WorkerModule = {
 
       const valueInt = Math.max(0, Math.round(Number(body.value_int ?? 0)));
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
+      const idempotencyKey = await scopeRiskIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
       const effectiveTo = cleanText(body.effective_to, 10);
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -386,7 +417,10 @@ export const riskModule: WorkerModule = {
       );
 
       await runBatches(env.DB, [stmt]);
-      const rules = await ensureDefaultRiskRulesSeeded(env.DB, businessId, actor);
+      const allRules = await ensureDefaultRiskRulesSeeded(env.DB, businessId, actor);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
       const policy = resolveRiskPolicyBundle(rules, {
         business_id: businessId,
         branch_id: branchId === '*' ? 'main' : branchId,
@@ -441,7 +475,7 @@ export const riskModule: WorkerModule = {
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
       const actor = effectiveActorUid(ctx);
 
-      const rules = await ensureDefaultRiskRulesSeeded(env.DB, businessId, actor);
+      const rules = await loadRiskRulesForScope(env.DB, businessId, actor, branchScope);
       const policy = resolveRiskPolicyBundle(rules, {
         business_id: businessId,
         branch_id: singleBranch || 'main',
@@ -472,12 +506,17 @@ export const riskModule: WorkerModule = {
           .first<{ presentation_currency: string }>()
           .catch(() => null),
 
-        env.DB.prepare(
-          `SELECT id, code, name, is_default FROM branches
-           WHERE business_id = ? AND active = 1
-           ORDER BY is_default DESC, name ASC LIMIT 50`
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1`
+            ).bind(businessId, singleBranch)
+          : env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND active = 1
+               ORDER BY is_default DESC, name ASC LIMIT 50`
+            ).bind(businessId)
         )
-          .bind(businessId)
           .all<{ id: string; code: string; name: string; is_default: number }>()
           .catch(() => ({ results: [] })),
 
@@ -779,9 +818,8 @@ export const riskModule: WorkerModule = {
     router.get('/api/v2/risk/snapshots', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchScope = url.searchParams.get('branch_id')
-        ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
-        : (resolveScopeBranch(ctx, null), null);
+      const resolvedScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      const branchScope = resolvedScope === '__consolidated__' ? null : resolvedScope;
       requirePermission(ctx, 'reports.view', branchScope && branchScope !== '__consolidated__' ? branchScope : undefined);
       await ensureRiskSchema(env.DB, env);
 
@@ -864,7 +902,7 @@ export const riskModule: WorkerModule = {
       await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const resultInput = body.result as RiskEngineResult | undefined;
@@ -875,9 +913,12 @@ export const riskModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, resultInput.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
+      const asOfDate = cleanText(resultInput.as_of_date, 10) || todayIsoDate();
+      const idempotencyKey = await scopeRiskIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'snapshots:save', asOfDate
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
-      const asOfDate = cleanText(resultInput.as_of_date, 10) || todayIsoDate();
       const horizonDays = Math.max(30, Math.min(180, Math.round(Number(resultInput.horizon_days || 90))));
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1011,9 +1052,8 @@ export const riskModule: WorkerModule = {
     router.get('/api/v2/risk/scenarios', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchScope = url.searchParams.get('branch_id')
-        ? resolveScopeBranch(ctx, url.searchParams.get('branch_id'))
-        : (resolveScopeBranch(ctx, null), null);
+      const resolvedScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
+      const branchScope = resolvedScope === '__consolidated__' ? null : resolvedScope;
       requirePermission(ctx, 'reports.view', branchScope && branchScope !== '__consolidated__' ? branchScope : undefined);
       await ensureRiskSchema(env.DB, env);
 
@@ -1091,14 +1131,11 @@ export const riskModule: WorkerModule = {
       await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const branchScope = resolveScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const name = cleanText(body.name, 120);
       if (!name) {
@@ -1109,6 +1146,11 @@ export const riskModule: WorkerModule = {
       if (!shocks || !comparison || !comparison.stressed) {
         throw new GuardError(400, 'INVALID_SCENARIO', 'Shocks and computed comparison payload are required.');
       }
+      const idempotencyKey = await scopeRiskIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'scenarios:create'
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
 
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1195,13 +1237,10 @@ export const riskModule: WorkerModule = {
         await ensureRiskSchema(env.DB, env);
 
         const body = await readJsonBody(request);
-        const idempotencyKey = requireIdempotencyKey(request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'ledger.post', branchId);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
 
         const legalEntityId = resolveLegalEntityId(ctx, branchId);
         const entryDate = cleanText(body.entry_date, 10) || todayIsoDate();
@@ -1209,6 +1248,11 @@ export const riskModule: WorkerModule = {
         if (!Number.isFinite(deltaMinor) || deltaMinor === 0) {
           throw new GuardError(400, 'INVALID_ECL_DELTA', 'delta_minor must be a non-zero integer.');
         }
+        const idempotencyKey = await scopeRiskIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'ecl-provision:post'
+        );
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
 
         const actor = effectiveActorUid(ctx);
         const nowIso = new Date().toISOString();

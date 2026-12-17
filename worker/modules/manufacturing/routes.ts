@@ -46,6 +46,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { appendAuditEventD1 } from '../governance/enforce.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -62,16 +63,17 @@ export const manufacturingModule: WorkerModule = {
     // 1. Rules (GET / POST)
     router.get('/api/v2/manufacturing/rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const rules = await loadOperationsRules(env.DB, businessId, 'BOM_PRODUCTION');
+      const visibleRules = rules.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*');
       const asOf = todayIsoDate();
       return jsonResponse({
         ok: true,
         business_id: businessId,
         branch_id: branchId,
-        rules,
+        rules: visibleRules,
         effective: {
           overhead_absorption_rate_bps: readRuleBps(
             getEffectiveRule(rules, businessId, branchId, 'BOM_PRODUCTION', 'OVERHEAD_ABSORPTION_RATE_BPS', asOf),
@@ -99,12 +101,13 @@ export const manufacturingModule: WorkerModule = {
 
     router.post('/api/v2/manufacturing/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const ruleCode = String(body.rule_code || '').trim().toUpperCase().slice(0, 64);
@@ -157,7 +160,7 @@ export const manufacturingModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'operations_engine_rules',
           id,
           result,
@@ -170,26 +173,35 @@ export const manufacturingModule: WorkerModule = {
     // 2. Bills of Materials (GET / POST / Explode preview)
     router.get('/api/v2/manufacturing/boms', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
       const res = await env.DB
         .prepare(
           `SELECT * FROM bill_of_materials
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY updated_at DESC LIMIT 80`
         )
-        .bind(businessId)
+        .bind(...(branchId ? [businessId, branchId] : [businessId]))
         .all<BillOfMaterialsRecord>();
       const boms = res.results || [];
       if (boms.length > 0) {
         const [compRes, opRes] = await Promise.all([
           env.DB
-            .prepare('SELECT * FROM bom_components WHERE business_id = ? ORDER BY line_no ASC LIMIT 500')
-            .bind(businessId)
+            .prepare(`SELECT * FROM bom_components
+              WHERE business_id = ? AND bom_id IN (
+                SELECT id FROM bill_of_materials WHERE business_id = ?${branchClause}
+              ) ORDER BY line_no ASC LIMIT 500`)
+            .bind(...(branchId ? [businessId, businessId, branchId] : [businessId, businessId]))
             .all<BomComponentRecord>(),
           env.DB
-            .prepare('SELECT * FROM bom_operations WHERE business_id = ? ORDER BY seq_no ASC LIMIT 300')
-            .bind(businessId)
+            .prepare(`SELECT * FROM bom_operations
+              WHERE business_id = ? AND bom_id IN (
+                SELECT id FROM bill_of_materials WHERE business_id = ?${branchClause}
+              ) ORDER BY seq_no ASC LIMIT 300`)
+            .bind(...(branchId ? [businessId, businessId, branchId] : [businessId, businessId]))
             .all<BomOperationRecord>(),
         ]);
         const compMap = new Map<string, BomComponentRecord[]>();
@@ -214,15 +226,16 @@ export const manufacturingModule: WorkerModule = {
 
     router.post('/api/v2/manufacturing/boms', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const effectiveFrom = cleanText(body.effective_from, 16) || todayIsoDate();
       await assertEngineEnabled(env.DB, businessId, branchId, 'BOM_PRODUCTION', effectiveFrom);
 
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
       if (replay) return jsonResponse(replay);
 
       const finishedSkuId = cleanText(body.finished_sku_id, 64);
@@ -398,7 +411,7 @@ export const manufacturingModule: WorkerModule = {
         },
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'bill_of_materials', bomId, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdempotencyKey, 'bill_of_materials', bomId, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
@@ -406,25 +419,25 @@ export const manufacturingModule: WorkerModule = {
 
     router.get('/api/v2/manufacturing/boms/:id/explode', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const bom = await env.DB
+        .prepare('SELECT * FROM bill_of_materials WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<BillOfMaterialsRecord>();
+      if (!bom) throw new GuardError(404, 'BOM_NOT_FOUND', 'BOM not found.');
+      const branchId = resolveBranchId(ctx, bom.branch_id);
+      requirePermission(ctx, 'reports.view', branchId);
       const qty = Number(url.searchParams.get('qty') || 1);
-
-      const [bom, compRes, opRes] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM bill_of_materials WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<BillOfMaterialsRecord>(),
+      const [compRes, opRes] = await Promise.all([
         env.DB
           .prepare('SELECT * FROM bom_components WHERE business_id = ? AND bom_id = ? ORDER BY line_no ASC LIMIT 80')
-          .bind(businessId, params.id)
+          .bind(businessId, bom.id)
           .all<BomComponentRecord>(),
         env.DB
           .prepare('SELECT * FROM bom_operations WHERE business_id = ? AND bom_id = ? ORDER BY seq_no ASC LIMIT 40')
-          .bind(businessId, params.id)
+          .bind(businessId, bom.id)
           .all<BomOperationRecord>(),
       ]);
-      if (!bom) throw new GuardError(404, 'BOM_NOT_FOUND', 'BOM not found.');
 
       try {
         const explosion = explodeBomRequirements({
@@ -442,42 +455,46 @@ export const manufacturingModule: WorkerModule = {
     // 3. Production Orders (GET / POST / Issue Materials / Record Labour / Complete + Variances)
     router.get('/api/v2/manufacturing/production-orders', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
       const status = cleanText(url.searchParams.get('status'), 32);
-
-      const ordersRes = status
-        ? await env.DB
-            .prepare(
-              `SELECT * FROM production_orders
-               WHERE business_id = ? AND status = ?
-               ORDER BY order_date DESC, created_at DESC LIMIT 80`
-            )
-            .bind(businessId, status)
-            .all<ProductionOrderRecord>()
-        : await env.DB
-            .prepare(
-              `SELECT * FROM production_orders
-               WHERE business_id = ?
-               ORDER BY order_date DESC, created_at DESC LIMIT 80`
-            )
-            .bind(businessId)
-            .all<ProductionOrderRecord>();
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
+      const ordersSql = status
+        ? `SELECT * FROM production_orders WHERE business_id = ? AND status = ?${branchClause}
+           ORDER BY order_date DESC, created_at DESC LIMIT 80`
+        : `SELECT * FROM production_orders WHERE business_id = ?${branchClause}
+           ORDER BY order_date DESC, created_at DESC LIMIT 80`;
+      const orderBindings = status
+        ? (branchId ? [businessId, status, branchId] : [businessId, status])
+        : (branchId ? [businessId, branchId] : [businessId]);
+      const ordersRes = await env.DB.prepare(ordersSql).bind(...orderBindings).all<ProductionOrderRecord>();
 
       const orders = ordersRes.results || [];
       if (orders.length > 0) {
+        const childScopeClause = branchId ? ' AND branch_id = ?' : '';
+        const childBindings = branchId
+          ? [businessId, businessId, branchId, branchId]
+          : [businessId, businessId];
         const [matsRes, labRes, varRes] = await Promise.all([
           env.DB
-            .prepare('SELECT * FROM production_order_materials WHERE business_id = ? LIMIT 400')
-            .bind(businessId)
+            .prepare(`SELECT * FROM production_order_materials WHERE business_id = ? AND production_order_id IN (
+              SELECT id FROM production_orders WHERE business_id = ?${branchClause}
+            )${childScopeClause} LIMIT 400`)
+            .bind(...childBindings)
             .all<ProductionOrderMaterialRecord>(),
           env.DB
-            .prepare('SELECT * FROM production_order_labour WHERE business_id = ? ORDER BY work_date DESC LIMIT 300')
-            .bind(businessId)
+            .prepare(`SELECT * FROM production_order_labour WHERE business_id = ? AND production_order_id IN (
+              SELECT id FROM production_orders WHERE business_id = ?${branchClause}
+            )${childScopeClause} ORDER BY work_date DESC LIMIT 300`)
+            .bind(...childBindings)
             .all<ProductionOrderLabourRecord>(),
           env.DB
-            .prepare('SELECT * FROM production_cost_variances WHERE business_id = ? ORDER BY entry_date DESC LIMIT 100')
-            .bind(businessId)
+            .prepare(`SELECT * FROM production_cost_variances WHERE business_id = ? AND production_order_id IN (
+              SELECT id FROM production_orders WHERE business_id = ?${branchClause}
+            )${childScopeClause} ORDER BY entry_date DESC LIMIT 100`)
+            .bind(...childBindings)
             .all<ProductionCostVarianceRecord>(),
         ]);
         const matMap = new Map<string, ProductionOrderMaterialRecord[]>();
@@ -517,10 +534,10 @@ export const manufacturingModule: WorkerModule = {
 
     router.post('/api/v2/manufacturing/production-orders', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const orderDate = cleanText(body.order_date, 16) || todayIsoDate();
       await assertEngineEnabled(env.DB, businessId, branchId, 'BOM_PRODUCTION', orderDate);
 
@@ -549,6 +566,9 @@ export const manufacturingModule: WorkerModule = {
           .all<BomOperationRecord>(),
       ]);
       if (!bom) throw new GuardError(404, 'BOM_NOT_FOUND', 'Bill of Materials not found.');
+      if (resolveBranchId(ctx, bom.branch_id) !== branchId) {
+        throw new GuardError(404, 'BOM_NOT_FOUND', 'Bill of Materials not found in the selected branch.');
+      }
 
       const rules = await loadOperationsRules(env.DB, businessId, 'BOM_PRODUCTION');
       const defaultOhBps = readRuleBps(
@@ -669,18 +689,20 @@ export const manufacturingModule: WorkerModule = {
     // Issue raw materials from inventory to WIP (Dr 1345 / Cr 1300)
     router.post('/api/v2/manufacturing/production-orders/:id/issue-materials', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const order = await env.DB
         .prepare('SELECT * FROM production_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<ProductionOrderRecord>();
       if (!order) throw new GuardError(404, 'PROD_ORDER_NOT_FOUND', 'Production order not found.');
+      const branchId = resolveBranchId(ctx, order.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (order.status === 'COMPLETED' || order.status === 'CLOSED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_ORDER_STATUS', `Cannot issue materials to ${order.status} order.`);
       }
@@ -689,8 +711,8 @@ export const manufacturingModule: WorkerModule = {
       await assertEngineEnabled(env.DB, businessId, order.branch_id, 'BOM_PRODUCTION', issueDate);
 
       const matsRes = await env.DB
-        .prepare('SELECT * FROM production_order_materials WHERE business_id = ? AND production_order_id = ? LIMIT 80')
-        .bind(businessId, order.id)
+        .prepare('SELECT * FROM production_order_materials WHERE business_id = ? AND production_order_id = ? AND branch_id = ? LIMIT 80')
+        .bind(businessId, order.id, branchId)
         .all<ProductionOrderMaterialRecord>();
       const mats = matsRes.results || [];
       if (mats.length === 0) {
@@ -747,7 +769,7 @@ export const manufacturingModule: WorkerModule = {
                 `UPDATE production_order_materials
                  SET issued_qty = ?, actual_unit_cost_minor = ?, actual_total_minor = ?,
                      lot_or_serial = COALESCE(?, lot_or_serial), updated_at = ?
-                 WHERE business_id = ? AND id = ?`
+                 WHERE business_id = ? AND id = ? AND branch_id = ?`
               )
               .bind(
                 nextIssuedQty,
@@ -756,7 +778,8 @@ export const manufacturingModule: WorkerModule = {
                 ov?.lot_or_serial ?? null,
                 nowIso,
                 businessId,
-                m.id
+                m.id,
+                branchId
               )
           );
           issuedLines.push({
@@ -801,7 +824,7 @@ export const manufacturingModule: WorkerModule = {
           env.DB,
           businessId,
           plan.journal_input,
-          `${idempotencyKey}:piss`
+          `${scopedIdempotencyKey}:piss`
         );
         issueJournalId = jRes.journal_id;
         stmts.push(...jRes.statements);
@@ -818,7 +841,7 @@ export const manufacturingModule: WorkerModule = {
                  wip_balance_minor = wip_balance_minor + ?,
                  issue_journal_id = COALESCE(issue_journal_id, ?),
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             batchMaterialCostMinor,
@@ -826,7 +849,8 @@ export const manufacturingModule: WorkerModule = {
             issueJournalId,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
       );
 
@@ -839,7 +863,7 @@ export const manufacturingModule: WorkerModule = {
         issue_journal_id: issueJournalId,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'production_orders', order.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdempotencyKey, 'production_orders', order.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       await appendAuditEventD1(env.DB, {
@@ -859,18 +883,20 @@ export const manufacturingModule: WorkerModule = {
     // Record direct labour & overhead absorption into WIP (Dr 1345 / Cr 2250 + 5238)
     router.post('/api/v2/manufacturing/production-orders/:id/record-labour', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const order = await env.DB
         .prepare('SELECT * FROM production_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<ProductionOrderRecord>();
       if (!order) throw new GuardError(404, 'PROD_ORDER_NOT_FOUND', 'Production order not found.');
+      const branchId = resolveBranchId(ctx, order.branch_id);
+      requirePermission(ctx, 'ledger.post', branchId);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (order.status === 'COMPLETED' || order.status === 'CLOSED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_ORDER_STATUS', `Cannot log labour on ${order.status} order.`);
       }
@@ -932,7 +958,7 @@ export const manufacturingModule: WorkerModule = {
           env.DB,
           businessId,
           plan.journal_input,
-          `${idempotencyKey}:plab`
+          `${scopedIdempotencyKey}:plab`
         );
         journalId = jRes.journal_id;
         stmts.push(...jRes.statements);
@@ -981,7 +1007,7 @@ export const manufacturingModule: WorkerModule = {
                  wip_balance_minor = wip_balance_minor + ?,
                  labour_journal_id = COALESCE(labour_journal_id, ?),
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             labourCostMinor,
@@ -990,7 +1016,8 @@ export const manufacturingModule: WorkerModule = {
             journalId,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
       );
 
@@ -1003,7 +1030,7 @@ export const manufacturingModule: WorkerModule = {
         journal_id: journalId,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'production_order_labour', labourId, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdempotencyKey, 'production_order_labour', labourId, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
@@ -1012,18 +1039,20 @@ export const manufacturingModule: WorkerModule = {
     // Complete production order: WIP (1345) -> Finished Goods (1300) + Cost Variances (5112)
     router.post('/api/v2/manufacturing/production-orders/:id/complete', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
 
       const order = await env.DB
         .prepare('SELECT * FROM production_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<ProductionOrderRecord>();
       if (!order) throw new GuardError(404, 'PROD_ORDER_NOT_FOUND', 'Production order not found.');
+      const branchId = resolveBranchId(ctx, order.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (order.status === 'COMPLETED' || order.status === 'CLOSED' || order.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_ORDER_STATUS', `Production order is already ${order.status}.`);
       }
@@ -1039,12 +1068,12 @@ export const manufacturingModule: WorkerModule = {
 
       const [matsRes, labRes, rules] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM production_order_materials WHERE business_id = ? AND production_order_id = ? LIMIT 80')
-          .bind(businessId, order.id)
+          .prepare('SELECT * FROM production_order_materials WHERE business_id = ? AND production_order_id = ? AND branch_id = ? LIMIT 80')
+          .bind(businessId, order.id, branchId)
           .all<ProductionOrderMaterialRecord>(),
         env.DB
-          .prepare('SELECT * FROM production_order_labour WHERE business_id = ? AND production_order_id = ? LIMIT 100')
-          .bind(businessId, order.id)
+          .prepare('SELECT * FROM production_order_labour WHERE business_id = ? AND production_order_id = ? AND branch_id = ? LIMIT 100')
+          .bind(businessId, order.id, branchId)
           .all<ProductionOrderLabourRecord>(),
         loadOperationsRules(env.DB, businessId, 'BOM_PRODUCTION'),
       ]);
@@ -1112,7 +1141,7 @@ export const manufacturingModule: WorkerModule = {
         env.DB,
         businessId,
         plan.completion_journal.journal_input,
-        `${idempotencyKey}:pcomp`
+        `${scopedIdempotencyKey}:pcomp`
       );
       stmts.push(...compJRes.statements);
 
@@ -1122,7 +1151,7 @@ export const manufacturingModule: WorkerModule = {
           env.DB,
           businessId,
           plan.variance_journal.journal_input,
-          `${idempotencyKey}:pvar`
+          `${scopedIdempotencyKey}:pvar`
         );
         varJournalId = varJRes.journal_id;
         stmts.push(...varJRes.statements);
@@ -1193,7 +1222,7 @@ export const manufacturingModule: WorkerModule = {
                  completed_at = ?,
                  completed_by = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             producedQty,
@@ -1206,7 +1235,8 @@ export const manufacturingModule: WorkerModule = {
             actor,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
       );
 
@@ -1223,7 +1253,7 @@ export const manufacturingModule: WorkerModule = {
         variance_journal_id: varJournalId,
       };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'production_orders', order.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdempotencyKey, 'production_orders', order.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       await appendAuditEventD1(env.DB, {

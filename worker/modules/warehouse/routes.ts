@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -92,6 +93,23 @@ function resolveLegalEntityId(ctx: BusinessContext, branchId: string): string {
 
 function effectiveActorUid(ctx: BusinessContext): string {
   return ctx.staff_id || ctx.uid;
+}
+
+async function assertWarehouseBranch(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  warehouseId: string
+): Promise<void> {
+  if (warehouseId === 'default') return;
+  const warehouse = await db.prepare(
+    'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+  )
+    .bind(businessId, warehouseId, branchId)
+    .first<{ id: string }>();
+  if (!warehouse) {
+    throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+  }
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -290,7 +308,11 @@ async function loadWarehouseSkuState(
       .catch(() => ({ max_seq: 0 })),
   ]);
 
-  const category = cleanText(skuRow?.category, 64) || 'General';
+  if (!skuRow) {
+    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+  }
+
+  const category = cleanText(skuRow.category, 64) || 'General';
   const policyResolv = resolveEffectiveValuationPolicy(policyRes.results || [], {
     business_id: opts.businessId,
     category,
@@ -373,7 +395,11 @@ function buildStatePersistStatements(
               remaining_qty = excluded.remaining_qty,
               remaining_value_minor = excluded.remaining_value_minor,
               status = excluded.status,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE inventory_cost_layers.business_id = excluded.business_id
+              AND inventory_cost_layers.branch_id = excluded.branch_id
+              AND inventory_cost_layers.warehouse_id = excluded.warehouse_id
+              AND inventory_cost_layers.sku_id = excluded.sku_id`
           )
           .bind(
             lyr.id,
@@ -410,7 +436,7 @@ function buildStatePersistStatements(
           .prepare(
             `UPDATE inventory_cost_layers
              SET remaining_qty = ?, remaining_value_minor = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ? AND warehouse_id = ? AND sku_id = ?`
           )
           .bind(
             lyr.remaining_qty,
@@ -418,7 +444,10 @@ function buildStatePersistStatements(
             lyr.status,
             lyr.updated_at || nowIso,
             nextState.business_id,
-            lyr.id
+            lyr.id,
+            nextState.branch_id,
+            nextState.warehouse_id,
+            nextState.sku_id
           )
       );
     }
@@ -431,9 +460,16 @@ function buildStatePersistStatements(
           .prepare(
             `UPDATE inventory_cost_layers
              SET remaining_qty = 0, remaining_value_minor = 0, status = 'EXHAUSTED', updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ? AND warehouse_id = ? AND sku_id = ?`
           )
-          .bind(nowIso, nextState.business_id, prev.id)
+          .bind(
+            nowIso,
+            nextState.business_id,
+            prev.id,
+            nextState.branch_id,
+            nextState.warehouse_id,
+            nextState.sku_id
+          )
       );
     }
   }
@@ -501,9 +537,10 @@ export const warehouseModule: WorkerModule = {
     // 1. Multi-warehouse stock + reservations + reorder recommendations
     router.get('/api/v2/warehouse/stock', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchFilter = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', branchFilter || undefined);
       const warehouseFilter = cleanText(url.searchParams.get('warehouse_id'), 64);
       const asOfDate = new Date().toISOString().slice(0, 10);
 
@@ -667,12 +704,12 @@ export const warehouseModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
-        branches: branchesRes.results || [],
-        warehouses: warehousesRes.results || [],
-        skus: skusRes.results || [],
+        branches: (branchesRes.results || []).filter((row) => !branchFilter || row.id === branchFilter),
+        warehouses: (warehousesRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
+        skus: skusRes.results || [], // Tenant-wide SKU catalogue; stock quantities and warehouse resources are branch-filtered above.
         stock: projections,
-        reorder_rules: rules,
-        reservations: reservationsRes.results || [],
+        reorder_rules: rules.filter((row) => !branchFilter || row.branch_id === branchFilter || row.branch_id === '*'),
+        reservations: (reservationsRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
       });
     });
 
@@ -685,15 +722,24 @@ export const warehouseModule: WorkerModule = {
       requirePermission(ctx, 'branches.manage', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
       const code = cleanText(body.code, 24)?.toUpperCase();
       const name = cleanText(body.name, 80);
       if (!code || !name) {
         throw new GuardError(400, 'INVALID_WAREHOUSE', 'Warehouse code and name are required.');
       }
       const warehouseId = cleanText(body.id, 64) || nextId('wh');
+      const existingWarehouse = await env.DB.prepare(
+        'SELECT branch_id FROM warehouses WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, warehouseId)
+        .first<{ branch_id: string }>();
+      if (existingWarehouse) {
+        const existingBranchId = resolveTenantBranchId(ctx, existingWarehouse.branch_id);
+        requirePermission(ctx, 'branches.manage', existingBranchId);
+      }
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
       const nowIso = new Date().toISOString();
 
       const payload = {
@@ -735,7 +781,7 @@ export const warehouseModule: WorkerModule = {
         buildIdempotencyStatement(
           env.DB,
           businessId,
-          idempotencyKey,
+          scopedIdempotencyKey,
           'warehouses',
           warehouseId,
           payload,
@@ -749,17 +795,20 @@ export const warehouseModule: WorkerModule = {
     // 3. Reorder rules (effective-dated per branch + warehouse + sku)
     router.get('/api/v2/warehouse/reorder-rules', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
+      const branchClause = branchId ? " AND (branch_id = ? OR branch_id = '*')" : '';
       const res = await env.DB.prepare(
         `SELECT * FROM warehouse_reorder_rules
-         WHERE business_id = ?
+         WHERE business_id = ?${branchClause}
          ORDER BY effective_from DESC, updated_at DESC
          LIMIT 500`
       )
-        .bind(businessId)
+        .bind(...(branchId ? [businessId, branchId] : [businessId]))
         .all<WarehouseReorderRuleRecord>();
-      return jsonResponse({ ok: true, business_id: businessId, rules: res.results || [] });
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: branchId || '__consolidated__', rules: res.results || [] });
     });
 
     router.post('/api/v2/warehouse/reorder-rules', async ({ request, env }) => {
@@ -767,12 +816,14 @@ export const warehouseModule: WorkerModule = {
         const ctx = await requireBusiness(request, env);
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
-        const branchId =
-          body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
+        const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
+        if (branchId === '*') {
+          resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
+        }
         requirePermission(ctx, 'inventory.adjust', branchId === '*' ? undefined : branchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
@@ -781,6 +832,24 @@ export const warehouseModule: WorkerModule = {
           cleanText(body.effective_from, 10) || new Date().toISOString().slice(0, 10);
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
+        }
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        )
+          .bind(businessId, skuId)
+          .first<{ id: string }>();
+        if (!sku) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        }
+        if (warehouseId !== 'default' && branchId !== '*') {
+          const warehouse = await env.DB.prepare(
+            'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+          )
+            .bind(businessId, warehouseId, branchId)
+            .first<{ id: string }>();
+          if (!warehouse) {
+            throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+          }
         }
 
         const minQty = Math.max(0, Number(body.min_qty ?? 0));
@@ -862,7 +931,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'warehouse_reorder_rules',
             rule.id,
             payload,
@@ -884,10 +953,6 @@ export const warehouseModule: WorkerModule = {
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const action = String(body.action || 'RESERVE').trim().toUpperCase();
         const nowIso = new Date().toISOString();
 
@@ -904,7 +969,11 @@ export const warehouseModule: WorkerModule = {
           if (!existing) {
             throw new GuardError(404, 'RESERVATION_NOT_FOUND', `Reservation ${reservationId} not found.`);
           }
-          requirePermission(ctx, 'inventory.adjust', existing.branch_id);
+          const branchId = resolveTenantBranchId(ctx, existing.branch_id);
+          requirePermission(ctx, 'inventory.adjust', branchId);
+          const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+          const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+          if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
           const transition = applyReservationTransition(existing, {
             action: action === 'RELEASE' ? 'RELEASE' : 'FULFILL',
@@ -917,13 +986,14 @@ export const warehouseModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE stock_reservations
                SET qty_fulfilled = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             ).bind(
               transition.next_reservation.qty_fulfilled,
               transition.next_reservation.status,
               nowIso,
               businessId,
-              reservationId
+              reservationId,
+              branchId
             ),
             env.DB.prepare(
               `UPDATE vendor_stock_levels
@@ -941,7 +1011,7 @@ export const warehouseModule: WorkerModule = {
             buildIdempotencyStatement(
               env.DB,
               businessId,
-              idempotencyKey,
+              scopedIdempotencyKey,
               'stock_reservations',
               reservationId,
               payload,
@@ -955,6 +1025,9 @@ export const warehouseModule: WorkerModule = {
         // Create new RESERVE
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
         const skuId = cleanText(body.sku_id, 64);
         const refId = cleanText(body.reference_id, 64);
@@ -967,6 +1040,58 @@ export const warehouseModule: WorkerModule = {
         ) as StockReservationRefType;
         if (!skuId || !refId) {
           throw new GuardError(400, 'INVALID_RESERVATION', 'sku_id and reference_id are required.');
+        }
+
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        )
+          .bind(businessId, skuId)
+          .first<{ id: string }>();
+        if (!sku) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+        }
+        if (warehouseId !== 'default') {
+          const warehouse = await env.DB.prepare(
+            'SELECT id FROM warehouses WHERE business_id = ? AND id = ? AND branch_id = ? AND active = 1 LIMIT 1'
+          )
+            .bind(businessId, warehouseId, branchId)
+            .first<{ id: string }>();
+          if (!warehouse) {
+            throw new GuardError(404, 'WAREHOUSE_NOT_FOUND', 'Warehouse was not found in this branch.');
+          }
+        }
+
+        if (refType === 'SALES_ORDER') {
+          const order = await env.DB.prepare(
+            'SELECT id FROM sales_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+          )
+            .bind(businessId, refId, branchId)
+            .first<{ id: string }>();
+          if (!order) {
+            throw new GuardError(404, 'ORDER_NOT_FOUND', 'Sales order was not found in this branch.');
+          }
+        } else if (refType === 'QUOTE') {
+          const quote = await env.DB.prepare(
+            'SELECT id FROM sales_quotations WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+          )
+            .bind(businessId, refId, branchId)
+            .first<{ id: string }>();
+          if (!quote) {
+            throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation was not found in this branch.');
+          }
+        } else if (refType === 'TRANSFER_ORDER') {
+          const transfer = await env.DB.prepare(
+            'SELECT id FROM stock_transfer_orders WHERE business_id = ? AND id = ? AND from_branch_id = ? LIMIT 1'
+          )
+            .bind(businessId, refId, branchId)
+            .first<{ id: string }>();
+          if (!transfer) {
+            throw new GuardError(404, 'TRANSFER_NOT_FOUND', 'Transfer order was not found in this branch.');
+          }
+        } else if (refType === 'POS_HOLD') {
+          // No persisted POS-hold entity exists in this project; do not accept an
+          // unverifiable parent identifier until that workflow has an owned record.
+          throw new GuardError(404, 'POS_HOLD_NOT_FOUND', 'POS hold was not found.');
         }
 
         const stockRow = await env.DB.prepare(
@@ -998,7 +1123,7 @@ export const warehouseModule: WorkerModule = {
           expires_at: cleanText(body.expires_at, 32),
           note: cleanText(body.note, 200),
           created_by: effectiveActorUid(ctx),
-          idempotency_key: idempotencyKey,
+          idempotency_key: scopedIdempotencyKey,
           created_at: nowIso,
           updated_at: nowIso,
         };
@@ -1047,7 +1172,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stock_reservations',
             reservation.id,
             payload,
@@ -1065,26 +1190,30 @@ export const warehouseModule: WorkerModule = {
     // 5. Transfer Orders: list & create DRAFT
     router.get('/api/v2/warehouse/transfers', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
       const statusFilter = cleanText(url.searchParams.get('status'), 32);
+      const branchClause = branchId ? ' AND (from_branch_id = ? OR to_branch_id = ?)' : '';
+      const baseBindings = branchId ? [businessId, branchId, branchId] : [businessId];
 
       const ordersRes = statusFilter
         ? await env.DB.prepare(
             `SELECT * FROM stock_transfer_orders
-             WHERE business_id = ? AND status = ?
+             WHERE business_id = ?${branchClause} AND status = ?
              ORDER BY transfer_date DESC, created_at DESC
              LIMIT 100`
           )
-            .bind(businessId, statusFilter)
+            .bind(...(branchId ? [businessId, branchId, branchId, statusFilter] : [businessId, statusFilter]))
             .all<StockTransferOrderRecord>()
         : await env.DB.prepare(
             `SELECT * FROM stock_transfer_orders
-             WHERE business_id = ?
+             WHERE business_id = ?${branchClause}
              ORDER BY transfer_date DESC, created_at DESC
              LIMIT 100`
           )
-            .bind(businessId)
+            .bind(...baseBindings)
             .all<StockTransferOrderRecord>();
 
       const orders = ordersRes.results || [];
@@ -1110,6 +1239,7 @@ export const warehouseModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
+        branch_id: branchId || '__consolidated__',
         transfers: orders.map((o) => ({
           ...o,
           lines: linesByTransfer.get(o.id) || [],
@@ -1126,12 +1256,14 @@ export const warehouseModule: WorkerModule = {
         const toBranchId = resolveBranchId(ctx, body.to_branch_id);
         requirePermission(ctx, 'inventory.adjust', fromBranchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        const scopedIdempotencyKey = `${fromBranchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const fromWarehouseId = cleanText(body.from_warehouse_id, 64) || 'default';
         const toWarehouseId = cleanText(body.to_warehouse_id, 64) || 'default';
+        await assertWarehouseBranch(env.DB, businessId, fromBranchId, fromWarehouseId);
+        await assertWarehouseBranch(env.DB, businessId, toBranchId, toWarehouseId);
         const scope = resolveTransferScope(
           fromBranchId,
           fromWarehouseId,
@@ -1212,7 +1344,7 @@ export const warehouseModule: WorkerModule = {
                 val.qty_reserved,
                 `Transfer ${transferNo}`,
                 effectiveActorUid(ctx),
-                `${idempotencyKey}:resv:${skuId}`,
+                `${scopedIdempotencyKey}:resv:${skuId}`,
                 nowIso,
                 nowIso
               ),
@@ -1292,7 +1424,7 @@ export const warehouseModule: WorkerModule = {
           reservation_ids_json: reservationIds.length > 0 ? JSON.stringify(reservationIds) : null,
           notes: cleanText(body.notes, 240),
           created_by: effectiveActorUid(ctx),
-          idempotency_key: idempotencyKey,
+          idempotency_key: scopedIdempotencyKey,
           created_at: nowIso,
           updated_at: nowIso,
         };
@@ -1331,7 +1463,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stock_transfer_orders',
             order.id,
             payload,
@@ -1353,10 +1485,6 @@ export const warehouseModule: WorkerModule = {
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const transferId = params.id;
         const [order, linesRes, coa] = await Promise.all([
           env.DB.prepare(
@@ -1374,7 +1502,12 @@ export const warehouseModule: WorkerModule = {
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', order.from_branch_id);
+        const branchId = resolveTenantBranchId(ctx, order.from_branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        await assertWarehouseBranch(env.DB, businessId, branchId, order.from_warehouse_id);
 
         const nowIso = new Date().toISOString();
         const dispatchDate = cleanText(body.dispatch_date, 10) || nowIso.slice(0, 10);
@@ -1410,7 +1543,7 @@ export const warehouseModule: WorkerModule = {
             env.DB,
             coa,
             plan.journal_input,
-            `${idempotencyKey}:j_disp`
+            `${scopedIdempotencyKey}:j_disp`
           ))
         );
 
@@ -1422,13 +1555,14 @@ export const warehouseModule: WorkerModule = {
             env.DB.prepare(
               `UPDATE stock_transfer_lines
                SET qty_dispatched = ?, unit_cost_minor = ?, dispatched_value_minor = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND transfer_id = ? AND id = ?`
             ).bind(
               lr.qty_dispatched,
               lr.unit_cost_minor,
               lr.dispatched_value_minor,
               nowIso,
               businessId,
+              order.id,
               lr.line_id
             ),
             env.DB.prepare(
@@ -1451,7 +1585,7 @@ export const warehouseModule: WorkerModule = {
               lr.dispatched_value_minor,
               order.id,
               plan.journal_input.id!,
-              `${idempotencyKey}:mv:${lr.sku_id}`,
+              `${scopedIdempotencyKey}:mv:${lr.sku_id}`,
               effectiveActorUid(ctx),
               nowIso
             )
@@ -1461,23 +1595,25 @@ export const warehouseModule: WorkerModule = {
         // Release / fulfill active transfer reservations on source warehouse
         const activeResvs = await env.DB.prepare(
           `SELECT * FROM stock_reservations
-           WHERE business_id = ? AND reference_type = 'TRANSFER_ORDER' AND reference_id = ? AND status IN ('ACTIVE', 'PARTIAL')
+           WHERE business_id = ? AND branch_id = ? AND reference_type = 'TRANSFER_ORDER' AND reference_id = ? AND status IN ('ACTIVE', 'PARTIAL')
            LIMIT 100`
         )
-          .bind(businessId, order.id)
+          .bind(businessId, branchId, order.id)
           .all<StockReservationRecord>();
         for (const resv of activeResvs.results || []) {
           const tr = applyReservationTransition(resv, { action: 'FULFILL', now_iso: nowIso });
           stmts.push(
             env.DB.prepare(
               `UPDATE stock_reservations SET qty_fulfilled = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ? AND reference_type = 'TRANSFER_ORDER' AND reference_id = ?`
             ).bind(
               tr.next_reservation.qty_fulfilled,
               tr.next_reservation.status,
               nowIso,
               businessId,
-              resv.id
+              resv.id,
+              branchId,
+              order.id
             ),
             env.DB.prepare(
               `UPDATE vendor_stock_levels
@@ -1504,7 +1640,7 @@ export const warehouseModule: WorkerModule = {
                  total_cost_minor = ?,
                  dispatch_journal_id = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND from_branch_id = ?`
           ).bind(
             nowIso,
             effectiveActorUid(ctx),
@@ -1513,7 +1649,8 @@ export const warehouseModule: WorkerModule = {
             plan.journal_input.id!,
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
         );
 
@@ -1529,7 +1666,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stock_transfer_orders',
             order.id,
             payload,
@@ -1567,10 +1704,6 @@ export const warehouseModule: WorkerModule = {
         const body = await readJsonBody(request);
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const transferId = params.id;
         const [order, linesRes, coa] = await Promise.all([
           env.DB.prepare(
@@ -1588,7 +1721,12 @@ export const warehouseModule: WorkerModule = {
         if (!order) {
           throw new GuardError(404, 'TRANSFER_NOT_FOUND', `Transfer ${transferId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', order.to_branch_id);
+        const branchId = resolveTenantBranchId(ctx, order.to_branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+        await assertWarehouseBranch(env.DB, businessId, branchId, order.to_warehouse_id);
 
         const allLines = linesRes.results || [];
         const lineById = new Map(allLines.map((l) => [l.id, l]));
@@ -1662,7 +1800,7 @@ export const warehouseModule: WorkerModule = {
               env.DB,
               coa,
               j.journal_input,
-              `${idempotencyKey}:j_rcv:${jIdx}`
+              `${scopedIdempotencyKey}:j_rcv:${jIdx}`
             ))
           );
         }
@@ -1683,7 +1821,7 @@ export const warehouseModule: WorkerModule = {
                    received_value_minor = received_value_minor + ?,
                    shortage_value_minor = shortage_value_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND transfer_id = ? AND id = ?`
             ).bind(
               lu.new_qty_received,
               lu.new_qty_short,
@@ -1691,6 +1829,7 @@ export const warehouseModule: WorkerModule = {
               lu.shortage_value_minor,
               nowIso,
               businessId,
+              order.id,
               lu.line_id
             ),
             env.DB.prepare(
@@ -1714,7 +1853,7 @@ export const warehouseModule: WorkerModule = {
               lu.shortage_value_minor,
               order.id,
               newJournalIds[newJournalIds.length - 1] || null,
-              `${idempotencyKey}:mv:${lu.sku_id}`,
+              `${scopedIdempotencyKey}:mv:${lu.sku_id}`,
               effectiveActorUid(ctx),
               nowIso
             )
@@ -1743,7 +1882,7 @@ export const warehouseModule: WorkerModule = {
                  shortage_loss_minor = shortage_loss_minor + ?,
                  receive_journal_ids_json = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND to_branch_id = ?`
           ).bind(
             plan.next_status,
             plan.next_status,
@@ -1756,7 +1895,8 @@ export const warehouseModule: WorkerModule = {
             JSON.stringify(mergedJournalIds),
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           )
         );
 
@@ -1772,7 +1912,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stock_transfer_orders',
             order.id,
             payload,
@@ -1801,7 +1941,7 @@ export const warehouseModule: WorkerModule = {
         if (plan.line_updates.length > 0) {
           await enqueueAnalyticsAggregateJob(env.DB, {
             event_type: 'INVENTORY_MOVEMENT_POSTED',
-            event_id: `trf_rcv_${order.id}_${idempotencyKey}`,
+            event_id: `trf_rcv_${order.id}_${scopedIdempotencyKey}`,
             business_id: businessId,
             branch_id: order.to_branch_id,
             business_date: receiveDate,
@@ -1827,25 +1967,29 @@ export const warehouseModule: WorkerModule = {
     // 8. Stocktake & Cycle-Count Sessions: list (with blind redaction!)
     router.get('/api/v2/warehouse/stocktakes', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? null : scope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
       const [sessionsRes, linesRes] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM stocktake_sessions
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY count_date DESC, created_at DESC
            LIMIT 50`
         )
-          .bind(businessId)
+          .bind(...(branchId ? [businessId, branchId] : [businessId]))
           .all<StocktakeSessionRecord>(),
         env.DB.prepare(
           `SELECT * FROM stocktake_lines
-           WHERE business_id = ?
+           WHERE business_id = ? AND session_id IN (
+             SELECT id FROM stocktake_sessions WHERE business_id = ?${branchClause}
+           )
            ORDER BY sku_name ASC
            LIMIT 1000`
         )
-          .bind(businessId)
+          .bind(...(branchId ? [businessId, businessId, branchId] : [businessId, businessId]))
           .all<StocktakeLineRecord>(),
       ]);
 
@@ -1862,7 +2006,7 @@ export const warehouseModule: WorkerModule = {
         lines: redactBlindStocktakeLines(sess, linesBySession.get(sess.id) || []),
       }));
 
-      return jsonResponse({ ok: true, business_id: businessId, sessions });
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: branchId || '__consolidated__', sessions });
     });
 
     // 9. Create Stocktake or Cycle-Count Session (snapshot system qty for blind/open count)
@@ -1875,10 +2019,11 @@ export const warehouseModule: WorkerModule = {
         requirePermission(ctx, 'inventory.adjust', branchId);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
+        await assertWarehouseBranch(env.DB, businessId, branchId, warehouseId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         const sessionType: StocktakeSessionType =
           String(body.session_type || 'CYCLE_COUNT').toUpperCase() === 'FULL'
             ? 'FULL'
@@ -1934,7 +2079,7 @@ export const warehouseModule: WorkerModule = {
           total_loss_minor: 0,
           net_variance_minor: 0,
           notes: cleanText(body.notes, 240),
-          idempotency_key: idempotencyKey,
+          idempotency_key: scopedIdempotencyKey,
           created_by: effectiveActorUid(ctx),
           created_at: nowIso,
           updated_at: nowIso,
@@ -2021,7 +2166,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_sessions',
             session.id,
             payload,
@@ -2043,9 +2188,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const sessionId = params.id;
         const [session, linesRes] = await Promise.all([
           env.DB.prepare('SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2058,7 +2200,11 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const branchId = resolveTenantBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'DRAFT' && session.status !== 'COUNTING') {
           throw new GuardError(
             409,
@@ -2140,7 +2286,7 @@ export const warehouseModule: WorkerModule = {
                    offline_count_uuid = COALESCE(?, offline_count_uuid),
                    scan_count = scan_count + 1,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND session_id = ? AND id = ?`
             ).bind(
               variance.counted_qty,
               variance.variance_qty,
@@ -2152,6 +2298,7 @@ export const warehouseModule: WorkerModule = {
               offlineUuid ?? null,
               nowIso,
               businessId,
+              sessionId,
               targetLine.id
             )
           );
@@ -2167,7 +2314,7 @@ export const warehouseModule: WorkerModule = {
                  total_loss_minor = ?,
                  net_variance_minor = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             summary.total_variance_qty,
             summary.total_gain_minor,
@@ -2175,7 +2322,8 @@ export const warehouseModule: WorkerModule = {
             summary.net_variance_minor,
             nowIso,
             businessId,
-            sessionId
+            sessionId,
+            branchId
           )
         );
 
@@ -2189,7 +2337,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_lines',
             sessionId,
             payload,
@@ -2212,9 +2360,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const sessionId = params.id;
         const [session, linesRes] = await Promise.all([
           env.DB.prepare('SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2227,7 +2372,11 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const branchId = resolveTenantBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'COUNTING' && session.status !== 'VARIANCE_REVIEW') {
           throw new GuardError(
             409,
@@ -2290,7 +2439,7 @@ export const warehouseModule: WorkerModule = {
                  total_loss_minor = ?,
                  net_variance_minor = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             approvalId,
             actorUid,
@@ -2300,12 +2449,13 @@ export const warehouseModule: WorkerModule = {
             summary.net_variance_minor,
             nowIso,
             businessId,
-            session.id
+            session.id,
+            branchId
           ),
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_sessions',
             session.id,
             payload,
@@ -2340,9 +2490,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const sessionId = params.id;
         const session = await env.DB.prepare(
           'SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1'
@@ -2352,7 +2499,11 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'purchases.approve', session.branch_id);
+        const branchId = resolveTenantBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'purchases.approve', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
         if (session.status !== 'PENDING_APPROVAL') {
           throw new GuardError(
             409,
@@ -2378,9 +2529,9 @@ export const warehouseModule: WorkerModule = {
         const stmts: D1Statement[] = [];
         if (session.approval_id) {
           const aprRow = await env.DB.prepare(
-            'SELECT * FROM approvals WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT * FROM approvals WHERE business_id = ? AND id = ? AND branch_id = ? AND entity_type = ? AND entity_id = ? LIMIT 1'
           )
-            .bind(businessId, session.approval_id)
+            .bind(businessId, session.approval_id, branchId, 'stocktake_session', session.id)
             .first<ApprovalRecord>();
           if (aprRow && aprRow.status === 'PENDING') {
             if (aprRow.requested_by_uid !== actorUid) {
@@ -2397,7 +2548,7 @@ export const warehouseModule: WorkerModule = {
                 env.DB.prepare(
                   `UPDATE approvals
                    SET status = ?, approvals_json = ?, decided_by_uid = ?, decided_at = ?, decision_note = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND id = ? AND branch_id = ? AND entity_type = 'stocktake_session' AND entity_id = ?`
                 ).bind(
                   dec.nextStatus,
                   dec.approvalsJson,
@@ -2406,7 +2557,9 @@ export const warehouseModule: WorkerModule = {
                   note,
                   nowIso,
                   businessId,
-                  aprRow.id
+                  aprRow.id,
+                  branchId,
+                  session.id
                 )
               );
             }
@@ -2422,7 +2575,7 @@ export const warehouseModule: WorkerModule = {
                  approved_at = CASE WHEN ? = 'APPROVED' THEN ? ELSE approved_at END,
                  rejected_reason = CASE WHEN ? = 'REJECTED' THEN ? ELSE rejected_reason END,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             nextSessionStatus,
             nextSessionStatus,
@@ -2433,7 +2586,8 @@ export const warehouseModule: WorkerModule = {
             note || 'Rejected during variance review',
             nowIso,
             businessId,
-            session.id
+            session.id,
+            branchId
           )
         );
 
@@ -2447,7 +2601,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_sessions',
             session.id,
             payload,
@@ -2482,9 +2636,6 @@ export const warehouseModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const idempotencyKey = requireIdempotencyKey(request, body);
 
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
         const sessionId = params.id;
         const [session, linesRes, coa] = await Promise.all([
           env.DB.prepare('SELECT * FROM stocktake_sessions WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2498,7 +2649,11 @@ export const warehouseModule: WorkerModule = {
         if (!session) {
           throw new GuardError(404, 'STOCKTAKE_NOT_FOUND', `Stocktake ${sessionId} not found.`);
         }
-        requirePermission(ctx, 'inventory.adjust', session.branch_id);
+        const branchId = resolveTenantBranchId(ctx, session.branch_id);
+        requirePermission(ctx, 'inventory.adjust', branchId);
+        const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
+        const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const lines = linesRes.results || [];
         const loadedPairs = await Promise.all(
@@ -2508,7 +2663,7 @@ export const warehouseModule: WorkerModule = {
               line,
               loaded: await loadWarehouseSkuState(env.DB, {
                 businessId,
-                branchId: session.branch_id,
+                branchId,
                 warehouseId: session.warehouse_id,
                 skuId: line.sku_id,
                 asOfDate: session.count_date,
@@ -2539,7 +2694,7 @@ export const warehouseModule: WorkerModule = {
               env.DB,
               coa,
               j.journal_input,
-              `${idempotencyKey}:j_stk:${jIdx}`
+              `${scopedIdempotencyKey}:j_stk:${jIdx}`
             ))
           );
         }
@@ -2571,7 +2726,7 @@ export const warehouseModule: WorkerModule = {
               `Stocktake ${session.session_no}`,
               session.id,
               journalIds[0] || null,
-              `${idempotencyKey}:mv:${adj.sku_id}`,
+              `${scopedIdempotencyKey}:mv:${adj.sku_id}`,
               actorUid,
               nowIso
             )
@@ -2589,7 +2744,7 @@ export const warehouseModule: WorkerModule = {
                  net_variance_minor = ?,
                  adjustment_journal_ids_json = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           ).bind(
             actorUid,
             nowIso,
@@ -2599,7 +2754,8 @@ export const warehouseModule: WorkerModule = {
             JSON.stringify(journalIds),
             nowIso,
             businessId,
-            session.id
+            session.id,
+            branchId
           )
         );
 
@@ -2616,7 +2772,7 @@ export const warehouseModule: WorkerModule = {
           buildIdempotencyStatement(
             env.DB,
             businessId,
-            idempotencyKey,
+            scopedIdempotencyKey,
             'stocktake_sessions',
             session.id,
             payload,

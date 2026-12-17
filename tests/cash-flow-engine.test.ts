@@ -603,6 +603,16 @@ test('Worker Cash Flow API enforces tenancy, seeds NEEDS_VERIFICATION rules, sup
     assert.equal(msaWorkerRes.result.starting_cash_minor, 3_500_000);
     assert.equal(msaWorkerRes.result.branch_breakdown.length, 1);
     assert.ok(msaWorkerRes.result.category_totals_90d.utilities_minor >= 500_000);
+
+    const saveMsaSnapshot = await apiReq(
+      env,
+      token,
+      'POST',
+      '/api/v2/cash-flow/snapshots',
+      { forecast: msaWorkerRes.result },
+      { 'Idempotency-Key': 'cf_snap_save_1' }
+    );
+    assert.equal(saveMsaSnapshot.status, 200);
   }
 
   // 5. Settle commitment posts balanced double-entry journal to GL
@@ -643,4 +653,162 @@ test('Worker Cash Flow API enforces tenancy, seeds NEEDS_VERIFICATION rules, sup
     '/api/v2/cash-flow/inputs?branch_id=mombasa'
   );
   assert.equal(badBranch.status, 403);
+
+  // 7. Branch-restricted cash-flow actors must not receive consolidated or
+  // other-branch cash, rules, snapshots, or commitment resources.
+  const mainSameKey = await apiReq(
+    env,
+    token,
+    'POST',
+    '/api/v2/cash-flow/commitments',
+    {
+      branch_id: 'main',
+      category: 'UTILITIES',
+      title: 'Main Branch Power',
+      amount_minor: 180000,
+      cadence: 'MONTHLY',
+      start_date: today,
+      due_day_of_month: 12,
+    },
+    { 'Idempotency-Key': 'cf_comm_1' }
+  );
+  assert.equal(mainSameKey.status, 200);
+  const mainCommitmentId = (mainSameKey.json.commitment as { id: string }).id;
+  assert.notEqual(mainCommitmentId, commId);
+
+  const globalCommitment = await apiReq(
+    env,
+    token,
+    'POST',
+    '/api/v2/cash-flow/commitments',
+    {
+      branch_id: '*',
+      category: 'RENT',
+      title: 'Consolidated Rent',
+      amount_minor: 900000,
+      cadence: 'MONTHLY',
+      start_date: today,
+      due_day_of_month: 1,
+    },
+    { 'Idempotency-Key': 'cf_global_commitment_1' }
+  );
+  assert.equal(globalCommitment.status, 200);
+  const globalCommitmentId = (globalCommitment.json.commitment as { id: string }).id;
+
+  sqlite.prepare(
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_cash_owner_mombasa', ?, ?, 'user', NULL, 'owner',
+               'branch', 'mombasa', 1, ?, ?, ?)`
+  ).run(bizUid, bizUid, bizUid, nowIso, nowIso);
+
+  sqlite.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at)
+     VALUES ( 'owner', ?, ?), ( 'owner', ?, ?), ( 'owner', ?, ?)`
+  ).run('ledger.post', nowIso, 'branches.manage', nowIso, 'reports.view', nowIso);
+
+  sqlite.prepare(
+    `INSERT INTO cash_flow_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('cf_main_branch_rule_test', ?, 'main', 'MIN_CASH_THRESHOLD_MINOR',
+               111, 'minor', '2025-01-01', 'VERIFIED', 1, ?, ?, ?)`
+  ).run(bizUid, bizUid, nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO cash_flow_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('cf_mombasa_branch_rule_test', ?, 'mombasa', 'MIN_CASH_THRESHOLD_MINOR',
+               222, 'minor', '2025-01-01', 'VERIFIED', 1, ?, ?, ?)`
+  ).run(bizUid, bizUid, nowIso, nowIso);
+
+  const branchHeaders = {};
+  const branchRules = await apiReq(env, token, 'GET', '/api/v2/cash-flow/rules', undefined, branchHeaders);
+  assert.equal(branchRules.status, 200);
+  const visibleRules = branchRules.json.rules as Array<{ branch_id: string }>;
+  assert.ok(visibleRules.every((rule) => rule.branch_id === '*' || rule.branch_id === 'mombasa'));
+  assert.ok(!visibleRules.some((rule) => rule.branch_id === 'main'));
+
+  const branchInputs = await apiReq(env, token, 'GET', '/api/v2/cash-flow/inputs', undefined, branchHeaders);
+  assert.equal(branchInputs.status, 200);
+  const branchDataset = branchInputs.json.dataset as CashFlowDatasetPayload;
+  assert.equal(branchDataset.branches.length, 1);
+  assert.equal(branchDataset.branches[0].id, 'mombasa');
+  assert.equal(branchDataset.branches[0].opening_cash_minor, 3_500_000);
+
+  const branchSnapshots = await apiReq(
+    env,
+    token,
+    'GET',
+    '/api/v2/cash-flow/snapshots',
+    undefined,
+    branchHeaders
+  );
+  assert.equal(branchSnapshots.status, 200);
+  const branchSnapshotRows = branchSnapshots.json.snapshots as Array<{ branch_id: string }>;
+  assert.equal(branchSnapshotRows.length, 1);
+  assert.equal(branchSnapshotRows[0].branch_id, 'mombasa');
+
+  const branchCommitments = await apiReq(
+    env,
+    token,
+    'GET',
+    '/api/v2/cash-flow/commitments',
+    undefined,
+    branchHeaders
+  );
+  assert.equal(branchCommitments.status, 200);
+  const visibleCommitments = branchCommitments.json.commitments as Array<{ id: string; branch_id: string }>;
+  assert.ok(visibleCommitments.some((row) => row.id === commId && row.branch_id === 'mombasa'));
+  assert.ok(visibleCommitments.some((row) => row.id === globalCommitmentId && row.branch_id === '*'));
+  assert.ok(!visibleCommitments.some((row) => row.id === mainCommitmentId));
+
+  const replaySameRawKeyOtherBranch = await apiReq(
+    env,
+    token,
+    'POST',
+    '/api/v2/cash-flow/commitments',
+    commBody,
+    { ...branchHeaders, 'Idempotency-Key': 'cf_comm_1' }
+  );
+  assert.equal(replaySameRawKeyOtherBranch.status, 200);
+  assert.equal(
+    (replaySameRawKeyOtherBranch.json.commitment as { id: string }).id,
+    commId
+  );
+
+  const crossBranchCommitmentUpdate = await apiReq(
+    env,
+    token,
+    'POST',
+    '/api/v2/cash-flow/commitments',
+    {
+      ...commBody,
+      id: mainCommitmentId,
+      title: 'Attempted Main Branch Rewrite',
+    },
+    { ...branchHeaders, 'Idempotency-Key': 'cross-branch-commitment-update-denied' }
+  );
+  assert.equal(crossBranchCommitmentUpdate.status, 403);
+
+  const globalCommitmentWrite = await apiReq(
+    env,
+    token,
+    'POST',
+    '/api/v2/cash-flow/commitments',
+    { ...commBody, branch_id: '*', title: 'Unauthorized Global Commitment' },
+    { ...branchHeaders, 'Idempotency-Key': 'branch-global-commitment-denied' }
+  );
+  assert.equal(globalCommitmentWrite.status, 403);
+
+  const globalCommitmentSettle = await apiReq(
+    env,
+    token,
+    'POST',
+    `/api/v2/cash-flow/commitments/${globalCommitmentId}/settle`,
+    { entry_date: today, amount_minor: 900000 },
+    { ...branchHeaders, 'Idempotency-Key': 'branch-global-settle-denied' }
+  );
+  assert.equal(globalCommitmentSettle.status, 403);
 });

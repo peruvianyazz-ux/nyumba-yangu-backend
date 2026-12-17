@@ -48,6 +48,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
@@ -111,6 +112,44 @@ function genSalonNo(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, '');
   return `${prefix}-${stamp}-${rand}`;
+}
+
+function resolveSalonWriteBranch(ctx: Parameters<typeof resolveBranchId>[0], requested: unknown): string {
+  if (requested === '*') {
+    resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
+    return '*';
+  }
+  return resolveBranchId(ctx, requested);
+}
+
+function scopeSalonIdempotencyKey(operation: string, branchId: string, key: string): string {
+  return `salon:${operation}:${branchId}:${key}`;
+}
+
+async function assertSalonResourceBranch(
+  db: Env['DB'],
+  table:
+    | 'salon_policy_rules'
+    | 'salon_tax_rules'
+    | 'salon_services'
+    | 'salon_staff'
+    | 'salon_stations'
+    | 'salon_staff_schedules'
+    | 'salon_commission_rules'
+    | 'salon_packages'
+    | 'salon_customer_packages',
+  businessId: string,
+  resourceId: string,
+  branchId: string
+): Promise<void> {
+  if (!resourceId) return;
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<{ branch_id: string }>();
+  if (row && row.branch_id !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Salon resource is outside the selected branch.');
+  }
 }
 
 async function ensureSalonCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
@@ -288,9 +327,9 @@ async function loadSalonPricingContext(
   });
 
   return {
-    policies,
-    taxRules,
-    commissionRules,
+    policies: policies.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*'),
+    taxRules: taxRules.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*'),
+    commissionRules: commissionRules.filter((rule) => rule.branch_id === branchId || rule.branch_id === '*'),
     taxCode,
     taxRateBps: Math.max(0, Math.round(Number(taxRule?.rate_bps ?? 0))),
     taxInclusive: Number(taxRule?.tax_inclusive ?? 1) === 1,
@@ -373,13 +412,18 @@ export const salonModule: WorkerModule = {
     // 1. Bootstrap Salon & Professional Services workspace
     router.get('/api/v2/salon/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
-      await ensureSalonDefaultsSeeded(env.DB, businessId, actorUid);
+      const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+      const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      if (!isBranchRestricted) {
+        await ensureSalonDefaultsSeeded(env.DB, businessId, actorUid);
+      }
 
       const [
         pricingCtx,
@@ -400,8 +444,10 @@ export const salonModule: WorkerModule = {
           .bind(businessId, branchId)
           .all<SalonServiceRecord>(),
         env.DB
-          .prepare('SELECT * FROM salon_service_consumables WHERE business_id = ? LIMIT 300')
-          .bind(businessId)
+          .prepare(`SELECT c.* FROM salon_service_consumables c
+            INNER JOIN salon_services s ON s.business_id = c.business_id AND s.id = c.service_id
+            WHERE c.business_id = ? AND s.branch_id = ? LIMIT 300`)
+          .bind(businessId, branchId)
           .all<SalonServiceConsumableRecord>(),
         env.DB
           .prepare('SELECT * FROM salon_staff WHERE business_id = ? AND branch_id = ? ORDER BY staff_name ASC LIMIT 80')
@@ -499,11 +545,13 @@ export const salonModule: WorkerModule = {
     // 2. Save effective-dated policy rule
     router.post('/api/v2/salon/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
+      const idempotencyKey = scopeSalonIdempotencyKey('policies', branchId, requireIdempotencyKey(request, body));
+      const id = cleanText(body.id, 64) || nextId('spr');
+      await assertSalonResourceBranch(env.DB, 'salon_policy_rules', businessId, id, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -513,7 +561,6 @@ export const salonModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_RULE_KEY', 'Unsupported salon policy rule_key.');
       }
       const nowIso = new Date().toISOString();
-      const id = cleanText(body.id, 64) || nextId('spr');
       const verificationStatus: SalonVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const policy: SalonPolicyRuleRecord = {
@@ -579,11 +626,13 @@ export const salonModule: WorkerModule = {
     // 3. Save effective-dated tax rule
     router.post('/api/v2/salon/tax-rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
+      const idempotencyKey = scopeSalonIdempotencyKey('tax-rules', branchId, requireIdempotencyKey(request, body));
+      const taxRuleId = cleanText(body.id, 64) || nextId('str');
+      await assertSalonResourceBranch(env.DB, 'salon_tax_rules', businessId, taxRuleId, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -601,7 +650,7 @@ export const salonModule: WorkerModule = {
       const verificationStatus: SalonVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const taxRule: SalonTaxRuleRecord = {
-        id: cleanText(body.id, 64) || nextId('str'),
+        id: taxRuleId,
         business_id: businessId,
         branch_id: branchId,
         tax_code: taxCode,
@@ -666,11 +715,13 @@ export const salonModule: WorkerModule = {
     // 4. Create or update salon service + consumables
     router.post('/api/v2/salon/services', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const serviceId = cleanText(body.id, 64) || nextId('ssrv');
+      const idempotencyKey = scopeSalonIdempotencyKey('services', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_services', businessId, serviceId, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -700,7 +751,6 @@ export const salonModule: WorkerModule = {
 
       const stdConsumableCostMinor = computeServiceConsumableCostMinor(consumables);
       const nowIso = new Date().toISOString();
-      const serviceId = cleanText(body.id, 64) || nextId('ssrv');
       const serviceCode = cleanText(body.service_code, 32) || genSalonNo('SRV');
       const verificationStatus: SalonVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -832,11 +882,13 @@ export const salonModule: WorkerModule = {
     // 5. Save staff member
     router.post('/api/v2/salon/staff', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'branches.manage', branchId);
+      const staffId = cleanText(body.id, 64) || nextId('sstf');
+      const idempotencyKey = scopeSalonIdempotencyKey('staff', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_staff', businessId, staffId, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -847,7 +899,7 @@ export const salonModule: WorkerModule = {
       }
       const nowIso = new Date().toISOString();
       const staff: SalonStaffRecord = {
-        id: cleanText(body.id, 64) || nextId('sstf'),
+        id: staffId,
         business_id: businessId,
         branch_id: branchId,
         staff_code: cleanText(body.staff_code, 32) || genSalonNo('STF'),
@@ -903,11 +955,13 @@ export const salonModule: WorkerModule = {
     // 6. Save chair / station
     router.post('/api/v2/salon/stations', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'branches.manage', branchId);
+      const stationId = cleanText(body.id, 64) || nextId('sstn');
+      const idempotencyKey = scopeSalonIdempotencyKey('stations', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_stations', businessId, stationId, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -919,7 +973,7 @@ export const salonModule: WorkerModule = {
       }
       const nowIso = new Date().toISOString();
       const station: SalonStationRecord = {
-        id: cleanText(body.id, 64) || nextId('sstn'),
+        id: stationId,
         business_id: businessId,
         branch_id: branchId,
         station_code: stationCode,
@@ -969,23 +1023,20 @@ export const salonModule: WorkerModule = {
     // 7. Save staff calendar schedule
     router.post('/api/v2/salon/schedules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeSalonIdempotencyKey('schedules', branchId, requireIdempotencyKey(request, body));
 
       const staffId = cleanText(body.staff_id, 64);
       if (!staffId) {
         throw new GuardError(400, 'INVALID_STAFF', 'staff_id is required.');
       }
       const staffRow = await env.DB
-        .prepare('SELECT id, staff_name FROM salon_staff WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, staffId)
-        .first<{ id: string; staff_name: string }>();
+        .prepare('SELECT id, staff_name, branch_id FROM salon_staff WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, staffId)
+        .first<{ id: string; staff_name: string; branch_id: string }>();
       if (!staffRow) {
         throw new GuardError(404, 'STAFF_NOT_FOUND', 'Stylist/staff record not found for this business.');
       }
@@ -994,9 +1045,9 @@ export const salonModule: WorkerModule = {
       const stationId = cleanText(body.station_id, 64);
       if (stationId) {
         const stRow = await env.DB
-          .prepare('SELECT id, station_code FROM salon_stations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, stationId)
-          .first<{ id: string; station_code: string }>();
+          .prepare('SELECT id, station_code, branch_id FROM salon_stations WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, stationId)
+          .first<{ id: string; station_code: string; branch_id: string }>();
         if (!stRow) {
           throw new GuardError(404, 'STATION_NOT_FOUND', 'Chair/station not found.');
         }
@@ -1008,9 +1059,13 @@ export const salonModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_STATUS', 'Unsupported schedule status.');
       }
 
+      const scheduleId = cleanText(body.id, 64) || nextId('ssch');
+      await assertSalonResourceBranch(env.DB, 'salon_staff_schedules', businessId, scheduleId, branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const schedule: SalonStaffScheduleRecord = {
-        id: cleanText(body.id, 64) || nextId('ssch'),
+        id: scheduleId,
         business_id: businessId,
         branch_id: branchId,
         staff_id: staffRow.id,
@@ -1071,11 +1126,23 @@ export const salonModule: WorkerModule = {
     // 8. Save effective-dated commission rule per staff & service
     router.post('/api/v2/salon/commission-rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
+      const ruleId = cleanText(body.id, 64) || nextId('scmr');
+      const idempotencyKey = scopeSalonIdempotencyKey('commission-rules', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_commission_rules', businessId, ruleId, branchId);
+      const staffId = cleanText(body.staff_id, 64);
+      if (staffId && staffId !== '*') {
+        const staff = await env.DB.prepare('SELECT id FROM salon_staff WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1').bind(businessId, branchId, staffId).first<{ id: string }>();
+        if (!staff) throw new GuardError(404, 'STAFF_NOT_FOUND', 'Commission staff member not found in this branch.');
+      }
+      const serviceId = cleanText(body.service_id, 64);
+      if (serviceId && serviceId !== '*') {
+        const service = await env.DB.prepare('SELECT id FROM salon_services WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1').bind(businessId, branchId, serviceId).first<{ id: string }>();
+        if (!service) throw new GuardError(404, 'SERVICE_NOT_FOUND', 'Commission service not found in this branch.');
+      }
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1091,7 +1158,7 @@ export const salonModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
 
       const rule: SalonCommissionRuleRecord = {
-        id: cleanText(body.id, 64) || nextId('scmr'),
+        id: ruleId,
         business_id: businessId,
         branch_id: branchId,
         staff_id: cleanText(body.staff_id, 64) || '*',
@@ -1157,14 +1224,13 @@ export const salonModule: WorkerModule = {
     // 9. Create package or membership template
     router.post('/api/v2/salon/packages', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const packageId = cleanText(body.id, 64) || nextId('spkg');
+      const idempotencyKey = scopeSalonIdempotencyKey('packages', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_packages', businessId, packageId, branchId);
 
       const name = cleanText(body.name, 120);
       if (!name) {
@@ -1182,14 +1248,20 @@ export const salonModule: WorkerModule = {
       const serviceId = cleanText(body.service_id, 64);
       if (serviceId && !serviceName) {
         const svc = await env.DB
-          .prepare('SELECT name FROM salon_services WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, serviceId)
+          .prepare('SELECT name FROM salon_services WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, serviceId)
           .first<{ name: string }>();
-        serviceName = svc?.name || null;
+        if (!svc) throw new GuardError(404, 'SERVICE_NOT_FOUND', 'Package service not found in this branch.');
+        serviceName = svc.name;
+      } else if (serviceId) {
+        const svc = await env.DB.prepare('SELECT id FROM salon_services WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1').bind(businessId, branchId, serviceId).first<{ id: string }>();
+        if (!svc) throw new GuardError(404, 'SERVICE_NOT_FOUND', 'Package service not found in this branch.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const pkg: SalonPackageRecord = {
-        id: cleanText(body.id, 64) || nextId('spkg'),
+        id: packageId,
         business_id: businessId,
         branch_id: branchId,
         package_code: cleanText(body.package_code, 32) || genSalonNo('PKG'),
@@ -1258,15 +1330,12 @@ export const salonModule: WorkerModule = {
     // 10. Sell package / membership to customer (posts Deferred Revenue + VAT journal)
     router.post('/api/v2/salon/customer-packages', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const idempotencyKey = scopeSalonIdempotencyKey('customer-packages', branchId, requireIdempotencyKey(request, body));
 
       const packageId = cleanText(body.package_id, 64);
       const customerName = cleanText(body.customer_name, 100);
@@ -1281,17 +1350,21 @@ export const salonModule: WorkerModule = {
       }
 
       const pkgRow = await env.DB
-        .prepare('SELECT * FROM salon_packages WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-        .bind(businessId, packageId)
+        .prepare('SELECT * FROM salon_packages WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+        .bind(businessId, branchId, packageId)
         .first<SalonPackageRecord>();
       if (!pkgRow) {
-        throw new GuardError(404, 'PACKAGE_NOT_FOUND', 'Salon package/membership not found.');
+        throw new GuardError(404, 'PACKAGE_NOT_FOUND', 'Salon package/membership not found in this branch.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const saleDate = cleanIsoDate(body.purchase_date, todayIsoDate());
       const actor = effectiveActorUid(ctx);
-      await ensureSalonCoaAccounts(env.DB, businessId);
-      await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
+      const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+      const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      if (!isBranchRestricted) await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
       const pricingCtx = await loadSalonPricingContext(env.DB, businessId, branchId, saleDate, pkgRow.tax_code);
 
       const taxSplit = computeTaxSplitMinor({
@@ -1411,8 +1484,9 @@ export const salonModule: WorkerModule = {
     // 11. Customer service & package history
     router.get('/api/v2/salon/customers/history', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const customerPhone = cleanText(url.searchParams.get('customer_phone'), 32);
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
       if (!customerPhone && !customerId) {
@@ -1424,35 +1498,35 @@ export const salonModule: WorkerModule = {
           ? env.DB
               .prepare(
                 `SELECT * FROM salon_appointments
-                 WHERE business_id = ? AND customer_phone = ?
+                 WHERE business_id = ? AND customer_phone = ? AND (? = '__consolidated__' OR branch_id = ?)
                  ORDER BY appointment_date DESC, start_time DESC LIMIT 80`
               )
-              .bind(businessId, customerPhone)
+              .bind(businessId, customerPhone, branchScope, branchScope)
               .all<SalonAppointmentRecord>()
           : env.DB
               .prepare(
                 `SELECT * FROM salon_appointments
-                 WHERE business_id = ? AND customer_id = ?
+                 WHERE business_id = ? AND customer_id = ? AND (? = '__consolidated__' OR branch_id = ?)
                  ORDER BY appointment_date DESC, start_time DESC LIMIT 80`
               )
-              .bind(businessId, customerId)
+              .bind(businessId, customerId, branchScope, branchScope)
               .all<SalonAppointmentRecord>(),
         customerPhone
           ? env.DB
               .prepare(
                 `SELECT * FROM salon_customer_packages
-                 WHERE business_id = ? AND customer_phone = ?
+                 WHERE business_id = ? AND customer_phone = ? AND (? = '__consolidated__' OR branch_id = ?)
                  ORDER BY created_at DESC LIMIT 40`
               )
-              .bind(businessId, customerPhone)
+              .bind(businessId, customerPhone, branchScope, branchScope)
               .all<SalonCustomerPackageRecord>()
           : env.DB
               .prepare(
                 `SELECT * FROM salon_customer_packages
-                 WHERE business_id = ? AND customer_id = ?
+                 WHERE business_id = ? AND customer_id = ? AND (? = '__consolidated__' OR branch_id = ?)
                  ORDER BY created_at DESC LIMIT 40`
               )
-              .bind(businessId, customerId)
+              .bind(businessId, customerId, branchScope, branchScope)
               .all<SalonCustomerPackageRecord>(),
       ]);
 
@@ -1484,16 +1558,13 @@ export const salonModule: WorkerModule = {
     // 12. Book appointment (with optional booking deposit)
     router.post('/api/v2/salon/appointments', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-create', branchId, requireIdempotencyKey(request, body));
 
       const customerName = cleanText(body.customer_name, 100);
       const staffId = cleanText(body.staff_id, 64);
@@ -1508,26 +1579,29 @@ export const salonModule: WorkerModule = {
       const startTime = cleanText(body.start_time, 8) || '09:00';
       const actor = effectiveActorUid(ctx);
       await ensureSalonCoaAccounts(env.DB, businessId);
-      await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
+      const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+      const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      if (!isBranchRestricted) await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
 
       const [staffRow, stationRow, servicesRes, consumablesRes, pricingCtx] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM salon_staff WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-          .bind(businessId, staffId)
+          .prepare('SELECT * FROM salon_staff WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, branchId, staffId)
           .first<SalonStaffRecord>(),
         body.station_id
           ? env.DB
-              .prepare('SELECT * FROM salon_stations WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-              .bind(businessId, cleanText(body.station_id, 64))
+              .prepare('SELECT * FROM salon_stations WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+              .bind(businessId, branchId, cleanText(body.station_id, 64))
               .first<SalonStationRecord>()
           : Promise.resolve(null),
         env.DB
-          .prepare('SELECT * FROM salon_services WHERE business_id = ? AND active = 1 LIMIT 120')
-          .bind(businessId)
+          .prepare('SELECT * FROM salon_services WHERE business_id = ? AND branch_id = ? AND active = 1 LIMIT 120')
+          .bind(businessId, branchId)
           .all<SalonServiceRecord>(),
         env.DB
-          .prepare('SELECT * FROM salon_service_consumables WHERE business_id = ? LIMIT 300')
-          .bind(businessId)
+          .prepare('SELECT c.* FROM salon_service_consumables c INNER JOIN salon_services s ON s.business_id = c.business_id AND s.id = c.service_id WHERE c.business_id = ? AND s.branch_id = ? LIMIT 300')
+          .bind(businessId, branchId)
           .all<SalonServiceConsumableRecord>(),
         loadSalonPricingContext(env.DB, businessId, branchId, appointmentDate),
       ]);
@@ -1558,6 +1632,10 @@ export const salonModule: WorkerModule = {
         selectedServices.push(s);
       }
 
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
+      await ensureSalonCoaAccounts(env.DB, businessId);
       const durationMins = selectedServices.reduce((sum, s) => sum + Math.max(5, s.duration_mins), 0);
       const endTime = computeEndTimeFromStartAndDuration(startTime, durationMins);
 
@@ -1861,13 +1939,9 @@ export const salonModule: WorkerModule = {
     // 13. Reschedule appointment
     router.post('/api/v2/salon/appointments/reschedule', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const appointmentId = cleanText(body.appointment_id, 64);
       if (!appointmentId) {
@@ -1880,6 +1954,11 @@ export const salonModule: WorkerModule = {
       if (!appt) {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      const branchId = resolveBranchId(ctx, appt.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-reschedule', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (appt.status === 'COMPLETED' || appt.status === 'CANCELLED' || appt.status === 'NO_SHOW') {
         throw new GuardError(409, 'INVALID_STATE', `Cannot reschedule a ${appt.status} appointment.`);
       }
@@ -1892,8 +1971,8 @@ export const salonModule: WorkerModule = {
       let staffName = appt.staff_name;
       if (body.staff_id && cleanText(body.staff_id, 64) !== appt.staff_id) {
         const staffRow = await env.DB
-          .prepare('SELECT id, staff_name FROM salon_staff WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-          .bind(businessId, cleanText(body.staff_id, 64))
+          .prepare('SELECT id, staff_name FROM salon_staff WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, branchId, cleanText(body.staff_id, 64))
           .first<{ id: string; staff_name: string }>();
         if (!staffRow) throw new GuardError(404, 'STAFF_NOT_FOUND', 'Stylist not found.');
         staffId = staffRow.id;
@@ -1908,8 +1987,8 @@ export const salonModule: WorkerModule = {
           stationCode = null;
         } else {
           const stRow = await env.DB
-            .prepare('SELECT id, station_code FROM salon_stations WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-            .bind(businessId, cleanText(body.station_id, 64))
+            .prepare('SELECT id, station_code FROM salon_stations WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+            .bind(businessId, branchId, cleanText(body.station_id, 64))
             .first<{ id: string; station_code: string }>();
           if (!stRow) throw new GuardError(404, 'STATION_NOT_FOUND', 'Station not found.');
           stationId = stRow.id;
@@ -1950,7 +2029,7 @@ export const salonModule: WorkerModule = {
                  staff_id = ?, staff_name = ?, station_id = ?, station_code = ?,
                  rescheduled_from_date = ?, rescheduled_from_time = ?,
                  reschedule_count = reschedule_count + 1, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             newDate,
@@ -1964,7 +2043,8 @@ export const salonModule: WorkerModule = {
             appt.start_time,
             nowIso,
             businessId,
-            appt.id
+            appt.id,
+            branchId
           ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'salon_appointments', appt.id, result, nowIso),
       ]);
@@ -1975,13 +2055,9 @@ export const salonModule: WorkerModule = {
     // 14. Collect deposit on an existing appointment (Dr Cash/M-Pesa/Bank / Cr 2300)
     router.post('/api/v2/salon/appointments/deposit', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const appointmentId = cleanText(body.appointment_id, 64);
       const amountMinor = cleanInt(body.amount_minor, 0);
@@ -1997,6 +2073,11 @@ export const salonModule: WorkerModule = {
       if (!appt) {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      const branchId = resolveBranchId(ctx, appt.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-deposit', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (appt.status === 'COMPLETED' || appt.status === 'CANCELLED' || appt.status === 'NO_SHOW') {
         throw new GuardError(409, 'INVALID_STATE', `Cannot collect deposit on ${appt.status} appointment.`);
       }
@@ -2087,9 +2168,9 @@ export const salonModule: WorkerModule = {
                  status = CASE WHEN status = 'BOOKED' THEN 'CONFIRMED' ELSE status END,
                  deposit_journal_id = COALESCE(deposit_journal_id, ?),
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(newDepositPaid, newBalanceDue, newDepositPaid, journalId, nowIso, businessId, appt.id),
+          .bind(newDepositPaid, newBalanceDue, newDepositPaid, journalId, nowIso, businessId, appt.id, branchId),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'salon_appointment_deposits', deposit.id, result, nowIso)
       );
 
@@ -2100,13 +2181,9 @@ export const salonModule: WorkerModule = {
     // 15. Update appointment status (CONFIRMED, IN_PROGRESS, CANCELLED, NO_SHOW)
     router.post('/api/v2/salon/appointments/status', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const appointmentId = cleanText(body.appointment_id, 64);
       const nextStatus = (cleanText(body.status, 24) || '').toUpperCase() as SalonAppointmentStatus;
@@ -2125,6 +2202,11 @@ export const salonModule: WorkerModule = {
       if (!appt) {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      const branchId = resolveBranchId(ctx, appt.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-status', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (appt.status === 'COMPLETED') {
         throw new GuardError(409, 'ALREADY_COMPLETED', 'Completed appointments cannot change status.');
       }
@@ -2148,9 +2230,9 @@ export const salonModule: WorkerModule = {
             .prepare(
               `SELECT COALESCE(SUM(amount_minor), 0) AS held_sum
                FROM salon_appointment_deposits
-               WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
+               WHERE business_id = ? AND branch_id = ? AND appointment_id = ? AND status = 'HELD'`
             )
-            .bind(businessId, appt.id)
+            .bind(businessId, branchId, appt.id)
             .first<{ held_sum: number }>();
           forfeitedMinor = Math.max(0, Number(heldRes?.held_sum || 0));
 
@@ -2188,9 +2270,9 @@ export const salonModule: WorkerModule = {
                 .prepare(
                   `UPDATE salon_appointment_deposits
                    SET status = 'FORFEITED'
-                   WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
+                   WHERE business_id = ? AND branch_id = ? AND appointment_id = ? AND status = 'HELD'`
                 )
-                .bind(businessId, appt.id)
+                .bind(businessId, branchId, appt.id)
             );
           }
         }
@@ -2204,9 +2286,9 @@ export const salonModule: WorkerModule = {
                  no_show_at = CASE WHEN ? = 'NO_SHOW' THEN ? ELSE no_show_at END,
                  no_show_journal_id = COALESCE(?, no_show_journal_id),
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(nextStatus, nextStatus, nowIso, noShowJournalId, nowIso, businessId, appt.id)
+          .bind(nextStatus, nextStatus, nowIso, noShowJournalId, nowIso, businessId, appt.id, branchId)
       );
 
       const result = {
@@ -2227,13 +2309,9 @@ export const salonModule: WorkerModule = {
     //     posts balanced revenue/VAT/COGS/commission journals, and queues rebooking reminder job.
     router.post('/api/v2/salon/appointments/complete', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'pos.sell');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const appointmentId = cleanText(body.appointment_id, 64);
       if (!appointmentId) {
@@ -2247,6 +2325,11 @@ export const salonModule: WorkerModule = {
       if (!appt) {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
+      const branchId = resolveBranchId(ctx, appt.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-complete', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (appt.status === 'COMPLETED') {
         throw new GuardError(409, 'ALREADY_COMPLETED', 'Appointment is already completed.');
       }
@@ -2267,16 +2350,16 @@ export const salonModule: WorkerModule = {
       await ensureSalonCoaAccounts(env.DB, businessId);
       const [linesRes, heldDepRes, pricingCtx] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM salon_appointment_services WHERE business_id = ? AND appointment_id = ? LIMIT 30')
-          .bind(businessId, appt.id)
+          .prepare('SELECT * FROM salon_appointment_services WHERE business_id = ? AND branch_id = ? AND appointment_id = ? LIMIT 30')
+          .bind(businessId, branchId, appt.id)
           .all<SalonAppointmentServiceRecord>(),
         env.DB
           .prepare(
             `SELECT COALESCE(SUM(amount_minor), 0) AS held_sum
              FROM salon_appointment_deposits
-             WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
+             WHERE business_id = ? AND branch_id = ? AND appointment_id = ? AND status = 'HELD'`
           )
-          .bind(businessId, appt.id)
+          .bind(businessId, branchId, appt.id)
           .first<{ held_sum: number }>(),
         loadSalonPricingContext(env.DB, businessId, appt.branch_id, completionDate, appt.tax_code),
       ]);
@@ -2298,8 +2381,8 @@ export const salonModule: WorkerModule = {
 
       if (customerPackageId) {
         const custPkg = await env.DB
-          .prepare('SELECT * FROM salon_customer_packages WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, customerPackageId)
+          .prepare('SELECT * FROM salon_customer_packages WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, customerPackageId)
           .first<SalonCustomerPackageRecord>();
         if (!custPkg) {
           throw new GuardError(404, 'CUSTOMER_PACKAGE_NOT_FOUND', 'Customer package/membership not found.');
@@ -2349,9 +2432,9 @@ export const salonModule: WorkerModule = {
             .prepare(
               `UPDATE salon_customer_packages
                SET remaining_sessions = ?, balance_minor = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
-            .bind(newRemainingSessions, newBalanceMinor, newPkgStatus, nowIso, businessId, custPkg.id),
+            .bind(newRemainingSessions, newBalanceMinor, newPkgStatus, nowIso, businessId, custPkg.id, branchId),
           env.DB
             .prepare(
               `INSERT INTO salon_package_redemptions (
@@ -2385,8 +2468,8 @@ export const salonModule: WorkerModule = {
       // Deduct backbar consumables for all services + any extra consumables
       const serviceIds = apptLines.map((l) => l.service_id);
       const consumablesRes = await env.DB
-        .prepare('SELECT * FROM salon_service_consumables WHERE business_id = ? LIMIT 300')
-        .bind(businessId)
+        .prepare('SELECT c.* FROM salon_service_consumables c INNER JOIN salon_services s ON s.business_id = c.business_id AND s.id = c.service_id WHERE c.business_id = ? AND s.branch_id = ? LIMIT 300')
+        .bind(businessId, branchId)
         .all<SalonServiceConsumableRecord>();
       const consumablesByService = new Map<string, SalonServiceConsumableRecord[]>();
       for (const c of consumablesRes.results || []) {
@@ -2476,9 +2559,9 @@ export const salonModule: WorkerModule = {
             .prepare(
               `UPDATE salon_appointment_deposits
                SET status = 'APPLIED'
-               WHERE business_id = ? AND appointment_id = ? AND status = 'HELD'`
+               WHERE business_id = ? AND branch_id = ? AND appointment_id = ? AND status = 'HELD'`
             )
-            .bind(businessId, appt.id)
+            .bind(businessId, branchId, appt.id)
         );
       }
 
@@ -2750,7 +2833,7 @@ export const salonModule: WorkerModule = {
                  rebook_reminder_job_id = ?,
                  completed_at = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             totals.discount_minor,
@@ -2768,7 +2851,8 @@ export const salonModule: WorkerModule = {
             nowIso,
             nowIso,
             businessId,
-            appt.id
+            appt.id,
+            branchId
           )
       );
 
@@ -2801,9 +2885,9 @@ export const salonModule: WorkerModule = {
     // 17. Profitability & Chair/Station Utilisation Analytics
     router.get('/api/v2/salon/analytics', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
 
       const [pricingCtx, apptsRes, apptServicesRes, stationsRes, schedulesRes] = await Promise.all([

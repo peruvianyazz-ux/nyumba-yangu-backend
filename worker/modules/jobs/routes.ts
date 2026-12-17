@@ -6,6 +6,7 @@ import {
   requireBusiness,
   requirePermission,
   requirePlatformAdmin,
+  resolveConsolidatedOrBranchScope,
   resolveTenantBranchId,
   resolveTenantBusinessId,
   type BusinessContext,
@@ -107,7 +108,6 @@ export const jobsModule: WorkerModule = {
   register(router) {
     router.post('/api/v2/jobs/enqueue', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sync.write');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
@@ -130,6 +130,8 @@ export const jobsModule: WorkerModule = {
           ? (body.payload as Record<string, unknown>)
           : {};
       const branchId = resolveTenantBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sync.write', branchId);
+      const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
 
       const bus = new D1JobBus(env.DB);
       const enqueued = await bus.enqueue({
@@ -137,7 +139,7 @@ export const jobsModule: WorkerModule = {
         branch_id: branchId,
         type: jobType,
         payload,
-        idempotency_key: idempotencyKey,
+        idempotency_key: scopedIdempotencyKey,
         run_at: typeof body.run_at === 'string' ? body.run_at : undefined,
         max_attempts:
           typeof body.max_attempts === 'number' ? body.max_attempts : undefined,
@@ -153,23 +155,25 @@ export const jobsModule: WorkerModule = {
 
     router.get('/api/v2/jobs', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sync.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const status = url.searchParams.get('status') || undefined;
       const limit = Number(url.searchParams.get('limit') || 50);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? undefined : branchScope;
+      requirePermission(ctx, 'sync.read', branchId);
 
       const bus = new D1JobBus(env.DB);
-      const jobs = await bus.listByBusiness({ businessId, status, limit });
+      const jobs = await bus.listByBusiness({ businessId, status, limit, branchId });
       return jsonResponse({
         ok: true,
         business_id: businessId,
+        branch_id: branchId || '__consolidated__',
         jobs,
       });
     });
 
     router.post('/api/v2/jobs/:id/retry', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sync.write');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const jobId = String(params.id || '').trim();
@@ -177,16 +181,19 @@ export const jobsModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_JOB_ID', 'Job id is required.');
       }
 
-      const idempotencyKey = extractIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) {
-        return jsonResponse({ ...replay, idempotent_replay: true });
-      }
-
       const bus = new D1JobBus(env.DB);
       const existing = await bus.getById(jobId, businessId);
       if (!existing) {
         throw new GuardError(404, 'JOB_NOT_FOUND', 'Job not found for this business.');
+      }
+      const branchId = resolveTenantBranchId(ctx, existing.branch_id);
+      requirePermission(ctx, 'sync.write', branchId);
+
+      const idempotencyKey = extractIdempotencyKey(request, body);
+      const scopedIdempotencyKey = idempotencyKey ? `${branchId}:${idempotencyKey}` : null;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);
+      if (replay) {
+        return jsonResponse({ ...replay, idempotent_replay: true });
       }
       if (existing.status !== 'failed' && existing.status !== 'dead_letter') {
         throw new GuardError(
@@ -196,13 +203,13 @@ export const jobsModule: WorkerModule = {
         );
       }
 
-      const retried = await bus.retryJob(jobId, { businessId });
+      const retried = await bus.retryJob(jobId, { businessId, branchId });
       const responsePayload = {
         ok: true,
         business_id: businessId,
         job: retried,
       };
-      await recordIdempotencyReplay(env.DB, businessId, idempotencyKey, jobId, responsePayload);
+      await recordIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey, jobId, responsePayload);
       return jsonResponse(responsePayload);
     });
 

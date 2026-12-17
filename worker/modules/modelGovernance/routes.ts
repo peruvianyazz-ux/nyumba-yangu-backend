@@ -75,6 +75,12 @@ function normalizeScopeBranch(ctx: BusinessContext, requested: unknown): string 
   return resolveConsolidatedOrBranchScope(ctx, requested, { allowStar: true });
 }
 
+function scopeModelGovernanceIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const op = (cleanText(operation, 64) || 'operation').replace(/[^a-zA-Z0-9:_-]/g, '_');
+  const branch = (cleanText(branchId, 48) || '__consolidated__').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `model-governance:${op}:${branch}:${rawKey}`;
+}
+
 interface FigureProvenanceDbRow {
   id: string;
   business_id: string;
@@ -254,6 +260,7 @@ export const modelGovernanceModule: WorkerModule = {
     // 1. Overview (profiles, rules, recent figures, active overrides, recent backtest runs)
     router.get('/api/v2/model-governance/overview', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
+      normalizeScopeBranch(ctx, '__consolidated__');
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
@@ -358,10 +365,11 @@ export const modelGovernanceModule: WorkerModule = {
         env.DB.prepare(
           `SELECT * FROM analytic_figure_overrides
            WHERE business_id = ? AND figure_key = ?
+             AND branch_id IN (?, '__consolidated__', '*')
            ORDER BY overridden_at DESC
            LIMIT 20`
         )
-          .bind(businessId, figureKey)
+          .bind(businessId, figureKey, branchId)
           .all<OverrideDbRow>(),
         env.DB.prepare(
           `SELECT * FROM model_governance_profiles
@@ -414,9 +422,7 @@ export const modelGovernanceModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const rawList = Array.isArray(body.figures)
         ? body.figures
@@ -430,6 +436,19 @@ export const modelGovernanceModule: WorkerModule = {
           'Provide between 1 and 50 figure provenance records.'
         );
       }
+
+      const batchBranchId = normalizeScopeBranch(
+        ctx,
+        (rawList[0] as Record<string, unknown>).branch_id
+      );
+      requirePermission(ctx, 'reports.view', batchBranchId === '__consolidated__' ? undefined : batchBranchId);
+      const idempotencyKey = scopeModelGovernanceIdempotencyKey(
+        'figures:upsert',
+        batchBranchId,
+        rawIdempotencyKey
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
@@ -461,7 +480,9 @@ export const modelGovernanceModule: WorkerModule = {
         }
 
         const branchId = normalizeScopeBranch(ctx, raw.branch_id);
-        requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+        if (branchId !== batchBranchId) {
+          throw new GuardError(400, 'MIXED_BRANCH_BATCH', 'A figure provenance batch must target one branch scope.');
+        }
         const pointMinor =
           typeof raw.point_value_minor === 'number' && Number.isFinite(raw.point_value_minor)
             ? Math.round(raw.point_value_minor)
@@ -567,10 +588,11 @@ export const modelGovernanceModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const branchId = normalizeScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+      const idempotencyKey = scopeModelGovernanceIdempotencyKey('override:create', branchId, rawIdempotencyKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -757,7 +779,7 @@ export const modelGovernanceModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const overrideId = cleanText(params.id, 96);
       if (!overrideId) {
@@ -783,6 +805,11 @@ export const modelGovernanceModule: WorkerModule = {
           : undefined
       );
 
+      const idempotencyKey = scopeModelGovernanceIdempotencyKey(
+        `override:revert:${overrideId}`,
+        existing.branch_id || '__consolidated__',
+        rawIdempotencyKey
+      );
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -832,9 +859,7 @@ export const modelGovernanceModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const ruleKey = cleanText(body.rule_key, 48) as ModelGovernanceRuleKey | null;
       if (!ruleKey || !VALID_RULE_KEYS.has(ruleKey)) {
@@ -851,6 +876,9 @@ export const modelGovernanceModule: WorkerModule = {
       const normalizedScope = normalizeScopeBranch(ctx, body.branch_id);
       const branchId = normalizedScope === '__consolidated__' ? '*' : normalizedScope;
       requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
+      const idempotencyKey = scopeModelGovernanceIdempotencyKey('rules:upsert', branchId, rawIdempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 10);
       const verificationStatus =
@@ -931,12 +959,14 @@ export const modelGovernanceModule: WorkerModule = {
     // 7. Manual toggle between LIVE and BASELINE_FALLBACK with mandatory reason (idempotent)
     router.post('/api/v2/model-governance/fallback/toggle', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
+      normalizeScopeBranch(ctx, '__consolidated__');
       requirePermission(ctx, 'reports.view');
       assertCanWriteGovernance(ctx, 'switch active model mode');
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeModelGovernanceIdempotencyKey('fallback:toggle', '__consolidated__', rawIdempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1045,13 +1075,14 @@ export const modelGovernanceModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const nowIso = new Date().toISOString();
       const asOfDate = cleanText(body.as_of_date, 10) || nowIso.slice(0, 10);
       const evalPeriodYm = cleanText(body.eval_period_ym, 7) || asOfDate.slice(0, 7);
       const branchId = normalizeScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchId === '__consolidated__' ? undefined : branchId);
+      const idempotencyKey = scopeModelGovernanceIdempotencyKey('backtest:run', branchId, rawIdempotencyKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);

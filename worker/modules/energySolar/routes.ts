@@ -62,11 +62,11 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
   buildJournalStatementsForBusiness,
-  checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
   nextId,
@@ -93,6 +93,106 @@ function handleDomainError(err: unknown): never {
   }
   rethrowDomainError(err);
 }
+
+type EnergySolarReplayTable =
+  | 'energy_solar_quotes'
+  | 'energy_install_projects'
+  | 'energy_install_milestones'
+  | 'energy_install_labour_logs'
+  | 'energy_equipment_register'
+  | 'energy_warranty_claims'
+  | 'energy_maintenance_contracts'
+  | 'energy_maintenance_visits'
+  | 'energy_payg_plans'
+  | 'energy_payg_payments'
+  | 'energy_lpg_cylinders'
+  | 'energy_lpg_transactions'
+  | 'energy_fuel_pumps'
+  | 'energy_fuel_shift_reconciliations'
+  | 'energy_lcoe_scenarios'
+  | 'energy_regulator_licences'
+  | 'energy_policy_rules';
+
+async function checkEnergySolarBranchReplay(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  requestIdempotencyKey: string,
+  expectedTable: EnergySolarReplayTable
+): Promise<Record<string, unknown> | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const scopedKey = `${branchId}:${requestIdempotencyKey}`;
+  const keys = scopedKey === requestIdempotencyKey ? [scopedKey] : [scopedKey, requestIdempotencyKey];
+
+  for (const key of keys) {
+    const row = await db
+      .prepare(
+        'SELECT table_name, row_key, result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+      )
+      .bind(businessId, key, nowSec)
+      .first<{ table_name: string; row_key: string; result_json: string }>()
+      .catch(() => null);
+    if (!row) continue;
+    if (row.table_name !== expectedTable) {
+      throw new GuardError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key was already used for a different Energy & Solar operation.');
+    }
+
+    const resource = await db
+      .prepare(`SELECT branch_id FROM ${expectedTable} WHERE business_id = ? AND id = ? LIMIT 1`)
+      .bind(businessId, row.row_key)
+      .first<{ branch_id: string }>()
+      .catch(() => null);
+    if (!resource || resource.branch_id !== branchId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Idempotency key belongs to a different Energy & Solar branch.');
+    }
+
+    try {
+      const parsed = JSON.parse(row.result_json) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : null;
+    } catch {
+      throw new GuardError(409, 'IDEMPOTENCY_REPLAY_INVALID', 'Stored Energy & Solar idempotency result is invalid.');
+    }
+  }
+  return null;
+}
+
+async function checkEnergySolarConsolidatedReplay(
+  db: Env['DB'],
+  businessId: string,
+  requestIdempotencyKey: string,
+  expectedTable: 'energy_payg_plans',
+  expectedRowKey: string
+): Promise<Record<string, unknown> | null> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const scopedKey = `consolidated:payg-arrears:${requestIdempotencyKey}`;
+  const keys = [scopedKey, requestIdempotencyKey];
+
+  for (const key of keys) {
+    const row = await db
+      .prepare(
+        'SELECT table_name, row_key, result_json FROM sync_idempotency WHERE business_id = ? AND idempotency_key = ? AND expires_at > ? LIMIT 1'
+      )
+      .bind(businessId, key, nowSec)
+      .first<{ table_name: string; row_key: string; result_json: string }>()
+      .catch(() => null);
+    if (!row) continue;
+    if (row.table_name !== expectedTable || row.row_key !== expectedRowKey) {
+      throw new GuardError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key was already used for a different Energy PAYG operation.');
+    }
+    try {
+      const parsed = JSON.parse(row.result_json) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : null;
+    } catch {
+      throw new GuardError(409, 'IDEMPOTENCY_REPLAY_INVALID', 'Stored PAYG arrears idempotency result is invalid.');
+    }
+  }
+  return null;
+}
+
 
 const VALID_PAY_METHODS = new Set<EnergyPaymentMethod>(['mpesa', 'cash', 'bank']);
 const VALID_VISIT_METHODS = new Set<EnergyVisitPaymentMethod>(['invoice', 'mpesa', 'cash', 'bank']);
@@ -289,14 +389,14 @@ export const energySolarModule: WorkerModule = {
     router.get('/api/v2/energy-solar/bootstrap', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const businessId = resolveBusinessId(auth, ctx.url.searchParams.get('business_id'));
         const branchId = resolveBranchId(auth, ctx.url.searchParams.get('branch_id'));
+        requirePermission(auth, 'reports.view', branchId);
 
         await ensureEnergyCoaAndPolicySeeds(ctx.env.DB, businessId);
 
         const [
-          policies,
+          allPolicies,
           licencesRes,
           quotesRes,
           bomRes,
@@ -318,97 +418,100 @@ export const energySolarModule: WorkerModule = {
         ] = await Promise.all([
           loadEnergyPolicyRules(ctx.env.DB, businessId),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_regulator_licences WHERE business_id = ? ORDER BY created_at DESC LIMIT 80`
+            `SELECT * FROM energy_regulator_licences WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 80`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyRegulatorLicenceRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_solar_quotes WHERE business_id = ? ORDER BY created_at DESC LIMIT 150`
+            `SELECT * FROM energy_solar_quotes WHERE business_id = ? AND branch_id = ? AND (project_id IS NULL OR project_id IN (SELECT id FROM energy_install_projects WHERE business_id = ? AND branch_id = ?)) ORDER BY created_at DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<SolarQuoteRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_solar_quote_bom_lines WHERE business_id = ? ORDER BY line_seq ASC LIMIT 500`
+            `SELECT * FROM energy_solar_quote_bom_lines WHERE business_id = ? AND branch_id = ? AND quote_id IN (SELECT id FROM energy_solar_quotes WHERE business_id = ? AND branch_id = ?) ORDER BY line_seq ASC LIMIT 500`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<SolarQuoteBomLineRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_projects WHERE business_id = ? ORDER BY start_date DESC, created_at DESC LIMIT 150`
+            `SELECT * FROM energy_install_projects WHERE business_id = ? AND branch_id = ? AND (quote_id IS NULL OR quote_id IN (SELECT id FROM energy_solar_quotes WHERE business_id = ? AND branch_id = ?)) ORDER BY start_date DESC, created_at DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyInstallProjectRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_milestones WHERE business_id = ? ORDER BY milestone_seq ASC LIMIT 400`
+            `SELECT * FROM energy_install_milestones WHERE business_id = ? AND branch_id = ? AND project_id IN (SELECT id FROM energy_install_projects WHERE business_id = ? AND branch_id = ?) ORDER BY milestone_seq ASC LIMIT 400`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyInstallMilestoneRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_labour_logs WHERE business_id = ? ORDER BY work_date DESC LIMIT 250`
+            `SELECT * FROM energy_install_labour_logs WHERE business_id = ? AND branch_id = ? AND project_id IN (SELECT id FROM energy_install_projects WHERE business_id = ? AND branch_id = ?) ORDER BY work_date DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyInstallLabourLogRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_equipment_register WHERE business_id = ? ORDER BY created_at DESC LIMIT 300`
+            `SELECT * FROM energy_equipment_register WHERE business_id = ? AND branch_id = ? AND (project_id IS NULL OR project_id IN (SELECT id FROM energy_install_projects WHERE business_id = ? AND branch_id = ?)) ORDER BY created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyEquipmentRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_warranty_claims WHERE business_id = ? ORDER BY claim_date DESC LIMIT 150`
+            `SELECT * FROM energy_warranty_claims WHERE business_id = ? AND branch_id = ? AND equipment_id IN (SELECT id FROM energy_equipment_register WHERE business_id = ? AND branch_id = ?) ORDER BY claim_date DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyWarrantyClaimRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_maintenance_contracts WHERE business_id = ? ORDER BY next_service_date ASC LIMIT 150`
+            `SELECT * FROM energy_maintenance_contracts WHERE business_id = ? AND branch_id = ? AND (project_id IS NULL OR project_id IN (SELECT id FROM energy_install_projects WHERE business_id = ? AND branch_id = ?)) ORDER BY next_service_date ASC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyMaintenanceContractRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_maintenance_visits WHERE business_id = ? ORDER BY visit_date DESC LIMIT 250`
+            `SELECT * FROM energy_maintenance_visits WHERE business_id = ? AND branch_id = ? AND contract_id IN (SELECT id FROM energy_maintenance_contracts WHERE business_id = ? AND branch_id = ?) ORDER BY visit_date DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyMaintenanceVisitRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_plans WHERE business_id = ? ORDER BY created_at DESC LIMIT 200`
+            `SELECT * FROM energy_payg_plans WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 200`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyPaygPlanRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_installments WHERE business_id = ? ORDER BY installment_seq ASC LIMIT 600`
+            `SELECT * FROM energy_payg_installments WHERE business_id = ? AND branch_id = ? AND plan_id IN (SELECT id FROM energy_payg_plans WHERE business_id = ? AND branch_id = ?) ORDER BY installment_seq ASC LIMIT 600`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyPaygInstallmentRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_payments WHERE business_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 250`
+            `SELECT * FROM energy_payg_payments WHERE business_id = ? AND branch_id = ? AND plan_id IN (SELECT id FROM energy_payg_plans WHERE business_id = ? AND branch_id = ?) ORDER BY payment_date DESC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyPaygPaymentRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_lpg_cylinders WHERE business_id = ? ORDER BY size_kg ASC, brand_name ASC LIMIT 100`
+            `SELECT * FROM energy_lpg_cylinders WHERE business_id = ? AND branch_id = ? ORDER BY size_kg ASC, brand_name ASC LIMIT 100`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyLpgCylinderRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_lpg_transactions WHERE business_id = ? ORDER BY created_at DESC LIMIT 250`
+            `SELECT * FROM energy_lpg_transactions WHERE business_id = ? AND branch_id = ? AND cylinder_id IN (SELECT id FROM energy_lpg_cylinders WHERE business_id = ? AND branch_id = ?) ORDER BY created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyLpgTransactionRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_fuel_pumps WHERE business_id = ? ORDER BY pump_code ASC, nozzle_code ASC LIMIT 100`
+            `SELECT * FROM energy_fuel_pumps WHERE business_id = ? AND branch_id = ? ORDER BY pump_code ASC, nozzle_code ASC LIMIT 100`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyFuelPumpRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_fuel_shift_reconciliations WHERE business_id = ? ORDER BY shift_date DESC, created_at DESC LIMIT 250`
+            `SELECT * FROM energy_fuel_shift_reconciliations WHERE business_id = ? AND branch_id = ? AND pump_id IN (SELECT id FROM energy_fuel_pumps WHERE business_id = ? AND branch_id = ?) ORDER BY shift_date DESC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId, businessId, branchId)
             .all<EnergyFuelShiftReconRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM energy_lcoe_scenarios WHERE business_id = ? ORDER BY updated_at DESC LIMIT 50`
+            `SELECT * FROM energy_lcoe_scenarios WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 50`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<EnergyLcoeScenarioRecord>(),
         ]);
 
+        const policies = (allPolicies || []).filter(
+          (rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*'
+        );
         const resolvedPolicy = resolveEffectiveEnergyPolicy(policies, businessId, branchId);
         const quotes = quotesRes.results || [];
         const projects = projectsRes.results || [];
@@ -472,13 +575,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/quotes', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_solar_quotes'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const customerName = cleanText(body.customer_name, 140);
@@ -684,15 +790,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/quotes/:id/convert-to-project', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const quote = await ctx.env.DB.prepare(
           `SELECT * FROM energy_solar_quotes WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -701,6 +800,19 @@ export const energySolarModule: WorkerModule = {
         if (!quote) {
           throw new GuardError(404, 'QUOTE_NOT_FOUND', 'Solar quotation not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, quote.branch_id);
+        if (requestedBranchId && requestedBranchId !== quote.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Quotation belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_install_projects'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
         if (quote.status === 'CONVERTED' && quote.project_id) {
           throw new GuardError(409, 'ALREADY_CONVERTED', 'Quotation was already converted to a project.');
         }
@@ -823,8 +935,8 @@ export const energySolarModule: WorkerModule = {
         const stmts: D1Statement[] = [
           ctx.env.DB.prepare(
             `UPDATE energy_solar_quotes SET status = 'CONVERTED', project_id = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(projectId, nowIso, quote.id, businessId),
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(projectId, nowIso, quote.id, businessId, branchId),
           ctx.env.DB.prepare(
             `INSERT INTO energy_install_projects (
               id, business_id, branch_id, project_no, quote_id, project_name, customer_name, customer_phone,
@@ -913,13 +1025,28 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/projects', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const quoteId = cleanText(body.quote_id, 60);
+        if (quoteId) {
+          const quote = await ctx.env.DB.prepare(
+            'SELECT branch_id, status FROM energy_solar_quotes WHERE business_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, quoteId).first<{ branch_id: string; status: string }>();
+          if (!quote || quote.branch_id !== branchId) {
+            throw new GuardError(404, 'QUOTE_NOT_FOUND', 'Solar quotation not found in this branch.');
+          }
+          if (quote.status === 'CONVERTED') {
+            throw new GuardError(409, 'ALREADY_CONVERTED', 'Quotation was already converted to a project.');
+          }
+        }
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_install_projects'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const projectName = cleanText(body.project_name, 140);
@@ -937,7 +1064,7 @@ export const energySolarModule: WorkerModule = {
           business_id: businessId,
           branch_id: branchId,
           project_no: cleanText(body.project_no, 40) || genCode('SPRJ'),
-          quote_id: cleanText(body.quote_id, 60),
+          quote_id: quoteId,
           project_name: projectName,
           customer_name: customerName,
           customer_phone: cleanText(body.customer_phone, 40),
@@ -1022,15 +1149,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/projects/:id/milestones', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const project = await ctx.env.DB.prepare(
           `SELECT * FROM energy_install_projects WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -1039,6 +1159,19 @@ export const energySolarModule: WorkerModule = {
         if (!project) {
           throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, project.branch_id);
+        if (requestedBranchId && requestedBranchId !== project.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Project belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_install_milestones'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const title = cleanText(body.title, 140);
         if (!title) throw new GuardError(400, 'MISSING_TITLE', 'Milestone title is required.');
@@ -1048,9 +1181,9 @@ export const energySolarModule: WorkerModule = {
         const resolved = resolveEffectiveEnergyPolicy(policies, businessId, branchId);
 
         const countRow = await ctx.env.DB.prepare(
-          `SELECT COALESCE(MAX(milestone_seq), 0) AS max_seq FROM energy_install_milestones WHERE project_id = ? AND business_id = ?`
+          `SELECT COALESCE(MAX(milestone_seq), 0) AS max_seq FROM energy_install_milestones WHERE project_id = ? AND business_id = ? AND branch_id = ?`
         )
-          .bind(project.id, businessId)
+          .bind(project.id, businessId, branchId)
           .first<{ max_seq: number }>();
 
         const amtMinor = Math.max(0, Math.round(Number(body.amount_minor || 0)));
@@ -1133,15 +1266,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/projects/:id/labour', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const project = await ctx.env.DB.prepare(
           `SELECT * FROM energy_install_projects WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -1150,6 +1276,19 @@ export const energySolarModule: WorkerModule = {
         if (!project) {
           throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, project.branch_id);
+        if (requestedBranchId && requestedBranchId !== project.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Project belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_install_labour_logs'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const techName = cleanText(body.technician_name, 120);
         const taskDesc = cleanText(body.task_description, 200) || 'Solar installation labour';
@@ -1242,8 +1381,8 @@ export const energySolarModule: WorkerModule = {
              SET labour_cost_minor = labour_cost_minor + ?,
                  status = CASE WHEN status = 'PLANNED' THEN 'IN_PROGRESS' ELSE status END,
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(totalCostMinor, nowIso, project.id, businessId),
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(totalCostMinor, nowIso, project.id, businessId, branchId),
           buildIdempotencyStatement(
             ctx.env.DB,
             businessId,
@@ -1264,30 +1403,37 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/projects/:id/milestones/:milestoneId/bill', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
-        const [project, milestone] = await Promise.all([
-          ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_projects WHERE id = ? AND business_id = ? LIMIT 1`
-          )
-            .bind(ctx.params.id, businessId)
-            .first<EnergyInstallProjectRecord>(),
-          ctx.env.DB.prepare(
-            `SELECT * FROM energy_install_milestones WHERE id = ? AND project_id = ? AND business_id = ? LIMIT 1`
-          )
-            .bind(ctx.params.milestoneId, ctx.params.id, businessId)
-            .first<EnergyInstallMilestoneRecord>(),
-        ]);
-        if (!project || !milestone) {
-          throw new GuardError(404, 'MILESTONE_NOT_FOUND', 'Project milestone not found.');
+        const project = await ctx.env.DB.prepare(
+          `SELECT * FROM energy_install_projects WHERE id = ? AND business_id = ? LIMIT 1`
+        )
+          .bind(ctx.params.id, businessId)
+          .first<EnergyInstallProjectRecord>();
+        if (!project) {
+          throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, project.branch_id);
+        if (requestedBranchId && requestedBranchId !== project.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Project belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const milestone = await ctx.env.DB.prepare(
+          `SELECT * FROM energy_install_milestones WHERE id = ? AND project_id = ? AND business_id = ? AND branch_id = ? LIMIT 1`
+        )
+          .bind(ctx.params.milestoneId, project.id, businessId, branchId)
+          .first<EnergyInstallMilestoneRecord>();
+        if (!milestone) {
+          throw new GuardError(404, 'MILESTONE_NOT_FOUND', 'Project milestone not found in this branch.');
+        }
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_install_milestones'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
         if (milestone.status === 'BILLED') {
           throw new GuardError(409, 'ALREADY_BILLED', 'This milestone has already been billed.');
         }
@@ -1346,22 +1492,23 @@ export const energySolarModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE energy_install_milestones
              SET status = 'BILLED', completed_date = ?, journal_id = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(billDate, journalId, nowIso, milestone.id, businessId),
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(billDate, journalId, nowIso, milestone.id, businessId, branchId),
           ctx.env.DB.prepare(
             `UPDATE energy_install_projects
              SET billed_minor = billed_minor + ?,
                  status = ?,
                  commissioned_date = COALESCE(?, commissioned_date),
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             milestone.total_minor,
             nextStatus,
             markCommissioned ? billDate : null,
             nowIso,
             project.id,
-            businessId
+            businessId,
+            branchId
           ),
           buildIdempotencyStatement(
             ctx.env.DB,
@@ -1383,19 +1530,41 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/equipment', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const projectId = cleanText(body.project_id, 60);
+        if (projectId) {
+          const project = await ctx.env.DB.prepare(
+            'SELECT branch_id FROM energy_install_projects WHERE business_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, projectId).first<{ branch_id: string }>();
+          if (!project || project.branch_id !== branchId) {
+            throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found in this branch.');
+          }
+        }
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_equipment_register'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const serialNo = cleanText(body.serial_no, 80);
         const brandModel = cleanText(body.brand_model, 140);
         if (!serialNo || !brandModel) {
           throw new GuardError(400, 'MISSING_EQUIPMENT_FIELDS', 'Serial number and brand/model are required.');
+        }
+
+        const existingSerial = await ctx.env.DB.prepare(
+          'SELECT id, branch_id FROM energy_equipment_register WHERE business_id = ? AND serial_no = ? LIMIT 1'
+        ).bind(businessId, serialNo.toUpperCase()).first<{ id: string; branch_id: string }>();
+        if (existingSerial) {
+          if (existingSerial.branch_id !== branchId) {
+            throw new GuardError(403, 'FORBIDDEN', 'Equipment serial is registered to a different branch.');
+          }
+          throw new GuardError(409, 'EQUIPMENT_ALREADY_REGISTERED', 'Equipment serial is already registered.');
         }
 
         const nowIso = new Date().toISOString();
@@ -1415,7 +1584,7 @@ export const energySolarModule: WorkerModule = {
           equipment_type: VALID_EQUIP_TYPES.has(typeRaw) ? typeRaw : 'OTHER',
           brand_model: brandModel,
           rated_spec: cleanText(body.rated_spec, 120),
-          project_id: cleanText(body.project_id, 60),
+          project_id: projectId,
           customer_name: cleanText(body.customer_name, 140),
           customer_phone: cleanText(body.customer_phone, 40),
           purchase_date: cleanText(body.purchase_date, 20) || todayIsoDate(),
@@ -1483,15 +1652,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/equipment/:id/claims', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const equip = await ctx.env.DB.prepare(
           `SELECT * FROM energy_equipment_register WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -1500,6 +1662,19 @@ export const energySolarModule: WorkerModule = {
         if (!equip) {
           throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment serial record not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, equip.branch_id);
+        if (requestedBranchId && requestedBranchId !== equip.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Equipment belongs to a different Energy & Solar branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_warranty_claims'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const issueSummary = cleanText(body.issue_summary, 240);
         if (!issueSummary) {
@@ -1591,8 +1766,8 @@ export const energySolarModule: WorkerModule = {
             claim.updated_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE energy_equipment_register SET status = ?, updated_at = ? WHERE id = ? AND business_id = ?`
-          ).bind(nextEquipStatus, nowIso, equip.id, businessId),
+            `UPDATE energy_equipment_register SET status = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(nextEquipStatus, nowIso, equip.id, businessId, branchId),
           buildIdempotencyStatement(
             ctx.env.DB,
             businessId,
@@ -1613,13 +1788,25 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/maintenance', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const projectId = cleanText(body.project_id, 60);
+        if (projectId) {
+          const project = await ctx.env.DB.prepare(
+            'SELECT branch_id FROM energy_install_projects WHERE business_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, projectId).first<{ branch_id: string }>();
+          if (!project || project.branch_id !== branchId) {
+            throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Installation project not found in this branch.');
+          }
+        }
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_maintenance_contracts'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const siteName = cleanText(body.site_name, 140);
@@ -1649,7 +1836,7 @@ export const energySolarModule: WorkerModule = {
           site_name: siteName,
           customer_name: customerName,
           customer_phone: cleanText(body.customer_phone, 40),
-          project_id: cleanText(body.project_id, 60),
+          project_id: projectId,
           frequency,
           fee_minor: feeMinor,
           tax_minor: taxMinor,
@@ -1716,15 +1903,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/maintenance/:id/visits', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const contract = await ctx.env.DB.prepare(
           `SELECT * FROM energy_maintenance_contracts WHERE id = ? AND business_id = ? LIMIT 1`
         )
@@ -1733,6 +1913,19 @@ export const energySolarModule: WorkerModule = {
         if (!contract) {
           throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Maintenance contract not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, contract.branch_id);
+        if (requestedBranchId && requestedBranchId !== contract.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Maintenance contract belongs to a different branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_maintenance_visits'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const techName = cleanText(body.technician_name, 120);
         const findings = cleanText(body.findings, 280);
@@ -1832,8 +2025,8 @@ export const energySolarModule: WorkerModule = {
           ),
           ctx.env.DB.prepare(
             `UPDATE energy_maintenance_contracts SET next_service_date = ?, updated_at = ?
-             WHERE id = ? AND business_id = ?`
-          ).bind(nextDate, nowIso, contract.id, businessId),
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(nextDate, nowIso, contract.id, businessId, branchId),
           buildIdempotencyStatement(
             ctx.env.DB,
             businessId,
@@ -1854,13 +2047,25 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/payg/plans', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+        const equipmentSerial = cleanText(body.equipment_serial, 80);
+        if (equipmentSerial) {
+          const equipment = await ctx.env.DB.prepare(
+            'SELECT branch_id FROM energy_equipment_register WHERE business_id = ? AND serial_no = ? LIMIT 1'
+          ).bind(businessId, equipmentSerial.toUpperCase()).first<{ branch_id: string }>();
+          if (equipment && equipment.branch_id !== branchId) {
+            throw new GuardError(403, 'FORBIDDEN', 'PAYG equipment belongs to a different branch.');
+          }
+        }
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_payg_plans'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const customerName = cleanText(body.customer_name, 140);
@@ -1948,7 +2153,7 @@ export const energySolarModule: WorkerModule = {
           account_no: accountNo,
           customer_name: customerName,
           customer_phone: cleanText(body.customer_phone, 40),
-          equipment_serial: cleanText(body.equipment_serial, 80),
+          equipment_serial: equipmentSerial,
           device_lock_id: cleanText(body.device_lock_id, 80),
           principal_minor: principalMinor,
           deposit_minor: depositMinor,
@@ -2078,36 +2283,41 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/payg/payments', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const planId = cleanText(body.plan_id, 60);
         const amountMinor = Math.round(Number(body.amount_minor || 0));
         if (!planId || amountMinor <= 0) {
           throw new GuardError(400, 'INVALID_PAYG_PAYMENT', 'Plan ID and positive payment amount are required.');
         }
 
-        const [plan, instRes] = await Promise.all([
-          ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_plans WHERE id = ? AND business_id = ? LIMIT 1`
-          )
-            .bind(planId, businessId)
-            .first<EnergyPaygPlanRecord>(),
-          ctx.env.DB.prepare(
-            `SELECT * FROM energy_payg_installments WHERE plan_id = ? AND business_id = ? ORDER BY installment_seq ASC LIMIT 120`
-          )
-            .bind(planId, businessId)
-            .all<EnergyPaygInstallmentRecord>(),
-        ]);
+        const plan = await ctx.env.DB.prepare(
+          `SELECT * FROM energy_payg_plans WHERE id = ? AND business_id = ? LIMIT 1`
+        )
+          .bind(planId, businessId)
+          .first<EnergyPaygPlanRecord>();
         if (!plan) {
           throw new GuardError(404, 'PAYG_PLAN_NOT_FOUND', 'PAYG instalment plan not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, plan.branch_id);
+        if (requestedBranchId && requestedBranchId !== plan.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'PAYG plan belongs to a different branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_payg_payments'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
+
+        const instRes = await ctx.env.DB.prepare(
+          `SELECT * FROM energy_payg_installments WHERE plan_id = ? AND business_id = ? AND branch_id = ? ORDER BY installment_seq ASC LIMIT 120`
+        )
+          .bind(planId, businessId, branchId)
+          .all<EnergyPaygInstallmentRecord>();
         if (plan.balance_minor <= 0) {
           throw new GuardError(409, 'PAYG_ALREADY_PAID', 'PAYG plan is already fully settled.');
         }
@@ -2135,8 +2345,8 @@ export const energySolarModule: WorkerModule = {
             nextPaid >= totalDue ? 'PAID' : inst.status;
           instUpdates.push(
             ctx.env.DB.prepare(
-              `UPDATE energy_payg_installments SET paid_minor = ?, status = ? WHERE id = ? AND business_id = ?`
-            ).bind(nextPaid, nextStatus, inst.id, businessId)
+              `UPDATE energy_payg_installments SET paid_minor = ?, status = ? WHERE id = ? AND business_id = ? AND branch_id = ? AND plan_id = ?`
+            ).bind(nextPaid, nextStatus, inst.id, businessId, branchId, planId)
           );
           return { ...inst, paid_minor: nextPaid, status: nextStatus };
         });
@@ -2276,7 +2486,7 @@ export const energySolarModule: WorkerModule = {
                  next_due_date = ?,
                  last_arrears_eval_at = ?,
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             appliedAmount,
             newLateFeeRemaining,
@@ -2288,7 +2498,8 @@ export const energySolarModule: WorkerModule = {
             nowIso,
             nowIso,
             plan.id,
-            businessId
+            businessId,
+            branchId
           ),
           buildIdempotencyStatement(
             ctx.env.DB,
@@ -2310,15 +2521,20 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/payg/evaluate-arrears', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
+        if (resolveConsolidatedOrBranchScope(auth, null) !== '__consolidated__') {
+          throw new GuardError(403, 'CONSOLIDATED_ACCESS_REQUIRED', 'PAYG arrears evaluation requires consolidated business access.');
+        }
         requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `consolidated:payg-arrears:${requestIdempotencyKey}`;
         const businessId = resolveBusinessId(auth, body.business_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const asOfDate = cleanText(body.as_of_date, 20) || todayIsoDate();
+
+        const replay = await checkEnergySolarConsolidatedReplay(
+          ctx.env.DB, businessId, requestIdempotencyKey, 'energy_payg_plans', `eval_${asOfDate}`
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
         const [plansRes, instRes] = await Promise.all([
           ctx.env.DB.prepare(
             `SELECT * FROM energy_payg_plans
@@ -2346,16 +2562,26 @@ export const energySolarModule: WorkerModule = {
 
         const nowIso = new Date().toISOString();
         const stmts: D1Statement[] = [];
+        const installmentBranchById = new Map(
+          (instRes.results || []).map((row) => [row.id, row.branch_id] as const)
+        );
+        const planBranchById = new Map(
+          (plansRes.results || []).map((row) => [row.id, row.branch_id] as const)
+        );
         for (const instPatch of evalRes.installment_patches) {
+          const installmentBranchId = installmentBranchById.get(instPatch.installment_id);
+          if (!installmentBranchId) continue;
           stmts.push(
             ctx.env.DB.prepare(
               `UPDATE energy_payg_installments
                SET status = ?, late_fee_minor = ?
-               WHERE id = ? AND business_id = ?`
-            ).bind(instPatch.status, instPatch.late_fee_minor, instPatch.installment_id, businessId)
+               WHERE id = ? AND business_id = ? AND branch_id = ?`
+            ).bind(instPatch.status, instPatch.late_fee_minor, instPatch.installment_id, businessId, installmentBranchId)
           );
         }
         for (const patch of evalRes.plan_patches) {
+          const planBranchId = planBranchById.get(patch.plan_id);
+          if (!planBranchId) continue;
           stmts.push(
             ctx.env.DB.prepare(
               `UPDATE energy_payg_plans
@@ -2367,7 +2593,7 @@ export const energySolarModule: WorkerModule = {
                    last_token_code = ?,
                    last_arrears_eval_at = ?,
                    updated_at = ?
-               WHERE id = ? AND business_id = ?`
+               WHERE id = ? AND business_id = ? AND branch_id = ?`
             ).bind(
               patch.arrears_days,
               patch.lock_status,
@@ -2378,7 +2604,8 @@ export const energySolarModule: WorkerModule = {
               nowIso,
               nowIso,
               patch.plan_id,
-              businessId
+              businessId,
+              planBranchId
             )
           );
         }
@@ -2415,13 +2642,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/lpg/cylinders', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_lpg_cylinders'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const brandName = cleanText(body.brand_name, 100);
@@ -2528,15 +2758,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/lpg/transactions', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const cylinderId = cleanText(body.cylinder_id, 60);
         const txTypeRaw = String(body.tx_type || 'SWAP_REFILL').toUpperCase() as LpgTransactionType;
         const txType = VALID_LPG_TX.has(txTypeRaw) ? txTypeRaw : 'SWAP_REFILL';
@@ -2553,6 +2776,19 @@ export const energySolarModule: WorkerModule = {
         if (!cyl) {
           throw new GuardError(404, 'CYLINDER_NOT_FOUND', 'LPG cylinder record not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, cyl.branch_id);
+        if (requestedBranchId && requestedBranchId !== cyl.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'LPG cylinder belongs to a different branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_lpg_transactions'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         await ensureEnergyCoaAndPolicySeeds(ctx.env.DB, businessId);
         const policies = await loadEnergyPolicyRules(ctx.env.DB, businessId);
@@ -2726,7 +2962,7 @@ export const energySolarModule: WorkerModule = {
                  issued_customer_deposits_qty = ?,
                  total_deposit_liability_minor = ?,
                  updated_at = ?
-             WHERE id = ? AND business_id = ?`
+             WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(
             nextFullQty,
             nextEmptyQty,
@@ -2734,7 +2970,8 @@ export const energySolarModule: WorkerModule = {
             nextDepositLiability,
             nowIso,
             cyl.id,
-            businessId
+            businessId,
+            branchId
           ),
           buildIdempotencyStatement(
             ctx.env.DB,
@@ -2756,13 +2993,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/fuel/pumps', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_fuel_pumps'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const pumpCode = cleanText(body.pump_code, 40);
@@ -2843,15 +3083,8 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/fuel/reconcile', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
-        const branchId = resolveBranchId(auth, body.branch_id);
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
         const pumpId = cleanText(body.pump_id, 60);
         const attendantName = cleanText(body.attendant_name, 120);
         if (!pumpId || !attendantName) {
@@ -2866,6 +3099,19 @@ export const energySolarModule: WorkerModule = {
         if (!pump) {
           throw new GuardError(404, 'PUMP_NOT_FOUND', 'Fuel pump nozzle not found.');
         }
+        const requestedBranchId = cleanText(body.branch_id, 64);
+        const branchId = resolveBranchId(auth, pump.branch_id);
+        if (requestedBranchId && requestedBranchId !== pump.branch_id) {
+          throw new GuardError(403, 'FORBIDDEN', 'Fuel pump belongs to a different branch.');
+        }
+        requirePermission(auth, 'ledger.post', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
+
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_fuel_shift_reconciliations'
+        );
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         await ensureEnergyCoaAndPolicySeeds(ctx.env.DB, businessId);
         const policies = await loadEnergyPolicyRules(ctx.env.DB, businessId);
@@ -3020,8 +3266,8 @@ export const energySolarModule: WorkerModule = {
             recon.created_at
           ),
           ctx.env.DB.prepare(
-            `UPDATE energy_fuel_pumps SET current_meter_ml = ?, updated_at = ? WHERE id = ? AND business_id = ?`
-          ).bind(closingMl, nowIso, pump.id, businessId),
+            `UPDATE energy_fuel_pumps SET current_meter_ml = ?, updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?`
+          ).bind(closingMl, nowIso, pump.id, businessId, branchId),
           buildIdempotencyStatement(
             ctx.env.DB,
             businessId,
@@ -3042,13 +3288,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/lcoe-scenarios', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'reports.view', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_lcoe_scenarios'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const name = cleanText(body.scenario_name, 120);
@@ -3142,13 +3391,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/licences', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'branches.manage', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_regulator_licences'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const holderName = cleanText(body.holder_name, 140);
@@ -3224,13 +3476,16 @@ export const energySolarModule: WorkerModule = {
     router.post('/api/v2/energy-solar/policies', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'branches.manage', branchId);
+        const requestIdempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const idempotencyKey = `${branchId}:${requestIdempotencyKey}`;
 
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        const replay = await checkEnergySolarBranchReplay(
+          ctx.env.DB, businessId, branchId, requestIdempotencyKey, 'energy_policy_rules'
+        );
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
         const ruleKey = String(body.rule_key || '').trim().toUpperCase() as EnergyPolicyRuleKey;
@@ -3279,9 +3534,16 @@ export const energySolarModule: WorkerModule = {
           ),
         ]);
 
-        const policies = await loadEnergyPolicyRules(ctx.env.DB, businessId);
+        const savedRule = await ctx.env.DB.prepare(
+          'SELECT id FROM energy_policy_rules WHERE business_id = ? AND branch_id = ? AND rule_key = ? AND effective_from = ? LIMIT 1'
+        ).bind(businessId, branchId, ruleKey, effectiveFrom).first<{ id: string }>();
+        const persistedRuleId = savedRule?.id || id;
+        const allPolicies = await loadEnergyPolicyRules(ctx.env.DB, businessId);
+        const policies = allPolicies.filter(
+          (rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*'
+        );
         const resolved = resolveEffectiveEnergyPolicy(policies, businessId, branchId);
-        const payload = { ok: true, resolved_policy: resolved, policies };
+        const payload = { ok: true, branch_id: branchId, rule_id: persistedRuleId, resolved_policy: resolved, policies };
 
         await runBatches(ctx.env.DB, [
           buildIdempotencyStatement(
@@ -3289,7 +3551,7 @@ export const energySolarModule: WorkerModule = {
             businessId,
             idempotencyKey,
             'energy_policy_rules',
-            id,
+            persistedRuleId,
             payload,
             nowIso
           ),
