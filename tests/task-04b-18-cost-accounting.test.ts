@@ -40,6 +40,8 @@ function seedCostAccounting(sqlite: DatabaseSync, businessId: string) {
   }
   sqlite.prepare(`INSERT INTO abc_allocations (id, business_id, branch_id, pool_id, target_type, target_id, target_name, period_ym, idempotency_key, created_by, created_at) VALUES ('alloc_branch_b', ?, 'branch_b', 'pool_branch_b', 'JOB', 'job_branch_b', 'Job branch_b', '2026-12', 'seed-alloc-b', 'seed', ?)`).run(businessId, now);
   sqlite.prepare(`INSERT INTO standard_cost_variances (id, business_id, branch_id, card_id, sku_id, period_ym, idempotency_key, created_by, created_at) VALUES ('var_branch_b', ?, 'branch_b', 'card_branch_b', 'sku_branch_b', '2026-12', 'seed-var-b', 'seed', ?)`).run(businessId, now);
+  sqlite.prepare(`INSERT INTO vendor_skus (business_id, id, branch_id, sku_code, name, category, unit, cost_price_minor, sell_price_minor, tax_ty_cd, updated_at) VALUES (?, 'sku_branch_b', 'branch_b', 'SKU-B', 'Branch B SKU', 'General', 'unit', 100, 150, 'NONE', ?)`).run(businessId, now);
+  sqlite.prepare(`INSERT INTO ar_customers (id, business_id, branch_id, name, created_at, updated_at) VALUES ('customer_branch_b', ?, 'branch_b', 'Branch B Customer', ?, ?)`).run(businessId, now, now);
 }
 
 async function call(env: TestEnv, token: string, method: 'GET' | 'POST', path: string, body?: Record<string, unknown>, staffId?: string) {
@@ -176,6 +178,10 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
       ['/api/v2/cost-accounting/abc/allocate', { branch_id: 'branch_a', pool_id: 'pool_branch_b', targets: [{ target_type: 'JOB', target_id: 'job_branch_a', driver_qty_milli: 1000 }], idempotency_key: 'abc-foreign-pool' }],
       ['/api/v2/cost-accounting/standard-costs/variances', { branch_id: 'branch_a', card_id: 'card_branch_b', idempotency_key: 'variance-foreign-card' }],
       ['/api/v2/cost-accounting/standard-costs/cards', { id: 'foreign_card_global_id', branch_id: 'branch_a', sku_id: 'sku_branch_a', sku_name: 'Collision', effective_from: '2026-12-01', idempotency_key: 'foreign-card-id-collision' }],
+      ['/api/v2/cost-accounting/jobs', { branch_id: 'branch_a', job_code: 'FOREIGN-CUSTOMER', name: 'Bad customer job', customer_id: 'customer_branch_b', idempotency_key: 'foreign-customer-job' }],
+      ['/api/v2/cost-accounting/standard-costs/cards', { branch_id: 'branch_a', sku_id: 'sku_branch_b', sku_name: 'Foreign SKU', effective_from: '2026-12-01', idempotency_key: 'foreign-sku-card' }],
+      ['/api/v2/cost-accounting/abc/allocate', { branch_id: 'branch_a', pool_id: 'pool_branch_a', targets: [{ target_type: 'PRODUCT', target_id: 'sku_branch_b', driver_qty_milli: 1000 }], idempotency_key: 'foreign-product-target' }],
+      ['/api/v2/cost-accounting/abc/allocate', { branch_id: 'branch_a', pool_id: 'pool_branch_a', targets: [{ target_type: 'CUSTOMER', target_id: 'customer_branch_b', driver_qty_milli: 1000 }], idempotency_key: 'foreign-customer-target' }],
       ['/api/v2/cost-accounting/rules', { rule_code: 'CROSS-BRANCH', effective_from: '2026-12-01', idempotency_key: 'branch-rule-config' }],
       ['/api/v2/cost-accounting/transfer-pricing/policies', { code: 'CROSS-BRANCH', name: 'Policy', idempotency_key: 'branch-policy-config' }],
     ] as const;
@@ -198,6 +204,11 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM standard_cost_variances WHERE business_id = ?').get(businessId) as { n: number }).n, 1);
     assert.equal((sqlite.prepare('SELECT branch_id FROM standard_cost_variances WHERE business_id = ?').get(businessId) as { branch_id: string }).branch_id, 'branch_b');
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM journal_entries WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
+    const foreignSkuTransfer = await call(env, token, 'POST', '/api/v2/cost-accounting/transfer-pricing/post', {
+      from_branch_id: 'branch_a', to_branch_id: 'branch_b', sku_id: 'sku_branch_b', base_cost_minor: 500, idempotency_key: 'foreign-sku-transfer',
+    });
+    assert.equal(foreignSkuTransfer.status, 403);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM branch_transfer_pricings WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
 
     const jobs = await call(env, token, 'GET', '/api/v2/cost-accounting/jobs', undefined, staffId);
     assert.equal(jobs.status, 200);
