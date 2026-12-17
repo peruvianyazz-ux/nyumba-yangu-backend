@@ -1989,10 +1989,7 @@ export const apparelFashionModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'sales.create', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const idempotencyKey = scopeFashionIdempotencyKey('reservations', branchId, requireIdempotencyKey(request, body));
 
         const customerName = cleanText(body.customer_name, 100);
         const skuId = cleanText(body.sku_id, 80);
@@ -2020,14 +2017,31 @@ export const apparelFashionModule: WorkerModule = {
         const defaultExpiry = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
         const expiresAt = cleanIsoDate(body.expires_at, defaultExpiry);
         const variantId = cleanText(body.variant_id, 80);
+        const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+          .bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Reservation SKU not found in this business.');
+        if (variantId) {
+          const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, skuId, variantId).first<{ id: string }>();
+          if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Reservation variant not found in this branch or SKU.');
+        }
+        const reservationId = cleanText(body.id, 80) || nextId('fres');
+        await assertFashionResourceBranch(env.DB, 'fashion_reservations', businessId, reservationId, branchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
+        const reservationNo = cleanText(body.reservation_no, 36) || genDocNo('HLD');
+        const existingNo = await env.DB.prepare('SELECT id, branch_id FROM fashion_reservations WHERE business_id = ? AND reservation_no = ? LIMIT 1')
+          .bind(businessId, reservationNo).first<{ id: string; branch_id: string }>();
+        if (existingNo && existingNo.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Reservation number belongs to another branch.');
+        if (existingNo) throw new GuardError(409, 'RESERVATION_NO_CONFLICT', 'Reservation number already exists in this branch.');
         const actorUid = effectiveActorUid(ctx);
         const nowIso = new Date().toISOString();
 
         const reservation: FashionReservationRecord = {
-          id: cleanText(body.id, 80) || nextId('fres'),
+          id: reservationId,
           business_id: businessId,
           branch_id: branchId,
-          reservation_no: cleanText(body.reservation_no, 36) || genDocNo('HLD'),
+          reservation_no: reservationNo,
           customer_name: customerName,
           customer_phone: cleanText(body.customer_phone, 32),
           sku_id: skuId,
@@ -2071,8 +2085,8 @@ export const apparelFashionModule: WorkerModule = {
           stmts.push(
             env.DB.prepare(
               `UPDATE item_variants SET reserved_qty = reserved_qty + ?, updated_at = ?
-               WHERE id = ? AND business_id = ?`
-            ).bind(qty, nowIso, variantId, businessId)
+               WHERE id = ? AND business_id = ? AND branch_id = ? AND sku_id = ?`
+            ).bind(qty, nowIso, variantId, businessId, branchId, skuId)
           );
         }
 
