@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -734,6 +735,89 @@ test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions rejec
       .get('biz_food_actions', 'reservation_branch_b') as { status: string }).status, 'BOOKED');
     assert.equal((sqlite.prepare('SELECT status FROM food_kitchen_tickets WHERE business_id = ? AND id = ?')
       .get('biz_food_actions', 'ticket_branch_b') as { status: string }).status, 'NEW');
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Produce policy IDs and grade configuration enforce branch versus consolidated scope', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  try {
+    seedGroceriesTenant(sqlite, { uid: 'biz_produce_scope', username: 'producescope', token: 'tok_produce_scope' });
+    const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get('biz_produce_scope') as { vendor_profile: string };
+    const profile = JSON.parse(user.vendor_profile) as Record<string, unknown>;
+    profile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(profile), 'biz_produce_scope');
+    const now = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+      VALUES (?, 'branch_b', ?, 'B', 'Branch B', 0, 1, ?, ?)`)
+      .run('biz_produce_scope', 'ent_biz_produce_scope', now, now);
+
+    seedTestStaff(sqlite, { businessId: 'biz_produce_scope', staffId: 'stf_produce_branch', role: 'manager' });
+    sqlite.prepare(`UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main'
+      WHERE business_id = ? AND staff_id = ?`).run('biz_produce_scope', 'stf_produce_branch');
+
+    const branchPolicy = await apiCall(env, 'tok_produce_scope', 'POST', '/api/v2/produce/policies', {
+      id: 'policy_branch_b', branch_id: 'branch_b', rule_key: 'MIN_GRADE_PRICE_BPS', value_int: 100,
+    }, 'produce-policy-branch-b');
+    assert.equal(branchPolicy.status, 200);
+
+    const staffHeaders = await signStaffHeaders(env, {
+      Authorization: 'Bearer tok_produce_scope',
+      'x-staff-id': 'stf_produce_branch',
+      'Content-Type': 'application/json',
+      'Idempotency-Key': 'produce-policy-cross-branch-id',
+    });
+    const staffPolicyResponse = await workerApp.fetch(new Request('https://maze.local/api/v2/produce/policies', {
+      method: 'POST',
+      headers: staffHeaders,
+      body: JSON.stringify({
+        id: 'policy_branch_b', branch_id: 'main', rule_key: 'MIN_GRADE_PRICE_BPS', value_int: 999,
+      }),
+    }), env);
+    assert.equal(staffPolicyResponse.status, 404);
+    const storedPolicy = sqlite.prepare('SELECT branch_id, value_int FROM produce_policy_rules WHERE business_id = ? AND id = ?')
+      .get('biz_produce_scope', 'policy_branch_b') as { branch_id: string; value_int: number };
+    assert.equal(storedPolicy.branch_id, 'branch_b');
+    assert.equal(storedPolicy.value_int, 100);
+
+    const globalPolicyHeaders = await signStaffHeaders(env, {
+      Authorization: 'Bearer tok_produce_scope',
+      'x-staff-id': 'stf_produce_branch',
+      'Content-Type': 'application/json',
+      'Idempotency-Key': 'produce-policy-global-scope',
+    });
+    const globalPolicyResponse = await workerApp.fetch(new Request('https://maze.local/api/v2/produce/policies', {
+      method: 'POST',
+      headers: globalPolicyHeaders,
+      body: JSON.stringify({
+        branch_id: '*', rule_key: 'MIN_GRADE_PRICE_BPS', value_int: 200,
+      }),
+    }), env);
+    assert.equal(globalPolicyResponse.status, 403);
+
+    const branchGradeHeaders = await signStaffHeaders(env, {
+      Authorization: 'Bearer tok_produce_scope',
+      'x-staff-id': 'stf_produce_branch',
+      'Content-Type': 'application/json',
+      'Idempotency-Key': 'produce-grade-branch-scope',
+    });
+    const branchGradeResponse = await workerApp.fetch(new Request('https://maze.local/api/v2/produce/grades', {
+      method: 'POST',
+      headers: branchGradeHeaders,
+      body: JSON.stringify({ grade_code: 'A', label: 'Grade A' }),
+    }), env);
+    assert.equal(branchGradeResponse.status, 403);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM produce_grades WHERE business_id = ?')
+      .get('biz_produce_scope') as { count: number }).count, 0);
+
+    const consolidatedGrade = await apiCall(env, 'tok_produce_scope', 'POST', '/api/v2/produce/grades', {
+      id: 'grade_a', grade_code: 'A', label: 'Grade A',
+    }, 'produce-grade-consolidated');
+    assert.equal(consolidatedGrade.status, 200);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM produce_grades WHERE business_id = ?')
+      .get('biz_produce_scope') as { count: number }).count, 1);
   } finally {
     sqlite.close();
   }
