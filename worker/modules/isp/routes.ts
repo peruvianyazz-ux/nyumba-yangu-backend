@@ -1080,13 +1080,31 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/cpe/:id/status', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_cpe_status_${ctx.params.id}:${idemKey}`;
 
+        const cpe = await ctx.env.DB.prepare(
+          `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
+        )
+          .bind(businessId, ctx.params.id)
+          .first<IspCpeRecord>();
+        if (!cpe) throw new GuardError(404, 'CPE_NOT_FOUND', 'CPE serial item not found.');
+        const cpeBranchId = resolveBranchId(auth, cpe.branch_id);
+        if (cpeBranchId !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'CPE belongs to another branch.');
+        }
+        if (cpe.subscriber_id) {
+          const assignedSubscriber = await ctx.env.DB.prepare(
+            'SELECT branch_id FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, cpe.subscriber_id).first<{ branch_id: string }>();
+          if (!assignedSubscriber || assignedSubscriber.branch_id !== branchId) {
+            throw new GuardError(403, 'FORBIDDEN', 'Assigned subscriber is outside the CPE branch.');
+          }
+        }
+        const scopedIdem = scopeIspIdempotencyKey(`cpe-status:${cpe.id}`, branchId, idemKey);
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
 
@@ -1096,13 +1114,6 @@ export const ispModule: WorkerModule = {
         if (!VALID_CPE_STATUSES.has(nextStatus) || nextStatus === 'ASSIGNED') {
           throw new GuardError(400, 'INVALID_STATUS', 'Provide IN_STOCK, FAULTY, RMA, or RETIRED.');
         }
-
-        const cpe = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? LIMIT 1`
-        )
-          .bind(businessId, ctx.params.id)
-          .first<IspCpeRecord>();
-        if (!cpe) throw new GuardError(404, 'CPE_NOT_FOUND', 'CPE serial item not found.');
 
         const nowIso = new Date().toISOString();
         const actorUid = effectiveActorUid(auth);
@@ -1184,7 +1195,7 @@ export const ispModule: WorkerModule = {
         const updated = await ctx.env.DB.prepare(
           `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, cpe.id)
+          .bind(businessId, cpe.id, branchId)
           .first<IspCpeRecord>();
 
         const respBody = { ok: true, cpe: updated, journal_id: journalId };
