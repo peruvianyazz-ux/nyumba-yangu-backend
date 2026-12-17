@@ -350,16 +350,16 @@ async function buildOrderLinesFromInput(
   }
   const [recipesRes, combosRes, modifiersRes] = await Promise.all([
     db
-      .prepare('SELECT * FROM food_recipes WHERE business_id = ? AND active = 1 LIMIT 150')
-      .bind(businessId)
+      .prepare('SELECT * FROM food_recipes WHERE business_id = ? AND branch_id = ? AND active = 1 LIMIT 150')
+      .bind(businessId, branchId)
       .all<FoodRecipeRecord>(),
     db
-      .prepare('SELECT * FROM food_combos WHERE business_id = ? AND active = 1 LIMIT 100')
-      .bind(businessId)
+      .prepare('SELECT * FROM food_combos WHERE business_id = ? AND branch_id = ? AND active = 1 LIMIT 100')
+      .bind(businessId, branchId)
       .all<FoodComboRecord>(),
     db
-      .prepare('SELECT * FROM food_modifiers WHERE business_id = ? AND active = 1 LIMIT 150')
-      .bind(businessId)
+      .prepare('SELECT * FROM food_modifiers WHERE business_id = ? AND branch_id = ? AND active = 1 LIMIT 150')
+      .bind(businessId, branchId)
       .all<FoodModifierRecord>(),
   ]);
 
@@ -505,24 +505,24 @@ async function executeAutomaticIngredientDeduction(
 }> {
   const [recipesRes, ingredientsRes, combosRes, comboItemsRes, modifiersRes] = await Promise.all([
     db
-      .prepare('SELECT * FROM food_recipes WHERE business_id = ? LIMIT 150')
-      .bind(opts.businessId)
+      .prepare('SELECT * FROM food_recipes WHERE business_id = ? AND branch_id = ? LIMIT 150')
+      .bind(opts.businessId, opts.branchId)
       .all<FoodRecipeRecord>(),
     db
-      .prepare('SELECT * FROM food_recipe_ingredients WHERE business_id = ? ORDER BY line_no ASC LIMIT 600')
-      .bind(opts.businessId)
+      .prepare(`SELECT i.* FROM food_recipe_ingredients i INNER JOIN food_recipes r ON r.business_id = i.business_id AND r.id = i.recipe_id WHERE i.business_id = ? AND r.branch_id = ? ORDER BY i.line_no ASC LIMIT 600`)
+      .bind(opts.businessId, opts.branchId)
       .all<FoodRecipeIngredientRecord>(),
     db
-      .prepare('SELECT * FROM food_combos WHERE business_id = ? LIMIT 100')
-      .bind(opts.businessId)
+      .prepare('SELECT * FROM food_combos WHERE business_id = ? AND branch_id = ? LIMIT 100')
+      .bind(opts.businessId, opts.branchId)
       .all<FoodComboRecord>(),
     db
-      .prepare('SELECT * FROM food_combo_items WHERE business_id = ? LIMIT 300')
-      .bind(opts.businessId)
+      .prepare(`SELECT i.* FROM food_combo_items i INNER JOIN food_combos c ON c.business_id = i.business_id AND c.id = i.combo_id WHERE i.business_id = ? AND c.branch_id = ? LIMIT 300`)
+      .bind(opts.businessId, opts.branchId)
       .all<FoodComboItemRecord>(),
     db
-      .prepare('SELECT * FROM food_modifiers WHERE business_id = ? LIMIT 150')
-      .bind(opts.businessId)
+      .prepare('SELECT * FROM food_modifiers WHERE business_id = ? AND branch_id = ? LIMIT 150')
+      .bind(opts.businessId, opts.branchId)
       .all<FoodModifierRecord>(),
   ]);
 
