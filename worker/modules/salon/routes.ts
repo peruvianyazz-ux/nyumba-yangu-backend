@@ -1484,6 +1484,7 @@ export const salonModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
       const customerPhone = cleanText(url.searchParams.get('customer_phone'), 32);
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
       if (!customerPhone && !customerId) {
@@ -1495,35 +1496,35 @@ export const salonModule: WorkerModule = {
           ? env.DB
               .prepare(
                 `SELECT * FROM salon_appointments
-                 WHERE business_id = ? AND customer_phone = ?
+                 WHERE business_id = ? AND customer_phone = ? AND (? = '__consolidated__' OR branch_id = ?)
                  ORDER BY appointment_date DESC, start_time DESC LIMIT 80`
               )
-              .bind(businessId, customerPhone)
+              .bind(businessId, customerPhone, branchScope, branchScope)
               .all<SalonAppointmentRecord>()
           : env.DB
               .prepare(
                 `SELECT * FROM salon_appointments
-                 WHERE business_id = ? AND customer_id = ?
+                 WHERE business_id = ? AND customer_id = ? AND (? = '__consolidated__' OR branch_id = ?)
                  ORDER BY appointment_date DESC, start_time DESC LIMIT 80`
               )
-              .bind(businessId, customerId)
+              .bind(businessId, customerId, branchScope, branchScope)
               .all<SalonAppointmentRecord>(),
         customerPhone
           ? env.DB
               .prepare(
                 `SELECT * FROM salon_customer_packages
-                 WHERE business_id = ? AND customer_phone = ?
+                 WHERE business_id = ? AND customer_phone = ? AND (? = '__consolidated__' OR branch_id = ?)
                  ORDER BY created_at DESC LIMIT 40`
               )
-              .bind(businessId, customerPhone)
+              .bind(businessId, customerPhone, branchScope, branchScope)
               .all<SalonCustomerPackageRecord>()
           : env.DB
               .prepare(
                 `SELECT * FROM salon_customer_packages
-                 WHERE business_id = ? AND customer_id = ?
+                 WHERE business_id = ? AND customer_id = ? AND (? = '__consolidated__' OR branch_id = ?)
                  ORDER BY created_at DESC LIMIT 40`
               )
-              .bind(businessId, customerId)
+              .bind(businessId, customerId, branchScope, branchScope)
               .all<SalonCustomerPackageRecord>(),
       ]);
 
@@ -1561,10 +1562,7 @@ export const salonModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const idempotencyKey = scopeSalonIdempotencyKey('appointments-create', branchId, requireIdempotencyKey(request, body));
 
       const customerName = cleanText(body.customer_name, 100);
       const staffId = cleanText(body.staff_id, 64);
@@ -1579,26 +1577,29 @@ export const salonModule: WorkerModule = {
       const startTime = cleanText(body.start_time, 8) || '09:00';
       const actor = effectiveActorUid(ctx);
       await ensureSalonCoaAccounts(env.DB, businessId);
-      await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
+      const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+      const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      if (!isBranchRestricted) await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
 
       const [staffRow, stationRow, servicesRes, consumablesRes, pricingCtx] = await Promise.all([
         env.DB
-          .prepare('SELECT * FROM salon_staff WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-          .bind(businessId, staffId)
+          .prepare('SELECT * FROM salon_staff WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+          .bind(businessId, branchId, staffId)
           .first<SalonStaffRecord>(),
         body.station_id
           ? env.DB
-              .prepare('SELECT * FROM salon_stations WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1')
-              .bind(businessId, cleanText(body.station_id, 64))
+              .prepare('SELECT * FROM salon_stations WHERE business_id = ? AND branch_id = ? AND id = ? AND active = 1 LIMIT 1')
+              .bind(businessId, branchId, cleanText(body.station_id, 64))
               .first<SalonStationRecord>()
           : Promise.resolve(null),
         env.DB
-          .prepare('SELECT * FROM salon_services WHERE business_id = ? AND active = 1 LIMIT 120')
-          .bind(businessId)
+          .prepare('SELECT * FROM salon_services WHERE business_id = ? AND branch_id = ? AND active = 1 LIMIT 120')
+          .bind(businessId, branchId)
           .all<SalonServiceRecord>(),
         env.DB
-          .prepare('SELECT * FROM salon_service_consumables WHERE business_id = ? LIMIT 300')
-          .bind(businessId)
+          .prepare('SELECT c.* FROM salon_service_consumables c INNER JOIN salon_services s ON s.business_id = c.business_id AND s.id = c.service_id WHERE c.business_id = ? AND s.branch_id = ? LIMIT 300')
+          .bind(businessId, branchId)
           .all<SalonServiceConsumableRecord>(),
         loadSalonPricingContext(env.DB, businessId, branchId, appointmentDate),
       ]);
@@ -1628,6 +1629,9 @@ export const salonModule: WorkerModule = {
         }
         selectedServices.push(s);
       }
+
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const durationMins = selectedServices.reduce((sum, s) => sum + Math.max(5, s.duration_mins), 0);
       const endTime = computeEndTimeFromStartAndDuration(startTime, durationMins);
