@@ -123,7 +123,7 @@ async function assertWarrantySkuBranchIfExists(
   if (!skuId) return;
   const row = await db
     .prepare('SELECT branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
-    .bind(businessId, skuId)
+    .bind(businessId, branchId, skuId)
     .first<{ branch_id: string | null }>()
     .catch(() => null);
   if (row && String(row.branch_id || 'main') !== branchId) {
@@ -915,9 +915,9 @@ export const warrantyModule: WorkerModule = {
     // 1. Bootstrap & Reports
     router.get('/api/v2/warranty/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
@@ -947,9 +947,9 @@ export const warrantyModule: WorkerModule = {
 
     router.get('/api/v2/warranty/reports', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       await ensureWarrantyDefaultsSeeded(env.DB, businessId, effectiveActorUid(ctx));
       const ds = await fetchWarrantyDataset(env.DB, businessId, branchId, asOfDate);
@@ -967,12 +967,10 @@ export const warrantyModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId =
-        typeof body.branch_id === 'string' && body.branch_id.trim() === '*'
-          ? '*'
-          : resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'ledger.post', branchId === '*' ? 'main' : branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const resolvedScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+      const branchId = resolvedScope === '__consolidated__' ? '*' : resolvedScope;
+      requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
@@ -1313,7 +1311,7 @@ export const warrantyModule: WorkerModule = {
       const compatRes = await env.DB
         .prepare(
           `SELECT * FROM accessory_compatibility_links
-           WHERE business_id = ? AND primary_sku_id = ? AND active = 1
+           WHERE business_id = ? AND branch_id = ? AND primary_sku_id = ? AND active = 1
            LIMIT 20`
         )
         .bind(businessId, skuId)
@@ -1466,8 +1464,9 @@ export const warrantyModule: WorkerModule = {
     // 5. Accessory Compatibility Links
     router.get('/api/v2/warranty/accessories', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const skuId = cleanText(url.searchParams.get('sku_id'), 64);
 
       const res = skuId
@@ -1483,11 +1482,11 @@ export const warrantyModule: WorkerModule = {
         : await env.DB
             .prepare(
               `SELECT * FROM accessory_compatibility_links
-               WHERE business_id = ? AND active = 1
+               WHERE business_id = ? AND branch_id = ? AND active = 1
                ORDER BY primary_sku_name ASC, accessory_sku_name ASC
                LIMIT 100`
             )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<Record<string, unknown>>();
 
       return jsonResponse({ ok: true, business_id: businessId, links: res.results || [] });
