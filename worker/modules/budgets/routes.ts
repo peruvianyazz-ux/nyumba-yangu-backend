@@ -71,6 +71,32 @@ function assertBranchBelongsToBusiness(ctx: BusinessContext, branchId: unknown):
   return resolveTenantBranchId(ctx, branchId);
 }
 
+function resolveLegalEntityForBranch(ctx: BusinessContext, branchId: string, requested: unknown): string {
+  const mappedEntityId = ctx.branch_legal_entity_map[branchId];
+  const requestedEntityId = cleanText(requested, 64) || mappedEntityId || ctx.legal_entity_id;
+  if (mappedEntityId && requestedEntityId !== mappedEntityId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Legal entity is outside the selected branch.');
+  }
+  return requestedEntityId;
+}
+
+async function assertDepartmentBelongsToBranch(
+  db: Env['DB'],
+  businessId: string,
+  departmentId: unknown,
+  branchId: string
+): Promise<void> {
+  const id = cleanText(departmentId, 64);
+  if (!id) return;
+  const row = await db.prepare(
+    'SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1'
+  ).bind(businessId, id).first<{ branch_id: string | null }>();
+  if (!row) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'Department not found in this business.');
+  if (row.branch_id && row.branch_id !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Department is outside the selected branch.');
+  }
+}
+
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text();
   if (!text.trim()) return {};
@@ -694,6 +720,8 @@ export const budgetsCapitalModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
+      const legalEntityId = resolveLegalEntityForBranch(ctx, branchId, body.legal_entity_id);
+      await assertDepartmentBelongsToBranch(env.DB, businessId, body.department_id, branchId);
       const budgetId = cleanId(body.id, 'bud');
       const existingBudget = await env.DB.prepare('SELECT business_id, branch_id FROM budgets WHERE id = ? LIMIT 1').bind(budgetId).first<{ business_id: string; branch_id: string }>();
       if (existingBudget && existingBudget.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Budget ID is already in use.');
@@ -767,7 +795,7 @@ export const budgetsCapitalModule: WorkerModule = {
       const header: BudgetHeaderRecord = {
         id: budgetId,
         business_id: businessId,
-        legal_entity_id: cleanText(body.legal_entity_id, 64) || ctx.legal_entity_id,
+        legal_entity_id: legalEntityId,
         branch_id: branchId,
         department_id: cleanText(body.department_id, 64),
         name,
@@ -1229,6 +1257,15 @@ export const budgetsCapitalModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idemKey = requireIdempotencyKey(request, body);
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id);
+      const legalEntityId = resolveLegalEntityForBranch(ctx, branchId, body.legal_entity_id);
+      await assertDepartmentBelongsToBranch(env.DB, businessId, body.department_id, branchId);
+      const linkedBudgetId = cleanText(body.budget_id, 64);
+      if (linkedBudgetId) {
+        const linkedBudget = await env.DB.prepare('SELECT branch_id FROM budgets WHERE business_id = ? AND id = ? LIMIT 1').bind(businessId, linkedBudgetId).first<{ branch_id: string }>();
+        if (!linkedBudget) throw new GuardError(404, 'BUDGET_NOT_FOUND', 'Linked budget not found in this business.');
+        assertBranchBelongsToBusiness(ctx, linkedBudget.branch_id);
+        if (linkedBudget.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Linked budget is outside the project branch.');
+      }
       const id = cleanId(body.id, 'cap');
       const existingProject = await env.DB.prepare('SELECT business_id, branch_id FROM capital_projects WHERE id = ? LIMIT 1').bind(id).first<{ business_id: string; branch_id: string }>();
       if (existingProject && existingProject.business_id !== businessId) throw new GuardError(409, 'RESOURCE_ID_CONFLICT', 'Capital project ID is already in use.');
@@ -1256,7 +1293,7 @@ export const budgetsCapitalModule: WorkerModule = {
       const project = {
         id,
         business_id: businessId,
-        legal_entity_id: cleanText(body.legal_entity_id, 64) || ctx.legal_entity_id,
+        legal_entity_id: legalEntityId,
         branch_id: branchId,
         department_id: cleanText(body.department_id, 64),
         budget_id: cleanText(body.budget_id, 64),
