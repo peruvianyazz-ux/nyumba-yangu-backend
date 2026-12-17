@@ -242,6 +242,11 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
       category: 'EXERCISE_BOOKS', stock_qty: 12, unit_cost_minor: 100, sell_price_minor: 150,
     }, { idemKey: 'same-stationery-key' });
     assert.equal(mainItem.status, 201);
+    const mainItemTwo = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/stationery', {
+      branch_id: 'main', id: 'main_item_two', name: 'Main Drawing Book', item_code: 'MAIN-DR-02',
+      category: 'LAB_ART', stock_qty: 3, unit_cost_minor: 120, sell_price_minor: 180,
+    }, { idemKey: 'main-item-two' });
+    assert.equal(mainItemTwo.status, 201);
 
     const branchBItem = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/stationery', {
       branch_id: 'branch_b', name: 'Branch B Exercise Book', item_code: 'B-EX-01',
@@ -322,8 +327,14 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     assert.equal(staffBootstrap.status, 200);
     const staffMainAdjustment = await apiCall(env, 'tok_school_authz', 'POST',
       `/api/v2/school-bookshop/stationery/${mainItemId}/adjust`,
-      { delta_qty: 1 }, { idemKey: 'staff-main-adjustment', staffId: 'stf_school_main', staffRole: 'manager' });
+      { delta_qty: 1 }, { idemKey: 'same-direct-resource-key', staffId: 'stf_school_main', staffRole: 'manager' });
     assert.equal(staffMainAdjustment.status, 200);
+    const staffMainAdjustmentTwo = await apiCall(env, 'tok_school_authz', 'POST',
+      '/api/v2/school-bookshop/stationery/main_item_two/adjust',
+      { delta_qty: 2 }, { idemKey: 'same-direct-resource-key', staffId: 'stf_school_main', staffRole: 'manager' });
+    assert.equal(staffMainAdjustmentTwo.status, 200);
+    assert.equal((sqlite.prepare('SELECT stock_qty FROM bookshop_stationery_items WHERE business_id = ? AND id = ?')
+      .get('biz_school_authz', 'main_item_two') as { stock_qty: number }).stock_qty, 5);
 
     const foreignIsbnEntry = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/isbn/entry', {
       id: 'isbn_shared_school', stock_qty: 100,
