@@ -1830,7 +1830,7 @@ export const equipmentRentalModule: WorkerModule = {
       const addDepositMinor = Math.max(0, Math.trunc(Number(body.additional_deposit_minor ?? 0)));
       const depositMethod = parsePaymentMethod(body.deposit_method, contract.deposit_method);
 
-      const { policies } = await loadPolicyAndTax(env.DB, businessId);
+      const { policies } = await loadPolicyAndTax(env.DB, businessId, branchId, false);
       const depAcct =
         resolveEffectiveRentalPolicy(policies, {
           branch_id: contract.branch_id,
@@ -1886,15 +1886,15 @@ export const equipmentRentalModule: WorkerModule = {
                deposit_held_minor = ?,
                checkout_journal_id = COALESCE(?, checkout_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(checkoutMeter, nextDepositHeld, journalId, nowIso, businessId, contract.id),
         env.DB.prepare(
           `UPDATE rental_equipment
            SET status = 'RENTED_OUT',
                current_meter_reading = ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(checkoutMeter, nowIso, businessId, eq.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(checkoutMeter, nowIso, businessId, branchId, eq.id),
         env.DB.prepare(
           `INSERT INTO rental_inspections (
             id, business_id, branch_id, contract_id, equipment_id, inspection_type, inspector_name,
@@ -1988,12 +1988,12 @@ export const equipmentRentalModule: WorkerModule = {
       const [eq, otherContractsRes, maintRes, { taxRules }] = await Promise.all([
         env.DB
           .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, contract.equipment_id)
+          .bind(businessId, branchId, contract.equipment_id)
           .first<RentalEquipmentRecord>(),
         env.DB
           .prepare(
             `SELECT * FROM rental_contracts
-             WHERE business_id = ? AND equipment_id = ? AND status IN ('RESERVED', 'ACTIVE_OUT')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND status IN ('RESERVED', 'ACTIVE_OUT')
              LIMIT 100`
           )
           .bind(businessId, contract.equipment_id)
@@ -2002,13 +2002,13 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB
           .prepare(
             `SELECT * FROM rental_maintenance_logs
-             WHERE business_id = ? AND equipment_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS')
              LIMIT 50`
           )
           .bind(businessId, contract.equipment_id)
           .all<RentalMaintenanceLogRecord>()
           .catch(() => ({ results: [] as RentalMaintenanceLogRecord[] })),
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchId, false),
       ]);
       if (!eq) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found.');
@@ -2087,7 +2087,7 @@ export const equipmentRentalModule: WorkerModule = {
           `UPDATE rental_contracts
            SET rate_unit = ?, rate_qty = ?, unit_rate_minor = ?, due_return_at = ?,
                rental_subtotal_minor = ?, tax_minor = ?, rental_total_minor = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextRateUnit,
           nextRateQty,
@@ -2098,6 +2098,7 @@ export const equipmentRentalModule: WorkerModule = {
           charge.total_minor,
           nowIso,
           businessId,
+          branchId,
           contract.id
         ),
         buildIdempotencyStatement(
@@ -2141,7 +2142,7 @@ export const equipmentRentalModule: WorkerModule = {
       }
 
       await ensureRentalCoaAccounts(env.DB, businessId);
-      const { taxRules } = await loadPolicyAndTax(env.DB, businessId);
+      const { taxRules } = await loadPolicyAndTax(env.DB, businessId, branchId, false);
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
@@ -2327,8 +2328,8 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE rental_contracts
            SET consumables_total_minor = consumables_total_minor + ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(calc.total_minor, nowIso, businessId, contract.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(calc.total_minor, nowIso, businessId, branchId, contract.id),
         buildIdempotencyStatement(
           env.DB,
           businessId,
@@ -2383,22 +2384,22 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB
           .prepare(
             `SELECT * FROM rental_contract_consumables
-             WHERE business_id = ? AND contract_id = ? AND settled = 0
+             WHERE business_id = ? AND branch_id = ? AND contract_id = ? AND settled = 0
              LIMIT 100`
           )
-          .bind(businessId, contract.id)
+          .bind(businessId, branchId, contract.id)
           .all<RentalContractConsumableRecord>()
           .catch(() => ({ results: [] as RentalContractConsumableRecord[] })),
         env.DB
           .prepare(
             `SELECT id, status FROM rental_contracts
-             WHERE business_id = ? AND equipment_id = ? AND id != ? AND status IN ('ACTIVE_OUT', 'RESERVED')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id != ? AND status IN ('ACTIVE_OUT', 'RESERVED')
              LIMIT 20`
           )
-          .bind(businessId, contract.equipment_id, contract.id)
+          .bind(businessId, branchId, contract.equipment_id, contract.id)
           .all<{ id: string; status: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; status: string }> })),
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchId, false),
       ]);
 
       if (!eq) {
@@ -2647,7 +2648,7 @@ export const equipmentRentalModule: WorkerModule = {
                payment_reference = COALESCE(?, payment_reference),
                settlement_journal_id = ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           actualReturnAt,
           returnMeter,
@@ -2667,7 +2668,7 @@ export const equipmentRentalModule: WorkerModule = {
           `UPDATE rental_contract_consumables
            SET settled = 1, journal_id = COALESCE(journal_id, ?)
            WHERE business_id = ? AND contract_id = ? AND settled = 0`
-        ).bind(settlementJournalId, businessId, contract.id),
+        ).bind(settlementJournalId, businessId, branchId, contract.id),
         env.DB.prepare(
           `INSERT INTO rental_inspections (
             id, business_id, branch_id, contract_id, equipment_id, inspection_type, inspector_name,
@@ -2719,13 +2720,14 @@ export const equipmentRentalModule: WorkerModule = {
                condition_grade = ?,
                current_meter_reading = ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextEqStatus,
           conditionGrade,
           Math.max(eq.current_meter_reading, returnMeter),
           nowIso,
           businessId,
+          branchId,
           eq.id
         )
       );
@@ -2814,13 +2816,13 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB
           .prepare(
             `SELECT id, status FROM rental_contracts
-             WHERE business_id = ? AND equipment_id = ? AND id != ? AND status IN ('ACTIVE_OUT', 'RESERVED')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id != ? AND status IN ('ACTIVE_OUT', 'RESERVED')
              LIMIT 20`
           )
-          .bind(businessId, contract.equipment_id, contract.id)
+          .bind(businessId, branchId, contract.equipment_id, contract.id)
           .all<{ id: string; status: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; status: string }> })),
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchId, false),
       ]);
 
       const nowIso = new Date().toISOString();
@@ -2880,14 +2882,14 @@ export const equipmentRentalModule: WorkerModule = {
                settlement_method = ?,
                settlement_journal_id = COALESCE(?, settlement_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(refundMethod, refundJournalId, nowIso, businessId, contract.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(refundMethod, refundJournalId, nowIso, businessId, branchId, contract.id),
         env.DB.prepare(
           `UPDATE rental_equipment
            SET status = CASE WHEN status = 'RESERVED' THEN ? ELSE status END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nextEqStatus, nowIso, businessId, contract.equipment_id)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nextEqStatus, nowIso, businessId, branchId, contract.equipment_id)
       );
 
       const result = {
