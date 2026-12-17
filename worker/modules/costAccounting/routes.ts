@@ -2393,6 +2393,8 @@ export const costAccountingModule: WorkerModule = {
       }
       requirePermission(ctx, 'ledger.post', fromBranchId);
       requirePermission(ctx, 'ledger.post', toBranchId);
+      const fromEntityId = ctx.branch_legal_entity_map[fromBranchId] || ctx.legal_entity_id;
+      const toEntityId = ctx.branch_legal_entity_map[toBranchId] || ctx.legal_entity_id;
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -2429,21 +2431,25 @@ export const costAccountingModule: WorkerModule = {
         env.DB.prepare(
           `SELECT * FROM cost_accounting_rules
            WHERE business_id = ? AND rule_code IN ('INTERBRANCH_TRANSFER_TAX_BPS', 'TRANSFER_PRICING_MARKUP_CAP_BPS')
+             AND (legal_entity_id IS NULL OR legal_entity_id = ? OR legal_entity_id = ?)
            ORDER BY effective_from DESC
            LIMIT 40`
         )
-          .bind(businessId)
+          .bind(businessId, fromEntityId, toEntityId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         policyId
           ? env.DB.prepare(
-              'SELECT * FROM transfer_pricing_policies WHERE business_id = ? AND id = ? LIMIT 1'
+              'SELECT * FROM transfer_pricing_policies WHERE business_id = ? AND id = ? AND (legal_entity_id IS NULL OR legal_entity_id = ? OR legal_entity_id = ?) LIMIT 1'
             )
-              .bind(businessId, policyId)
+              .bind(businessId, policyId, fromEntityId, toEntityId)
               .first<Record<string, unknown>>()
           : Promise.resolve(null),
       ]);
 
+      if (policyId && !policyRow) {
+        throw new GuardError(404, 'TRANSFER_POLICY_NOT_FOUND', 'Transfer pricing policy not found for the authorised legal entity.');
+      }
       if (dupRow) {
         throw new GuardError(409, 'DUPLICATE_IDEMPOTENCY_KEY', 'Transfer pricing request already applied.');
       }
