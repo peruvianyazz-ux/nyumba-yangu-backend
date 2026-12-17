@@ -522,7 +522,7 @@ test('Produce batch reads and linked batch actions remain isolated by branch', a
 
     const bootstrap = await apiCall(env, 'tok_branch_produce', 'GET', '/api/v2/produce/bootstrap?branch_id=main');
     assert.equal(bootstrap.status, 200);
-    assert.deepEqual(bootstrap.data.batches, [{ ...((bootstrap.data.batches as Array<Record<string, unknown>>)[0]) }].filter(Boolean));
+    assert.deepEqual((bootstrap.data.batches as Array<{ id: string }>).map((row) => row.id), ['batch_main']);
     assert.deepEqual((bootstrap.data.variable_items as Array<{ sku_id: string }>).map((row) => row.sku_id), []);
   } finally {
     sqlite.close();
