@@ -234,3 +234,39 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-20-events-erp.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 - **Next: select the next highest-risk domain from the remaining 277 TODO routes.**
+
+
+## COMPLETED 04B-21 — Budgets & Capital Projects
+
+- Added branch-aware budget and capital-project reads, consolidated-only configuration access, tenant/branch ID collision protection, and parent-resource authorization before replay for commentary, budget event posting and capital approval.
+- Validated linked budget lines, legal entities, departments and branch ownership for writes.
+- Regression coverage: `tests/task-04b-21-budgets-capital.test.ts`.
+- Full CI **#659** (`49981387455`) passed: 649/649 JavaScript/TypeScript tests, 5/5 Python analytics tests, TypeScript, secret scan, dependency audit, migration check, Firestore rules lint, production build and Worker dry run.
+- Resource-level inventory: **624/891 verified; 267 TODO remain**.
+
+## COMPLETED 04B-22 — Salon & Professional Services
+
+- Added branch-isolated salon bootstrap, service catalog, staff, stations, schedules, commissions, packages and customer-package resources.
+- Restricted customer history and analytics by branch; appointment operations validate parent appointment and nested staff, station, service, deposit and customer-package ownership.
+- Added branch-scoped idempotency and canonical permission checks; branch-restricted actors do not seed global defaults.
+- Regression coverage: `tests/task-04b-22-salon-catalog.test.ts`.
+- Full CI **#659** (`49981387455`) passed, including 649/649 JavaScript/TypeScript tests and 5/5 Python analytics tests.
+- Resource-level inventory: **641/891 verified; 250 TODO remain**.
+
+## IN PROGRESS 04B-23 — Apparel & Fashion
+
+- The PR branch contains changes to `worker/modules/apparelFashion/routes.ts` and regression files `tests/task-04b-23-apparel-catalog.test.ts` and `tests/task-04b-23-apparel-operations.test.ts`.
+- The 17 Apparel/Fashion route rows in `docs/maze/authz-routes.md` remain TODO pending route-by-route verification and final inventory update. They are not counted in the completed total.
+- Full CI run #702 passed with the branch's current test files, but this is not by itself a substitute for completing the handler audit and documenting all 17 route results.
+
+## COMPLETED 04B-24 — Projects ERP (9 routes)
+
+- Secured all 9 routes in `worker/modules/projects/routes.ts`: branch-filtered and consolidated project/rule reads, parent-branch authorization for profitability and writes, and branch/operation/project-scoped idempotency.
+- Project list child collections (budget lines, milestones and cost entries) are restricted to the authorized parent project IDs. Project-specific profitability uses the branch's effective budget alert rule.
+- Milestone creation, billing, cost posting and COGS recognition validate the parent project and branch before replay. Optional cost milestone IDs must belong to the same business and project before replay.
+- Regression coverage: `tests/task-04b-24-projects.test.ts` verifies branch visibility, nested child isolation, branch write denial, authorization-before-replay and direct cross-tenant project IDs.
+- Full CI **#702** (`49991080687`) passed: TypeScript, full JavaScript/TypeScript tests, Python analytics, secret scan, dependency audit, migration check, Firestore rules lint, production frontend build and Cloudflare Worker dry run.
+- Resource-level inventory: **650/891 verified; 241 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-24-projects.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+- **Next: finish the in-progress 04B-23 Apparel/Fashion audit, then continue through the remaining domains.**
