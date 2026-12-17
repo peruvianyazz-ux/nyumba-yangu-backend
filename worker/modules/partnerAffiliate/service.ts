@@ -1107,7 +1107,7 @@ export async function syncPartnerImagesToR2(opts: {
             await env.DB.prepare(
               `UPDATE canonical_media
                SET content_hash = ?, r2_key = ?, mime_type = ?, size_bytes = ?,
-                   storage_backend = ?, uploaded_by = ?, created_at = ?
+                   storage_backend = ?, uploaded_by = ?
                WHERE canonical_id = ? AND business_id = ?`
             )
               .bind(
@@ -1117,7 +1117,6 @@ export async function syncPartnerImagesToR2(opts: {
                 stored.document.size,
                 stored.storage_backend,
                 opts.actorUid,
-                nowIso,
                 row.canonical_id,
                 businessId
               )
