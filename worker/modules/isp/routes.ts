@@ -350,9 +350,9 @@ export const ispModule: WorkerModule = {
           policies,
         ] = await Promise.all([
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_plans WHERE business_id = ? ORDER BY active DESC, recurring_fee_minor ASC LIMIT 100`
+            `SELECT * FROM isp_plans WHERE business_id = ? AND branch_id = ? ORDER BY active DESC, recurring_fee_minor ASC LIMIT 100`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<IspPlanRecord>(),
           ctx.env.DB.prepare(
             `SELECT * FROM isp_subscribers WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC LIMIT 300`
@@ -580,9 +580,9 @@ export const ispModule: WorkerModule = {
 
         await runBatches(ctx.env.DB, [stmt]);
         const row = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_plans WHERE business_id = ? AND plan_code = ? LIMIT 1`
+          `SELECT * FROM isp_plans WHERE business_id = ? AND branch_id = ? AND plan_code = ? LIMIT 1`
         )
-          .bind(businessId, planCode)
+          .bind(businessId, branchId, planCode)
           .first<IspPlanRecord>();
         const responseBody = { ok: true, plan: row };
         await runBatches(ctx.env.DB, [
@@ -641,9 +641,9 @@ export const ispModule: WorkerModule = {
           }
           const nextPlanId = cleanText(body.plan_id, 80) || existing.plan_id;
           const plan = await ctx.env.DB.prepare(
-            `SELECT id, connection_type FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1`
+            `SELECT id, connection_type FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
           )
-            .bind(businessId, nextPlanId)
+            .bind(businessId, branchId, nextPlanId)
             .first<{ id: string; connection_type: IspConnectionType }>();
           if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found.');
 
@@ -714,7 +714,7 @@ export const ispModule: WorkerModule = {
         const plan = await ctx.env.DB.prepare(
           `SELECT id, connection_type FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, planId)
+          .bind(businessId, branchId, planId)
           .first<{ id: string; connection_type: IspConnectionType }>();
         if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found.');
 
@@ -1221,12 +1221,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/billing/generate', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
+        requirePermission(auth, 'ledger.post', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_billing_generate:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('billing-generate', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -1239,23 +1239,23 @@ export const ispModule: WorkerModule = {
         }
 
         const sub = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_subscribers WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, subscriberId)
+          .bind(businessId, branchId, subscriberId)
           .first<IspSubscriberRecord>();
         if (!sub) throw new GuardError(404, 'SUBSCRIBER_NOT_FOUND', 'Subscriber not found.');
 
         const plan = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, sub.plan_id)
+          .bind(businessId, branchId, sub.plan_id)
           .first<IspPlanRecord>();
         if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Subscriber plan not found.');
 
         const issueDate = cleanText(body.issue_date, 20) || todayIsoDate();
         const dueDate = cleanText(body.due_date, 20) || addDaysIso(issueDate, 7);
         const periodYm = cleanText(body.period_ym, 7) || periodYmFromDate(issueDate);
-        const policies = await loadIspPolicyRules(ctx.env.DB, businessId);
+        const policies = await loadIspPolicyRules(ctx.env.DB, businessId, branchId);
         const policy = resolveEffectiveIspPolicy(policies, businessId, branchId, issueDate);
 
         const includeInstall = Boolean(body.include_installation);
@@ -1422,9 +1422,9 @@ export const ispModule: WorkerModule = {
         await runBatches(ctx.env.DB, [invStmt, ...stmts, ...journalStmts]);
 
         const created = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_invoices WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_invoices WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, invoiceId)
+          .bind(businessId, branchId, invoiceId)
           .first<IspInvoiceRecord>();
 
         const respBody = {
@@ -1454,12 +1454,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/deferred/release', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
+        requirePermission(auth, 'ledger.post', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_deferred_release:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('deferred-release', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -1473,12 +1473,12 @@ export const ispModule: WorkerModule = {
           ? await ctx.env.DB.prepare(
               `SELECT l.*, s.subscriber_id, s.deferred_account_code, s.revenue_account_code
                FROM isp_deferred_schedule_lines l
-               JOIN isp_deferred_schedules s ON s.id = l.schedule_id AND s.business_id = l.business_id
-               WHERE l.business_id = ? AND l.schedule_id = ? AND l.status = 'PENDING' AND l.release_date <= ?
+               JOIN isp_deferred_schedules s ON s.id = l.schedule_id AND s.business_id = l.business_id AND s.branch_id = l.branch_id
+               WHERE l.business_id = ? AND l.branch_id = ? AND l.schedule_id = ? AND l.status = 'PENDING' AND l.release_date <= ?
                ORDER BY l.release_date ASC, l.line_seq ASC
                LIMIT 50`
             )
-              .bind(businessId, scheduleIdFilter, asOfDate)
+              .bind(businessId, branchId, scheduleIdFilter, asOfDate)
               .all<
                 IspDeferredScheduleLineRecord & {
                   subscriber_id: string;
@@ -1490,11 +1490,11 @@ export const ispModule: WorkerModule = {
               `SELECT l.*, s.subscriber_id, s.deferred_account_code, s.revenue_account_code
                FROM isp_deferred_schedule_lines l
                JOIN isp_deferred_schedules s ON s.id = l.schedule_id AND s.business_id = l.business_id
-               WHERE l.business_id = ? AND l.status = 'PENDING' AND l.release_date <= ?
+               WHERE l.business_id = ? AND l.branch_id = ? AND l.status = 'PENDING' AND l.release_date <= ?
                ORDER BY l.release_date ASC, l.line_seq ASC
                LIMIT 50`
             )
-              .bind(businessId, asOfDate)
+              .bind(businessId, branchId, asOfDate)
               .all<
                 IspDeferredScheduleLineRecord & {
                   subscriber_id: string;
@@ -1542,8 +1542,8 @@ export const ispModule: WorkerModule = {
             ctx.env.DB.prepare(
               `UPDATE isp_deferred_schedule_lines
                SET status = 'RECOGNIZED', journal_id = ?, recognized_at = ?
-               WHERE business_id = ? AND id = ? AND status = 'PENDING'`
-            ).bind(lineJournalId, nowIso, businessId, line.id)
+               WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'PENDING'`
+            ).bind(lineJournalId, nowIso, businessId, branchId, line.id)
           );
 
           touchedSchedules.set(
@@ -1561,8 +1561,8 @@ export const ispModule: WorkerModule = {
                    remaining_minor = MAX(0, remaining_minor - ?),
                    status = CASE WHEN remaining_minor - ? <= 0 THEN 'COMPLETED' ELSE 'ACTIVE' END,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
-            ).bind(deltaMinor, deltaMinor, deltaMinor, nowIso, businessId, schedId)
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(deltaMinor, deltaMinor, deltaMinor, nowIso, businessId, branchId, schedId)
           );
         }
 
@@ -1596,12 +1596,12 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/payments', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post');
+        requirePermission(auth, 'ledger.post', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_payment:${idemKey}`;
+        const scopedIdem = scopeIspIdempotencyKey('payment', branchId, idemKey);
 
         const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
@@ -1615,9 +1615,9 @@ export const ispModule: WorkerModule = {
         }
 
         const inv = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_invoices WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_invoices WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, invoiceId)
+          .bind(businessId, branchId, invoiceId)
           .first<IspInvoiceRecord>();
         if (!inv) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'ISP invoice not found.');
         if (inv.balance_minor <= 0) {
@@ -1686,15 +1686,15 @@ export const ispModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE isp_invoices
              SET paid_minor = ?, balance_minor = ?, status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(newPaid, newBal, newStatus, nowIso, businessId, inv.id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(newPaid, newBal, newStatus, nowIso, businessId, branchId, inv.id),
           ...journalStmts,
         ]);
 
         const paymentRow = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_payments WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_payments WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, paymentId)
+          .bind(businessId, branchId, paymentId)
           .first<IspPaymentRecord>();
 
         const respBody = { ok: true, payment: paymentRow, journal_id: journalId };
