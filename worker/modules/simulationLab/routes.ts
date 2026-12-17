@@ -1442,11 +1442,6 @@ export const simulationLabModule: WorkerModule = {
       const branchScope = resolveScopeBranch(ctx, body.branch_id);
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
 
-      const idempotencyKey = await scopeSimulationIdempotencyKey(
-        rawIdempotencyKey, businessId, branchScope, 'scenarios:create'
-      );
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
       const seed = Math.trunc(Number(body.seed ?? 20260401)) || 20260401;
       const runCount = Math.max(50, Math.min(20000, Math.round(Number(body.run_count || 5000))));
       const horizonDays = Math.max(7, Math.min(365, Math.round(Number(body.horizon_days || 90))));
@@ -1470,6 +1465,18 @@ export const simulationLabModule: WorkerModule = {
           'Levers, digital twin snapshot, and computed baseline/scenario distributions are required.'
         );
       }
+      if (twinSnapshot.business_id !== businessId || twinSnapshot.branch_id !== branchScope) {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          'Simulation twin snapshots must belong to the selected business and branch scope.'
+        );
+      }
+      const idempotencyKey = await scopeSimulationIdempotencyKey(
+        rawIdempotencyKey, businessId, branchScope, 'scenarios:create'
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
 
       const actor = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
