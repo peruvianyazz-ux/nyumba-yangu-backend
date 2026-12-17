@@ -2081,7 +2081,7 @@ export const pharmacyModule: WorkerModule = {
           ctx.env.DB.prepare(
             'SELECT * FROM pharmacy_batches WHERE business_id = ? AND branch_id = ? ORDER BY expiry_date ASC LIMIT 300'
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<PharmacyBatchRecord>(),
           ctx.env.DB.prepare(
             'SELECT * FROM pharmacy_drug_interactions WHERE business_id = ? LIMIT 300'
