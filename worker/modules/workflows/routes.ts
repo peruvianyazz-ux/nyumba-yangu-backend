@@ -131,7 +131,7 @@ export const workflowsModule: WorkerModule = {
         'SELECT id FROM workflow_definitions WHERE business_id = ? AND workflow_code = ? AND effective_from = ? LIMIT 1'
       ).bind(businessId, workflowCode, effectiveFrom).first<{ id: string }>();
       if (workflowCodeConflict && workflowCodeConflict.id !== workflowId) {
-        throw new GuardError(409, 'WORKFLOW_CODE_CONFLICT', 'Workflow code already exists for this branch and effective date.');
+        throw new GuardError(409, 'WORKFLOW_CODE_CONFLICT', 'Workflow code already exists for this business and effective date.');
       }
       const idempotencyKey = `${branchId}:workflows:definitions:${clientIdempotencyKey}`;
       const verificationStatus =
