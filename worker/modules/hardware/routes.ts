@@ -2601,6 +2601,8 @@ export const hardwareModule: WorkerModule = {
             .bind(businessId, branchId, quotationId).first<{ project_id: string; contractor_id: string | null }>()
         : null;
       if (quotationId && !quotation) throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation not found in this branch.');
+      if (quotation?.project_id) await assertHardwareProjectBranch(env.DB, businessId, quotation.project_id, branchId, false);
+      if (quotation?.contractor_id) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', quotation.contractor_id, branchId);
       if (quotation && projectId && quotation.project_id && quotation.project_id !== projectId) {
         throw new GuardError(404, 'QUOTATION_NOT_FOUND', 'Quotation does not belong to this project.');
       }
@@ -2613,6 +2615,9 @@ export const hardwareModule: WorkerModule = {
             .bind(businessId, branchId, invoiceId).first<{ project_id: string | null; contractor_id: string | null; quotation_id: string | null }>()
         : null;
       if (invoiceId && !invoice) throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice not found in this branch.');
+      if (invoice?.project_id) await assertHardwareProjectBranch(env.DB, businessId, invoice.project_id, branchId, false);
+      if (invoice?.contractor_id) await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', invoice.contractor_id, branchId);
+      if (invoice?.quotation_id) await assertHardwareResourceBranch(env.DB, businessId, 'hw_quotations', invoice.quotation_id, branchId);
       if (invoice && projectId && invoice.project_id && invoice.project_id !== projectId) {
         throw new GuardError(404, 'INVOICE_NOT_FOUND', 'Invoice does not belong to this project.');
       }
