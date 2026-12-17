@@ -82,6 +82,7 @@ export async function processPartnerImageSyncJob(
     partnerId,
     itemIds,
     maxImages: 5,
+    allowCanonicalMediaWrite: true,
     actorUid: 'job:partner_image_sync',
     nowIso,
   });
