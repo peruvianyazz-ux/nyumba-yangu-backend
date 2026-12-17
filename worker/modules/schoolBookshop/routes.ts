@@ -1863,9 +1863,6 @@ export const schoolBookshopModule: WorkerModule = {
       await Promise.all(normalizedInputLines.map(async (line) => {
         if (line.stationery_item_id) await assertBookshopStationeryInBranch(env.DB, businessId, branchId, line.stationery_item_id);
         if (line.isbn_entry_id) await assertBookshopIsbnExists(env.DB, businessId, line.isbn_entry_id);
-        if (line.is_consignment && !line.consignment_batch_id) {
-          throw new GuardError(400, 'MISSING_CONSIGNMENT_BATCH', 'Consignment order lines must reference a branch-owned consignment batch.');
-        }
         if (line.consignment_batch_id) {
           const batch = await assertBookshopConsignmentInBranch(env.DB, businessId, branchId, line.consignment_batch_id);
           if (!line.is_consignment) throw new GuardError(400, 'CONSIGNMENT_FLAG_REQUIRED', 'Consignment batch lines must be marked as consignment.');
@@ -2231,9 +2228,6 @@ export const schoolBookshopModule: WorkerModule = {
         const consignmentBatchId = line.consignment_batch_id ? String(line.consignment_batch_id) : '';
         if (stationeryId) await assertBookshopStationeryInBranch(env.DB, businessId, order.branch_id, stationeryId);
         if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
-        if (Boolean(line.is_consignment) !== Boolean(consignmentBatchId)) {
-          throw new GuardError(409, 'CONSIGNMENT_REFERENCE_MISMATCH', 'Consignment order lines must retain their branch-owned consignment batch reference.');
-        }
         if (consignmentBatchId) {
           const batch = await assertBookshopConsignmentInBranch(env.DB, businessId, order.branch_id, consignmentBatchId);
           if (isbnEntryId && batch.isbn_entry_id && isbnEntryId !== batch.isbn_entry_id) {
