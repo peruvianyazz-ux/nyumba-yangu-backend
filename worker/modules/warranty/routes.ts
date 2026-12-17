@@ -1078,15 +1078,6 @@ export const warrantyModule: WorkerModule = {
       const today = todayIsoDate();
       const actorUid = effectiveActorUid(ctx);
 
-      await ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid);
-      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
-      const defaultMonths =
-        resolveEffectiveWarrantyRule(rules, 'DEFAULT_WARRANTY_MONTHS', today, branchId)?.value_int ?? 12;
-      const warrantyMonths =
-        body.warranty_months !== undefined && body.warranty_months !== null && body.warranty_months !== ''
-          ? Math.max(0, cleanInt(body.warranty_months, defaultMonths))
-          : defaultMonths;
-
       const existingUnit = await env.DB
         .prepare(
           `SELECT * FROM item_serial_units
@@ -1101,6 +1092,15 @@ export const warrantyModule: WorkerModule = {
       }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+
+      await ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
+      const defaultMonths =
+        resolveEffectiveWarrantyRule(rules, 'DEFAULT_WARRANTY_MONTHS', today, branchId)?.value_int ?? 12;
+      const warrantyMonths =
+        body.warranty_months !== undefined && body.warranty_months !== null && body.warranty_months !== ''
+          ? Math.max(0, cleanInt(body.warranty_months, defaultMonths))
+          : defaultMonths;
 
       const stmts: D1Statement[] = [];
       let serialUnitId = existingUnit ? String(existingUnit.id) : nextId('ser');
