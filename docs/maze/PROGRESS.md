@@ -377,4 +377,11 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-32-school-bookshop.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
 
-**Next: 04B-33 — Equipment Rental ERP (12 routes).**
+## IN PROGRESS 04B-33 — Equipment Rental ERP (12 routes)
+- Audited all 12 registered handlers in `worker/modules/equipmentRental/routes.ts`: bootstrap, policies, equipment upsert, fixed-asset link, contracts, dispatch, extension, consumables, return, cancellation, meter logs and maintenance.
+- Branch-aware implementation and a second-branch regression suite are present. Tests cover branch-filtered bootstrap/policies, shared idempotency keys across branches, policy ID collision, branch-scoped staff permissions, foreign-branch fixed-asset/contract/meter/maintenance actions, and no mutation of foreign-branch records.
+- Added validation checkpoint `docs/maze/checkpoints/2026-12-17-04b-33-equipment-rental-validation.md`.
+- Full CI has not yet been observed for the checkpoint commit; route matrix remains TODO and verified count remains **771/891** until the current code and regression suite pass.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains a draft; `main` is untouched.
+
+**Next after validation: 04B-34 — continue with the next unverified ERP route family.**
