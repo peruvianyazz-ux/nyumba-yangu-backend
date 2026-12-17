@@ -589,16 +589,6 @@ export const apparelFashionModule: WorkerModule = {
         await assertFashionResourceBranch(env.DB, 'fashion_collections', businessId, id, branchId);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
-        const orderNo = cleanText(body.order_no, 36) || genDocNo('CUS');
-        const existingByOrderNo = await env.DB.prepare(
-          'SELECT id, branch_id FROM fashion_custom_orders WHERE business_id = ? AND order_no = ? LIMIT 1'
-        ).bind(businessId, orderNo).first<{ id: string; branch_id: string }>();
-        if (existingByOrderNo && existingByOrderNo.branch_id !== branchId) {
-          throw new GuardError(403, 'FORBIDDEN', 'Custom order number belongs to another branch.');
-        }
-        if (existingByOrderNo) {
-          throw new GuardError(409, 'ORDER_NO_CONFLICT', 'Custom order number already exists in this branch.');
-        }
         const nowIso = new Date().toISOString();
 
         const collection: FashionCollectionRecord = {
@@ -1509,6 +1499,16 @@ export const apparelFashionModule: WorkerModule = {
         }
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
+        const orderNo = cleanText(body.order_no, 36) || genDocNo('CUS');
+        const existingByOrderNo = await env.DB.prepare(
+          'SELECT id, branch_id FROM fashion_custom_orders WHERE business_id = ? AND order_no = ? LIMIT 1'
+        ).bind(businessId, orderNo).first<{ id: string; branch_id: string }>();
+        if (existingByOrderNo && existingByOrderNo.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Custom order number belongs to another branch.');
+        }
+        if (existingByOrderNo) {
+          throw new GuardError(409, 'ORDER_NO_CONFLICT', 'Custom order number already exists in this branch.');
+        }
         const nowIso = new Date().toISOString();
         const actorUid = effectiveActorUid(ctx);
         const legalEntityId = resolveLegalEntityId(ctx, branchId);
