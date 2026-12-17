@@ -135,8 +135,8 @@ async function assertRealEstateResourceBranch(
   if (visited.has(visitKey)) return;
   visited.add(visitKey);
   const row = await db
-    .prepare(`SELECT * FROM ${table} WHERE id = ? LIMIT 1`)
-    .bind(resourceId)
+    .prepare(`SELECT * FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
     .first<Record<string, unknown>>();
   if (!row) {
     if (mustExist) throw new GuardError(404, 'RESOURCE_NOT_FOUND', `${label} not found.`);
@@ -719,7 +719,7 @@ export const realEstateModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeRealEstateIdempotencyKey(branchId, 'landlords', requireIdempotencyKey(request, body));
-            await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.id, 64), branchId, 'Landlord');
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.id, 64), branchId, 'Landlord', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -808,7 +808,7 @@ export const realEstateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeRealEstateIdempotencyKey(branchId, 'properties', requireIdempotencyKey(request, body));
             await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.landlord_id, 64), branchId, 'Landlord', new Set(), true);
-      await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.id, 64), branchId, 'Property');
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.id, 64), branchId, 'Property', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -975,7 +975,7 @@ export const realEstateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeRealEstateIdempotencyKey(branchId, 'units', requireIdempotencyKey(request, body));
             await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
-      await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.id, 64), branchId, 'Unit');
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.id, 64), branchId, 'Unit', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -1125,7 +1125,7 @@ export const realEstateModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeRealEstateIdempotencyKey(branchId, 'tenants', requireIdempotencyKey(request, body));
-            await assertRealEstateResourceBranch(env.DB, businessId, 're_tenants', cleanText(body.id, 64), branchId, 'Tenant');
+            await assertRealEstateResourceBranch(env.DB, businessId, 're_tenants', cleanText(body.id, 64), branchId, 'Tenant', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
