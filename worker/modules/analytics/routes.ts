@@ -533,7 +533,7 @@ export const analyticsModule: WorkerModule = {
       const principal = await resolveAnalyticsPrincipal(request, env, {
         requiredScope: 'analytics:ingest',
         requestedBusinessId: body.business_id,
-        requestedBranchId: body.branch_id,
+        requestedBranchId: cleanText(body.branch_id, 48),
       });
       const defaultBranchId = principal.branchId || cleanText(body.branch_id, 48) || 'main';
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
