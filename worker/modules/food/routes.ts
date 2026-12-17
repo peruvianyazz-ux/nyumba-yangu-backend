@@ -1807,7 +1807,7 @@ export const foodModule: WorkerModule = {
 
         const tableId = cleanText(body.table_id, 64);
         let tableCode = cleanText(body.table_code, 24);
-        if (tableId && !tableCode) {
+        if (tableId) {
           const tbl = await env.DB.prepare(
             'SELECT table_code FROM food_tables WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
           )
@@ -2343,7 +2343,7 @@ export const foodModule: WorkerModule = {
                  sale_journal_id = COALESCE(sale_journal_id, ?),
                  cogs_journal_id = COALESCE(cogs_journal_id, ?),
                  deduction_status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           ).bind(
             fullySettled ? 'SETTLED' : 'PARTIAL_PAID',
             nextPaidMinor,
