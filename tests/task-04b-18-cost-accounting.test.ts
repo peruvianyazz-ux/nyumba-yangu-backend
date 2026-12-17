@@ -159,6 +159,9 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
     sqlite.prepare("UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_a' WHERE id = ? AND business_id = ?")
       .run(`ra_${businessId}_${staffId}`, businessId);
     seedCostAccounting(sqlite, businessId);
+    const seededAt = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO cost_accounting_rules (id, business_id, rule_code, effective_from, created_at, updated_at) VALUES ('foreign_rule_global_id', 'biz_other_cost_18', 'OTHER_RULE', '2026-01-01', ?, ?)`).run(seededAt, seededAt);
+    sqlite.prepare(`INSERT INTO standard_cost_cards (id, business_id, branch_id, sku_id, sku_name, effective_from, created_by, created_at, updated_at) VALUES ('foreign_card_global_id', 'biz_other_cost_18', 'main', 'sku_foreign', 'Foreign card', '2026-01-01', 'seed', ?, ?)`).run(seededAt, seededAt);
 
     const denied = [
       ['/api/v2/cost-accounting/jobs', { branch_id: 'branch_a', job_code: 'CROSS-CENTRE', name: 'Bad job', cost_centre_id: 'cc_branch_b', idempotency_key: 'cost-job-cross-centre' }],
@@ -166,6 +169,7 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
       ['/api/v2/cost-accounting/cost-centres/allocate', { branch_id: 'branch_a', from_cost_centre_id: 'cc_branch_a', to_cost_centre_id: 'cc_branch_b', amount_minor: 500, idempotency_key: 'cost-centre-cross-allocation' }],
       ['/api/v2/cost-accounting/abc/allocate', { branch_id: 'branch_a', pool_id: 'pool_branch_b', targets: [{ target_type: 'JOB', target_id: 'job_branch_a', driver_qty_milli: 1000 }], idempotency_key: 'abc-foreign-pool' }],
       ['/api/v2/cost-accounting/standard-costs/variances', { branch_id: 'branch_a', card_id: 'card_branch_b', idempotency_key: 'variance-foreign-card' }],
+      ['/api/v2/cost-accounting/standard-costs/cards', { id: 'foreign_card_global_id', branch_id: 'branch_a', sku_id: 'sku_branch_a', sku_name: 'Collision', effective_from: '2026-12-01', idempotency_key: 'foreign-card-id-collision' }],
       ['/api/v2/cost-accounting/rules', { rule_code: 'CROSS-BRANCH', effective_from: '2026-12-01', idempotency_key: 'branch-rule-config' }],
       ['/api/v2/cost-accounting/transfer-pricing/policies', { code: 'CROSS-BRANCH', name: 'Policy', idempotency_key: 'branch-policy-config' }],
     ] as const;
@@ -173,6 +177,12 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
       const response = await call(env, token, 'POST', path, body, staffId);
       assert.equal(response.status, 403, `${path}: ${response.status} ${JSON.stringify(response.data)}`);
     }
+
+    const foreignRuleCollision = await call(env, token, 'POST', '/api/v2/cost-accounting/rules', {
+      id: 'foreign_rule_global_id', rule_code: 'COLLISION', effective_from: '2026-12-01', idempotency_key: 'foreign-rule-id-collision',
+    });
+    assert.equal(foreignRuleCollision.status, 404);
+    assert.equal((sqlite.prepare("SELECT business_id FROM cost_accounting_rules WHERE id = 'foreign_rule_global_id'").get() as { business_id: string }).business_id, 'biz_other_cost_18');
 
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_jobs WHERE business_id = ?').get(businessId) as { n: number }).n, 2);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_job_entries WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
