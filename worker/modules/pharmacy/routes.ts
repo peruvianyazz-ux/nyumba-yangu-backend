@@ -3148,7 +3148,7 @@ export const pharmacyModule: WorkerModule = {
       if (body.resolve_recall) {
         stmts.push(
           ctx.env.DB.prepare(
-            `UPDATE pharmacy_recalls SET status = 'RESOLVED', updated_at = ? WHERE id = ? AND business_id = ?`
+            `UPDATE pharmacy_recalls SET status = 'RESOLVED', updated_at = ? WHERE id = ? AND business_id = ? AND branch_id = ?`
           ).bind(nowIso, recall.id, businessId, branchId)
         );
       }
