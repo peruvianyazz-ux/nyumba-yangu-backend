@@ -434,7 +434,7 @@ export const partnerAffiliateModule: WorkerModule = {
            SET name = ?, status = ?, feed_format = ?, feed_url = ?, feed_auth_header = ?,
                sync_interval_minutes = ?, freshness_ttl_minutes = ?, retention_window_days = ?,
                deep_link_base_url = ?, postback_secret_hash = ?, notes = ?, updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           updated.name,
           updated.status,
@@ -449,7 +449,8 @@ export const partnerAffiliateModule: WorkerModule = {
           updated.notes,
           nowIso,
           existing.id,
-          businessId
+          businessId,
+          existingBranchId
         ),
         buildIdempotencyStatement(env.DB, businessId, idemKey, 'partners', existing.id, resultPayload, nowIso),
       ]);
@@ -481,7 +482,9 @@ export const partnerAffiliateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'branches.manage', branchId);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('schedule:create', branchId, rawIdemKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
@@ -490,7 +493,8 @@ export const partnerAffiliateModule: WorkerModule = {
       if (!partnerId) {
         throw new GuardError(400, 'MISSING_PARTNER_ID', 'partner_id is required.');
       }
-      await getPartnerByIdScoped(env.DB, businessId, partnerId);
+      const schedulePartner = await getPartnerByIdScoped(env.DB, businessId, partnerId);
+      assertPartnerBranch(schedulePartner, branchId);
 
       const category = cleanText(body.category, 80) || '*';
       const rateBps = Math.max(0, Math.min(10000, Math.round(Number(body.rate_bps ?? 0))));
@@ -581,12 +585,13 @@ export const partnerAffiliateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('feed:import', branchId, rawIdemKey);
+      const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
+      assertPartnerBranch(partner, branchId);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
-
-      const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
       const format = (cleanText(body.format, 8)?.toUpperCase() || partner.feed_format) as PartnerFeedFormat;
       const payloadText = typeof body.payload === 'string' ? body.payload : null;
       const res = await ingestPartnerFeed({
@@ -621,9 +626,11 @@ export const partnerAffiliateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idemKey = requireIdempotencyKey(request, body);
-
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const rawIdemKey = requireIdempotencyKey(request, body);
+      const idemKey = scopePartnerIdempotencyKey('feed:enqueue', branchId, rawIdemKey);
       const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
+      assertPartnerBranch(partner, branchId);
       const bus = new D1JobBus(env.DB);
       const enq = await bus.enqueue({
         business_id: businessId,
@@ -662,7 +669,9 @@ export const partnerAffiliateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
+      assertPartnerBranch(partner, branchId);
 
       const itemIds = Array.isArray(body.item_ids)
         ? body.item_ids.slice(0, 5).map((v) => String(v))
@@ -749,6 +758,7 @@ export const partnerAffiliateModule: WorkerModule = {
         throw new GuardError(400, 'MISSING_PARTNER_ID', 'partner_id is required.');
       }
       const partner = await getPartnerByIdScoped(env.DB, businessId, partnerId);
+      assertPartnerBranch(partner, branchId);
 
       const res = await createSignedPartnerClick({
         env,
