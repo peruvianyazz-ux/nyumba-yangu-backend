@@ -385,9 +385,9 @@ export const agrovetModule: WorkerModule = {
     router.get('/api/v2/agrovet/bootstrap', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view');
         const businessId = resolveBusinessId(auth, ctx.url.searchParams.get('business_id'));
         const branchId = resolveBranchId(auth, ctx.url.searchParams.get('branch_id'));
+        requirePermission(auth, 'reports.view', branchId);
         const asOfDate = cleanText(ctx.url.searchParams.get('as_of_date'), 16) || todayIsoDate();
 
         await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
@@ -407,54 +407,54 @@ export const agrovetModule: WorkerModule = {
         ] = await Promise.all([
           loadAgrovetPolicyRules(ctx.env.DB, businessId, branchId),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_products WHERE business_id = ? ORDER BY product_name ASC LIMIT 250`
+            `SELECT * FROM agrovet_products WHERE business_id = ? AND branch_id = ? ORDER BY product_name ASC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetProductRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_batches WHERE business_id = ? ORDER BY expiry_date ASC, created_at DESC LIMIT 300`
+            `SELECT * FROM agrovet_batches WHERE business_id = ? AND branch_id = ? ORDER BY expiry_date ASC, created_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetBatchRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_farmers WHERE business_id = ? ORDER BY full_name ASC LIMIT 250`
+            `SELECT * FROM agrovet_farmers WHERE business_id = ? AND branch_id = ? ORDER BY full_name ASC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetFarmerRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_sales WHERE business_id = ? ORDER BY sale_date DESC, created_at DESC LIMIT 250`
+            `SELECT * FROM agrovet_sales WHERE business_id = ? AND branch_id = ? ORDER BY sale_date DESC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetSaleRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_recalls WHERE business_id = ? ORDER BY recall_date DESC, created_at DESC LIMIT 120`
+            `SELECT * FROM agrovet_recalls WHERE business_id = ? AND branch_id = ? ORDER BY recall_date DESC, created_at DESC LIMIT 120`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetRecallRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_recall_notifications WHERE business_id = ? ORDER BY updated_at DESC LIMIT 300`
+            `SELECT * FROM agrovet_recall_notifications WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 300`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetRecallNotificationRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? ORDER BY expected_harvest_date ASC, created_at DESC LIMIT 250`
+            `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND branch_id = ? ORDER BY expected_harvest_date ASC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetSeasonalCreditRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_credit_payments WHERE business_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 250`
+            `SELECT * FROM agrovet_credit_payments WHERE business_id = ? AND branch_id = ? ORDER BY payment_date DESC, created_at DESC LIMIT 250`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetCreditPaymentRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_batch_writeoffs WHERE business_id = ? ORDER BY writeoff_date DESC, created_at DESC LIMIT 150`
+            `SELECT * FROM agrovet_batch_writeoffs WHERE business_id = ? AND branch_id = ? ORDER BY writeoff_date DESC, created_at DESC LIMIT 150`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetBatchWriteoffRecord>(),
           ctx.env.DB.prepare(
-            `SELECT * FROM agrovet_planting_plans WHERE business_id = ? ORDER BY updated_at DESC LIMIT 200`
+            `SELECT * FROM agrovet_planting_plans WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 200`
           )
-            .bind(businessId)
+            .bind(businessId, branchId)
             .all<AgrovetPlantingPlanRecord>(),
         ]);
 
@@ -518,6 +518,8 @@ export const agrovetModule: WorkerModule = {
         return jsonResponse(
           {
             ok: true,
+            business_id: businessId,
+            branch_id: branchId,
             resolved_policy: resolvedPolicy,
             policies,
             products,
