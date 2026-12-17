@@ -391,14 +391,30 @@ export const pricingAnalyticsModule: WorkerModule = {
       requirePermission(ctx, 'reports.view', branchId === '*' ? undefined : branchId);
       const asOfDate = sanitizeIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
 
-      const allRules = await ensureDefaultPricingAnalyticsRulesSeeded(
-        env.DB,
-        businessId,
-        effectiveActorUid(ctx)
-      );
+      const rulesRes = branchId === '*'
+        ? await env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, note,
+                    created_by, created_at, updated_at
+             FROM pricing_analytics_rules
+             WHERE business_id = ?
+             ORDER BY effective_from DESC, rule_key ASC
+             LIMIT 100`
+          ).bind(businessId).all<PricingAnalyticsRuleRecord>()
+        : await env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, note,
+                    created_by, created_at, updated_at
+             FROM pricing_analytics_rules
+             WHERE business_id = ? AND branch_id IN ('*', ?)
+             ORDER BY effective_from DESC, rule_key ASC
+             LIMIT 100`
+          ).bind(businessId, branchId).all<PricingAnalyticsRuleRecord>();
       const rules = branchId === '*'
-        ? allRules
-        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
+        ? (rulesRes.results || []).length > 0
+          ? rulesRes.results || []
+          : await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, effectiveActorUid(ctx))
+        : rulesRes.results || [];
       const policy = resolvePricingAnalyticsPolicyBundle(rules, { branchId, asOfDate });
       return jsonResponse({ ok: true, business_id: businessId, branch_id: branchId, rules, policy });
     });
@@ -1300,7 +1316,30 @@ export const pricingAnalyticsModule: WorkerModule = {
       const asOfDate = sanitizeIsoDate(url.searchParams.get('to_date'), todayIsoDate());
 
       const actorUid = effectiveActorUid(ctx);
-      const rules = await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, actorUid);
+      const rulesRes = branchId === '*'
+        ? await env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, note,
+                    created_by, created_at, updated_at
+             FROM pricing_analytics_rules
+             WHERE business_id = ?
+             ORDER BY effective_from DESC, rule_key ASC
+             LIMIT 100`
+          ).bind(businessId).all<PricingAnalyticsRuleRecord>()
+        : await env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, note,
+                    created_by, created_at, updated_at
+             FROM pricing_analytics_rules
+             WHERE business_id = ? AND branch_id IN ('*', ?)
+             ORDER BY effective_from DESC, rule_key ASC
+             LIMIT 100`
+          ).bind(businessId, branchId).all<PricingAnalyticsRuleRecord>();
+      const rules = branchId === '*'
+        ? (rulesRes.results || []).length > 0
+          ? rulesRes.results || []
+          : await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, actorUid)
+        : rulesRes.results || [];
       const policy = resolvePricingAnalyticsPolicyBundle(rules, { branchId, asOfDate });
       const windowStart = sanitizeIsoDate(
         url.searchParams.get('from_date'),
