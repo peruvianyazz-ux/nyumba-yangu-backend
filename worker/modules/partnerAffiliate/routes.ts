@@ -1008,7 +1008,7 @@ export const partnerAffiliateModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'sales:write', branchId);
+      requirePermission(ctx, 'sales.create', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
       const idemKey = scopePartnerIdempotencyKey('conversion:import', branchId, rawIdemKey);
       const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
