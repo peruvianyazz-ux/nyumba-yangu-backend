@@ -416,12 +416,21 @@ test('remaining Hardware routes reject foreign-branch BOQ, quotation, delivery, 
       const response = await call(env, 'token_hw_commercial', 'POST', action.path, action.body, 'staff_hw_commercial');
       assert.ok(response.status === 403 || response.status === 404, `${action.path}: ${response.status}`);
     }
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_boqs WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 1);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_quotations WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 1);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_deliveries WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 1);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_project_material_issues WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 0);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_progress_claims WHERE business_id = ?').get('biz_hw_commercial') as {n:number}).n, 0);
+    const businessId = 'biz_hw_commercial';
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_boqs WHERE business_id = ?').get(businessId) as {n:number}).n, 1);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_quotations WHERE business_id = ?').get(businessId) as {n:number}).n, 1);
+    assert.equal((sqlite.prepare('SELECT status, converted_invoice_id FROM hw_quotations WHERE id = ?').get('quote_b') as {status:string;converted_invoice_id:string|null}).status, 'DRAFT');
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_quotation_lines WHERE business_id = ?').get(businessId) as {n:number}).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = ?').get(businessId) as {n:number}).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_deliveries WHERE business_id = ?').get(businessId) as {n:number}).n, 1);
+    assert.equal((sqlite.prepare('SELECT status FROM hw_deliveries WHERE id = ?').get('delivery_b') as {status:string}).status, 'SCHEDULED');
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_supplier_quotes WHERE business_id = ?').get(businessId) as {n:number}).n, 1);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_project_material_issues WHERE business_id = ?').get(businessId) as {n:number}).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_progress_claims WHERE business_id = ?').get(businessId) as {n:number}).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_project_invoices WHERE business_id = ?').get(businessId) as {n:number}).n, 1);
     assert.equal((sqlite.prepare('SELECT paid_minor FROM hw_project_invoices WHERE id = ?').get('invoice_b') as {paid_minor:number}).paid_minor, 0);
+    assert.equal((sqlite.prepare('SELECT credit_used_minor FROM hw_contractors WHERE id = ?').get('contractor_b') as {credit_used_minor:number}).credit_used_minor, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM journal_entries WHERE business_id = ?').get(businessId) as {n:number}).n, 0);
   } finally {
     sqlite.close();
   }
