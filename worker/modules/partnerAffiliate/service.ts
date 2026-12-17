@@ -1096,11 +1096,38 @@ export async function syncPartnerImagesToR2(opts: {
 
       let canonicalMediaId: string | null = null;
       if (row.canonical_id) {
-        const existingCanonicalMedia = await env.DB.prepare(
+        let existingCanonicalMedia = await env.DB.prepare(
           'SELECT media_id, business_id FROM canonical_media WHERE canonical_id = ? LIMIT 1'
         )
           .bind(row.canonical_id)
           .first<{ media_id: string; business_id: string }>();
+        if (!existingCanonicalMedia && opts.allowCanonicalMediaWrite) {
+          const proposedMediaId = `cm_${stored.document.content_hash.slice(0, 16)}`;
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO canonical_media (
+              media_id, canonical_id, business_id, content_hash, r2_key, mime_type,
+              width, height, size_bytes, storage_backend, inline_fallback, uploaded_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, NULL, ?, ?)`
+          )
+            .bind(
+              proposedMediaId,
+              row.canonical_id,
+              businessId,
+              stored.document.content_hash,
+              stored.document.r2_key,
+              stored.document.mime_type,
+              stored.document.size,
+              stored.storage_backend,
+              opts.actorUid,
+              nowIso
+            )
+            .run();
+          existingCanonicalMedia = await env.DB.prepare(
+            'SELECT media_id, business_id FROM canonical_media WHERE canonical_id = ? LIMIT 1'
+          )
+            .bind(row.canonical_id)
+            .first<{ media_id: string; business_id: string }>();
+        }
         if (existingCanonicalMedia?.business_id === businessId) {
           canonicalMediaId = existingCanonicalMedia.media_id;
           if (opts.allowCanonicalMediaWrite) {
