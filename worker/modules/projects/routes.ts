@@ -70,7 +70,7 @@ export const projectsModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
-        branch_id: branchId,
+        branch_id: branchScope,
         rules,
         effective: {
           project_overhead_rate_bps: readRuleBps(
@@ -173,7 +173,6 @@ export const projectsModule: WorkerModule = {
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
-      const branchId = branchScope === '__consolidated__' ? resolveBranchId(ctx, undefined) : branchScope;
       const status = cleanText(url.searchParams.get('status'), 32);
       const projectClauses = ['business_id = ?'];
       const projectBinds: unknown[] = [businessId];
@@ -192,10 +191,6 @@ export const projectsModule: WorkerModule = {
 
       const projects = projRes.results || [];
       const rules = await loadOperationsRules(env.DB, businessId, 'PROJECTS');
-      const alertBps = readRuleBps(
-        getEffectiveRule(rules, businessId, branchId, 'PROJECTS', 'PROJECT_BUDGET_ALERT_BPS', todayIsoDate()),
-        9000
-      );
 
       if (projects.length > 0) {
         const projectIds = projects.map((project) => project.id);
@@ -235,6 +230,10 @@ export const projectsModule: WorkerModule = {
 
         const enriched = projects.map((p) => {
           const milestones = msMap.get(p.id) || [];
+          const alertBps = readRuleBps(
+            getEffectiveRule(rules, businessId, p.branch_id, 'PROJECTS', 'PROJECT_BUDGET_ALERT_BPS', todayIsoDate()),
+            9000
+          );
           return {
             ...p,
             budget_lines: bgtMap.get(p.id) || [],
