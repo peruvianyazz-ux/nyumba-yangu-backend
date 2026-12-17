@@ -148,7 +148,7 @@ test('Real Estate resource access is branch-filtered and cross-branch references
     .run(`ra_${businessId}_${staffId}`, businessId);
 
   try {
-    const bootstrap = await call(env, token, 'GET', '/api/v2/real-estate/bootstrap?branch_id=main', undefined, staffId);
+    const bootstrap = await call(env, token, 'GET', '/api/v2/real-estate/bootstrap?branch_id=main');
     assert.equal(bootstrap.status, 200);
     for (const key of [
       'landlords', 'properties', 'units', 'tenants', 'leases', 'deposit_movements',
