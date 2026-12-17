@@ -436,6 +436,40 @@ test('remaining Hardware routes reject foreign-branch BOQ, quotation, delivery, 
   }
 });
 
+test('Hardware delivery creation rejects foreign-branch resources stored on otherwise branch-owned links', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedHardwareBusiness(sqlite, 'biz_hw_linked', 'token_hw_linked');
+    seedBranchManager(sqlite, 'biz_hw_linked', 'staff_hw_linked');
+    seedProject(sqlite, 'biz_hw_linked', 'project_b', 'branch_b');
+    seedContractor(sqlite, 'biz_hw_linked', 'contractor_b', 'branch_b');
+    seedProjectQuote(sqlite, 'biz_hw_linked', 'quote_b', 'branch_b');
+    seedProjectQuote(sqlite, 'biz_hw_linked', 'quote_corrupt', 'main');
+    seedInvoice(sqlite, 'biz_hw_linked', 'invoice_corrupt', 'main', 'contractor_b');
+
+    sqlite.prepare('UPDATE hw_quotations SET project_id = ?, contractor_id = ? WHERE business_id = ? AND id = ?')
+      .run('project_b', 'contractor_b', 'biz_hw_linked', 'quote_corrupt');
+    sqlite.prepare('UPDATE hw_project_invoices SET project_id = ?, quotation_id = ? WHERE business_id = ? AND id = ?')
+      .run('project_b', 'quote_b', 'biz_hw_linked', 'invoice_corrupt');
+
+    const foreignQuote = await call(env, 'token_hw_linked', 'POST', '/api/v2/hardware/deliveries', {
+      branch_id: 'main', quotation_id: 'quote_corrupt', site_address: 'Main site',
+      idempotency_key: 'delivery-corrupt-quote-link',
+    }, 'staff_hw_linked');
+    assert.ok(foreignQuote.status === 403 || foreignQuote.status === 404, `quote link: ${foreignQuote.status}`);
+
+    const foreignInvoice = await call(env, 'token_hw_linked', 'POST', '/api/v2/hardware/deliveries', {
+      branch_id: 'main', invoice_id: 'invoice_corrupt', site_address: 'Main site',
+      idempotency_key: 'delivery-corrupt-invoice-link',
+    }, 'staff_hw_linked');
+    assert.ok(foreignInvoice.status === 403 || foreignInvoice.status === 404, `invoice link: ${foreignInvoice.status}`);
+
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_deliveries WHERE business_id = ?').get('biz_hw_linked') as {n:number}).n, 0);
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('Hardware core routes keep branch-scoped policies, queries, and idempotency checks', () => {
   const source = readFileSync('worker/modules/hardware/routes.ts', 'utf8');
   const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
