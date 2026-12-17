@@ -207,3 +207,15 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-18.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 - **Next: select the next highest-risk domain from the remaining 316 TODO routes.**
+
+## COMPLETED 04B-19 — Real Estate resource authorization (20 routes)
+- Secured all **20 Real Estate routes** in `worker/modules/realEstate/routes.ts`; all gateway policies now enforce the correct branch scope, including lease termination.
+- Bootstrap, rent-invoicing inputs, service-charge allocation, landlord statements, tax assessments and policy reads/writes are branch-qualified. Business-owned SQL retains explicit `business_id` predicates.
+- Added a fail-closed resource ownership guard for Real Estate tables. It validates the requested resource's tenant and branch and recursively validates linked landlord, property, unit, lease, tenant, invoice and statement relationships before idempotency replay or mutation.
+- All 19 write routes now use branch- and operation-scoped idempotency keys. Foreign-branch references cannot reuse a previously successful replay key to bypass ownership checks.
+- Regression coverage: `tests/task-04b-19-real-estate.test.ts` verifies branch-filtered bootstrap, foreign-branch direct and linked-resource denial, no-write preservation, operation/branch idempotency isolation, and all 20 gateway policies. Existing Real Estate ERP regression tests remain passing.
+- Resource-level route inventory updated: **595/891 verified; 296 TODO remain (~67%)**. Gateway authorization remains **908/908 protected routes**.
+- Full CI run **#586** (`49977801555`) passed on code/test commit `20f8b20f0baf6a483f26eb11001869d351f59870`: **641/641 JavaScript/TypeScript tests passed**, Python analytics **5/5 passed**, production frontend build passed, and Cloudflare Worker dry run passed. TypeScript, secret scan, dependency audit, migration check and Firestore rules lint also passed.
+- Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-19-real-estate.md`.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
+- **Next: 04B-20 Events ERP (19 routes), subject to a fresh handler and linked-resource audit.**
