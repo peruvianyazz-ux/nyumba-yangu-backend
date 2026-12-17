@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
-import { signStaffHeaders } from './helpers/staffHeaders.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -207,8 +207,7 @@ async function apiCall(
 
 
 test('equipment rental routes enforce branch ownership, linked resources and scoped replay', async () => {
-  const env = createMigratedTestEnv();
-  const sqlite = env.DB as unknown as DatabaseSync;
+  const { env, sqlite } = createMigratedTestEnv();
   try {
     const token = 'tok_equipment_rental_authz';
     const businessId = 'biz_equipment_rental_authz';
