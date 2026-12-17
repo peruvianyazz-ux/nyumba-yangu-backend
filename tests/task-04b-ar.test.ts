@@ -427,3 +427,61 @@ test('04B-3 AR: a branch-scoped staff member cannot post receipts into another b
   const allowed = await post('br_west', 'west-west');
   assert.equal(allowed.status, 201, JSON.stringify(allowed.data));
 });
+
+
+test('04B-3 AR: dunning rules are isolated by verified business context', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedVendorTenant(sqlite, { uid: 'biz_a', username: 'ar_a', token: 'tok_a', tier: 'enterprise' });
+  seedVendorTenant(sqlite, { uid: 'biz_b', username: 'ar_b', token: 'tok_b', tier: 'enterprise' });
+
+  const readA = await apiJson(env, 'tok_a', '/api/v2/ar/dunning/rules');
+  const readB = await apiJson(env, 'tok_b', '/api/v2/ar/dunning/rules');
+  assert.equal(readA.status, 200);
+  assert.equal(readB.status, 200);
+  assert.equal(readA.data.business_id, 'biz_a');
+  assert.equal(readB.data.business_id, 'biz_b');
+
+  const spoofedWrite = await apiJson(env, 'tok_a', '/api/v2/ar/dunning/rules', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'dunning-cross-tenant-spoof' },
+    body: {
+      business_id: 'biz_b',
+      stage_code: 'FOREIGN_STAGE',
+      days_overdue_min: 10,
+      channel: 'sms',
+      template_text: 'Foreign tenant rule',
+    },
+  });
+  assert.equal(spoofedWrite.status, 403);
+  assert.equal(
+    sqlite.prepare('SELECT COUNT(*) AS c FROM ar_dunning_rules WHERE business_id = ? AND stage_code = ?')
+      .get('biz_b', 'FOREIGN_STAGE')?.c,
+    0
+  );
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const write = await apiJson(env, token, '/api/v2/ar/dunning/rules', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': 'same-dunning-rule-key' },
+      body: {
+        stage_code: 'TEST_STAGE',
+        days_overdue_min: 7,
+        channel: 'sms',
+        template_text: 'Your invoice is overdue.',
+        effective_from: '2026-01-01',
+      },
+    });
+    assert.equal(write.status, 201, JSON.stringify(write.data));
+    assert.equal(write.data.business_id, businessId);
+  }
+
+  const rows = sqlite.prepare(
+    'SELECT business_id, stage_code FROM ar_dunning_rules WHERE stage_code = ? ORDER BY business_id'
+  ).all('TEST_STAGE') as Array<{ business_id: string; stage_code: string }>;
+  assert.deepEqual(rows.map((r) => r.business_id), ['biz_a', 'biz_b']);
+
+  const afterA = await apiJson(env, 'tok_a', '/api/v2/ar/dunning/rules');
+  const afterB = await apiJson(env, 'tok_b', '/api/v2/ar/dunning/rules');
+  assert.ok((afterA.data.rules as Array<{ stage_code: string }>).some((r) => r.stage_code === 'TEST_STAGE'));
+  assert.ok((afterB.data.rules as Array<{ stage_code: string }>).some((r) => r.stage_code === 'TEST_STAGE'));
+});
