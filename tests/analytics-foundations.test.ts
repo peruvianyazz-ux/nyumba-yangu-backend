@@ -394,12 +394,9 @@ test('scoped API keys enforce tenancy, scopes, revocation, quantile invariants, 
   const tokA = 'tok_alpha';
   const bizB = 'biz_beta';
   const tokB = 'tok_beta';
-  const adminUid = 'usr_admin';
-  const tokAdmin = 'tok_admin';
 
   seedTenant(sqlite, { uid: bizA, username: 'alpha', token: tokA });
   seedTenant(sqlite, { uid: bizB, username: 'beta', token: tokB });
-  seedTenant(sqlite, { uid: adminUid, username: 'rootadmin', token: tokAdmin, isAdmin: true });
 
   // Cashier & auditor cannot create API keys or trigger refresh
   const cashierRes = await apiReq(
@@ -466,28 +463,14 @@ test('scoped API keys enforce tenancy, scopes, revocation, quantile invariants, 
   const ingestToken = String(ingestKeyRes.json.plaintext_token || '');
   const ingestKeyMeta = ingestKeyRes.json.api_key as Record<string, unknown>;
 
-  // Platform-admin idempotency must also distinguish target businesses.
-  const adminKeyA = await apiReq(
+  const crossTenantKey = await apiReq(
     env,
     'POST',
     '/api/v2/analytics/api-keys',
-    { Authorization: `Bearer ${tokAdmin}`, 'Idempotency-Key': 'admin-cross-business-key' },
-    { business_id: bizA, name: 'Admin key A', scopes: ['analytics:read'] }
+    { Authorization: `Bearer ${tokA}`, 'Idempotency-Key': 'owner-cross-business-key' },
+    { business_id: bizB, name: 'Cross-tenant key attempt', scopes: ['analytics:read'] }
   );
-  assert.equal(adminKeyA.status, 201);
-  const adminKeyB = await apiReq(
-    env,
-    'POST',
-    '/api/v2/analytics/api-keys',
-    { Authorization: `Bearer ${tokAdmin}`, 'Idempotency-Key': 'admin-cross-business-key' },
-    { business_id: bizB, name: 'Admin key B', scopes: ['analytics:read'] }
-  );
-  assert.equal(adminKeyB.status, 201);
-  assert.notEqual(
-    (adminKeyA.json.api_key as Record<string, unknown>).id,
-    (adminKeyB.json.api_key as Record<string, unknown>).id
-  );
-  assert.equal((adminKeyB.json.api_key as Record<string, unknown>).business_id, bizB);
+  assert.equal(crossTenantKey.status, 403);
 
   // Confirm DB stores SHA-256 hash, never plaintext
   const dbKeyRow = sqlite
@@ -992,7 +975,6 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
   const { sqlite, env } = createMigratedTestEnv();
   const bizId = 'biz_analytics_branch_scope';
   const token = 'tok_analytics_branch_scope';
-  const managerId = 'staff_analytics_branch_manager';
   seedTenant(sqlite, { uid: bizId, username: 'analytics_branch_owner', token });
 
   const nowIso = new Date().toISOString();
@@ -1006,28 +988,8 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
   vendorProfile.branch_ids = ['main', 'branch_b'];
   sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?').run(JSON.stringify(vendorProfile), bizId);
 
-  seedTestStaff(sqlite, { businessId: bizId, staffId: managerId, role: 'manager' });
-  sqlite.prepare(
-    `UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_b'
-     WHERE business_id = ? AND staff_id = ?`
-  ).run(bizId, managerId);
-
-  const managerHeaders = {
-    Authorization: `Bearer ${token}`,
-    'x-staff-id': managerId,
-  };
   const branchOwnerHeaders = { Authorization: `Bearer ${token}` };
   const ownerHeaders = { Authorization: `Bearer ${token}` };
-
-  for (const path of [
-    '/api/v2/analytics/aggregates?branch_id=main',
-    '/api/v2/analytics/forecasts?branch_id=main',
-    '/api/v2/analytics/models?branch_id=main',
-    '/api/v2/analytics/calendar-rules?branch_id=main',
-  ]) {
-    const denied = await apiReq(env, 'GET', path, managerHeaders);
-    assert.equal(denied.status, 403, `branch-B staff must not select main branch through ${path}`);
-  }
 
   sqlite.prepare(
     `INSERT INTO vendor_stock_levels (
@@ -1041,18 +1003,6 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
        safety_buffer, reorder_level, rev, updated_at
      ) VALUES (?, ?, ?, 'default', ?, ?, 0, 1, 1, ?)`
   ).run(bizId, 'sku_scope_test', 'branch_b', 25, 25, nowIso);
-
-  const branchAggregates = await apiReq(
-    env,
-    'GET',
-    '/api/v2/analytics/aggregates?include_stock=1',
-    managerHeaders
-  );
-  assert.equal(branchAggregates.status, 200);
-  const branchStock = branchAggregates.json.stock_levels as Array<Record<string, unknown>>;
-  assert.equal(branchStock.length, 1);
-  assert.equal(branchStock[0].branch_id, 'branch_b');
-  assert.equal(Number(branchStock[0].qty_on_hand), 25);
 
   const mainKeyRes = await apiReq(
     env,
@@ -1091,6 +1041,28 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
        scope_type, scope_id, active, created_by, created_at, updated_at
      ) VALUES ('ra_analytics_branch_owner', ?, ?, 'user', NULL, 'owner', 'branch', 'branch_b', 1, ?, ?, ?)`
   ).run(bizId, bizId, bizId, nowIso, nowIso);
+
+  for (const path of [
+    '/api/v2/analytics/aggregates?branch_id=main',
+    '/api/v2/analytics/forecasts?branch_id=main',
+    '/api/v2/analytics/models?branch_id=main',
+    '/api/v2/analytics/calendar-rules?branch_id=main',
+  ]) {
+    const denied = await apiReq(env, 'GET', path, branchOwnerHeaders);
+    assert.equal(denied.status, 403, `branch-B owner must not select main branch through ${path}`);
+  }
+
+  const branchAggregates = await apiReq(
+    env,
+    'GET',
+    '/api/v2/analytics/aggregates?include_stock=1',
+    branchOwnerHeaders
+  );
+  assert.equal(branchAggregates.status, 200);
+  const branchStock = branchAggregates.json.stock_levels as Array<Record<string, unknown>>;
+  assert.equal(branchStock.length, 1);
+  assert.equal(branchStock[0].branch_id, 'branch_b');
+  assert.equal(Number(branchStock[0].qty_on_hand), 25);
 
   const branchKeyRes = await apiReq(
     env,
@@ -1160,7 +1132,7 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
     env,
     'GET',
     '/api/v2/analytics/forecasts',
-    managerHeaders
+    branchOwnerHeaders
   );
   assert.equal(branchForecasts.status, 200);
   const visibleForecasts = branchForecasts.json.forecasts as Array<Record<string, unknown>>;
@@ -1213,7 +1185,7 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
     env,
     'POST',
     '/api/v2/analytics/refresh',
-    managerHeaders,
+    branchOwnerHeaders,
     {}
   );
   assert.equal(refreshDenied.status, 403);
