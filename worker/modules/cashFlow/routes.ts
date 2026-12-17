@@ -594,39 +594,55 @@ export const cashFlowModule: WorkerModule = {
           .first<{ presentation_currency: string }>()
           .catch(() => null),
 
-        env.DB.prepare(
-          `SELECT id, code, name, is_default FROM branches
-           WHERE business_id = ? AND active = 1
-           ORDER BY is_default DESC, name ASC LIMIT 50`
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND id = ? AND active = 1
+               LIMIT 1`
+            ).bind(businessId, singleBranch)
+          : env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND active = 1
+               ORDER BY is_default DESC, name ASC LIMIT 50`
+            ).bind(businessId)
         )
-          .bind(businessId)
           .all<{ id: string; code: string; name: string; is_default: number }>()
           .catch(() => ({ results: [] })),
 
-        env.DB.prepare(
-          `SELECT branch_id, SUM(current_balance_minor) AS balance_minor
-           FROM treasury_accounts
-           WHERE business_id = ? AND active = 1
-           GROUP BY branch_id
-           LIMIT 50`
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT branch_id, SUM(current_balance_minor) AS balance_minor
+               FROM treasury_accounts
+               WHERE business_id = ? AND branch_id = ? AND active = 1
+               GROUP BY branch_id
+               LIMIT 1`
+            ).bind(businessId, singleBranch)
+          : env.DB.prepare(
+              `SELECT branch_id, SUM(current_balance_minor) AS balance_minor
+               FROM treasury_accounts
+               WHERE business_id = ? AND active = 1
+               GROUP BY branch_id
+               LIMIT 50`
+            ).bind(businessId)
         )
-          .bind(businessId)
           .all<{ branch_id: string; balance_minor: number }>()
           .catch(() => ({ results: [] })),
 
-        env.DB.prepare(
-          `SELECT SUM(
-            CASE
-              WHEN COALESCE(net_balance_minor, 0) != 0 THEN net_balance_minor
-              ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
-            END
-          ) AS cash_minor
-           FROM account_balances
-           WHERE business_id = ? AND account_code IN ('1010', '1020', '1030')`
-        )
-          .bind(businessId)
-          .first<{ cash_minor: number | null }>()
-          .catch(() => null),
+        (singleBranch
+          ? Promise.resolve(null)
+          : env.DB.prepare(
+              `SELECT SUM(
+                CASE
+                  WHEN COALESCE(net_balance_minor, 0) != 0 THEN net_balance_minor
+                  ELSE CAST(ROUND(COALESCE(net_balance, 0) * 100) AS INTEGER)
+                END
+              ) AS cash_minor
+               FROM account_balances
+               WHERE business_id = ? AND account_code IN ('1010', '1020', '1030')`
+            )
+              .bind(businessId)
+              .first<{ cash_minor: number | null }>()
+              .catch(() => null)),
 
         (singleBranch
           ? env.DB.prepare(
