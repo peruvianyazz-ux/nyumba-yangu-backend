@@ -185,9 +185,15 @@ async function ensureBookshopPolicySeeds(
   return refreshed.results || [];
 }
 
-async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: string) {
+async function loadBookshopState(
+  db: Env['DB'],
+  businessId: string,
+  actorUid: string,
+  branchFilter: string | null
+) {
+  const scopedParams = branchFilter ? [businessId, branchFilter] : [businessId];
   const [
-    policies,
+    allPolicies,
     importBatchesRes,
     isbnRes,
     coursesRes,
@@ -203,53 +209,71 @@ async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: st
   ] = await Promise.all([
     ensureBookshopPolicySeeds(db, businessId, actorUid),
     db
-      .prepare('SELECT * FROM bookshop_import_batches WHERE business_id = ? ORDER BY created_at DESC LIMIT 40')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_import_batches WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY created_at DESC LIMIT 40`)
+      .bind(...scopedParams)
       .all<BookshopImportBatchRecord>()
       .catch(() => ({ results: [] as BookshopImportBatchRecord[] })),
+    // ISBN metadata and its stock balance form one business-wide catalogue in this schema
+    // (UNIQUE business_id + isbn_13); keep it visible across branches.
     db
       .prepare('SELECT * FROM bookshop_isbn_catalogue WHERE business_id = ? ORDER BY updated_at DESC LIMIT 400')
       .bind(businessId)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
-      .prepare('SELECT * FROM bookshop_course_catalogues WHERE business_id = ? ORDER BY updated_at DESC LIMIT 120')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_course_catalogues WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY updated_at DESC LIMIT 120`)
+      .bind(...scopedParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
-      .prepare('SELECT * FROM bookshop_course_catalogue_items WHERE business_id = ? ORDER BY created_at ASC LIMIT 400')
-      .bind(businessId)
+      .prepare(`SELECT i.* FROM bookshop_course_catalogue_items i
+        INNER JOIN bookshop_course_catalogues c
+          ON c.business_id = i.business_id AND c.id = i.catalogue_id
+        WHERE i.business_id = ? ${branchFilter ? 'AND c.branch_id = ?' : ''}
+        ORDER BY i.created_at ASC LIMIT 400`)
+      .bind(...scopedParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
-      .prepare('SELECT * FROM bookshop_stationery_items WHERE business_id = ? ORDER BY updated_at DESC LIMIT 300')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_stationery_items WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY updated_at DESC LIMIT 300`)
+      .bind(...scopedParams)
       .all<StationeryItemRecord>()
       .catch(() => ({ results: [] as StationeryItemRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_consignment_batches WHERE business_id = ? ORDER BY received_date DESC, created_at DESC LIMIT 150')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_consignment_batches WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY received_date DESC, created_at DESC LIMIT 150`)
+      .bind(...scopedParams)
       .all<ConsignmentBatchRecord>()
       .catch(() => ({ results: [] as ConsignmentBatchRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_consignment_events WHERE business_id = ? ORDER BY event_date DESC, created_at DESC LIMIT 200')
-      .bind(businessId)
+      .prepare(`SELECT e.* FROM bookshop_consignment_events e
+        INNER JOIN bookshop_consignment_batches b
+          ON b.business_id = e.business_id AND b.id = e.batch_id
+        WHERE e.business_id = ? ${branchFilter ? 'AND b.branch_id = ?' : ''}
+        ORDER BY e.event_date DESC, e.created_at DESC LIMIT 200`)
+      .bind(...scopedParams)
       .all<ConsignmentEventRecord>()
       .catch(() => ({ results: [] as ConsignmentEventRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_consignment_settlements WHERE business_id = ? ORDER BY settlement_date DESC, created_at DESC LIMIT 120')
-      .bind(businessId)
+      .prepare(`SELECT s.* FROM bookshop_consignment_settlements s
+        INNER JOIN bookshop_consignment_batches b
+          ON b.business_id = s.business_id AND b.id = s.batch_id
+        WHERE s.business_id = ? ${branchFilter ? 'AND b.branch_id = ?' : ''}
+        ORDER BY s.settlement_date DESC, s.created_at DESC LIMIT 120`)
+      .bind(...scopedParams)
       .all<ConsignmentSettlementRecord>()
       .catch(() => ({ results: [] as ConsignmentSettlementRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_school_orders WHERE business_id = ? ORDER BY quote_date DESC, created_at DESC LIMIT 150')
-      .bind(businessId)
+      .prepare(`SELECT * FROM bookshop_school_orders WHERE business_id = ? ${branchFilter ? 'AND branch_id = ?' : ''} ORDER BY quote_date DESC, created_at DESC LIMIT 150`)
+      .bind(...scopedParams)
       .all<SchoolOrderRecord>()
       .catch(() => ({ results: [] as SchoolOrderRecord[] })),
     db
-      .prepare('SELECT * FROM bookshop_school_order_lines WHERE business_id = ? ORDER BY line_no ASC LIMIT 500')
-      .bind(businessId)
+      .prepare(`SELECT l.* FROM bookshop_school_order_lines l
+        INNER JOIN bookshop_school_orders o
+          ON o.business_id = l.business_id AND o.id = l.order_id
+        WHERE l.business_id = ? ${branchFilter ? 'AND o.branch_id = ?' : ''}
+        ORDER BY l.line_no ASC LIMIT 500`)
+      .bind(...scopedParams)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
@@ -273,12 +297,15 @@ async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: st
       }>()
       .catch(() => ({ results: [] })),
     db
-      .prepare('SELECT id, name, branch_code FROM branches WHERE business_id = ? ORDER BY name ASC LIMIT 40')
-      .bind(businessId)
+      .prepare(`SELECT id, name, branch_code FROM branches WHERE business_id = ? ${branchFilter ? 'AND id = ?' : ''} ORDER BY name ASC LIMIT 40`)
+      .bind(...scopedParams)
       .all<{ id: string; name: string; branch_code?: string }>()
       .catch(() => ({ results: [] })),
   ]);
 
+  const policies = branchFilter
+    ? (allPolicies || []).filter((rule) => rule.branch_id === branchFilter || rule.branch_id === 'main' || rule.branch_id === '*')
+    : allPolicies || [];
   const isbnEntries = (isbnRes.results || []).map(mapIsbnRow);
   const stationeryItems = stationeryRes.results || [];
   const consignmentBatches = consBatchesRes.results || [];
@@ -308,56 +335,56 @@ async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: st
     itemsByCatalogue.set(catId, list);
   }
 
-  const courses: CourseCatalogueRecord[] = (coursesRes.results || []).map((c) => ({
-    id: String(c.id),
-    business_id: String(c.business_id),
-    branch_id: String(c.branch_id || 'main'),
-    catalogue_code: String(c.catalogue_code),
-    title: String(c.title),
-    school_name: c.school_name ? String(c.school_name) : null,
-    academic_level: normalizeAcademicLevel(c.academic_level),
-    class_or_course_name: String(c.class_or_course_name),
-    term_label: String(c.term_label || 'Term 1'),
-    academic_year: String(c.academic_year || '2026'),
-    student_headcount_est: Number(c.student_headcount_est || 30),
-    notes: c.notes ? String(c.notes) : null,
-    active: Number(c.active || 1) === 1,
-    created_by: c.created_by ? String(c.created_by) : null,
-    created_at: String(c.created_at),
-    updated_at: String(c.updated_at),
-    items: itemsByCatalogue.get(String(c.id)) || [],
+  const courses: CourseCatalogueRecord[] = (coursesRes.results || []).map((course) => ({
+    id: String(course.id),
+    business_id: String(course.business_id),
+    branch_id: String(course.branch_id || 'main'),
+    catalogue_code: String(course.catalogue_code),
+    title: String(course.title),
+    school_name: course.school_name ? String(course.school_name) : null,
+    academic_level: normalizeAcademicLevel(course.academic_level),
+    class_or_course_name: String(course.class_or_course_name),
+    term_label: String(course.term_label || 'Term 1'),
+    academic_year: String(course.academic_year || '2026'),
+    student_headcount_est: Number(course.student_headcount_est || 30),
+    notes: course.notes ? String(course.notes) : null,
+    active: Number(course.active || 1) === 1,
+    created_by: course.created_by ? String(course.created_by) : null,
+    created_at: String(course.created_at),
+    updated_at: String(course.updated_at),
+    items: itemsByCatalogue.get(String(course.id)) || [],
   }));
 
   const linesByOrder = new Map<string, SchoolOrderLineRecord[]>();
-  for (const l of orderLinesRes.results || []) {
-    const ordId = String(l.order_id);
-    const list = linesByOrder.get(ordId) || [];
+  for (const line of orderLinesRes.results || []) {
+    const orderId = String(line.order_id);
+    const list = linesByOrder.get(orderId) || [];
     list.push({
-      id: String(l.id),
-      business_id: String(l.business_id),
-      order_id: ordId,
-      line_no: Number(l.line_no || 1),
-      item_kind: String(l.item_kind) === 'STATIONERY' ? 'STATIONERY' : 'ISBN_BOOK',
-      isbn_entry_id: l.isbn_entry_id ? String(l.isbn_entry_id) : null,
-      stationery_item_id: l.stationery_item_id ? String(l.stationery_item_id) : null,
-      isbn_13: l.isbn_13 ? String(l.isbn_13) : null,
-      description: String(l.description),
-      qty_ordered: Number(l.qty_ordered || 1),
-      qty_delivered: Number(l.qty_delivered || 0),
-      unit_price_minor: Number(l.unit_price_minor || 0),
-      unit_cost_minor: Number(l.unit_cost_minor || 0),
-      tax_rate_bps: Number(l.tax_rate_bps || 0),
-      line_tax_minor: Number(l.line_tax_minor || 0),
-      line_total_minor: Number(l.line_total_minor || 0),
-      is_consignment: Number(l.is_consignment || 0) === 1,
-      consignment_batch_id: l.consignment_batch_id ? String(l.consignment_batch_id) : null,
+      id: String(line.id),
+      business_id: String(line.business_id),
+      order_id: orderId,
+      line_no: Number(line.line_no || 1),
+      item_kind: String(line.item_kind) === 'STATIONERY' ? 'STATIONERY' : 'ISBN_BOOK',
+      isbn_entry_id: line.isbn_entry_id ? String(line.isbn_entry_id) : null,
+      stationery_item_id: line.stationery_item_id ? String(line.stationery_item_id) : null,
+      isbn_13: line.isbn_13 ? String(line.isbn_13) : null,
+      description: String(line.description),
+      qty_ordered: Number(line.qty_ordered || 1),
+      qty_delivered: Number(line.qty_delivered || 0),
+      unit_price_minor: Number(line.unit_price_minor || 0),
+      unit_cost_minor: Number(line.unit_cost_minor || 0),
+      tax_rate_bps: Number(line.tax_rate_bps || 0),
+      line_tax_minor: Number(line.line_tax_minor || 0),
+      line_total_minor: Number(line.line_total_minor || 0),
+      is_consignment: Number(line.is_consignment || 0) === 1,
+      consignment_batch_id: line.consignment_batch_id ? String(line.consignment_batch_id) : null,
     });
-    linesByOrder.set(ordId, list);
+    linesByOrder.set(orderId, list);
   }
 
-  const schoolOrders: SchoolOrderRecord[] = (ordersRes.results || []).map((o) => ({
-    ...o,
-    lines: linesByOrder.get(o.id) || [],
+  const schoolOrders: SchoolOrderRecord[] = (ordersRes.results || []).map((order) => ({
+    ...order,
+    lines: linesByOrder.get(order.id) || [],
   }));
 
   const report = computeBookshopReport({
