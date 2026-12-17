@@ -2427,6 +2427,8 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', toBranchId);
       const fromEntityId = ctx.branch_legal_entity_map[fromBranchId] || ctx.legal_entity_id;
       const toEntityId = ctx.branch_legal_entity_map[toBranchId] || ctx.legal_entity_id;
+      const transferSkuId = cleanText(body.sku_id, 64);
+      await assertCostAccountingSkuBranch(env.DB, businessId, transferSkuId, fromBranchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const baseCostMinor = Math.max(0, toInt(body.base_cost_minor));
@@ -2510,7 +2512,6 @@ export const costAccountingModule: WorkerModule = {
         tax_rate_bps: taxRateBps,
       });
 
-      await assertCostAccountingSkuBranch(env.DB, businessId, cleanText(body.sku_id, 64), fromBranchId);
       const transferId = cleanId(body.id, 'btp');
       const description =
         cleanText(body.description, 200) || `Inter-branch transfer ${fromBranchId} -> ${toBranchId}`;
@@ -2555,7 +2556,7 @@ export const costAccountingModule: WorkerModule = {
           from_branch_id: fromBranchId,
           to_branch_id: toBranchId,
           policy_id: policyId,
-          sku_id: cleanText(body.sku_id, 64),
+          sku_id: transferSkuId,
           description,
           entry_date: entryDate,
           period_ym: periodYm,
