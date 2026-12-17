@@ -148,7 +148,11 @@ async function assertFashionResourceBranch(
     | 'fashion_markdown_schedules'
     | 'fashion_jewellery_specs'
     | 'fashion_item_valuations'
-    | 'fashion_policy_rules',
+    | 'fashion_policy_rules'
+    | 'fashion_custom_orders'
+    | 'fashion_repair_orders'
+    | 'fashion_reservations'
+    | 'fashion_stock_adjustments',
   businessId: string,
   resourceId: string,
   branchId: string
