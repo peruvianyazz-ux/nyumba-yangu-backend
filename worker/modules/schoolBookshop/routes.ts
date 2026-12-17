@@ -138,13 +138,13 @@ async function ensureBookshopPolicySeeds(
   const nowIso = new Date().toISOString();
   const defaults: Array<[string, BookshopPolicyRuleKey, number, string, string]> = [
     [`${businessId}_sch_stat_vat`, 'STATIONERY_TAX_RATE_BPS', 1600, 'bps', 'Default Kenya VAT rate on stationery/supplies (1600 bps) - verify KRA regime before filing (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_text_vat`, 'TEXTBOOK_TAX_RATE_BPS', 0, 'bps', 'Textbook VAT treatment requires KRA confirmation (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_con_fee`, 'CONSIGNMENT_DEFAULT_FEE_BPS', 1000, 'bps', 'Default publisher consignment fee 10% (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_min_dep`, 'SCHOOL_ORDER_MIN_DEPOSIT_BPS', 3000, 'bps', 'Minimum school order deposit 30% (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_term1_peak`, 'TERM_1_PEAK_START_MMDD', 101, 'MMDD', 'Term 1 peak starts Jan 1; verify school calendar (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_term2_peak`, 'TERM_2_PEAK_START_MMDD', 501, 'MMDD', 'Term 2 peak starts May 1; verify school calendar (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_term3_peak`, 'TERM_3_PEAK_START_MMDD', 901, 'MMDD', 'Term 3 peak starts Sep 1; verify school calendar (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_obsol_bps`, 'OBSOLESCENCE_WRITEDOWN_BPS', 5000, 'bps', 'Default obsolescence write-down 50% (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_book_vat`, 'TEXTBOOK_TAX_RATE_BPS', 0, 'bps', 'Default tax rate on printed textbooks (0 bps) - verify KRA VAT Act schedule (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_cons_fee`, 'CONSIGNMENT_DEFAULT_FEE_BPS', 2000, 'bps', 'Default consignment commission margin in bps (2000 = 20%) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_ord_dep`, 'SCHOOL_ORDER_MIN_DEPOSIT_BPS', 4000, 'bps', 'Recommended minimum school bulk order deposit (4000 = 40%) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_t1_mmdd`, 'TERM_1_PEAK_START_MMDD', 1215, 'mmdd', 'Term 1 back-to-school stock surge marker (Dec 15) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_t2_mmdd`, 'TERM_2_PEAK_START_MMDD', 415, 'mmdd', 'Term 2 opening peak marker (Apr 15) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_t3_mmdd`, 'TERM_3_PEAK_START_MMDD', 815, 'mmdd', 'Term 3 opening peak marker (Aug 15) (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_obs_bps`, 'OBSOLESCENCE_WRITEDOWN_BPS', 10000, 'bps', 'Default obsolescence write-down proportion in bps (10000 = 100%) (NEEDS_VERIFICATION).'],
   ];
   const existing = await db
     .prepare(
@@ -166,8 +166,8 @@ async function ensureBookshopPolicySeeds(
         `INSERT OR IGNORE INTO bookshop_policy_rules (
           id, business_id, branch_id, rule_key, value_int, unit, effective_from,
           verification_status, notes, created_by, created_at, updated_at
-        ) VALUES (?, ?, 'main', ?, ?, ?, ?, 'NEEDS_VERIFICATION', ?, ?, ?, ?)`
-      ).bind(id, businessId, ruleKey, valueInt, unit, '2026-01-01', notes, actorUid, nowIso, nowIso)
+        ) VALUES (?, ?, 'main', ?, ?, ?, '1970-01-01', 'NEEDS_VERIFICATION', ?, ?, ?, ?)`
+      ).bind(id, businessId, ruleKey, valueInt, unit, notes, actorUid, nowIso, nowIso)
     );
   if (seedStatements.length) await runBatches(db, seedStatements);
   const refreshed = await db
