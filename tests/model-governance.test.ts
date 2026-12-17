@@ -733,3 +733,143 @@ test('model governance Worker routes enforce tenancy, RBAC, mandatory override r
     profiles.some((p) => p.model_id === 'ts_forecast_suite' && p.active_model_mode === 'BASELINE_FALLBACK')
   );
 });
+
+
+test('model governance isolates branch provenance, overrides, rules, backtests and global mode changes', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  try {
+    seedVendorTenant(sqlite, { uid: 'biz_mg_branch', username: 'mgbranch', token: 'tok_mg_branch' });
+    const now = new Date().toISOString();
+    sqlite.prepare(`
+      INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+      VALUES (?, 'branch_b', ?, 'BR-B', 'Branch B', 0, 1, ?, ?)
+    `).run('biz_mg_branch', 'le_biz_mg_branch', now, now);
+
+    const managerId = 'stf_mg_branch_manager';
+    seedTestStaff(sqlite, { businessId: 'biz_mg_branch', staffId: managerId, role: 'manager' });
+    sqlite.prepare(`UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main'
+      WHERE business_id = ? AND staff_id = ?`).run('biz_mg_branch', managerId);
+
+    const figureBody = (branchId: string, figureKey: string) => ({
+      idempotency_key: 'shared-figure-key',
+      figures: [{
+        branch_id: branchId,
+        figure_key: figureKey,
+        figure_label: figureKey,
+        domain: 'risk',
+        point_value_text: 'KES 10,000',
+        point_value_minor: 1000000,
+        model_id: 'risk_branch_model',
+        model_version: 'v1',
+      }],
+    });
+    const mainFigure = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/figures/upsert',
+      figureBody('main', 'risk_main_branch'));
+    const branchBFigure = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/figures/upsert',
+      figureBody('branch_b', 'risk_branch_b'));
+    assert.equal(mainFigure.status, 201, JSON.stringify(mainFigure.json));
+    assert.equal(branchBFigure.status, 201, JSON.stringify(branchBFigure.json));
+    const figureRows = sqlite.prepare(
+      'SELECT branch_id, figure_key FROM analytic_figure_provenance WHERE business_id = ? ORDER BY branch_id'
+    ).all('biz_mg_branch') as Array<{ branch_id: string; figure_key: string }>;
+    assert.deepEqual(figureRows, [
+      { branch_id: 'branch_b', figure_key: 'risk_branch_b' },
+      { branch_id: 'main', figure_key: 'risk_main_branch' },
+    ]);
+
+    const mixedBatch = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/figures/upsert', {
+      idempotency_key: 'mixed-branch-figure-batch',
+      figures: [
+        { ...figureBody('main', 'risk_mixed_main').figures[0] },
+        { ...figureBody('branch_b', 'risk_mixed_b').figures[0] },
+      ],
+    });
+    assert.equal(mixedBatch.status, 400);
+
+    const overrideBody = (branchId: string, figureKey: string) => ({
+      idempotency_key: 'shared-override-key',
+      branch_id: branchId,
+      domain: 'risk',
+      figure_key: figureKey,
+      override_value_text: 'KES 9,000',
+      reason: 'Reviewed and approved by the branch finance controller.',
+    });
+    const mainOverride = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/overrides',
+      overrideBody('main', 'risk_main_branch'));
+    const branchBOverride = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/overrides',
+      overrideBody('branch_b', 'risk_branch_b'));
+    assert.equal(mainOverride.status, 201, JSON.stringify(mainOverride.json));
+    assert.equal(branchBOverride.status, 201, JSON.stringify(branchBOverride.json));
+    const mainOverrideId = String((mainOverride.json.override as { id: string }).id);
+    const branchBOverrideId = String((branchBOverride.json.override as { id: string }).id);
+
+    const mainFigureView = await apiJson(env, 'tok_mg_branch', 'GET',
+      '/api/v2/model-governance/figure?figure_key=risk_main_branch&branch_id=main');
+    assert.equal(mainFigureView.status, 200);
+    const visibleHistory = mainFigureView.json.override_history as Array<{ id: string; branch_id: string }>;
+    assert.ok(visibleHistory.some((row) => row.id === mainOverrideId));
+    assert.ok(!visibleHistory.some((row) => row.id === branchBOverrideId));
+
+    const mainRevert = await apiJson(env, 'tok_mg_branch', 'POST',
+      `/api/v2/model-governance/overrides/${mainOverrideId}/revert`,
+      { idempotency_key: 'shared-revert-key', reason: 'Main branch correction completed.' });
+    const branchBRevert = await apiJson(env, 'tok_mg_branch', 'POST',
+      `/api/v2/model-governance/overrides/${branchBOverrideId}/revert`,
+      { idempotency_key: 'shared-revert-key', reason: 'Branch B correction completed.' });
+    assert.equal(mainRevert.status, 200, JSON.stringify(mainRevert.json));
+    assert.equal(branchBRevert.status, 200, JSON.stringify(branchBRevert.json));
+    const overrideStatuses = sqlite.prepare(
+      'SELECT id, status FROM analytic_figure_overrides WHERE business_id = ? ORDER BY id'
+    ).all('biz_mg_branch') as Array<{ id: string; status: string }>;
+    assert.ok(overrideStatuses.every((row) => row.status === 'REVERTED'));
+
+    const ruleBody = (branchId: string) => ({
+      idempotency_key: 'shared-rule-key',
+      branch_id: branchId,
+      rule_key: 'MAX_WAPE_DEGRADATION_BPS',
+      value_int: branchId === 'main' ? 500 : 700,
+      effective_from: '2026-12-01',
+    });
+    const mainRule = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/rules', ruleBody('main'));
+    const branchBRule = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/rules', ruleBody('branch_b'));
+    assert.equal(mainRule.status, 201, JSON.stringify(mainRule.json));
+    assert.equal(branchBRule.status, 201, JSON.stringify(branchBRule.json));
+    const ruleRows = sqlite.prepare(
+      'SELECT branch_id, value_int FROM model_governance_rules WHERE business_id = ? AND rule_key = ? ORDER BY branch_id'
+    ).all('biz_mg_branch', 'MAX_WAPE_DEGRADATION_BPS') as Array<{ branch_id: string; value_int: number }>;
+    assert.deepEqual(ruleRows, [{ branch_id: 'branch_b', value_int: 700 }, { branch_id: 'main', value_int: 500 }]);
+
+    const mainBacktest = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/backtest/run', {
+      idempotency_key: 'shared-backtest-key', branch_id: 'main', async_job: true,
+      eval_period_ym: '2026-12', as_of_date: '2026-12-17',
+    });
+    const branchBBacktest = await apiJson(env, 'tok_mg_branch', 'POST', '/api/v2/model-governance/backtest/run', {
+      idempotency_key: 'shared-backtest-key', branch_id: 'branch_b', async_job: true,
+      eval_period_ym: '2026-12', as_of_date: '2026-12-17',
+    });
+    assert.equal(mainBacktest.status, 202, JSON.stringify(mainBacktest.json));
+    assert.equal(branchBBacktest.status, 202, JSON.stringify(branchBBacktest.json));
+    assert.notEqual(
+      (mainBacktest.json.job as { id: string }).id,
+      (branchBBacktest.json.job as { id: string }).id
+    );
+
+    const branchManagerToggle = await apiJson(
+      env,
+      'tok_mg_branch',
+      'POST',
+      '/api/v2/model-governance/fallback/toggle',
+      {
+        idempotency_key: 'branch-manager-global-toggle',
+        domain: 'forecast',
+        model_id: 'global_forecast_model',
+        active_model_mode: 'BASELINE_FALLBACK',
+        reason: 'Branch manager must not change business-wide model mode.',
+      },
+      { 'x-staff-id': managerId }
+    );
+    assert.equal(branchManagerToggle.status, 403);
+  } finally {
+    sqlite.close();
+  }
+});
