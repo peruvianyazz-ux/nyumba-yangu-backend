@@ -12,7 +12,10 @@ export function scrollToTarget(
   }
 
   const block = options?.block ?? 'start';
-  const maxAttempts = options?.maxAttempts ?? 10;
+  const requestedAttempts = options?.maxAttempts ?? 10;
+  const maxAttempts = Number.isFinite(requestedAttempts)
+    ? Math.max(1, Math.min(30, Math.floor(requestedAttempts)))
+    : 10;
   let attempts = 0;
 
   const tryScroll = () => {
@@ -25,21 +28,32 @@ export function scrollToTarget(
       return;
     }
 
-    const prefersReduced =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let prefersReduced = false;
+    try {
+      prefersReduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch {
+      // A restricted webview may expose matchMedia but throw when queried.
+    }
 
-    el.scrollIntoView({
-      behavior: prefersReduced ? 'auto' : 'smooth',
-      block,
-    });
+    if (typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block,
+      });
+    }
 
     if (focusSelector) {
-      const focusTarget = el.querySelector<HTMLElement>(focusSelector);
-      if (focusTarget && typeof focusTarget.focus === 'function') {
-        window.requestAnimationFrame(() => {
-          focusTarget.focus({ preventScroll: true });
-        });
+      try {
+        const focusTarget = el.querySelector<HTMLElement>(focusSelector);
+        if (focusTarget && typeof focusTarget.focus === 'function') {
+          window.requestAnimationFrame(() => {
+            focusTarget.focus({ preventScroll: true });
+          });
+        }
+      } catch {
+        // A stale/invalid optional selector must not break section navigation.
       }
     }
   };
