@@ -1657,6 +1657,7 @@ export const realEstateModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeRealEstateIdempotencyKey(branchId, 'rent-invoicing', requireIdempotencyKey(request, body));
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', cleanText(body.lease_id, 64), branchId, 'Lease', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
