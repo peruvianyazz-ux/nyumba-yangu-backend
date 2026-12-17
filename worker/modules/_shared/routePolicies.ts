@@ -839,7 +839,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/canonical-catalog/synonyms": {"kind":"platform_admin"},
   "GET /api/v2/canonical-catalog/seller-mappings": {"kind":"business","permission":"sales.read","branchScope":"branch"},
   "POST /api/v2/canonical-catalog/seller-mappings": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
-  "GET /api/v2/canonical-catalog/moderation-queue": {"kind":"business","permission":"sales.read","branchScope":"none","allowGlobalBusinessWildcard":"any_for_admin"},
+  "GET /api/v2/canonical-catalog/moderation-queue": {"kind":"business","permission":"sales.read","branchScope":"consolidated","allowGlobalBusinessWildcard":"any_for_admin"},
   "POST /api/v2/canonical-catalog/moderation-queue/:id/resolve": {"kind":"platform_admin"},
   "GET /api/v2/canonical-catalog/listings": {"kind":"business","permission":"sales.read","branchScope":"branch"},
   "POST /api/v2/canonical-catalog/listings": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
