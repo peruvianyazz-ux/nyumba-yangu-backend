@@ -206,6 +206,7 @@ test('workflow definition IDs cannot collide across businesses', async () => {
     assert.equal((sqlite.prepare('SELECT business_id, name FROM workflow_definitions WHERE id = ?').get('workflow_shared') as {business_id:string;name:string}).business_id, 'biz_workflow_foreign_id');
     assert.equal((sqlite.prepare('SELECT name FROM workflow_definitions WHERE id = ?').get('workflow_shared') as {name:string}).name, 'Workflow workflow_shared');
 
+    assert.equal((sqlite.prepare('SELECT workflow_id FROM workflow_steps WHERE id = ?').get('step_workflow_shared') as {workflow_id:string}).workflow_id, 'workflow_shared');
     const stepCollision = await call(env, 'token_workflow_owner', 'POST', '/api/v2/workflows/definitions', {
       id: 'workflow_new', workflow_code: 'NEW_WORKFLOW', name: 'New workflow',
       entity_type: 'invoice', action_type: 'APPROVE', branch_id: 'branch_a',
