@@ -2367,6 +2367,7 @@ export const ispModule: WorkerModule = {
               cleanText(body.resolution_notes, 400) || existing.resolution_notes || null,
               nowIso,
               businessId,
+              branchId,
               existing.id
             ),
           ]);
