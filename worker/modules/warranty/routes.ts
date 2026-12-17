@@ -123,7 +123,7 @@ async function assertWarrantySkuBranchIfExists(
   if (!skuId) return;
   const row = await db
     .prepare('SELECT branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
-    .bind(businessId, branchId, skuId)
+    .bind(businessId, skuId)
     .first<{ branch_id: string | null }>()
     .catch(() => null);
   if (row && String(row.branch_id || 'main') !== branchId) {
