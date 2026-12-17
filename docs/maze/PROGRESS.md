@@ -397,8 +397,20 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 ## IN PROGRESS 04B-36 — Analytics (10 routes)
 
 - Audited all 10 Analytics handlers: aggregate/stock reads, forecasts, model registry, ingest, refresh, API-key listing/creation/revocation, and forecast calendar rules.
-- Fixed branch-restricted aggregate stock reads to filter `vendor_stock_levels` by the authenticated branch; ensured model-list requests validate an explicitly requested branch.
-- Namespaced Analytics idempotency by caller tenant, target business, branch/consolidated scope, operation, and (for revocation) key ID. This prevents cross-operation replay and platform-admin cross-business replay.
-- Added regression coverage for branch-local stock quantities, API-key/calendar cross-operation replay, and platform-admin API-key creation across target businesses.
-- Validation is pending on the latest branch head. Do not mark the 10 routes verified until the full required CI workflow passes.
-- Keep PR #21 unmerged and do not deploy.
+- Fixed branch-restricted aggregate stock reads to filter `vendor_stock_levels` by the authenticated branch; model-list requests now validate explicitly requested branch scope.
+- Namespaced Analytics idempotency by caller tenant, target business, branch/consolidated scope, operation, and (for revocation) key ID.
+- Added regression coverage for branch-local stock quantities, cross-operation replay, and platform-admin API-key creation across target businesses.
+- CI #1006 exposed two regression-test failures; corrected platform-admin target-business resolution and the branch-owner fixture. CI #1009 then exposed a helper type mismatch and a fixture role outside the staff-role union; both have been corrected.
+- Latest Analytics changes still require a fresh full CI pass. Do not mark the 10 routes verified until that passes.
+
+## IN PROGRESS 04B-37 — Pricing & Customer Analytics (7 routes)
+
+- Audited all seven route handlers: rules read/write, refresh, inputs, human decisions, decisions read, and bundles read.
+- Added consolidated-versus-branch scope resolution. Branch-only actors now see only global fallback plus their assigned branch rules, inputs, decisions, and bundles; they cannot request consolidated scope.
+- Refresh remains consolidated-only because its bounded processing pipeline reads and writes business-wide sales and commerce orders.
+- Namespaced rule, refresh, and decision idempotency by business, branch, operation, and resource identity. Permission and resource ownership checks occur before replay.
+- Branch-qualified inputs now filter SKU, promotion, contract, invoice, bundle, and decision records. Pricing changes require the SKU to belong to the selected branch; bundle creation validates every linked SKU against the same business and branch.
+- Added two-branch regression coverage for branch-local rules, SKU inputs, bundles and decisions, consolidated refresh denial, global-rule write denial, and cross-branch SKU/bundle mutation denial.
+- Validation is pending. Do not mark these routes verified or change inventory counts until the complete required CI workflow passes.
+
+No migrations/schema changes or production data changes. PR #21 remains open as a draft; do not merge or deploy.
