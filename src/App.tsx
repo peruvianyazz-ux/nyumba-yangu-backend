@@ -1403,6 +1403,11 @@ export default function App() {
               onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
               onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
               requestedSearchTab={requestedBusinessSearchTab}
+              onBusinessSearchTabHandled={(nonce) =>
+                setRequestedBusinessSearchTab((current) =>
+                  current?.nonce === nonce ? null : current
+                )
+              }
               onBusinessSearchAccessChange={setBusinessSearchAccess}
               onUpdateSessionProfile={(next) =>
                 setSession((cur) => (cur ? { ...cur, ...next } : cur))

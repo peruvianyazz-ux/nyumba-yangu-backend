@@ -398,6 +398,7 @@ interface BusinessAppProps {
   onOpenAccount: (tab?: 'account' | 'help' | 'admin') => void;
   onOpenGlobalSearch?: () => void;
   requestedSearchTab?: { tab: MazeBusinessTab; nonce: number } | null;
+  onBusinessSearchTabHandled?: (nonce: number) => void;
   onBusinessSearchAccessChange?: (access: 'business' | 'business-finance' | 'business-cashier') => void;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
 }
@@ -600,6 +601,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   onOpenAccount,
   onOpenGlobalSearch,
   requestedSearchTab,
+  onBusinessSearchTabHandled,
   onBusinessSearchAccessChange,
   onNotify,
 }) => {
@@ -1059,12 +1061,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   useEffect(() => {
     if (!requestedSearchTab) return;
-    if (isCashierLocked && requestedSearchTab.tab !== 'sales') return;
-    if (isReadOnlyFinanceRole && requestedSearchTab.tab !== 'erp' && requestedSearchTab.tab !== 'summary') {
-      return;
+    const allowedForCashier = !isCashierLocked || requestedSearchTab.tab === 'sales';
+    const allowedForFinance =
+      !isReadOnlyFinanceRole ||
+      requestedSearchTab.tab === 'erp' ||
+      requestedSearchTab.tab === 'summary';
+    if (allowedForCashier && allowedForFinance) {
+      selectTab(requestedSearchTab.tab);
     }
-    selectTab(requestedSearchTab.tab);
-  }, [requestedSearchTab?.nonce, selectTab, isCashierLocked, isReadOnlyFinanceRole]);
+    onBusinessSearchTabHandled?.(requestedSearchTab.nonce);
+  }, [
+    requestedSearchTab?.nonce,
+    requestedSearchTab?.tab,
+    selectTab,
+    isCashierLocked,
+    isReadOnlyFinanceRole,
+    onBusinessSearchTabHandled,
+  ]);
 
 
   // POS Loyalty Customer Lookup & Quick Enrollment (available to Cashiers & Managers)
