@@ -615,7 +615,9 @@ export const schoolBookshopModule: WorkerModule = {
               effective_to = excluded.effective_to,
               verification_status = excluded.verification_status,
               notes = excluded.notes,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE bookshop_policy_rules.business_id = excluded.business_id
+              AND bookshop_policy_rules.branch_id = excluded.branch_id`
           )
           .bind(
             policy.id,
@@ -1072,9 +1074,6 @@ export const schoolBookshopModule: WorkerModule = {
         throw new GuardError(409, 'COURSE_ID_SCOPE_CONFLICT', 'Course catalogue ID is already assigned to another business or branch.');
       }
       if (existingCourse) resolveBranchId(ctx, existingCourse.branch_id);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
       const title = cleanText(body.title, 140);
       const classOrCourseName = cleanText(body.class_or_course_name, 100);
       if (!title || !classOrCourseName) {
@@ -1104,6 +1103,8 @@ export const schoolBookshopModule: WorkerModule = {
       if (codeOwner && codeOwner.id !== id) {
         throw new GuardError(409, 'COURSE_CODE_CONFLICT', 'Catalogue code is already in use by another course catalogue.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
       const stmts: D1Statement[] = [
         env.DB
           .prepare(
@@ -1121,7 +1122,9 @@ export const schoolBookshopModule: WorkerModule = {
               academic_year = excluded.academic_year,
               student_headcount_est = excluded.student_headcount_est,
               notes = excluded.notes,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE bookshop_course_catalogues.business_id = excluded.business_id
+              AND bookshop_course_catalogues.branch_id = excluded.branch_id`
           )
           .bind(
             id,
@@ -1813,9 +1816,6 @@ export const schoolBookshopModule: WorkerModule = {
       requirePermission(ctx, 'sales.create', branchId);
       const idemKey = scopeBookshopIdempotencyKey('school-orders', branchId, requireIdempotencyKey(request, body));
 
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay);
-
       const schoolName = cleanText(body.school_name, 140);
       const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
       if (!schoolName || rawLines.length === 0) {
@@ -1875,6 +1875,8 @@ export const schoolBookshopModule: WorkerModule = {
           }
         }
       }));
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay);
 
       const discountMinor = Math.max(0, Math.round(Number(body.discount_minor || 0)));
       const totals = computeSchoolOrderTotals({
