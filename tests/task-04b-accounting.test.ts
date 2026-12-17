@@ -545,3 +545,104 @@ test('04B-2: accounting COA, periods, suspense, recurring and integrity routes s
     0
   );
 });
+
+
+test('04B-2: COA templates, details, roles, CSV import and export remain tenant-scoped', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  const templates = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/templates');
+  assert.equal(templates.status, 200);
+  assert.ok((templates.data.templates as Array<Record<string, unknown>>).length > 0);
+
+  for (const [token, businessId, accountName] of [
+    ['tok_a', 'biz_a', 'A Exported Account'],
+    ['tok_b', 'biz_b', 'B Exported Account'],
+  ] as const) {
+    const create = await apiJson(env, token, '/api/v2/accounting/coa', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `coa-export-${businessId}` },
+      body: {
+        account_code: '98766',
+        name: accountName,
+        account_type: 'ASSET',
+        normal_side: 'DEBIT',
+      },
+    });
+    assert.equal(create.status, 201, JSON.stringify(create.data));
+
+    const details = await apiJson(env, token, '/api/v2/accounting/coa/details');
+    assert.equal(details.status, 200);
+    assert.equal(details.data.business_id, businessId);
+    assert.ok((details.data.coa as Array<{ account_code: string }>).some((row) => row.account_code === '98766'));
+
+    const roles = await apiJson(env, token, '/api/v2/accounting/coa/system-roles', {
+      method: 'PUT',
+      headers: { 'Idempotency-Key': 'same-system-role-key' },
+      body: { roles: { cash: '1010' } },
+    });
+    assert.equal(roles.status, 200, JSON.stringify(roles.data));
+    assert.equal(roles.data.business_id, businessId);
+  }
+
+  const roleRows = sqlite.prepare(
+    'SELECT business_id, account_code FROM coa_system_roles WHERE role_key = ? ORDER BY business_id'
+  ).all('cash') as Array<{ business_id: string; account_code: string }>;
+  assert.deepEqual(roleRows.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', account_code: '1010' },
+    { business_id: 'biz_b', account_code: '1010' },
+  ]);
+
+  const bBeforeTemplate = (sqlite.prepare(
+    'SELECT COUNT(*) AS c FROM coa_accounts WHERE business_id = ?'
+  ).get('biz_b') as { c: number }).c;
+  const applyA = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/apply-template', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'apply-template-a' },
+    body: { business_type: 'retail_duka' },
+  });
+  assert.equal(applyA.status, 200, JSON.stringify(applyA.data));
+  assert.equal(applyA.data.business_id, 'biz_a');
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS c FROM coa_accounts WHERE business_id = ?')
+      .get('biz_b') as { c: number }).c,
+    bBeforeTemplate
+  );
+
+  const exportA = await workerApp.fetch(
+    new Request('https://example.workers.dev/api/v2/accounting/coa/export.csv', {
+      headers: { Authorization: 'Bearer tok_a' },
+    }),
+    env
+  );
+  const exportB = await workerApp.fetch(
+    new Request('https://example.workers.dev/api/v2/accounting/coa/export.csv', {
+      headers: { Authorization: 'Bearer tok_b' },
+    }),
+    env
+  );
+  assert.equal(exportA.status, 200);
+  assert.equal(exportB.status, 200);
+  const csvA = await exportA.text();
+  const csvB = await exportB.text();
+  assert.ok(csvA.includes('A Exported Account'));
+  assert.ok(!csvA.includes('B Exported Account'));
+  assert.ok(csvB.includes('B Exported Account'));
+  assert.ok(!csvB.includes('A Exported Account'));
+
+  const importA = await apiJson(env, 'tok_a', '/api/v2/accounting/coa/import-csv', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'coa-csv-import-a' },
+    body: { csv_text: csvA.replace('A Exported Account', 'A Imported Account') },
+  });
+  assert.equal(importA.status, 200, JSON.stringify(importA.data));
+  assert.equal(
+    (sqlite.prepare('SELECT name FROM coa_accounts WHERE business_id = ? AND account_code = ?')
+      .get('biz_a', '98766') as { name: string }).name,
+    'A Imported Account'
+  );
+  assert.equal(
+    (sqlite.prepare('SELECT name FROM coa_accounts WHERE business_id = ? AND account_code = ?')
+      .get('biz_b', '98766') as { name: string }).name,
+    'B Exported Account'
+  );
+});
