@@ -631,12 +631,12 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   assert.equal(foreignRollOrder.status, 404);
   const foreignLinenStatus = await apiCall(env, tokenA, 'POST',
     '/api/v2/home-kitchen-furniture/custom-orders/' + branchBLinenOrderId + '/status?branch_id=main',
-    { status: 'IN_PROGRESS' },
+    { status: 'CUTTING' },
     'idem_hlkf_foreign_linen_status');
   assert.equal(foreignLinenStatus.status, 404);
   const branchBLinenStatus = await apiCall(env, tokenA, 'POST',
     '/api/v2/home-kitchen-furniture/custom-orders/' + branchBLinenOrderId + '/status?branch_id=branch_b',
-    { status: 'IN_PROGRESS' },
+    { status: 'CUTTING' },
     'idem_hlkf_branch_linen_status');
   assert.equal(branchBLinenStatus.status, 200);
 
