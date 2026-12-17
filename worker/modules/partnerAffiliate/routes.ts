@@ -912,16 +912,19 @@ export const partnerAffiliateModule: WorkerModule = {
       }
 
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('postback', branchId, rawIdemKey);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
-      if (replay) return jsonResponse(replay, 200);
-
       const externalOrderId = cleanText(body.external_order_id, 96);
       if (!externalOrderId) {
         throw new GuardError(400, 'MISSING_ORDER_ID', 'external_order_id is required.');
       }
 
       const eventType = String(body.event_type || body.status || 'APPROVED').trim().toUpperCase();
+      const idemKey = scopePartnerIdempotencyKey(
+        `postback:${partnerRow!.id}:${externalOrderId}:${eventType}`,
+        branchId,
+        rawIdemKey
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
+      if (replay) return jsonResponse(replay, 200);
       if (eventType === 'CANCELLED' || eventType === 'RETURNED' || eventType === 'REVERSED') {
         const existingConv = await env.DB.prepare(
           'SELECT id FROM partner_conversions WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND external_order_id = ? LIMIT 1'
