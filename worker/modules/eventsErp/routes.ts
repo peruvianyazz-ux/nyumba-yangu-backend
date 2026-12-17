@@ -628,11 +628,11 @@ export const eventsErpModule: WorkerModule = {
         env.DB.prepare(
           `SELECT id, name, code AS branch_code
            FROM branches
-           WHERE business_id = ? AND active = 1
+           WHERE business_id = ? AND active = 1${branchId ? ' AND id = ?' : ''}
            ORDER BY is_default DESC, name ASC
            LIMIT 30`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<{ id: string; name: string; branch_code?: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; name: string; branch_code?: string }> })),
         env.DB.prepare(
