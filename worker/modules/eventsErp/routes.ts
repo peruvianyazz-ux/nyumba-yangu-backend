@@ -80,6 +80,113 @@ function handleDomainError(err: unknown): never {
   rethrowDomainError(err);
 }
 
+const EVENTS_BRANCH_TABLES = new Set([
+  'event_policy_rules', 'erp_events', 'event_ticket_categories', 'event_ticket_orders',
+  'event_qr_tickets', 'event_guests', 'event_sponsors', 'event_vendors',
+  'event_budget_lines', 'event_expenses', 'event_refunds', 'event_promo_campaigns',
+]);
+
+const EVENTS_PARENT_LINKS: Record<string, Array<[string, string, string]>> = {
+  event_ticket_categories: [['erp_events', 'event_id', 'Event']],
+  event_ticket_orders: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_ticket_categories', 'category_id', 'Ticket category'],
+    ['event_promo_campaigns', 'promo_campaign_id', 'Promotion campaign'],
+  ],
+  event_qr_tickets: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_ticket_categories', 'category_id', 'Ticket category'],
+    ['event_ticket_orders', 'order_id', 'Ticket order'],
+  ],
+  event_guests: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_qr_tickets', 'ticket_id', 'QR ticket'],
+  ],
+  event_sponsors: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_promo_campaigns', 'promo_campaign_id', 'Promotion campaign'],
+  ],
+  event_vendors: [['erp_events', 'event_id', 'Event']],
+  event_budget_lines: [['erp_events', 'event_id', 'Event']],
+  event_expenses: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_budget_lines', 'budget_line_id', 'Budget line'],
+    ['event_vendors', 'vendor_id', 'Vendor'],
+  ],
+  event_refunds: [
+    ['erp_events', 'event_id', 'Event'],
+    ['event_ticket_orders', 'order_id', 'Ticket order'],
+    ['event_qr_tickets', 'ticket_id', 'QR ticket'],
+  ],
+  event_promo_campaigns: [['erp_events', 'event_id', 'Event']],
+};
+
+async function assertEventsResourceBranch(
+  db: Env['DB'],
+  businessId: string,
+  table: string,
+  resourceId: string | null | undefined,
+  branchId: string,
+  label: string,
+  visited = new Set<string>(),
+  mustExist = false
+): Promise<void> {
+  if (!resourceId) return;
+  if (!EVENTS_BRANCH_TABLES.has(table)) {
+    throw new GuardError(500, 'INVALID_RESOURCE_TABLE', 'Unsupported Events ERP resource table.');
+  }
+  const visitKey = `${table}:${resourceId}`;
+  if (visited.has(visitKey)) return;
+  visited.add(visitKey);
+  const row = await db
+    .prepare(`SELECT * FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<Record<string, unknown>>();
+  if (!row) {
+    if (mustExist) throw new GuardError(404, 'RESOURCE_NOT_FOUND', `${label} not found.`);
+    return;
+  }
+  if (String(row.branch_id || 'main') !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', `${label} belongs to another branch.`);
+  }
+  for (const [parentTable, parentColumn, parentLabel] of EVENTS_PARENT_LINKS[table] || []) {
+    const parentId = typeof row[parentColumn] === 'string' ? String(row[parentColumn]) : '';
+    if (parentId) {
+      await assertEventsResourceBranch(
+        db, businessId, parentTable, parentId, branchId, parentLabel, visited, true
+      );
+    }
+  }
+}
+
+function resolveEventsBranchId(
+  ctx: Parameters<typeof resolveBranchId>[0],
+  storedBranchId: string,
+  requestedBranchId?: unknown
+): string {
+  const resolved = resolveBranchId(ctx, requestedBranchId || storedBranchId);
+  if (resolved !== storedBranchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'Event resource belongs to another branch.');
+  }
+  return resolved;
+}
+
+function scopeEventsIdempotencyKey(branchId: string, operation: string, key: string): string {
+  return `events-erp:${branchId}:${operation}:${key}`;
+}
+
+async function assertConsumerEventOwnership(
+  db: Env['DB'],
+  ownerUid: string,
+  consumerEventId: string | null | undefined
+): Promise<void> {
+  if (!consumerEventId) return;
+  const row = await db.prepare('SELECT id FROM events WHERE owner_uid = ? AND id = ? LIMIT 1')
+    .bind(ownerUid, consumerEventId)
+    .first<{ id: string }>();
+  if (!row) throw new GuardError(404, 'CONSUMER_EVENT_NOT_FOUND', 'Linked consumer event not found.');
+}
+
 const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set(['cash', 'mpesa', 'bank', 'credit']);
 function parsePaymentMethod(val: unknown, fallback: EventPaymentMethod = 'mpesa'): EventPaymentMethod {
   const s = String(val || fallback).trim().toLowerCase();
@@ -148,18 +255,19 @@ async function ensureEventCoaAccounts(db: Env['DB'], businessId: string): Promis
 async function ensureEventPolicySeeds(
   db: Env['DB'],
   businessId: string,
-  actorUid: string
+  actorUid: string,
+  branchId?: string
 ): Promise<EventPolicyRuleRecord[]> {
   const existing = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, text_value, unit,
               effective_from, effective_to, verification_status, notes, created_by, created_at, updated_at
        FROM event_policy_rules
-       WHERE business_id = ?
+       WHERE business_id = ?${branchId ? " AND branch_id IN (?, 'main')" : ''}
        ORDER BY effective_from DESC
        LIMIT 60`
     )
-    .bind(businessId)
+    .bind(...(branchId ? [businessId, branchId] : [businessId]))
     .all<EventPolicyRuleRecord>()
     .catch(() => ({ results: [] as EventPolicyRuleRecord[] }));
 
@@ -200,7 +308,7 @@ async function ensureEventPolicySeeds(
        ORDER BY effective_from DESC
        LIMIT 60`
     )
-    .bind(businessId)
+    .bind(...(branchId ? [businessId, branchId] : [businessId]))
     .all<EventPolicyRuleRecord>()
     .catch(() => ({ results: [] as EventPolicyRuleRecord[] }));
   return reloaded.results || [];
@@ -219,9 +327,9 @@ async function loadTaxRules(db: Env['DB']): Promise<TaxRateRuleRow[]> {
   return res.results || [];
 }
 
-async function loadEventsPolicyAndTax(db: Env['DB'], businessId: string, actorUid: string) {
+async function loadEventsPolicyAndTax(db: Env['DB'], businessId: string, actorUid: string, branchId?: string) {
   const [policies, taxRules] = await Promise.all([
-    ensureEventPolicySeeds(db, businessId, actorUid),
+    ensureEventPolicySeeds(db, businessId, actorUid, branchId),
     loadTaxRules(db),
   ]);
   return { policies, taxRules };
@@ -241,9 +349,9 @@ async function syncConsumerEventMetrics(
 ): Promise<void> {
   const evt = await db
     .prepare(
-      'SELECT id, consumer_event_id, capacity, budget_minor FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+      'SELECT id, consumer_event_id, capacity, budget_minor, branch_id FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
     )
-    .bind(businessId, eventId)
+    .bind(businessId, eventId, evt.branch_id)
     .first<{
       id: string;
       consumer_event_id: string | null;
@@ -261,9 +369,9 @@ async function syncConsumerEventMetrics(
            COALESCE(SUM(sold_count), 0) AS total_sold,
            MIN(CASE WHEN active = 1 THEN price_minor END) AS min_price_minor
          FROM event_ticket_categories
-         WHERE business_id = ? AND event_id = ?`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ?`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ active_cap: number; total_sold: number; min_price_minor: number | null }>()
       .catch(() => null),
     db
@@ -272,36 +380,36 @@ async function syncConsumerEventMetrics(
            COALESCE(SUM(net_minor), 0) AS total_net,
            COALESCE(SUM(CASE WHEN vendor_id IS NOT NULL AND vendor_id != '' THEN net_minor ELSE 0 END), 0) AS vendor_expensed
          FROM event_expenses
-         WHERE business_id = ? AND event_id = ? AND status != 'VOID'`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ? AND status != 'VOID'`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ total_net: number; vendor_expensed: number }>()
       .catch(() => null),
     db
       .prepare(
         `SELECT COALESCE(SUM(contracted_minor), 0) AS contracted
          FROM event_vendors
-         WHERE business_id = ? AND event_id = ?`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ?`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ contracted: number }>()
       .catch(() => null),
     db
       .prepare(
         `SELECT COALESCE(SUM(spend_minor + CASE WHEN boost_status = 'FEATURED' THEN boost_fee_minor ELSE 0 END), 0) AS total_spend
          FROM event_promo_campaigns
-         WHERE business_id = ? AND event_id = ?`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ?`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ total_spend: number }>()
       .catch(() => null),
     db
       .prepare(
         `SELECT COUNT(*) AS cnt
          FROM event_ticket_orders
-         WHERE business_id = ? AND event_id = ?`
+         WHERE business_id = ? AND event_id = ? AND branch_id = ?`
       )
-      .bind(businessId, eventId)
+      .bind(businessId, eventId, evt.branch_id)
       .first<{ cnt: number }>()
       .catch(() => null),
   ]);
