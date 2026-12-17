@@ -922,7 +922,7 @@ export async function ingestPartnerFeed(opts: {
            last_feed_status = ?,
            last_feed_error = ?,
            updated_at = ?
-       WHERE id = ? AND business_id = ?`
+       WHERE id = ? AND business_id = ? AND branch_id = ?`
     ).bind(
       nowIso,
       runStatus,
@@ -1174,6 +1174,9 @@ export async function createSignedPartnerClick(opts: {
   nowIso?: string;
 }): Promise<{ click: PartnerClickRecord; tracking_path: string }> {
   const { env, businessId, branchId, partner } = opts;
+  if (String(partner.branch_id || 'main') !== branchId) {
+    throw new GuardError(409, 'PARTNER_BRANCH_MISMATCH', 'Partner belongs to a different branch.');
+  }
   const nowIso = opts.nowIso || new Date().toISOString();
   const { config } = await loadEffectivePartnerConfig(env.DB, businessId, branchId, nowIso.slice(0, 10));
   const retentionDays = Math.max(
@@ -1315,6 +1318,9 @@ export async function recordAndAccrueConversion(opts: {
   idempotencyKey: string;
 }): Promise<{ conversion: PartnerConversionRecord; deduplicated: boolean }> {
   const { env, businessId, branchId, partner } = opts;
+  if (String(partner.branch_id || 'main') !== branchId) {
+    throw new GuardError(409, 'PARTNER_BRANCH_MISMATCH', 'Partner belongs to a different branch.');
+  }
   const convertedAt = opts.convertedAtIso || new Date().toISOString();
   const entryDate = convertedAt.slice(0, 10);
   const nowIso = new Date().toISOString();
@@ -1333,11 +1339,11 @@ export async function recordAndAccrueConversion(opts: {
     loadEffectivePartnerConfig(env.DB, businessId, branchId, entryDate),
     env.DB.prepare(
       `SELECT * FROM partner_commission_schedules
-       WHERE business_id = ? AND partner_id = ? AND active = 1
+       WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND active = 1
        ORDER BY priority ASC, effective_from DESC
        LIMIT 60`
     )
-      .bind(businessId, partner.id)
+      .bind(businessId, partner.id, branchId)
       .all<PartnerCommissionScheduleRecord>()
       .catch(() => ({ results: [] as PartnerCommissionScheduleRecord[] })),
     env.DB.prepare('SELECT id, tax_ty_cd, rate_bps, effective_from, effective_to, verification_status FROM tax_rate_rules ORDER BY effective_from DESC LIMIT 20')
@@ -1345,11 +1351,11 @@ export async function recordAndAccrueConversion(opts: {
       .catch(() => ({ results: [] as TaxRateRuleRow[] })),
     env.DB.prepare(
       `SELECT * FROM partner_clicks
-       WHERE business_id = ? AND partner_id = ?
+       WHERE business_id = ? AND partner_id = ? AND branch_id = ?
        ORDER BY clicked_at DESC
        LIMIT 80`
     )
-      .bind(businessId, partner.id)
+      .bind(businessId, partner.id, branchId)
       .all<PartnerClickRecord>()
       .catch(() => ({ results: [] as PartnerClickRecord[] })),
   ]);
@@ -1521,9 +1527,9 @@ export async function reversePartnerConversionRecord(opts: {
   const entryDate = nowIso.slice(0, 10);
 
   const existing = await env.DB.prepare(
-    'SELECT * FROM partner_conversions WHERE id = ? AND business_id = ? LIMIT 1'
+    'SELECT * FROM partner_conversions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
   )
-    .bind(opts.conversionId, businessId)
+    .bind(opts.conversionId, businessId, branchId)
     .first<PartnerConversionRecord>();
   if (!existing) {
     throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
@@ -1533,6 +1539,9 @@ export async function reversePartnerConversionRecord(opts: {
   }
 
   const partner = await getPartnerByIdScoped(env.DB, businessId, existing.partner_id);
+  if (String(partner.branch_id || 'main') !== branchId) {
+    throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
+  }
   const revCalc = computePartnerConversionReversal({
     conversion: existing,
     reverseCommissionMinor: opts.reverseCommissionMinor,
@@ -1585,7 +1594,8 @@ export async function reversePartnerConversionRecord(opts: {
     nowIso,
     nowIso,
     existing.id,
-    businessId
+    businessId,
+    branchId
   );
 
   let revJournalId: string | null = existing.reversal_journal_id;
