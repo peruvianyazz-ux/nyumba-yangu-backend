@@ -58,13 +58,12 @@ function flushFrame(frames: FrameRequestCallback[]): void {
 }
 
 test('scrollToTarget waits for conditional content, scrolls smoothly, and focuses without a second scroll', () => {
+  const target = {} as FakeTarget;
   const focusable = {
     focus: (opts?: FocusOptions) => { target.focusOptions = opts; },
   } as unknown as HTMLElement;
-  const target = {
-    scrollIntoView: (opts?: ScrollIntoViewOptions) => { target.scrollOptions = opts; },
-    querySelector: () => focusable,
-  } as FakeTarget;
+  target.scrollIntoView = (opts?: ScrollIntoViewOptions) => { target.scrollOptions = opts; };
+  target.querySelector = () => focusable;
 
   withFakeDom({ target }, (frames) => {
     scrollToTarget('erp-workspace-stage', 'input', { block: 'center' });
@@ -80,10 +79,9 @@ test('scrollToTarget waits for conditional content, scrolls smoothly, and focuse
 });
 
 test('scrollToTarget respects reduced motion and tolerates missing or throwing matchMedia', () => {
-  const target = {
-    scrollIntoView: (opts?: ScrollIntoViewOptions) => { target.scrollOptions = opts; },
-    querySelector: () => null,
-  } as FakeTarget;
+  const target = {} as FakeTarget;
+  target.scrollIntoView = (opts?: ScrollIntoViewOptions) => { target.scrollOptions = opts; };
+  target.querySelector = () => null;
 
   for (const opts of [{ reducedMotion: true }, { matchMediaThrows: true }, { matchMediaMissing: true }]) {
     withFakeDom({ ...opts, target }, (frames) => {
@@ -111,10 +109,9 @@ test('scrollToTarget stops retrying after the configured maximum number of looku
 });
 
 test('scrollToTarget clamps retry attempts and ignores an invalid focus selector', () => {
-  const target = {
-    scrollIntoView: () => { target.scrollOptions = {}; },
-    querySelector: () => { throw new Error('Invalid selector'); },
-  } as FakeTarget;
+  const target = {} as FakeTarget;
+  target.scrollIntoView = () => { target.scrollOptions = {}; };
+  target.querySelector = () => { throw new Error('Invalid selector'); };
 
   withFakeDom({ target }, (frames, lookupCount) => {
     assert.doesNotThrow(() => scrollToTarget('section', '[', { maxAttempts: 0 }));
