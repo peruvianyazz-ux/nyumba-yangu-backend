@@ -2041,7 +2041,33 @@ export const eventsErpModule: WorkerModule = {
       const branchId = resolveEventsBranchId(ctx, storedBranchId, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
       await assertEventsResourceBranch(env.DB, businessId, 'erp_events', params.id, branchId, 'Event', new Set(), true);
-      
+      const preflightEvent = await env.DB.prepare(
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, branchId, params.id).first<ErpEventRecord>();
+      if (!preflightEvent) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+      const [preflightOrderSchedules, preflightSponsorSchedules] = await Promise.all([
+        env.DB.prepare(
+          'SELECT id, schedule_id FROM event_ticket_orders WHERE business_id = ? AND branch_id = ? AND event_id = ? AND deferred_status = \'DEFERRED\' AND schedule_id IS NOT NULL LIMIT 200'
+        ).bind(businessId, branchId, params.id).all<{ id: string; schedule_id: string }>(),
+        env.DB.prepare(
+          'SELECT id, schedule_id FROM event_sponsors WHERE business_id = ? AND branch_id = ? AND event_id = ? AND schedule_id IS NOT NULL AND payment_status != \'CANCELLED\' LIMIT 50'
+        ).bind(businessId, branchId, params.id).all<{ id: string; schedule_id: string }>(),
+      ]);
+      for (const row of preflightOrderSchedules.results || []) {
+        await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_orders', row.id, branchId, 'Ticket order', new Set(), true);
+        const schedule = await env.DB.prepare(
+          'SELECT id FROM accounting_schedules WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, row.schedule_id).first<{ id: string }>();
+        if (!schedule) throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Deferred revenue schedule not found in this branch.');
+      }
+      for (const row of preflightSponsorSchedules.results || []) {
+        await assertEventsResourceBranch(env.DB, businessId, 'event_sponsors', row.id, branchId, 'Sponsor', new Set(), true);
+        const schedule = await env.DB.prepare(
+          'SELECT id FROM accounting_schedules WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, row.schedule_id).first<{ id: string }>();
+        if (!schedule) throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Deferred revenue schedule not found in this branch.');
+      }
+
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'recognize-revenue', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
