@@ -1915,8 +1915,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('kitchen-breakage', branchId, idempotencyKey);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
       const setId = cleanText(body.set_id, 64);
       if (setId) {
         const setRow = await env.DB.prepare(
@@ -1924,6 +1922,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         ).bind(businessId, setId, branchId).first<{ id: string }>();
         if (!setRow) throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
       }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const logNo = cleanText(body.log_no, 48) || genCode('BRK');
       if (body.log_no) {
         const existingLog = await env.DB.prepare(
@@ -2165,8 +2165,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('furniture-order', branchId, idempotencyKey);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
       const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
@@ -2223,6 +2221,21 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const orderId = nextId('furn');
       const orderNo = cleanText(body.order_no, 48) || genCode('FRN');
+      const finishedSkuId = cleanText(body.finished_sku_id, 64) || `sku_${orderId}`;
+      const nowIso = new Date().toISOString();
+      const legalEntityId = resolveLegalEntityId(ctx, branchId);
+      const stmts: D1Statement[] = [];
+
+      // Prepare BOM + Production Order + Project Job Costing linkage
+      let bomId = cleanText(body.bom_id, 64);
+      if (bomId) {
+        const existingBom = await env.DB.prepare(
+          'SELECT id FROM bill_of_materials WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+        ).bind(businessId, bomId, branchId).first<{ id: string }>();
+        if (!existingBom) throw new GuardError(404, 'BOM_NOT_FOUND', 'Bill of materials not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       if (body.order_no) {
         const existingOrder = await env.DB.prepare(
           'SELECT id, branch_id FROM furniture_custom_orders WHERE business_id = ? AND order_no = ? LIMIT 1'
@@ -2233,19 +2246,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             : 'Furniture order number is already in use by another branch.');
         }
       }
-      if (bomId) {
-        const existingBom = await env.DB.prepare(
-          'SELECT id FROM bill_of_materials WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
-        ).bind(businessId, bomId, branchId).first<{ id: string }>();
-        if (!existingBom) throw new GuardError(404, 'BOM_NOT_FOUND', 'Bill of materials not found in this branch.');
-      }
-      const finishedSkuId = cleanText(body.finished_sku_id, 64) || `sku_${orderId}`;
-      const nowIso = new Date().toISOString();
-      const legalEntityId = resolveLegalEntityId(ctx, branchId);
-      const stmts: D1Statement[] = [];
-
-      // Prepare BOM + Production Order + Project Job Costing linkage
-      let bomId = cleanText(body.bom_id, 64);
       let prodOrderId: string | null = null;
       const projectId = nextId('proj');
       const projectCode = `PRJ-${orderNo}`;
