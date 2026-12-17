@@ -50,6 +50,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
@@ -629,30 +630,34 @@ export const foodModule: WorkerModule = {
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
-      await ensureFoodDefaultsSeeded(env.DB, businessId, actorUid);
+      if (resolveConsolidatedOrBranchScope(ctx, undefined) === '__consolidated__') {
+        await ensureFoodDefaultsSeeded(env.DB, businessId, actorUid);
+      }
 
       const bootstrapStmts = [
         env.DB.prepare(
-          'SELECT * FROM food_policy_rules WHERE business_id = ? ORDER BY rule_key ASC, effective_from DESC LIMIT 50'
-        ).bind(businessId),
+          'SELECT * FROM food_policy_rules WHERE business_id = ? AND (branch_id = ? OR branch_id = \'*\') ORDER BY rule_key ASC, effective_from DESC LIMIT 50'
+        ).bind(businessId, branchId),
         env.DB.prepare(
-          'SELECT * FROM food_tax_rules WHERE business_id = ? ORDER BY tax_code ASC, effective_from DESC LIMIT 40'
-        ).bind(businessId),
+          'SELECT * FROM food_tax_rules WHERE business_id = ? AND (branch_id = ? OR branch_id = \'*\') ORDER BY tax_code ASC, effective_from DESC LIMIT 40'
+        ).bind(businessId, branchId),
         env.DB.prepare(
-          'SELECT * FROM food_recipes WHERE business_id = ? AND active = 1 ORDER BY dish_name ASC LIMIT 120'
-        ).bind(businessId),
+          'SELECT * FROM food_recipes WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY dish_name ASC LIMIT 120'
+        ).bind(businessId, branchId),
         env.DB.prepare(
-          'SELECT * FROM food_recipe_ingredients WHERE business_id = ? ORDER BY line_no ASC LIMIT 500'
-        ).bind(businessId),
+          `SELECT i.* FROM food_recipe_ingredients i
+           INNER JOIN food_recipes r ON r.business_id = i.business_id AND r.id = i.recipe_id
+           WHERE i.business_id = ? AND r.branch_id = ? ORDER BY i.line_no ASC LIMIT 500`
+        ).bind(businessId, branchId),
         env.DB.prepare(
-          'SELECT * FROM food_modifiers WHERE business_id = ? AND active = 1 ORDER BY group_name ASC, modifier_name ASC LIMIT 120'
-        ).bind(businessId),
+          'SELECT * FROM food_modifiers WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY group_name ASC, modifier_name ASC LIMIT 120'
+        ).bind(businessId, branchId),
         env.DB.prepare(
-          'SELECT * FROM food_combos WHERE business_id = ? AND active = 1 ORDER BY name ASC LIMIT 60'
-        ).bind(businessId),
-        env.DB.prepare('SELECT * FROM food_combo_items WHERE business_id = ? LIMIT 250').bind(
-          businessId
-        ),
+          'SELECT * FROM food_combos WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY name ASC LIMIT 60'
+        ).bind(businessId, branchId),
+        env.DB.prepare(`SELECT i.* FROM food_combo_items i
+           INNER JOIN food_combos c ON c.business_id = i.business_id AND c.id = i.combo_id
+           WHERE i.business_id = ? AND c.branch_id = ? LIMIT 250`).bind(businessId, branchId),
         env.DB.prepare(
           'SELECT * FROM food_tables WHERE business_id = ? AND branch_id = ? AND active = 1 ORDER BY table_code ASC LIMIT 80'
         ).bind(businessId, branchId),
@@ -871,8 +876,9 @@ export const foodModule: WorkerModule = {
       requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = cleanText(body.branch_id, 48) || '*';
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const policyScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+      const branchId = policyScope === '__consolidated__' ? '*' : policyScope;
+      const idempotencyKey = `${branchId}:food:policies:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -947,8 +953,9 @@ export const foodModule: WorkerModule = {
       requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = cleanText(body.branch_id, 48) || '*';
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const policyScope = resolveConsolidatedOrBranchScope(ctx, body.branch_id, { allowStar: true });
+      const branchId = policyScope === '__consolidated__' ? '*' : policyScope;
+      const idempotencyKey = `${branchId}:food:tax-rules:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
