@@ -95,15 +95,13 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
 
   const sectionTitle =
     heading ||
-    (slot === 'hero_banner'
-      ? 'Sponsored Campaigns'
-      : slot === 'featured_store_row'
-        ? 'Featured Kenyan Stores'
-        : slot === 'featured_event_slot'
-          ? 'Promoted Events'
-          : slot === 'geo_spotlight'
-            ? 'Nearby Local Promotions'
-            : 'Sponsored Offers');
+    (slot === 'featured_store_row'
+      ? 'Featured Kenyan Stores'
+      : slot === 'featured_event_slot'
+        ? 'Promoted Events'
+        : slot === 'geo_spotlight'
+          ? 'Nearby Local Promotions'
+          : 'Sponsored Offers');
 
   const handleCardClick = (item: SponsoredSlotItem) => {
     logAdClick({
@@ -145,11 +143,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
       </div>
 
       <div
-        className={
-          slot === 'hero_banner'
-            ? 'grid grid-cols-1 md:grid-cols-2 gap-3'
-            : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5'
-        }
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
       >
         {items.map((item) => {
           const hasPromoPrice =
@@ -183,7 +177,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
                   )}
                 </div>
 
-                {item.creative_image_url && slot === 'hero_banner' && (
+                {item.creative_image_url && (
                   <img
                     src={item.creative_image_url}
                     alt={item.creative_title}
