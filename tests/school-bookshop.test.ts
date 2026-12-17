@@ -316,6 +316,15 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     sqlite.prepare(`UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main'
       WHERE business_id = ? AND staff_id IN (?, ?)`).run('biz_school_authz', 'stf_school_main', 'stf_school_accountant');
 
+    const staffBootstrap = await apiCall(env, 'tok_school_authz', 'GET',
+      '/api/v2/school-bookshop/bootstrap?branch_id=main', undefined,
+      { staffId: 'stf_school_main', staffRole: 'manager' });
+    assert.equal(staffBootstrap.status, 200);
+    const staffMainAdjustment = await apiCall(env, 'tok_school_authz', 'POST',
+      `/api/v2/school-bookshop/stationery/${mainItemId}/adjust`,
+      { delta_qty: 1 }, { idemKey: 'staff-main-adjustment', staffId: 'stf_school_main', staffRole: 'manager' });
+    assert.equal(staffMainAdjustment.status, 200);
+
     const foreignIsbnEntry = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/isbn/entry', {
       id: 'isbn_shared_school', stock_qty: 100,
     }, { idemKey: 'branch-isbn-entry', staffId: 'stf_school_main', staffRole: 'manager' });
