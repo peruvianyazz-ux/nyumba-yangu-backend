@@ -436,6 +436,64 @@ test('remaining Hardware routes reject foreign-branch BOQ, quotation, delivery, 
   }
 });
 
+test('Hardware commercial workflows remain available within the authorized branch', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedHardwareBusiness(sqlite, 'biz_hw_positive', 'token_hw_positive');
+    seedBranchManager(sqlite, 'biz_hw_positive', 'staff_hw_positive');
+    seedProject(sqlite, 'biz_hw_positive', 'project_main', 'main');
+    seedContractor(sqlite, 'biz_hw_positive', 'contractor_main', 'main');
+    seedSupplierQuote(sqlite, 'biz_hw_positive', 'supplier_quote_main', 'main');
+    seedApSupplier(sqlite, 'biz_hw_positive', 'ap_supplier_main', 'main');
+
+    const boq = await call(env, 'token_hw_positive', 'POST', '/api/v2/hardware/boqs', {
+      branch_id: 'main',
+      project_id: 'project_main',
+      project_name: 'Authorized project',
+      contractor_id: 'contractor_main',
+      lines: [{ item_name: 'Roofing panel', qty: 2, unit_cost_minor: 500, unit_price_minor: 800 }],
+      idempotency_key: 'positive-boq-main',
+    }, 'staff_hw_positive');
+    assert.equal(boq.status, 201);
+
+    const quote = await call(env, 'token_hw_positive', 'POST', `/api/v2/hardware/boqs/${boq.data.boq_id}/create-quotation`, {
+      branch_id: 'main',
+      idempotency_key: 'positive-quote-main',
+    }, 'staff_hw_positive');
+    assert.equal(quote.status, 201);
+
+    const delivery = await call(env, 'token_hw_positive', 'POST', '/api/v2/hardware/deliveries', {
+      branch_id: 'main',
+      project_id: 'project_main',
+      contractor_id: 'contractor_main',
+      quotation_id: quote.data.quotation_id,
+      site_address: 'Authorized project site',
+      idempotency_key: 'positive-delivery-main',
+    }, 'staff_hw_positive');
+    assert.equal(delivery.status, 201);
+
+    const status = await call(env, 'token_hw_positive', 'POST', `/api/v2/hardware/deliveries/${delivery.data.id}/status`, {
+      branch_id: 'main',
+      status: 'IN_TRANSIT',
+      idempotency_key: 'positive-delivery-status-main',
+    }, 'staff_hw_positive');
+    assert.equal(status.status, 200);
+    assert.equal(status.data.status, 'IN_TRANSIT');
+
+    const supplierQuote = await call(env, 'token_hw_positive', 'POST', '/api/v2/hardware/supplier-quotes', {
+      branch_id: 'main',
+      supplier_id: 'ap_supplier_main',
+      item_name: 'Roofing panel',
+      supplier_name: 'Authorized supplier',
+      quoted_price_minor: 700,
+      idempotency_key: 'positive-supplier-quote-main',
+    }, 'staff_hw_positive');
+    assert.equal(supplierQuote.status, 201);
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('Hardware delivery creation rejects foreign-branch resources stored on otherwise branch-owned links', async () => {
   const { sqlite, env } = setup();
   try {
