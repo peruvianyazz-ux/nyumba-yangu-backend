@@ -543,8 +543,10 @@ export const salonModule: WorkerModule = {
       requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      const idempotencyKey = scopeSalonIdempotencyKey('policies', branchId, requireIdempotencyKey(request, body));
+      const id = cleanText(body.id, 64) || nextId('spr');
+      await assertSalonResourceBranch(env.DB, 'salon_policy_rules', businessId, id, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -554,7 +556,6 @@ export const salonModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_RULE_KEY', 'Unsupported salon policy rule_key.');
       }
       const nowIso = new Date().toISOString();
-      const id = cleanText(body.id, 64) || nextId('spr');
       const verificationStatus: SalonVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const policy: SalonPolicyRuleRecord = {
@@ -623,8 +624,10 @@ export const salonModule: WorkerModule = {
       requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      const idempotencyKey = scopeSalonIdempotencyKey('tax-rules', branchId, requireIdempotencyKey(request, body));
+      const taxRuleId = cleanText(body.id, 64) || nextId('str');
+      await assertSalonResourceBranch(env.DB, 'salon_tax_rules', businessId, taxRuleId, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -642,7 +645,7 @@ export const salonModule: WorkerModule = {
       const verificationStatus: SalonVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const taxRule: SalonTaxRuleRecord = {
-        id: cleanText(body.id, 64) || nextId('str'),
+        id: taxRuleId,
         business_id: businessId,
         branch_id: branchId,
         tax_code: taxCode,
@@ -711,7 +714,9 @@ export const salonModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const serviceId = cleanText(body.id, 64) || nextId('ssrv');
+      const idempotencyKey = scopeSalonIdempotencyKey('services', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_services', businessId, serviceId, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -741,7 +746,6 @@ export const salonModule: WorkerModule = {
 
       const stdConsumableCostMinor = computeServiceConsumableCostMinor(consumables);
       const nowIso = new Date().toISOString();
-      const serviceId = cleanText(body.id, 64) || nextId('ssrv');
       const serviceCode = cleanText(body.service_code, 32) || genSalonNo('SRV');
       const verificationStatus: SalonVerificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
