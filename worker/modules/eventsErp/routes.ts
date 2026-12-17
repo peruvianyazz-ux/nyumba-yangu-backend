@@ -632,7 +632,7 @@ export const eventsErpModule: WorkerModule = {
            ORDER BY is_default DESC, name ASC
            LIMIT 30`
         )
-          .bind(...scopedArgs)
+          .bind(businessId)
           .all<{ id: string; name: string; branch_code?: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; name: string; branch_code?: string }> })),
         env.DB.prepare(
