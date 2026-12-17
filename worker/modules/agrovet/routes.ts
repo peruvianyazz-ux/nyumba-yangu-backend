@@ -247,7 +247,8 @@ function parseOptionalInt(val: unknown): number | null {
 
 async function ensureAgrovetCoaAndPolicySeeds(
   db: Env['DB'],
-  businessId: string
+  businessId: string,
+  branchId: string
 ): Promise<void> {
   const nowIso = new Date().toISOString();
   const accts: Array<[string, string, string, string, string, string]> = [
@@ -329,26 +330,29 @@ async function ensureAgrovetCoaAndPolicySeeds(
     ],
   ];
 
-  for (const [key, valInt, textVal, note] of policySeeds) {
-    stmts.push(
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO agrovet_policy_rules (
-            id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
-            effective_to, verification_status, active, notes, updated_by, created_at, updated_at
-          ) VALUES (?, ?, 'main', ?, ?, ?, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, ?, 'system_seed', ?, ?)`
-        )
-        .bind(
-          `agpol_${key.toLowerCase()}_${businessId}`,
-          businessId,
-          key,
-          valInt,
-          textVal,
-          note,
-          nowIso,
-          nowIso
-        )
-    );
+  if (branchId === 'main') {
+    for (const [key, valInt, textVal, note] of policySeeds) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO agrovet_policy_rules (
+              id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
+              effective_to, verification_status, active, notes, updated_by, created_at, updated_at
+            ) VALUES (?, ?, 'main', ?, ?, ?, '2025-01-01', NULL, 'NEEDS_VERIFICATION', 1, ?, 'system_seed', ?, ?)`
+          )
+          .bind(
+            `agpol_${key.toLowerCase()}_${businessId}`,
+            businessId,
+            key,
+            valInt,
+            textVal,
+            note,
+            nowIso,
+            nowIso
+          )
+      );
+    }
+  
   }
 
   await runBatches(db, stmts);
@@ -356,18 +360,19 @@ async function ensureAgrovetCoaAndPolicySeeds(
 
 async function loadAgrovetPolicyRules(
   db: Env['DB'],
-  businessId: string
+  businessId: string,
+  branchId: string
 ): Promise<AgrovetPolicyRuleRecord[]> {
   const res = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
               effective_to, verification_status, active, notes, updated_by, created_at, updated_at
        FROM agrovet_policy_rules
-       WHERE business_id IN (?, '*')
+       WHERE business_id IN (?, '*') AND branch_id IN (?, 'main', '*')
        ORDER BY effective_from DESC
        LIMIT 120`
     )
-    .bind(businessId)
+    .bind(businessId, branchId)
     .all<AgrovetPolicyRuleRecord>()
     .catch(() => ({ results: [] as AgrovetPolicyRuleRecord[] }));
   return res.results || [];
