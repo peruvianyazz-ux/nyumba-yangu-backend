@@ -602,7 +602,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/school-bookshop/policies": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "POST /api/v2/school-bookshop/isbn/import": {"kind":"business","permission":"inventory.adjust","branchScope":"consolidated"},
   "POST /api/v2/school-bookshop/isbn/entry": {"kind":"business","permission":"inventory.adjust","branchScope":"consolidated"},
-  "POST /api/v2/school-bookshop/isbn/:id/obsolescence-writedown": {"kind":"business","permission":"ledger.post","branchScope":"none"},
+  "POST /api/v2/school-bookshop/isbn/:id/obsolescence-writedown": {"kind":"business","permission":"ledger.post","branchScope":"consolidated"},
   "POST /api/v2/school-bookshop/courses": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/school-bookshop/stationery": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/school-bookshop/stationery/:id/adjust": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
