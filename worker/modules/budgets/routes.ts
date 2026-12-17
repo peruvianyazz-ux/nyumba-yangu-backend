@@ -1252,11 +1252,17 @@ export const budgetsCapitalModule: WorkerModule = {
         ? env.DB.prepare('SELECT * FROM capital_projects WHERE business_id = ? ORDER BY updated_at DESC LIMIT 100').bind(businessId)
         : env.DB.prepare('SELECT * FROM capital_projects WHERE business_id = ? AND branch_id = ? ORDER BY updated_at DESC LIMIT 100').bind(businessId, branchScope);
 
-      const [projRes, rules] = await Promise.all([
+      const [projRes, allRules] = await Promise.all([
         projectQuery
           .all<Record<string, unknown>>(),
         loadBudgetRules(env.DB, businessId),
       ]);
+      const branchEntityId = branchScope === '__consolidated__'
+        ? null
+        : ctx.branch_legal_entity_map[branchScope] || ctx.legal_entity_id;
+      const rules = branchEntityId
+        ? allRules.filter((rule) => !rule.legal_entity_id || rule.legal_entity_id === branchEntityId)
+        : allRules;
 
       return jsonResponse({
         ok: true,
