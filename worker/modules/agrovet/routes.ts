@@ -81,6 +81,33 @@ function handleDomainError(err: unknown): never {
   rethrowDomainError(err);
 }
 
+function scopeAgrovetIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const safeOperation = cleanText(operation, 120) || 'operation';
+  const safeBranch = cleanText(branchId, 64) || 'main';
+  return `agrovet:${safeOperation}:${safeBranch}:${rawKey}`.slice(0, 240);
+}
+
+function assertAgrovetBranchMatch(
+  auth: Awaited<ReturnType<typeof requireBusiness>>,
+  resourceBranchId: string | null | undefined,
+  requestedBranchId: string,
+  resourceLabel: string
+): void {
+  const actualBranchId = cleanText(resourceBranchId, 64) || 'main';
+  if (actualBranchId === requestedBranchId) return;
+
+  try {
+    resolveBranchId(auth, actualBranchId);
+  } catch {
+    throw new GuardError(404, 'AGROVET_RESOURCE_NOT_FOUND', `${resourceLabel} not found.`);
+  }
+  throw new GuardError(
+    409,
+    'AGROVET_BRANCH_CONFLICT',
+    `${resourceLabel} belongs to another branch and cannot be reassigned.`
+  );
+}
+
 const VALID_CATEGORIES = new Set<AgrovetProductCategory>([
   'SEED',
   'FERTILIZER',
