@@ -375,7 +375,7 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Added branch-qualified updates and branch/operation/resource-scoped idempotency. Added ledger/inventory permission checks before replay for fixed-asset links, deposit/refund/settlement journals, consumables stock/journals and completed maintenance costs.
 - Regression coverage: `tests/equipment-rental.test.ts` exercises branch-filtered bootstrap and policies, same raw idempotency keys across branches, cross-branch equipment/policy/maintenance ID collisions, branch-local staff permissions, foreign-branch fixed-asset and contract actions, meter/maintenance writes and no mutation of foreign-branch records.
 - Full GitHub Actions run **#940** (`50028406867`) passed on validated code head `e8fe155b05a1edb727a730f604ab624cd5a0904f`: dependency install, environment isolation, secret/dependency checks, migration check, Firestore rules lint, TypeScript, **698/698 JavaScript/TypeScript tests**, Python analytics tests, production frontend build and Cloudflare Worker dry run.
-- Resource-level inventory: **799/891 verified; 108 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Resource-level inventory: **799/891 verified; 92 TODO remain**. Gateway authorization remains **908/908 protected routes**.
 - Permanent checkpoint: `docs/maze/checkpoints/2026-12-17-04b-33-equipment-rental-validation.md`.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains a draft; `main` is untouched.
 
@@ -385,10 +385,10 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Current implementation hardening: branch-filter health challenge reads; validate challenge-to-snapshot branch ownership; scope snapshot/challenge/resolve idempotency by operation and branch; require consolidated access for business-wide benchmark consent.
 - Model governance hardening: require consolidated access for business-wide overview and fallback-mode changes; filter figure override history by selected branch; scope figure, override, revert, rule and backtest idempotency; reject mixed-branch figure batches.
 - Added two-branch regression tests in `tests/business-health.test.ts` and `tests/model-governance.test.ts` for branch-local snapshots/challenges, foreign snapshot references, branch-local override history, same-key writes across branches, rule/backtest isolation and global-mode denial for branch staff.
-- Validation is pending. Keep the verified inventory at **799/891; 108 TODO remain** until the complete workflow passes. No route-matrix entries are promoted yet.
+- Validation passed in GitHub Actions run #990 (`50036255044`) on the current branch head. The 16 routes are now promoted in the route matrix; inventory is **799/891 verified; 92 TODO remain**.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains a draft; `main` is untouched.
 
-**Next: 04B-34 — continue with the next unverified ERP route family.**
+**Next: 04B-35 — Agrovet ERP resource-level authorization (13 routes).**
 
 
 ### Authorization validation update — 2026-12-17
