@@ -723,6 +723,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     return Array.from(map.values());
   }, [cart, storeByUid]);
 
+  // A shared checkout can request delivery only when every merchant in the bag supports it.
+  const canOfferLocalDelivery =
+    bagGroups.length > 0 && bagGroups.every((group) => group.local_delivery_enabled);
+
+  useEffect(() => {
+    if (!canOfferLocalDelivery && fulfillmentMode === 'LOCAL_DELIVERY') {
+      setFulfillmentMode('CLICK_COLLECT');
+    }
+  }, [canOfferLocalDelivery, fulfillmentMode]);
+
   const totalBagCount = useMemo(
     () => cart.reduce((sum, item) => sum + (item.qty >= 1 ? Math.round(item.qty) : 1), 0),
     [cart]
@@ -762,6 +772,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     const cleanPhone = shopperPhone.trim();
     if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 9) {
       setCheckoutError('Enter a valid Kenya mobile number for order tracking / M-Pesa STK.');
+      return;
+    }
+    if (fulfillmentMode === 'LOCAL_DELIVERY' && !canOfferLocalDelivery) {
+      setCheckoutError('Local delivery is not available for every store in your bag. Choose Click & Collect or remove stores that do not offer delivery.');
       return;
     }
     if (fulfillmentMode === 'LOCAL_DELIVERY' && !deliveryAddress.trim()) {
@@ -1272,6 +1286,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     >
                       Click &amp; Collect
                     </button>
+                    {canOfferLocalDelivery && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1286,6 +1301,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     >
                       Local Delivery
                     </button>
+                    )}
                   </div>
                   <div className="border-t border-gray-100 pt-1" />
                   {onOpenDownloads && (
@@ -2768,6 +2784,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           <Store className="w-3.5 h-3.5" />
                           Click &amp; Collect
                         </button>
+                        {canOfferLocalDelivery && (
                         <button
                           type="button"
                           onClick={() => setFulfillmentMode('LOCAL_DELIVERY')}
@@ -2780,6 +2797,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           <Truck className="w-3.5 h-3.5" />
                           Local Delivery
                         </button>
+                        )}
                       </div>
                     </div>
 
