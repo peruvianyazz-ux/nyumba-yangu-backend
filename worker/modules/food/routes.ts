@@ -1603,7 +1603,7 @@ export const foodModule: WorkerModule = {
       const id = nextId('fres');
       const tableId = cleanText(body.table_id, 64);
       let tableCode = cleanText(body.table_code, 24);
-      if (tableId && !tableCode) {
+      if (tableId) {
         const tbl = await env.DB.prepare(
           'SELECT table_code FROM food_tables WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
         )
@@ -1814,7 +1814,8 @@ export const foodModule: WorkerModule = {
             .bind(businessId, branchId, tableId)
             .first<{ table_code: string }>()
             .catch(() => null);
-          tableCode = tbl?.table_code || null;
+          if (!tbl) throw new GuardError(404, 'TABLE_NOT_FOUND', 'Table not found in this branch.');
+          tableCode = tbl.table_code;
         }
 
         const settleNow = Boolean(body.settle_now);
