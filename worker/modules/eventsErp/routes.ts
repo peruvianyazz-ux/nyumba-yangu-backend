@@ -3220,11 +3220,11 @@ export const eventsErpModule: WorkerModule = {
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'expenses', requireIdempotencyKey(request, body));
       await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       await assertEventsResourceBranch(env.DB, businessId, 'event_budget_lines', cleanText(body.budget_line_id, 64), branchId, 'Budget line', new Set(), true);
-      const budgetLineId = cleanText(body.budget_line_id, 64);
-      if (budgetLineId) {
+      const preflightBudgetLineId = cleanText(body.budget_line_id, 64);
+      if (preflightBudgetLineId) {
         const budgetLink = await env.DB.prepare(
           'SELECT id FROM event_budget_lines WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
-        ).bind(businessId, branchId, cleanText(body.event_id, 64), budgetLineId).first<{ id: string }>();
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), preflightBudgetLineId).first<{ id: string }>();
         if (!budgetLink) throw new GuardError(404, 'BUDGET_LINE_NOT_FOUND', 'Budget line does not belong to this event.');
       }
       await assertEventsResourceBranch(env.DB, businessId, 'event_vendors', cleanText(body.vendor_id, 64), branchId, 'Vendor', new Set(), true);
