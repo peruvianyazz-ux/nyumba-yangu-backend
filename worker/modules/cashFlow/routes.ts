@@ -422,10 +422,11 @@ export const cashFlowModule: WorkerModule = {
       await ensureCashFlowSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
-      const rules = await ensureDefaultCashFlowRulesSeeded(
+      const rules = await loadCashFlowRulesForScope(
         env.DB,
         businessId,
-        effectiveActorUid(ctx)
+        effectiveActorUid(ctx),
+        branchScope
       );
       const policyBranch = branchScope === '__consolidated__' ? 'main' : branchScope;
       const policy = resolveCashFlowPolicyBundle(rules, {
@@ -447,18 +448,13 @@ export const cashFlowModule: WorkerModule = {
       await ensureCashFlowSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? (resolveScopeBranch(ctx, rawBranch), '*')
-          : resolveBranchId(ctx, rawBranch);
+      const branchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as CashFlowRuleKey;
       if (!(ruleKey in RULE_UNIT_MAP)) {
@@ -467,6 +463,11 @@ export const cashFlowModule: WorkerModule = {
 
       const valueInt = Math.max(0, Math.round(Number(body.value_int ?? 0)));
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
+      const idempotencyKey = await scopeCashFlowIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
       const effectiveTo = cleanText(body.effective_to, 10);
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -505,7 +506,10 @@ export const cashFlowModule: WorkerModule = {
       );
 
       await runBatches(env.DB, [ruleStmt]);
-      const rules = await ensureDefaultCashFlowRulesSeeded(env.DB, businessId, actor);
+      const allRules = await ensureDefaultCashFlowRulesSeeded(env.DB, businessId, actor);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
       const policy = resolveCashFlowPolicyBundle(rules, {
         business_id: businessId,
         branch_id: branchId === '*' ? 'main' : branchId,
@@ -556,7 +560,7 @@ export const cashFlowModule: WorkerModule = {
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
       const actor = effectiveActorUid(ctx);
 
-      const rules = await ensureDefaultCashFlowRulesSeeded(env.DB, businessId, actor);
+      const rules = await loadCashFlowRulesForScope(env.DB, businessId, actor, branchScope);
       const policy = resolveCashFlowPolicyBundle(rules, {
         business_id: businessId,
         branch_id: singleBranch || 'main',
