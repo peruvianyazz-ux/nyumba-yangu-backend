@@ -937,12 +937,9 @@ export const priceIntelligenceModule: WorkerModule = {
 
     // 6. Create/Update Curated Substitute Mapping (Business/Admin)
     router.post('/api/v2/price-intelligence/substitutes', async ({ request, env }) => {
-      const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
+      const admin = await requirePlatformAdmin(request, env);
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const canonicalId = cleanText(body.canonical_id, 96);
       const subCanonicalId = cleanText(body.substitute_canonical_id, 96);
@@ -952,6 +949,13 @@ export const priceIntelligenceModule: WorkerModule = {
           'INVALID_SUBSTITUTE_PAIR',
           'Distinct canonical_id and substitute_canonical_id are required.'
         );
+      }
+      const [canonical, substitute] = await Promise.all([
+        env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1').bind(canonicalId).first<{ id: string }>(),
+        env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1').bind(subCanonicalId).first<{ id: string }>(),
+      ]);
+      if (!canonical || !substitute) {
+        throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Both canonical products must exist.');
       }
 
       const relationRaw = String(body.relation_type || 'ALTERNATIVE_BRAND').trim() as SubstitutionRelationType;
@@ -967,6 +971,18 @@ export const priceIntelligenceModule: WorkerModule = {
       const reason = cleanText(body.reason, 200);
       const effectiveFrom = cleanText(body.effective_from, 16) || todayIsoDate();
       const effectiveTo = cleanText(body.effective_to, 16);
+      if (effectiveTo && effectiveTo < effectiveFrom) {
+        throw new GuardError(400, 'INVALID_EFFECTIVE_WINDOW', 'effective_to cannot precede effective_from.');
+      }
+      const idempotencyKey = await scopePriceIntelligenceIdempotencyKey(
+        rawIdempotencyKey,
+        admin.uid,
+        '__platform__',
+        'substitutes:upsert',
+        `${canonicalId}:${subCanonicalId}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, admin.uid, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const verStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const nowIso = new Date().toISOString();
@@ -1018,13 +1034,13 @@ export const priceIntelligenceModule: WorkerModule = {
           effectiveFrom,
           effectiveTo,
           verStatus,
-          effectiveActorUid(ctx),
+          admin.uid,
           nowIso,
           nowIso
         ),
         buildIdempotencyStatement(
           env.DB,
-          ctx.business_id,
+          admin.uid,
           idempotencyKey,
           'canonical_product_substitutes',
           id,
