@@ -2662,9 +2662,9 @@ export const realEstateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeRealEstateIdempotencyKey(branchId, 'maintenance', requireIdempotencyKey(request, body));
             await assertRealEstateResourceBranch(env.DB, businessId, 're_maintenance_requests', cleanText(body.id, 64), branchId, 'Maintenance request', new Set(), true);
-      await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property');
-      await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.unit_id, 64), branchId, 'Unit');
-      await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', cleanText(body.lease_id, 64), branchId, 'Lease');
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_units', cleanText(body.unit_id, 64), branchId, 'Unit', new Set(), true);
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_leases', cleanText(body.lease_id, 64), branchId, 'Lease', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
@@ -2947,7 +2947,7 @@ export const realEstateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idemKey = scopeRealEstateIdempotencyKey(branchId, 'landlord-statements', requireIdempotencyKey(request, body));
             await assertRealEstateResourceBranch(env.DB, businessId, 're_properties', cleanText(body.property_id, 64), branchId, 'Property', new Set(), true);
-      await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.landlord_id, 64), branchId, 'Landlord');
+      await assertRealEstateResourceBranch(env.DB, businessId, 're_landlords', cleanText(body.landlord_id, 64), branchId, 'Landlord', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
