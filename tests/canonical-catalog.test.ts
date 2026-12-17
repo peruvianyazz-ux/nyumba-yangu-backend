@@ -745,7 +745,7 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
     idempotencyKey: 'idem_canon_unga',
     body: {
       standard_name: 'Sifted Maize Flour',
-      gtin: '6161100140099',
+      gtin: '6161100140097',
       brand: 'Millers Choice',
       manufacturer: 'Millers Choice Kenya',
       department: 'Pantry & Kitchen',
