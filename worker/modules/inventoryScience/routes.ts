@@ -1174,12 +1174,13 @@ export const inventoryScienceModule: WorkerModule = {
       requirePermission(ctx, 'purchases.create', branchId);
       await ensureInventoryScienceSchema(env.DB, env);
 
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
+        const idempotencyKey = await scopeInventoryScienceIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'draft-pos:create', warehouseId
+        );
         const nowIso = new Date().toISOString();
         const poDate = cleanText(body.as_of_date, 10) || nowIso.slice(0, 10);
         const actorUid = effectiveActorUid(ctx);
@@ -1210,6 +1211,9 @@ export const inventoryScienceModule: WorkerModule = {
 
         const supMap = new Map((suppliersRes.results || []).map((s) => [s.id, s]));
         const skuMap = new Map((skusRes.results || []).map((s) => [s.id, s]));
+        if (selectedSkuIds?.some((skuId) => !skuMap.has(skuId))) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'Every selected SKU must belong to this business.');
+        }
 
         let plans: ScienceDraftPoPlan[] = [];
         if (Array.isArray(body.plans) && body.plans.length > 0) {
@@ -1250,9 +1254,17 @@ export const inventoryScienceModule: WorkerModule = {
           const cleanLines = (p.lines || [])
             .map((l) => {
               const sku = skuMap.get(String(l.sku_id || '').trim());
-              if (!sku) return null;
+              if (!sku) {
+                throw new GuardError(
+                  404,
+                  'SKU_NOT_FOUND',
+                  `SKU '${String(l.sku_id || '')}' does not belong to this business.`
+                );
+              }
               const qty = Number(l.suggested_order_qty || 0);
-              if (!Number.isFinite(qty) || qty <= 0) return null;
+              if (!Number.isFinite(qty) || qty <= 0) {
+                throw new GuardError(400, 'INVALID_ORDER_QTY', 'Suggested order quantities must be positive.');
+              }
               return {
                 ...l,
                 sku_id: sku.id,
@@ -1275,6 +1287,9 @@ export const inventoryScienceModule: WorkerModule = {
             lines: cleanLines,
           });
         }
+
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const createdDraftPos: PurchaseOrderRecord[] = [];
         const stmts: D1Statement[] = [];
