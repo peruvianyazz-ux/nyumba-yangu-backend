@@ -927,7 +927,8 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'policies', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'event_policy_rules', cleanText(body.id, 64), branchId, 'Event policy');
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1021,7 +1022,9 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'events', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.id, 64), branchId, 'Event', new Set(), true);
+      await assertConsumerEventOwnership(env.DB, ctx.uid, cleanText(body.consumer_event_id, 64));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1376,7 +1379,9 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'ticket-categories', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_categories', cleanText(body.id, 64), branchId, 'Ticket category', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1557,7 +1562,10 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'orders', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_categories', cleanText(body.category_id, 64), branchId, 'Ticket category', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_promo_campaigns', cleanText(body.promo_campaign_id, 64), branchId, 'Promotion campaign', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2279,7 +2287,10 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'guests', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_qr_tickets', cleanText(body.ticket_id, 64), branchId, 'QR ticket', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_guests', cleanText(body.id, 64), branchId, 'Guest', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2410,7 +2421,9 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'sponsors', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_promo_campaigns', cleanText(body.promo_campaign_id, 64), branchId, 'Promotion campaign', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2768,7 +2781,8 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'vendors', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -3040,7 +3054,8 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'purchases.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'budget-lines', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -3116,7 +3131,10 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'ledger.post', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'expenses', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_budget_lines', cleanText(body.budget_line_id, 64), branchId, 'Budget line', new Set(), true);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_vendors', cleanText(body.vendor_id, 64), branchId, 'Vendor', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -3750,7 +3768,9 @@ export const eventsErpModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'campaigns', requireIdempotencyKey(request, body));
+      await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
+      await assertConsumerEventOwnership(env.DB, ctx.uid, cleanText(body.consumer_event_id, 64));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
