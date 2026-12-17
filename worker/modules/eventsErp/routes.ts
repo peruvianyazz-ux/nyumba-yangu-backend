@@ -47,6 +47,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -59,7 +60,6 @@ import {
   requireIdempotencyKey,
   resolveBranchId,
   resolveBusinessId,
-  resolveConsolidatedOrBranchScope,
   resolveLegalEntityId,
   rethrowDomainError,
   runBatches,
