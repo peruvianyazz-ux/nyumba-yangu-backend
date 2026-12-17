@@ -322,3 +322,12 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Resource-level inventory: **690/891 verified; 201 TODO remain**. Gateway authorization remains **908/908 protected routes**.
 - Next: **04B-28 — Food ERP (16 routes)**. First finish the remaining Produce policy/grade scope tests, then secure and test Food routes in a separate batch.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
+
+## IN PROGRESS 04B-28 — Food ERP (16 routes)
+- Audit found branch leakage in bootstrap configuration/recipe collections and linked child rows; global-seeming policy/tax writes accepted client-supplied branch IDs without validated scope; several linked table, recipe, order, reservation, split-bill, kitchen-ticket and shift operations lacked branch predicates.
+- Implemented branch-aware bootstrap filtering for policies, tax rules, recipes/ingredients, modifiers, combos/items; defaults are seeded only from consolidated scope. Food policy/tax writes now use validated consolidated-or-branch scope and branch/operation-prefixed idempotency keys.
+- Added branch/operation idempotency scoping across the remaining Food write routes. Added branch ownership checks for modifier recipe references, combo recipe references, reservation table references, and branch predicates to reservation/order/split/settlement/KDS/shift reads and writes.
+- Added a Food branch-isolation regression test (currently in `tests/produce-groceries.test.ts`) for bootstrap filtering, foreign-branch modifier/combo/reservation rejection and branch-specific policy/tax writes.
+- Validation: pending on the latest Food changes. Do not count Food routes as resource-verified until CI and route-level regression coverage pass.
+- Open: finish checking SQL placeholder/bind parity and direct-ID collision handling; complete branch predicates and parent/child ownership across all 16 handlers; add coverage for order settlement/splits, KDS, daily menus, shifts and wastage; run full CI.
+- Current resource-level inventory remains **690/891 verified; 201 TODO**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
