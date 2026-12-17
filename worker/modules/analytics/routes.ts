@@ -266,21 +266,20 @@ async function resolveAnalyticsPrincipal(
   }
 
   const ctx = await requireBusiness(request, env);
-  if (opts.requiredScope === 'analytics:read') {
-    requirePermission(ctx, 'reports.view');
-  } else {
-    if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        'Only Business Owners or Platform Admins can ingest analytics models or manage API keys.'
-      );
-    }
-  }
   const businessId = resolveBusinessId(ctx, opts.requestedBusinessId);
   const branchRestricted = isAnalyticsBranchRestricted(ctx);
   const branchScope = resolveAnalyticsBranchScope(ctx, opts.requestedBranchId);
   const reqBranch = branchScope === '__consolidated__' ? null : branchScope;
+
+  if (opts.requiredScope === 'analytics:read') {
+    requirePermission(ctx, 'reports.view', reqBranch || undefined);
+  } else if (ctx.role !== 'owner' && !ctx.is_platform_admin) {
+    throw new GuardError(
+      403,
+      'FORBIDDEN',
+      'Only Business Owners or Platform Admins can ingest analytics models or manage API keys.'
+    );
+  }
 
   return {
     kind: 'session',
