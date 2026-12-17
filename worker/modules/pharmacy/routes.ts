@@ -308,11 +308,11 @@ async function loadPoliciesAndResolve(
   let res = await db
     .prepare(
       `SELECT * FROM pharmacy_policy_rules
-       WHERE business_id = ? AND active = 1
+       WHERE business_id = ? AND branch_id IN (?, 'main') AND active = 1
        ORDER BY effective_from DESC, updated_at DESC
        LIMIT 120`
     )
-    .bind(businessId)
+    .bind(businessId, branchId)
     .all<PharmacyPolicyRuleRecord>();
   let policyRules = res.results || [];
   if (policyRules.length === 0) {
@@ -320,11 +320,11 @@ async function loadPoliciesAndResolve(
     res = await db
       .prepare(
         `SELECT * FROM pharmacy_policy_rules
-         WHERE business_id = ? AND active = 1
+         WHERE business_id = ? AND branch_id IN (?, 'main') AND active = 1
          ORDER BY effective_from DESC, updated_at DESC
          LIMIT 120`
       )
-      .bind(businessId)
+      .bind(businessId, branchId)
       .all<PharmacyPolicyRuleRecord>();
     policyRules = res.results || [];
   }
@@ -479,19 +479,19 @@ export const pharmacyModule: WorkerModule = {
           .all<PharmacyMedicineRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_batches
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY expiry_date ASC, received_date ASC
            LIMIT 300`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyBatchRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_patients
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY full_name ASC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyPatientRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_practitioners
@@ -503,51 +503,51 @@ export const pharmacyModule: WorkerModule = {
           .all<PharmacyPractitionerRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_licences
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY expiry_date ASC
            LIMIT 50`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyLicenceRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_prescriptions
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY rx_date DESC, created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyPrescriptionRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_prescription_items
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY created_at ASC
            LIMIT 400`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyPrescriptionItemRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_dispense_records
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY dispense_date DESC, created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyDispenseRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_dispense_lines
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY created_at DESC
            LIMIT 400`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyDispenseLineRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_controlled_register
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyControlledRegisterRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_drug_interactions
@@ -559,35 +559,35 @@ export const pharmacyModule: WorkerModule = {
           .all<PharmacyDrugInteractionRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_cold_chain_logs
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY recorded_at DESC, created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyColdChainLogRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_recalls
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY recall_date DESC, created_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyRecallRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_recall_notifications
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY updated_at DESC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyRecallNotificationRecord>(),
         ctx.env.DB.prepare(
           `SELECT * FROM pharmacy_batch_writeoffs
-           WHERE business_id = ?
+           WHERE business_id = ? AND branch_id = ?
            ORDER BY writeoff_date DESC, created_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(businessId, branchId)
           .all<PharmacyBatchWriteoffRecord>(),
       ]);
 
