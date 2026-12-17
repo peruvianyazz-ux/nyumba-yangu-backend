@@ -881,7 +881,9 @@ export const salonModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const staffId = cleanText(body.id, 64) || nextId('sstf');
+      const idempotencyKey = scopeSalonIdempotencyKey('staff', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_staff', businessId, staffId, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -892,7 +894,7 @@ export const salonModule: WorkerModule = {
       }
       const nowIso = new Date().toISOString();
       const staff: SalonStaffRecord = {
-        id: cleanText(body.id, 64) || nextId('sstf'),
+        id: staffId,
         business_id: businessId,
         branch_id: branchId,
         staff_code: cleanText(body.staff_code, 32) || genSalonNo('STF'),
@@ -952,7 +954,9 @@ export const salonModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const stationId = cleanText(body.id, 64) || nextId('sstn');
+      const idempotencyKey = scopeSalonIdempotencyKey('stations', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_stations', businessId, stationId, branchId);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -964,7 +968,7 @@ export const salonModule: WorkerModule = {
       }
       const nowIso = new Date().toISOString();
       const station: SalonStationRecord = {
-        id: cleanText(body.id, 64) || nextId('sstn'),
+        id: stationId,
         business_id: businessId,
         branch_id: branchId,
         station_code: stationCode,
@@ -1018,19 +1022,16 @@ export const salonModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const idempotencyKey = scopeSalonIdempotencyKey('schedules', branchId, requireIdempotencyKey(request, body));
 
       const staffId = cleanText(body.staff_id, 64);
       if (!staffId) {
         throw new GuardError(400, 'INVALID_STAFF', 'staff_id is required.');
       }
       const staffRow = await env.DB
-        .prepare('SELECT id, staff_name FROM salon_staff WHERE business_id = ? AND id = ? LIMIT 1')
-        .bind(businessId, staffId)
-        .first<{ id: string; staff_name: string }>();
+        .prepare('SELECT id, staff_name, branch_id FROM salon_staff WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, branchId, staffId)
+        .first<{ id: string; staff_name: string; branch_id: string }>();
       if (!staffRow) {
         throw new GuardError(404, 'STAFF_NOT_FOUND', 'Stylist/staff record not found for this business.');
       }
@@ -1039,9 +1040,9 @@ export const salonModule: WorkerModule = {
       const stationId = cleanText(body.station_id, 64);
       if (stationId) {
         const stRow = await env.DB
-          .prepare('SELECT id, station_code FROM salon_stations WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, stationId)
-          .first<{ id: string; station_code: string }>();
+          .prepare('SELECT id, station_code, branch_id FROM salon_stations WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, stationId)
+          .first<{ id: string; station_code: string; branch_id: string }>();
         if (!stRow) {
           throw new GuardError(404, 'STATION_NOT_FOUND', 'Chair/station not found.');
         }
@@ -1053,9 +1054,13 @@ export const salonModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_STATUS', 'Unsupported schedule status.');
       }
 
+      const scheduleId = cleanText(body.id, 64) || nextId('ssch');
+      await assertSalonResourceBranch(env.DB, 'salon_staff_schedules', businessId, scheduleId, branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const schedule: SalonStaffScheduleRecord = {
-        id: cleanText(body.id, 64) || nextId('ssch'),
+        id: scheduleId,
         business_id: businessId,
         branch_id: branchId,
         staff_id: staffRow.id,
@@ -1119,8 +1124,20 @@ export const salonModule: WorkerModule = {
       requirePermission(ctx, 'settings.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = body.branch_id === '*' ? '*' : resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      const ruleId = cleanText(body.id, 64) || nextId('scmr');
+      const idempotencyKey = scopeSalonIdempotencyKey('commission-rules', branchId, requireIdempotencyKey(request, body));
+      await assertSalonResourceBranch(env.DB, 'salon_commission_rules', businessId, ruleId, branchId);
+      const staffId = cleanText(body.staff_id, 64);
+      if (staffId && staffId !== '*') {
+        const staff = await env.DB.prepare('SELECT id FROM salon_staff WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1').bind(businessId, branchId, staffId).first<{ id: string }>();
+        if (!staff) throw new GuardError(404, 'STAFF_NOT_FOUND', 'Commission staff member not found in this branch.');
+      }
+      const serviceId = cleanText(body.service_id, 64);
+      if (serviceId && serviceId !== '*') {
+        const service = await env.DB.prepare('SELECT id FROM salon_services WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1').bind(businessId, branchId, serviceId).first<{ id: string }>();
+        if (!service) throw new GuardError(404, 'SERVICE_NOT_FOUND', 'Commission service not found in this branch.');
+      }
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -1136,7 +1153,7 @@ export const salonModule: WorkerModule = {
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
 
       const rule: SalonCommissionRuleRecord = {
-        id: cleanText(body.id, 64) || nextId('scmr'),
+        id: ruleId,
         business_id: businessId,
         branch_id: branchId,
         staff_id: cleanText(body.staff_id, 64) || '*',
