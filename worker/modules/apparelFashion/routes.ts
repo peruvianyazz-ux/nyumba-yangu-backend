@@ -433,7 +433,7 @@ export const apparelFashionModule: WorkerModule = {
            ORDER BY s.updated_at DESC
            LIMIT 200`
         )
-          .bind(businessId, branchScope, branchScope)
+          .bind(branchScope, branchScope, businessId)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
