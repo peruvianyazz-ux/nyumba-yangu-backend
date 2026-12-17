@@ -215,6 +215,11 @@ function scopeHealthIdempotencyKey(operation: string, branchId: string, rawKey: 
   return `health:${op}:${branch}:${rawKey}`;
 }
 
+function filterHealthRulesForBranch(rules: HealthRuleRecord[], branchId: string): HealthRuleRecord[] {
+  if (branchId === '__consolidated__' || branchId === '*') return rules;
+  return rules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
+}
+
 function normalizeVertical(raw: string | null | undefined): string {
   const clean = String(raw || '').trim();
   return clean ? clean.slice(0, 80) : 'Shopping';
@@ -505,7 +510,8 @@ export const businessHealthModule: WorkerModule = {
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const actor = effectiveActorUid(ctx);
 
-      const rules = await ensureDefaultHealthRulesSeeded(env.DB, businessId, actor);
+      const allRules = await ensureDefaultHealthRulesSeeded(env.DB, businessId, actor);
+      const rules = filterHealthRulesForBranch(allRules, branchScope);
       const policy = resolveHealthPolicyBundle(rules, {
         branch_id: branchScope === '__consolidated__' ? 'main' : branchScope,
         as_of_date: asOfDate,
@@ -520,7 +526,7 @@ export const businessHealthModule: WorkerModule = {
 
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       const rawBranch = cleanText(body.branch_id, 48);
       const branchId =
@@ -528,6 +534,7 @@ export const businessHealthModule: WorkerModule = {
           ? (resolveScopeBranch(ctx, rawBranch), '*')
           : resolveBranchId(ctx, rawBranch);
       requirePermission(ctx, 'ledger.post', branchId === '*' ? undefined : branchId);
+      const idempotencyKey = scopeHealthIdempotencyKey('rules:upsert', branchId, rawIdempotencyKey);
 
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay, 200);
@@ -577,7 +584,8 @@ export const businessHealthModule: WorkerModule = {
         ),
       ]);
 
-      const rules = await ensureDefaultHealthRulesSeeded(env.DB, businessId, actor);
+      const allRules = await ensureDefaultHealthRulesSeeded(env.DB, businessId, actor);
+      const rules = filterHealthRulesForBranch(allRules, branchId);
       const policy = resolveHealthPolicyBundle(rules, {
         branch_id: branchId === '*' ? 'main' : branchId,
         as_of_date: effectiveFrom,
@@ -625,10 +633,11 @@ export const businessHealthModule: WorkerModule = {
       const periodDays = daysInPeriodYm(periodYm);
       const actor = effectiveActorUid(ctx);
 
-      const [rules, profileMeta] = await Promise.all([
+      const [allRules, profileMeta] = await Promise.all([
         ensureDefaultHealthRulesSeeded(env.DB, businessId, actor),
         resolveBusinessProfileMeta(env.DB, businessId, singleBranch),
       ]);
+      const rules = filterHealthRulesForBranch(allRules, branchScope);
 
       const [
         glRowsRes,
