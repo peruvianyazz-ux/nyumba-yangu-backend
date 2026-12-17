@@ -418,7 +418,12 @@ export const salonModule: WorkerModule = {
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
-      await ensureSalonDefaultsSeeded(env.DB, businessId, actorUid);
+      const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+      const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      if (!isBranchRestricted) {
+        await ensureSalonDefaultsSeeded(env.DB, businessId, actorUid);
+      }
 
       const [
         pricingCtx,
