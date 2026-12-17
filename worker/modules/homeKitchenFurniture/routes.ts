@@ -743,6 +743,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('roll-create', branchId, idempotencyKey);
       const itemName = cleanText(body.item_name, 140);
@@ -851,6 +852,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       if (!roll) throw new GuardError(404, 'ROLL_NOT_FOUND', 'Fabric roll not found.');
       const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || roll.branch_id;
       const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       if (roll.branch_id !== branchId) {
         throw new GuardError(404, 'ROLL_NOT_FOUND', 'Fabric roll not found in this branch.');
       }
@@ -1108,6 +1110,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('bedding-set', branchId, idempotencyKey);
       const name = cleanText(body.name, 140);
@@ -1223,6 +1226,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('linen-custom-order', branchId, idempotencyKey);
       await ensureHlkfCoaAccounts(env.DB, businessId);
@@ -1459,6 +1463,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const order = mapLinenOrderRow(raw);
       const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
       const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'sales.create', branchId);
       if (order.branch_id !== branchId) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Custom linen order not found in this branch.');
       const scopedIdem = scopeHlkfIdempotencyKey(`linen-order-status:${params.id}`, branchId, idempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
@@ -1616,6 +1621,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('kitchen-set', branchId, idempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
@@ -1800,6 +1806,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       if (!setRow) throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found.');
       const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || String(setRow.branch_id || 'main');
       const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       if (String(setRow.branch_id || 'main') !== branchId) {
         throw new GuardError(404, 'KITCHEN_SET_NOT_FOUND', 'Kitchen set not found in this branch.');
       }
@@ -1905,6 +1912,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('kitchen-breakage', branchId, idempotencyKey);
       const setId = cleanText(body.set_id, 64);
@@ -2154,6 +2162,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('furniture-order', branchId, idempotencyKey);
       await ensureHlkfCoaAccounts(env.DB, businessId);
@@ -2711,6 +2720,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const order = mapFurnitureOrderRow(raw);
       const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
       const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       if (order.branch_id !== branchId) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found in this branch.');
       if (order.production_order_id) {
         const po = await env.DB.prepare('SELECT id FROM production_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
@@ -3154,6 +3164,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const order = mapFurnitureOrderRow(raw);
       const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
       const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'sales.create', branchId);
       if (order.branch_id !== branchId) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found in this branch.');
       const scopedIdem = scopeHlkfIdempotencyKey(`furniture-schedule:${params.id}`, branchId, idempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
@@ -3261,6 +3272,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const order = mapFurnitureOrderRow(raw);
       const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
       const branchId = resolveBranchId(ctx, requestedBranch);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       if (order.branch_id !== branchId) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found in this branch.');
       if (order.production_order_id) {
         const po = await env.DB.prepare('SELECT id FROM production_orders WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1')
