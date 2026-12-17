@@ -704,6 +704,11 @@ test('Worker Cash Flow API enforces tenancy, seeds NEEDS_VERIFICATION rules, sup
   ).run(bizUid, bizUid, bizUid, nowIso, nowIso);
 
   sqlite.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at)
+     VALUES ( 'owner', ?, ?), ( 'owner', ?, ?), ( 'owner', ?, ?)`
+  ).run('ledger.post', nowIso, 'branches.manage', nowIso, 'reports.view', nowIso);
+
+  sqlite.prepare(
     `INSERT INTO cash_flow_rules (
        id, business_id, branch_id, rule_key, value_int, unit, effective_from,
        verification_status, active, created_by, created_at, updated_at
