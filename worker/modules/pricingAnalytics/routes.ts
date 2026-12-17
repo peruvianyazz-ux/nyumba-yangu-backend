@@ -491,7 +491,10 @@ export const pricingAnalyticsModule: WorkerModule = {
         )
         .run();
 
-      const rules = await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, actorUid);
+      const allRules = await ensureDefaultPricingAnalyticsRulesSeeded(env.DB, businessId, actorUid);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
       const saved =
         rules.find(
           (r) =>
