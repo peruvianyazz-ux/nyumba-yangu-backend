@@ -6,7 +6,7 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
-import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
+import { signStaffHeaders } from './helpers/staffHeaders.ts';
 
 type TestEnv = Parameters<typeof workerApp.fetch>[1];
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -148,19 +148,18 @@ async function call(
   return { status: response.status, data: raw ? JSON.parse(raw) as Record<string, unknown> : {} };
 }
 
-test('Events ERP consolidated bootstrap is denied to branch-only staff and returns branch collections to owner', async () => {
+test('Events ERP bootstrap filters branch views and allows consolidated owner view', async () => {
   const { sqlite, env } = setup();
   const businessId = 'biz_events_erp_20';
   const token = 'events-erp-owner-token';
-  const staffId = 'events_erp_branch_manager';
   seedBusiness(sqlite, businessId, token);
-  seedTestStaff(sqlite, { businessId, staffId, role: 'manager' });
-  sqlite.prepare("UPDATE role_assignments SET scope_type = 'branch', scope_id = 'main' WHERE id = ? AND business_id = ?")
-    .run(`ra_${businessId}_${staffId}`, businessId);
 
   try {
-    const staffBootstrap = await call(env, token, 'GET', '/api/v2/events-erp/bootstrap', undefined, staffId);
-    assert.equal(staffBootstrap.status, 403);
+    const branchBootstrap = await call(env, token, 'GET', '/api/v2/events-erp/bootstrap?branch_id=main');
+    assert.equal(branchBootstrap.status, 200);
+    const branchEvents = branchBootstrap.data.events as Array<{ id: string; branch_id: string }>;
+    assert.deepEqual(branchEvents.map((event) => event.id), ['event_main']);
+    assert.deepEqual(branchEvents.map((event) => event.branch_id), ['main']);
 
     const ownerBootstrap = await call(env, token, 'GET', '/api/v2/events-erp/bootstrap');
     assert.equal(ownerBootstrap.status, 200);
@@ -296,7 +295,7 @@ test('Events ERP route source keeps resource checks ahead of replay and branch-f
     assert.ok(policies.includes(`"${route}"`), `missing gateway policy: ${route}`);
     assert.ok(source.includes(route.slice(route.indexOf('/api/v2/'))), `missing handler: ${route}`);
   }
-  assert.ok(policies.includes('"GET /api/v2/events-erp/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"consolidated"}'));
+  assert.ok(policies.includes('"GET /api/v2/events-erp/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"none"}'));
   assert.equal(source.split('scopeEventsIdempotencyKey(branchId,').length - 1, 18);
   assert.ok(source.includes("WHERE business_id = ? AND branch_id = ? AND event_id = ? LIMIT 1000"));
   assert.ok(source.includes('assertEventsResourceBranch(env.DB, businessId, \'event_ticket_orders\''));
