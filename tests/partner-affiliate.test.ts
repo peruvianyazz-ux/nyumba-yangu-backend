@@ -300,7 +300,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
     body: {
       partner_code: 'BIZB_SHOP',
       name: 'Business B Partner',
-      listing_type: 'direct_vendor',
+      listing_type: 'partner',
       status: 'ACTIVE',
       feed_format: 'JSON',
       deep_link_base_url: 'https://bizb.example.com/go',
