@@ -837,8 +837,16 @@ export const equipmentRentalModule: WorkerModule = {
         0,
         Math.trunc(Number(body.purchase_cost_minor ?? existing?.purchase_cost_minor ?? 0))
       );
-      let fixedAssetId = cleanText(body.fixed_asset_id, 64) ?? existing?.fixed_asset_id ?? null;
+      const requestedFixedAssetId = cleanText(body.fixed_asset_id, 64);
+      let fixedAssetId = requestedFixedAssetId ?? existing?.fixed_asset_id ?? null;
       const skuId = cleanText(body.sku_id, 64) ?? existing?.sku_id ?? null;
+      const createsFixedAsset = body.create_fixed_asset === true && !fixedAssetId;
+      if (
+        (requestedFixedAssetId && requestedFixedAssetId !== existing?.fixed_asset_id) ||
+        createsFixedAsset
+      ) {
+        requirePermission(ctx, 'ledger.post', branchId);
+      }
       if (fixedAssetId) {
         const linkedAsset = await env.DB.prepare(
           'SELECT business_id, branch_id FROM fixed_assets WHERE id = ? LIMIT 1'
@@ -853,6 +861,12 @@ export const equipmentRentalModule: WorkerModule = {
             throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Linked Fixed Asset was not found in this branch.');
           }
           throw new GuardError(409, 'FIXED_ASSET_BRANCH_CONFLICT', 'Rental equipment and its Fixed Asset must belong to the same branch.');
+        }
+        const otherEquipment = await env.DB.prepare(
+          'SELECT id FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND fixed_asset_id = ? AND id != ? LIMIT 1'
+        ).bind(businessId, branchId, fixedAssetId, existing?.id || '__new_equipment__').first<{ id: string }>();
+        if (otherEquipment) {
+          throw new GuardError(409, 'FIXED_ASSET_ALREADY_LINKED', 'Fixed Asset is already linked to another rental equipment unit.');
         }
       }
       if (skuId) {
