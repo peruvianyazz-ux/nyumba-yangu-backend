@@ -33,7 +33,9 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  requirePlatformAdmin,
   requireSessionIdentity,
+  resolveConsolidatedOrBranchScope,
   type SessionIdentity,
 } from '../_shared/guards.ts';
 import {
@@ -55,6 +57,18 @@ import {
   loadActivePriceIntelligenceRules,
   runPriceAlertEvaluation,
 } from './alertJob.ts';
+
+async function scopePriceIntelligenceIdempotencyKey(
+  rawKey: string,
+  scopeId: string,
+  branchScope: string,
+  operation: string,
+  resourceId = ''
+): Promise<string> {
+  const payload = `${scopeId}:${branchScope}:${operation}:${resourceId}:${rawKey}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 const VALID_RULE_KEYS = new Set<PriceIntelligenceRuleKey>([
   'FRESHNESS_LIVE_MAX_HOURS',
