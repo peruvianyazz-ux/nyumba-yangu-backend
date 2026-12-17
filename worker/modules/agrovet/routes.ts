@@ -2196,17 +2196,13 @@ export const agrovetModule: WorkerModule = {
     router.post('/api/v2/agrovet/credits/:id/repay', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'sales.create');
         const body = await readJsonBody(ctx.request);
-        const idempotencyKey = requireIdempotencyKey(ctx.request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(ctx.request, body);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'sales.create', branchId);
+        requirePermission(auth, 'ledger.post', branchId);
         const creditId = ctx.params.id;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay, 200);
-
-        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const credit = await ctx.env.DB.prepare(
           `SELECT * FROM agrovet_seasonal_credits WHERE business_id = ? AND id = ? LIMIT 1`
@@ -2216,15 +2212,24 @@ export const agrovetModule: WorkerModule = {
         if (!credit) {
           throw new GuardError(404, 'CREDIT_NOT_FOUND', 'Seasonal credit record not found.');
         }
+        assertAgrovetBranchMatch(auth, credit.branch_id, branchId, 'Seasonal credit');
         if (credit.balance_minor <= 0 || credit.status === 'SETTLED') {
           throw new GuardError(409, 'CREDIT_ALREADY_SETTLED', 'Seasonal credit is already settled.');
         }
 
         const farmer = await ctx.env.DB.prepare(
-          `SELECT * FROM agrovet_farmers WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM agrovet_farmers WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, credit.farmer_id)
+          .bind(businessId, branchId, credit.farmer_id)
           .first<AgrovetFarmerRecord>();
+        if (!farmer) throw new GuardError(404, 'FARMER_NOT_FOUND', 'Credit farmer not found.');
+        assertAgrovetBranchMatch(auth, farmer.branch_id, branchId, 'Farmer');
+
+        const idempotencyKey = scopeAgrovetIdempotencyKey(`credit-repay:${credit.id}`, branchId, rawIdempotencyKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay, 200);
+
+        await ensureAgrovetCoaAndPolicySeeds(ctx.env.DB, businessId, branchId);
 
         const amountMinor = clampNonNegInt(body.amount_minor, 0);
         if (amountMinor <= 0 || amountMinor > credit.balance_minor) {
@@ -2329,13 +2334,13 @@ export const agrovetModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE agrovet_seasonal_credits
              SET paid_minor = ?, balance_minor = ?, status = ?, last_payment_date = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nextPaid, nextBalance, nextStatus, paymentDate, nowIso, businessId, credit.id),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nextPaid, nextBalance, nextStatus, paymentDate, nowIso, businessId, branchId, credit.id),
           ctx.env.DB.prepare(
             `UPDATE agrovet_farmers
              SET outstanding_credit_minor = MAX(0, outstanding_credit_minor - ?), updated_at = ?
              WHERE business_id = ? AND id = ?`
-          ).bind(amountMinor, nowIso, businessId, credit.farmer_id),
+          ).bind(amountMinor, nowIso, businessId, branchId, credit.farmer_id),
           ...journalStatements,
           buildIdempotencyStatement(
             ctx.env.DB,
