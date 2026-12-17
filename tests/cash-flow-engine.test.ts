@@ -11,7 +11,6 @@ import {
 } from '../src/shared/cashFlow/engine.ts';
 import type { CashFlowDatasetPayload } from '../src/shared/cashFlow/types.ts';
 import workerApp from '../worker/index.ts';
-import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -180,7 +179,6 @@ async function apiReq(
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  await signStaffHeaders(env, headers);
   const res = await workerApp.fetch(
     new Request(`https://app.test${urlPath}`, {
       method,
@@ -697,20 +695,30 @@ test('Worker Cash Flow API enforces tenancy, seeds NEEDS_VERIFICATION rules, sup
   assert.equal(globalCommitment.status, 200);
   const globalCommitmentId = (globalCommitment.json.commitment as { id: string }).id;
 
-  const managerId = 'stf_cash_mombasa';
-  seedTestStaff(sqlite, { businessId: bizUid, staffId: managerId, role: 'manager' });
   sqlite.prepare(
-    `UPDATE role_assignments SET scope_type = 'branch', scope_id = 'mombasa'
-     WHERE business_id = ? AND staff_id = ?`
-  ).run(bizUid, managerId);
-  const ownerRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
-    .get(bizUid) as { vendor_profile: string };
-  const ownerProfile = JSON.parse(ownerRow.vendor_profile) as Record<string, unknown>;
-  ownerProfile.branch_ids = ['main', 'mombasa'];
-  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
-    .run(JSON.stringify(ownerProfile), bizUid);
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_cash_owner_mombasa', ?, ?, 'user', NULL, 'owner',
+               'branch', 'mombasa', 1, ?, ?, ?)`
+  ).run(bizUid, bizUid, bizUid, nowIso, nowIso);
 
-  const branchHeaders = { 'x-staff-id': managerId };
+  sqlite.prepare(
+    `INSERT INTO cash_flow_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('cf_main_branch_rule_test', ?, 'main', 'MIN_CASH_THRESHOLD_MINOR',
+               111, 'minor', '2025-01-01', 'VERIFIED', 1, ?, ?, ?)`
+  ).run(bizUid, bizUid, nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO cash_flow_rules (
+       id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+       verification_status, active, created_by, created_at, updated_at
+     ) VALUES ('cf_mombasa_branch_rule_test', ?, 'mombasa', 'MIN_CASH_THRESHOLD_MINOR',
+               222, 'minor', '2025-01-01', 'VERIFIED', 1, ?, ?, ?)`
+  ).run(bizUid, bizUid, nowIso, nowIso);
+
+  const branchHeaders = {};
   const branchRules = await apiReq(env, token, 'GET', '/api/v2/cash-flow/rules', undefined, branchHeaders);
   assert.equal(branchRules.status, 200);
   const visibleRules = branchRules.json.rules as Array<{ branch_id: string }>;
