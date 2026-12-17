@@ -1920,9 +1920,9 @@ export const hardwareModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const requestKey = requireIdempotencyKey(request, body);
       const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'boq-create-quotation');
-      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'boq-create-quotation');
-      if (replay) return jsonResponse(replay);
-      await assertHardwareProjectBranch(env.DB, businessId, boq.project_id, branchId, true);
+      if (boq.project_id) {
+        await assertHardwareProjectBranch(env.DB, businessId, boq.project_id, branchId, true);
+      }
       if (boq.contractor_id) {
         await assertHardwareResourceBranch(env.DB, businessId, 'hw_contractors', boq.contractor_id, branchId);
       }
@@ -1934,6 +1934,8 @@ export const hardwareModule: WorkerModule = {
       for (const line of lines) {
         if (line.sku_id) await assertHardwareSkuBranchIfExists(env.DB, businessId, line.sku_id, branchId);
       }
+      const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'boq-create-quotation');
+      if (replay) return jsonResponse(replay);
 
       const quoteDate = cleanIsoDate(body.quote_date, todayIsoDate());
       const res = await createQuotationInternal({
