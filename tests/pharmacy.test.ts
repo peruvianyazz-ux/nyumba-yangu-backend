@@ -216,8 +216,8 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
   sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
     .run(JSON.stringify(ownerProfile), 'biz_pharm_a');
   const branchNow = new Date().toISOString();
-  sqlite.prepare(\`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
-    VALUES (?, 'branch_b', ?, 'B', 'Branch B Dispensary', 0, 1, ?, ?)\`)
+  sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+    VALUES (?, 'branch_b', ?, 'B', 'Branch B Dispensary', 0, 1, ?, ?)`)
     .run('biz_pharm_a', 'ent_biz_pharm_a', branchNow, branchNow);
   sqlite
     .prepare(
