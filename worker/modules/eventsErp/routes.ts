@@ -3512,16 +3512,27 @@ export const eventsErpModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      requirePermission(ctx, 'sales.void');
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const orderId = cleanText(body.order_id, 64);
+      if (!orderId) throw new GuardError(400, 'INVALID_REFUND', 'order_id is required.');
+      const authOrder = await env.DB.prepare(
+        'SELECT * FROM event_ticket_orders WHERE business_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, orderId).first<EventTicketOrderRecord>();
+      if (!authOrder) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Ticket order not found.');
+      const branchId = resolveEventsBranchId(ctx, authOrder.branch_id, body.branch_id);
+      requirePermission(ctx, 'sales.void', branchId);
+      await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_orders', orderId, branchId, 'Ticket order', new Set(), true);
+      if (requestedTicketId) {
+        await assertEventsResourceBranch(env.DB, businessId, 'event_qr_tickets', requestedTicketId, branchId, 'QR ticket', new Set(), true);
+        const ticketLink = await env.DB.prepare(
+          'SELECT id FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? AND order_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, authOrder.event_id, orderId, requestedTicketId).first<{ id: string }>();
+        if (!ticketLink) throw new GuardError(404, 'TICKET_NOT_FOUND', 'Ticket does not belong to this order.');
+      }
+      const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'refunds', requireIdempotencyKey(request, body));
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
-      const orderId = cleanText(body.order_id, 64);
       const reason = cleanText(body.reason, 200) || 'Attendee refund requested';
-      if (!orderId) {
-        throw new GuardError(400, 'INVALID_REFUND', 'order_id is required.');
-      }
 
       const actorUid = effectiveActorUid(ctx);
       const [order, orderTicketsRes, policyTax] = await Promise.all([
@@ -3532,11 +3543,11 @@ export const eventsErpModule: WorkerModule = {
           .first<EventTicketOrderRecord>(),
         env.DB.prepare(
           `SELECT * FROM event_qr_tickets
-           WHERE business_id = ? AND order_id = ? AND status IN ('VALID', 'CHECKED_IN')
+           WHERE business_id = ? AND branch_id = ? AND order_id = ? AND status IN ('VALID', 'CHECKED_IN')
            ORDER BY issued_at ASC
            LIMIT 50`
         )
-          .bind(businessId, orderId)
+          .bind(businessId, branchId, orderId)
           .all<EventQrTicketRecord>(),
         loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
@@ -3697,7 +3708,7 @@ export const eventsErpModule: WorkerModule = {
                status = ?,
                deferred_status = CASE WHEN ? = 1 AND deferred_status = 'DEFERRED' THEN 'REFUNDED' ELSE deferred_status END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextRefundedQty,
           nextRefundedMinor,
@@ -3705,6 +3716,7 @@ export const eventsErpModule: WorkerModule = {
           isFullyRefunded ? 1 : 0,
           nowIso,
           businessId,
+          branchId,
           order.id
         ),
         env.DB.prepare(
@@ -3712,8 +3724,8 @@ export const eventsErpModule: WorkerModule = {
            SET sold_count = MAX(0, sold_count - ?),
                refunded_count = refunded_count + ?,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(qtyRefunded, qtyRefunded, nowIso, businessId, order.category_id)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(qtyRefunded, qtyRefunded, nowIso, businessId, branchId, order.category_id)
       );
 
       if (evt.consumer_event_id) {
