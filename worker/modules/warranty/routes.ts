@@ -486,7 +486,7 @@ async function fetchWarrantyDataset(
          ORDER BY primary_sku_name ASC, accessory_sku_name ASC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
@@ -496,7 +496,7 @@ async function fetchWarrantyDataset(
          ORDER BY opened_date DESC, updated_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
@@ -507,7 +507,7 @@ async function fetchWarrantyDataset(
          ORDER BY l.created_at ASC
          LIMIT 250`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
@@ -517,7 +517,7 @@ async function fetchWarrantyDataset(
          ORDER BY grading_date DESC, created_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
@@ -527,7 +527,7 @@ async function fetchWarrantyDataset(
          ORDER BY replacement_date DESC, created_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
@@ -537,7 +537,7 @@ async function fetchWarrantyDataset(
          ORDER BY claim_date DESC, updated_at DESC
          LIMIT 100`
       )
-      .bind(businessId)
+      .bind(...bindBranch)
       .all<Record<string, unknown>>()
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
     db
@@ -1073,7 +1073,7 @@ export const warrantyModule: WorkerModule = {
       const actorUid = effectiveActorUid(ctx);
 
       await ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid);
-      const rules = await fetchWarrantyRules(env.DB, businessId);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
       const defaultMonths =
         resolveEffectiveWarrantyRule(rules, 'DEFAULT_WARRANTY_MONTHS', today, branchId)?.value_int ?? 12;
       const warrantyMonths =
@@ -1389,7 +1389,7 @@ export const warrantyModule: WorkerModule = {
       }
 
       await ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid);
-      const rules = await fetchWarrantyRules(env.DB, businessId);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
       const startDate = cleanIsoDate(body.warranty_start_date || body.purchase_date, today);
       const purchaseDate = cleanIsoDate(body.purchase_date, startDate);
       const defaultMonths =
@@ -1677,7 +1677,7 @@ export const warrantyModule: WorkerModule = {
         );
       }
 
-      const rules = await fetchWarrantyRules(env.DB, businessId);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
       const taxRateBps =
         body.tax_rate_bps !== undefined && body.tax_rate_bps !== null
           ? Math.max(0, cleanInt(body.tax_rate_bps, 0))
@@ -2234,7 +2234,7 @@ export const warrantyModule: WorkerModule = {
         ensureWarrantyCoaAccounts(env.DB, businessId),
         ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid),
       ]);
-      const rules = await fetchWarrantyRules(env.DB, businessId);
+      const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
 
       const originalCostMinor = Math.max(
         0,
