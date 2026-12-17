@@ -1979,8 +1979,8 @@ export const eventsErpModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE event_ticket_categories
            SET sold_count = sold_count + ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(qty, nowIso, businessId, categoryId)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(qty, nowIso, businessId, branchId, categoryId)
       );
 
       if (promoCampaign) {
@@ -1990,8 +1990,8 @@ export const eventsErpModule: WorkerModule = {
              SET attributed_orders = attributed_orders + 1,
                  attributed_revenue_minor = attributed_revenue_minor + ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(pricing.total_minor, nowIso, businessId, promoCampaign.id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(pricing.total_minor, nowIso, businessId, branchId, promoCampaign.id)
         );
       }
 
@@ -3421,8 +3421,8 @@ export const eventsErpModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE event_budget_lines
              SET actual_minor = actual_minor + ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(pricing.total_minor, nowIso, businessId, budgetLineId)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(pricing.total_minor, nowIso, businessId, branchId, budgetLineId)
         );
       }
 
