@@ -11,7 +11,7 @@ Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source i
 
 - Registered policy entries: **923** (public 15, session 32, business 859, platform_admin 17)
 - Gateway-level coverage: **908 of 908** protected routes
-- Resource-level coverage: **863 of 891** business/session routes verified; **28** still TODO
+- Resource-level coverage: **860 of 891** business/session routes verified; **31** still TODO
 
 | Route | Policy kind | Permission | Declared scope | Gateway test | Resource-level test |
 |---|---|---|---|---|---|
