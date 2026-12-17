@@ -3041,7 +3041,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    actual_overhead_minor = actual_overhead_minor + ?,
                    actual_wip_minor = actual_wip_minor + ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(
               matCostMinor,
@@ -3084,7 +3084,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  actual_labour_minor = actual_labour_minor + ?,
                  actual_overhead_minor = actual_overhead_minor + ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             nextStage,
@@ -3482,7 +3482,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                 .prepare(
                   `UPDATE production_orders
                    SET status = 'COMPLETED', produced_qty = ?, completed_at = ?, completed_by = ?, updated_at = ?
-                   WHERE business_id = ? AND id = ?`
+                   WHERE business_id = ? AND id = ? AND branch_id = ?`
                 )
                 .bind(order.qty, nowIso, actor, nowIso, businessId, prodOrder.id, branchId)
             );
@@ -3504,7 +3504,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    actual_cogs_minor = actual_material_minor + actual_labour_minor + actual_overhead_minor,
                    billed_revenue_minor = ?,
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
             .bind(installedDate, Math.max(0, netRevenueMinor), nowIso, businessId, order.project_id, branchId)
         );
@@ -3600,7 +3600,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  warranty_registration_id = ?,
                  completion_journal_id = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             totalVarianceMinor,
