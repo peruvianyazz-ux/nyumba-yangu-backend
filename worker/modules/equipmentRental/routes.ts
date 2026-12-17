@@ -48,6 +48,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -79,6 +80,12 @@ function addDaysIsoDate(isoDate: string, days: number): string {
   const ms = Date.parse(`${isoDate.slice(0, 10)}T00:00:00.000Z`);
   if (!Number.isFinite(ms)) return todayIsoDate();
   return new Date(ms + Math.max(0, Math.trunc(days)) * 86_400_000).toISOString().slice(0, 10);
+}
+
+function scopeRentalIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const op = (cleanText(operation, 160) || 'operation').replace(/[^a-zA-Z0-9:_-]/g, '_');
+  const branch = (cleanText(branchId, 48) || 'main').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `rental:${op}:${branch}:${rawKey}`;
 }
 
 function handleDomainError(err: unknown): never {
@@ -240,9 +247,36 @@ async function loadTaxRules(db: Env['DB']): Promise<TaxRateRuleRow[]> {
   return res.results || [];
 }
 
-async function loadPolicyAndTax(db: Env['DB'], businessId: string) {
+async function loadRentalPolicyRules(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  allowGlobalSeed: boolean
+): Promise<RentalPolicyRuleRecord[]> {
+  if (allowGlobalSeed) return ensureRentalPolicySeeds(db, businessId);
+  const result = await db
+    .prepare(
+      `SELECT id, business_id, branch_id, rule_key, value_int, text_value,
+              effective_from, effective_to, verification_status, active, notes,
+              updated_by, created_at, updated_at
+       FROM rental_policy_rules
+       WHERE business_id = ? AND branch_id IN (?, 'main', '*')
+       ORDER BY effective_from DESC LIMIT 120`
+    )
+    .bind(businessId, branchId)
+    .all<RentalPolicyRuleRecord>()
+    .catch(() => ({ results: [] as RentalPolicyRuleRecord[] }));
+  return result.results || [];
+}
+
+async function loadPolicyAndTax(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string | null = null,
+  allowGlobalSeed = false
+) {
   const [policies, taxRules] = await Promise.all([
-    ensureRentalPolicySeeds(db, businessId),
+    branchId ? loadRentalPolicyRules(db, businessId, branchId, allowGlobalSeed) : ensureRentalPolicySeeds(db, businessId),
     loadTaxRules(db),
   ]);
   return { policies, taxRules };
