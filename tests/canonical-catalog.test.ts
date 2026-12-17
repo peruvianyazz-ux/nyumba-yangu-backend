@@ -579,4 +579,162 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   });
   assert.equal(denyMainListingUpdate.status, 403);
 
+  const secondCanonRes = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/canonical-catalog/items',
+    token: 'tok_admin',
+    idempotencyKey: 'idem_canon_unga',
+    body: {
+      standard_name: 'Sifted Maize Flour',
+      gtin: '6161100140099',
+      brand: 'Millers Choice',
+      manufacturer: 'Millers Choice Kenya',
+      department: 'Pantry & Kitchen',
+      category: 'Flour & Baking',
+      unit_of_measure: 'kg',
+      regulatory_class_code: 'GENERAL_FOOD_BEVERAGE',
+      ref_price_minor: 18000,
+      attributes: { grain: 'maize', type: 'sifted' },
+    },
+  });
+  assert.equal(secondCanonRes.status, 201);
+  const secondCanonId = String((secondCanonRes.json.item as Record<string, unknown>).id);
+
+  const sellerCannotEditGlobalSubstitutes = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/substitutes',
+    token: 'tok_seller_1',
+    idempotencyKey: 'seller-global-substitute-denied',
+    body: {
+      canonical_id: canonId,
+      substitute_canonical_id: secondCanonId,
+      relation_type: 'ALTERNATIVE_BRAND',
+    },
+  });
+  assert.equal(sellerCannotEditGlobalSubstitutes.status, 403);
+
+  const adminSubstitute = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/substitutes',
+    token: 'tok_admin',
+    idempotencyKey: 'admin-global-substitute',
+    body: {
+      canonical_id: canonId,
+      substitute_canonical_id: secondCanonId,
+      relation_type: 'ALTERNATIVE_BRAND',
+      unit_conversion_factor_milli: 1000,
+      similarity_bps: 9000,
+      bidirectional: true,
+      verification_status: 'VERIFIED',
+      reason: 'Equivalent pantry staple',
+    },
+  });
+  assert.equal(adminSubstitute.status, 201);
+
+  // Consumer price alerts are private to the authenticated session owner.
+  const sellerAlertRes = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/alerts',
+    token: 'tok_seller_1',
+    idempotencyKey: 'shared-alert-create-key',
+    body: {
+      canonical_id: canonId,
+      product_name_snapshot: 'Pishori Rice',
+      alert_type: 'TARGET_PRICE',
+      target_price_minor: 21000,
+      channel: 'in_app',
+    },
+  });
+  assert.equal(sellerAlertRes.status, 201);
+  const sellerAlert = sellerAlertRes.json.alert as Record<string, unknown>;
+
+  const partnerAlertRes = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/alerts',
+    token: 'tok_partner_1',
+    idempotencyKey: 'shared-alert-create-key',
+    body: {
+      canonical_id: canonId,
+      product_name_snapshot: 'Pishori Rice',
+      alert_type: 'TARGET_PRICE',
+      target_price_minor: 19000,
+      channel: 'in_app',
+    },
+  });
+  assert.equal(partnerAlertRes.status, 201);
+  const partnerAlert = partnerAlertRes.json.alert as Record<string, unknown>;
+  assert.notEqual(sellerAlert.id, partnerAlert.id);
+
+  const sellerAlertsRead = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/price-intelligence/alerts',
+    token: 'tok_seller_1',
+  });
+  assert.equal(sellerAlertsRead.status, 200);
+  const sellerAlerts = sellerAlertsRead.json.alerts as Array<Record<string, unknown>>;
+  assert.equal(sellerAlerts.length, 1);
+  assert.equal(sellerAlerts[0].id, sellerAlert.id);
+
+  const partnerAlertsRead = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/price-intelligence/alerts',
+    token: 'tok_partner_1',
+  });
+  assert.equal(partnerAlertsRead.status, 200);
+  const partnerAlerts = partnerAlertsRead.json.alerts as Array<Record<string, unknown>>;
+  assert.equal(partnerAlerts.length, 1);
+  assert.equal(partnerAlerts[0].id, partnerAlert.id);
+
+  const foreignAlertUpdate = await callApi(env, {
+    method: 'PATCH',
+    path: `/api/v2/price-intelligence/alerts/${String(sellerAlert.id)}`,
+    token: 'tok_partner_1',
+    idempotencyKey: 'foreign-alert-update',
+    body: { status: 'PAUSED' },
+  });
+  assert.equal(foreignAlertUpdate.status, 404);
+
+  const ownAlertUpdate = await callApi(env, {
+    method: 'PATCH',
+    path: `/api/v2/price-intelligence/alerts/${String(sellerAlert.id)}`,
+    token: 'tok_seller_1',
+    idempotencyKey: 'own-alert-update',
+    body: { status: 'PAUSED' },
+  });
+  assert.equal(ownAlertUpdate.status, 200);
+
+  sqlite.prepare(
+    `INSERT INTO price_alert_deliveries (
+       id, alert_id, business_id, branch_id, owner_uid, canonical_id,
+       shop_name, triggered_price_minor, freshness_score_bps, freshness_tier,
+       channel, delivery_status, message, idempotency_key, created_at
+     ) VALUES ('delivery_seller_private', ?, '__consumer__', 'main', 'biz_seller_1', ?,
+               'Mwea Store', 20000, 10000, 'LIVE', 'in_app', 'DELIVERED',
+               'Private price alert', 'delivery-private-key', ?)`
+  ).run(String(sellerAlert.id), canonId, new Date().toISOString());
+
+  const foreignDeliveryRead = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/alerts/deliveries/delivery_seller_private/read',
+    token: 'tok_partner_1',
+    body: {},
+  });
+  assert.equal(foreignDeliveryRead.status, 200);
+  const unreadAfterForeignRead = sqlite.prepare(
+    'SELECT read_at FROM price_alert_deliveries WHERE id = ?'
+  ).get('delivery_seller_private') as { read_at: string | null };
+  assert.equal(unreadAfterForeignRead.read_at, null);
+
+  const ownDeliveryRead = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/alerts/deliveries/delivery_seller_private/read',
+    token: 'tok_seller_1',
+    body: {},
+  });
+  assert.equal(ownDeliveryRead.status, 200);
+  const readAfterOwnerRead = sqlite.prepare(
+    'SELECT read_at FROM price_alert_deliveries WHERE id = ?'
+  ).get('delivery_seller_private') as { read_at: string | null };
+  assert.ok(readAfterOwnerRead.read_at);
+
 });
