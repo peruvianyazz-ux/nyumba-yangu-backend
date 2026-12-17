@@ -487,9 +487,13 @@ export const eventsErpModule: WorkerModule = {
     // -----------------------------------------------------------------------
     router.get('/api/v2/events-erp/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = scope === '__consolidated__' ? undefined : scope;
+      requirePermission(ctx, 'reports.view', branchId);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const actorUid = effectiveActorUid(ctx);
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
+      const scopedArgs = branchId ? [businessId, branchId] : [businessId];
       await ensureEventCoaAccounts(env.DB, businessId);
 
       const [
@@ -509,115 +513,115 @@ export const eventsErpModule: WorkerModule = {
         branchesRes,
         consumerEventsRes,
       ] = await Promise.all([
-        loadEventsPolicyAndTax(env.DB, businessId, actorUid),
+        loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
         env.DB.prepare(
           `SELECT * FROM erp_events
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY event_date DESC, updated_at DESC
            LIMIT 100`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<ErpEventRecord>()
           .catch(() => ({ results: [] as ErpEventRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_ticket_categories
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY sort_order ASC, created_at ASC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventTicketCategoryRecord>()
           .catch(() => ({ results: [] as EventTicketCategoryRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_ticket_orders
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventTicketOrderRecord>()
           .catch(() => ({ results: [] as EventTicketOrderRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_qr_tickets
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY issued_at DESC
            LIMIT 500`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventQrTicketRecord>()
           .catch(() => ({ results: [] as EventQrTicketRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_guests
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY full_name ASC
            LIMIT 300`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventGuestRecord>()
           .catch(() => ({ results: [] as EventGuestRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_sponsors
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventSponsorRecord>()
           .catch(() => ({ results: [] as EventSponsorRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_vendors
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventVendorRecord>()
           .catch(() => ({ results: [] as EventVendorRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_budget_lines
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY category ASC, line_name ASC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventBudgetLineRecord>()
           .catch(() => ({ results: [] as EventBudgetLineRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_expenses
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY expense_date DESC, created_at DESC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventExpenseRecord>()
           .catch(() => ({ results: [] as EventExpenseRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_refunds
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventRefundRecord>()
           .catch(() => ({ results: [] as EventRefundRecord[] })),
         env.DB.prepare(
           `SELECT * FROM event_promo_campaigns
-           WHERE business_id = ?
+           WHERE business_id = ?${branchClause}
            ORDER BY created_at DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventPromoCampaignRecord>()
           .catch(() => ({ results: [] as EventPromoCampaignRecord[] })),
         env.DB.prepare(
           `SELECT id, title, source_account_code, recognition_account_code,
                   total_minor, recognized_minor, next_release_date, status
            FROM accounting_schedules
-           WHERE business_id = ? AND schedule_type = 'DEFERRED_REVENUE'
+           WHERE business_id = ? AND schedule_type = 'DEFERRED_REVENUE'${branchId ? ' AND branch_id = ?' : ''}
            ORDER BY next_release_date ASC
            LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<EventDeferredScheduleSummary>()
           .catch(() => ({ results: [] as EventDeferredScheduleSummary[] })),
         env.DB.prepare(
@@ -627,7 +631,7 @@ export const eventsErpModule: WorkerModule = {
            ORDER BY is_default DESC, name ASC
            LIMIT 30`
         )
-          .bind(businessId)
+          .bind(...scopedArgs)
           .all<{ id: string; name: string; branch_code?: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; name: string; branch_code?: string }> })),
         env.DB.prepare(
@@ -636,11 +640,11 @@ export const eventsErpModule: WorkerModule = {
                   tickets_sold, setup_cost_kes, description, organizer_name,
                   is_featured, mpesa_receipt, created, updated
            FROM events
-           WHERE owner_uid = ?
+           WHERE owner_uid = ?${branchId ? ' AND id IN (SELECT consumer_event_id FROM erp_events WHERE business_id = ? AND branch_id = ?)' : ''}
            ORDER BY event_date DESC
            LIMIT 50`
         )
-          .bind(ctx.uid)
+          .bind(...(branchId ? [ctx.uid, businessId, branchId] : [ctx.uid]))
           .all<{
             id: string;
             owner_uid: string;
@@ -738,9 +742,9 @@ export const eventsErpModule: WorkerModule = {
       // Auto-materialize any events published via "Publish Event & Seats" (/api/events)
       // into erp_events + a default sellable ticket category so tickets can be sold immediately.
       const nowIso = new Date().toISOString();
-      const legalEntityId = resolveLegalEntityId(ctx, 'main');
+      const legalEntityId = resolveLegalEntityId(ctx, branchId || 'main');
       const defaultTicketTaxPol = resolveEffectiveEventPolicy(policyTax.policies, {
-        branch_id: 'main',
+        branch_id: branchId || 'main',
         rule_key: 'DEFAULT_TICKET_TAX_TY_CD',
         as_of_date: nowIso.slice(0, 10),
       });
@@ -756,7 +760,7 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const materializeStmts: D1Statement[] = [];
-      for (const ce of consumerEventsRes.results || []) {
+      for (const ce of (branchId ? [] : consumerEventsRes.results || [])) {
         if (erpByConsumerId.has(ce.id)) continue;
         const cleanSlug = ce.id.replace(/^evt_/, '').replace(/[^a-zA-Z0-9_-]/g, '');
         const newEventId = `eevt_${cleanSlug || ce.id}`;
@@ -917,6 +921,7 @@ export const eventsErpModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: businessId,
+        branch_id: branchId || '__consolidated__',
         policies: policyTax.policies,
         tax_rules: policyTax.taxRules,
         events,
