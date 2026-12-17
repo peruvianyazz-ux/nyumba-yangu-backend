@@ -394,7 +394,11 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Validation: the same full GitHub Actions run #990 passed on the code/test head, including the Agrovet suite. Inventory after 04B-35: **811/891 verified; 80 TODO remain**.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains a draft; `main` is untouched.
 
-## NEXT 04B-36 — Analytics (10 routes)
+## IN PROGRESS 04B-36 — Analytics (10 routes)
 
-- Start with the remaining Analytics TODO routes in `docs/maze/authz-routes.md`; inspect route handlers, SQL predicates, direct resource IDs, nested rows, API-key revocation and idempotency before marking anything verified.
+- Audited all 10 Analytics handlers: aggregate/stock reads, forecasts, model registry, ingest, refresh, API-key listing/creation/revocation, and forecast calendar rules.
+- Fixed branch-restricted aggregate stock reads to filter `vendor_stock_levels` by the authenticated branch; ensured model-list requests validate an explicitly requested branch.
+- Namespaced Analytics idempotency by caller tenant, target business, branch/consolidated scope, operation, and (for revocation) key ID. This prevents cross-operation replay and platform-admin cross-business replay.
+- Added regression coverage for branch-local stock quantities, API-key/calendar cross-operation replay, and platform-admin API-key creation across target businesses.
+- Validation is pending on the latest branch head. Do not mark the 10 routes verified until the full required CI workflow passes.
 - Keep PR #21 unmerged and do not deploy.
