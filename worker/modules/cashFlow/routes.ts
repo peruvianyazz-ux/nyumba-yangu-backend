@@ -1527,7 +1527,7 @@ export const cashFlowModule: WorkerModule = {
         await ensureCashFlowSchema(env.DB, env);
 
         const body = await readJsonBody(request);
-        const idempotencyKey = requireIdempotencyKey(request, body);
+        const rawIdempotencyKey = requireIdempotencyKey(request, body);
         const businessId = resolveBusinessId(ctx, body.business_id);
 
         const commitment = await env.DB.prepare(
@@ -1545,12 +1545,22 @@ export const cashFlowModule: WorkerModule = {
           throw new GuardError(404, 'NOT_FOUND', 'Cash-flow commitment not found.');
         }
 
+        const actorScope = resolveScopeBranch(ctx, null);
+        if (commitment.branch_id === '*' && actorScope !== '__consolidated__') {
+          throw new GuardError(
+            403,
+            'FORBIDDEN',
+            'A consolidated commitment can only be settled by a consolidated-scope actor.'
+          );
+        }
         const branchId =
           commitment.branch_id === '*'
             ? resolveBranchId(ctx, undefined)
             : resolveBranchId(ctx, commitment.branch_id);
         requirePermission(ctx, 'ledger.post', branchId);
-
+        const idempotencyKey = await scopeCashFlowIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'commitments:settle', commitment.id
+        );
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay, 200);
         const legalEntityId = resolveLegalEntityId(ctx, branchId);
@@ -1583,8 +1593,8 @@ export const cashFlowModule: WorkerModule = {
         const updateCommitmentStmt = env.DB.prepare(
           `UPDATE cash_flow_commitments
            SET status = ?, last_settled_date = ?, last_journal_id = ?, updated_at = ?
-           WHERE id = ? AND business_id = ?`
-        ).bind(nextStatus, entryDate, journalId, nowIso, commitment.id, businessId);
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
+        ).bind(nextStatus, entryDate, journalId, nowIso, commitment.id, businessId, commitment.branch_id);
 
         await postJournal(env.DB, journalInput, idempotencyKey, {
           extraStatements: [updateCommitmentStmt],
