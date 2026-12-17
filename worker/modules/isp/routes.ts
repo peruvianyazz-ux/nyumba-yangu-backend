@@ -616,7 +616,7 @@ export const ispModule: WorkerModule = {
         let existing: IspSubscriberRecord | null = null;
         if (existingId) {
           existing = await ctx.env.DB.prepare(
-            `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
+            `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
           )
             .bind(businessId, existingId)
             .first<IspSubscriberRecord>();
@@ -773,7 +773,7 @@ export const ispModule: WorkerModule = {
             status === 'CHURNED' ? cleanText(body.churn_reason, 200) : null,
             status,
             cleanText(body.notes, 400),
-            idemKey,
+            scopedIdem,
             actorUid,
             nowIso,
             nowIso
@@ -781,7 +781,7 @@ export const ispModule: WorkerModule = {
         ]);
 
         const created = await ctx.env.DB.prepare(
-          `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT * FROM isp_subscribers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
         )
           .bind(businessId, subId, branchId)
           .first<IspSubscriberRecord>();
