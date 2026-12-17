@@ -1028,7 +1028,7 @@ export const businessHealthModule: WorkerModule = {
                 liquidity_score_bps, profitability_score_bps, solvency_score_bps,
                 efficiency_score_bps, inventory_health_score_bps, customer_retention_score_bps,
                 compliance_score_bps, continuity_score_bps, rules_verified,
-                summary_json, created_by, created_at, updated_at
+                summary_json, computed_by AS created_by, created_at, updated_at
          FROM business_health_snapshots
          WHERE business_id = ? AND branch_id = ?
          ORDER BY as_of_date DESC, created_at DESC
