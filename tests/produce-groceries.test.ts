@@ -591,16 +591,29 @@ test('Food & Cafe bootstrap and linked recipe/table writes remain isolated by br
       .get('biz_branch_food') as { count: number }).count, 0);
 
     const policy = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/policies', {
-      branch_id: 'branch_b', rule_key: 'SERVICE_CHARGE_BPS', value_int: 150,
+      id: 'policy_branch_b', branch_id: 'branch_b', rule_key: 'SERVICE_CHARGE_BPS', value_int: 150,
     }, 'food-policy-branch-b');
     assert.equal(policy.status, 201);
     assert.equal((policy.data.policy as { branch_id: string }).branch_id, 'branch_b');
+    const foreignPolicyId = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/policies', {
+      id: 'policy_branch_b', branch_id: 'main', rule_key: 'SERVICE_CHARGE_BPS', value_int: 200,
+    }, 'food-policy-foreign-id');
+    assert.equal(foreignPolicyId.status, 404);
 
     const taxRule = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/tax-rules', {
-      branch_id: 'branch_b', tax_code: 'FOOD_TEST', label: 'Branch B test tax', rate_bps: 0,
+      id: 'tax_branch_b', branch_id: 'branch_b', tax_code: 'FOOD_TEST', label: 'Branch B test tax', rate_bps: 0,
     }, 'food-tax-branch-b');
     assert.equal(taxRule.status, 201);
     assert.equal((taxRule.data.tax_rule as { branch_id: string }).branch_id, 'branch_b');
+    const foreignTaxId = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/tax-rules', {
+      id: 'tax_branch_b', branch_id: 'main', tax_code: 'FOOD_TEST', label: 'Hijack attempt', rate_bps: 0,
+    }, 'food-tax-foreign-id');
+    assert.equal(foreignTaxId.status, 404);
+
+    const foreignTableId = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/tables', {
+      id: 'table_branch_b', branch_id: 'main', table_code: 'MAIN-HIJACK',
+    }, 'food-table-foreign-id');
+    assert.equal(foreignTableId.status, 404);
   } finally {
     sqlite.close();
   }
