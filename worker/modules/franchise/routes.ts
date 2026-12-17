@@ -260,6 +260,7 @@ export const franchiseModule: WorkerModule = {
             default_billing_cycle, settlement_terms_days, status, notes, created_by, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
+            network_code = excluded.network_code,
             name = excluded.name,
             brand_name = excluded.brand_name,
             default_billing_cycle = excluded.default_billing_cycle,
@@ -349,14 +350,17 @@ export const franchiseModule: WorkerModule = {
 
       const franchiseeId = cleanText(body.id, 64) || nextId('frn');
       const existingFranchisee = await env.DB
-        .prepare('SELECT business_id, branch_id FROM franchisees WHERE id = ? LIMIT 1')
+        .prepare('SELECT business_id, branch_id, franchisee_code FROM franchisees WHERE id = ? LIMIT 1')
         .bind(franchiseeId)
-        .first<{ business_id: string; branch_id: string }>();
+        .first<{ business_id: string; branch_id: string; franchisee_code: string }>();
       if (existingFranchisee && existingFranchisee.business_id !== businessId) {
         throw new GuardError(409, 'FRANCHISEE_ID_CONFLICT', 'Franchisee ID already belongs to another business.');
       }
       if (existingFranchisee && existingFranchisee.branch_id !== branchId) {
         throw new GuardError(409, 'FRANCHISEE_BRANCH_CONFLICT', 'Franchisee ID already belongs to another branch.');
+      }
+      if (existingFranchisee && existingFranchisee.franchisee_code !== franchiseeCode) {
+        throw new GuardError(409, 'FRANCHISEE_CODE_CONFLICT', 'Franchisee ID is already assigned to a different code.');
       }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
@@ -510,10 +514,13 @@ export const franchiseModule: WorkerModule = {
       const scheduleId = cleanText(body.id, 64);
       if (scheduleId) {
         const existingSchedule = await env.DB.prepare(
-          'SELECT business_id FROM franchise_fee_schedules WHERE id = ? LIMIT 1'
-        ).bind(scheduleId).first<{ business_id: string }>();
+          'SELECT business_id, network_id FROM franchise_fee_schedules WHERE id = ? LIMIT 1'
+        ).bind(scheduleId).first<{ business_id: string; network_id: string }>();
         if (existingSchedule && existingSchedule.business_id !== businessId) {
           throw new GuardError(409, 'FEE_SCHEDULE_ID_CONFLICT', 'Fee schedule ID already belongs to another business.');
+        }
+        if (existingSchedule && existingSchedule.network_id !== networkId) {
+          throw new GuardError(409, 'FEE_SCHEDULE_NETWORK_CONFLICT', 'Fee schedule ID is already assigned to a different network.');
         }
       }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
