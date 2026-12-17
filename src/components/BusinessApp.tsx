@@ -2898,7 +2898,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       await onRefreshVendorMarket();
       void refreshB2bDirectory();
       onNotify(
-        `Confirmed stock received for ${res.order.order_code || res.order.po_number}. Inventory, WAC & ERP journal updated!`
+        `Confirmed stock received for ${res.order.order_code || res.order.po_number}. Inventory updated!`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to confirm stock received', 'err');
@@ -3139,11 +3139,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       await onRefreshVendorMarket();
       if (res.order.short_delivery_flagged) {
         onNotify(
-          `Stock-in verified for ${res.order.po_number}. Inventory & WAC updated; short-delivery flagged for supplier follow-up!`
+          `Stock-in verified for ${res.order.po_number}. Inventory updated and short-delivery flagged for supplier follow-up.`
         );
       } else {
         onNotify(
-          `Stock-in verified for ${res.order.po_number}. Inventory, WAC & ERP journal (Dr 1300 / Cr ${receiveDraftPaymentStatus === 'credit' ? '2010 AP' : '1010 Cash'}) posted.`
+          `Stock-in verified for ${res.order.po_number}. Inventory updated (${receiveDraftPaymentStatus === 'credit' ? 'Pay Later' : 'Paid'}).`
         );
       }
     } catch (err) {
@@ -8662,10 +8662,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                       <div>
                         <p className="font-bold">
-                          Manual Purchaser Verification Required (B2B Restock Error Prevention)
+                          Verify Received Stock
                         </p>
                         <p className="text-amber-900/90 mt-0.5">
-                          When a wholesaler marks a B2B restock order <strong>DELIVERED</strong>, stock is never added automatically. Verify physical quantities, unit buying cost, and batch/expiry below to update inventory, recalculate <strong>Weighted Average Cost (WAC)</strong>, and post ERP journal <strong>Dr 1300 Inventory Asset / Cr 2010 AP or 1010 Cash</strong>.
+                          Delivered orders wait for your confirmation before stock counts change. Check delivered quantities, buying prices, and batch dates below to update inventory.
                         </p>
                       </div>
                     </div>
@@ -9175,7 +9175,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </h3>
                                 </div>
                                 <p className="text-xs text-slate-500 mt-0.5">
-                                  Count delivered crates/units side-by-side before updating inventory, WAC &amp; ERP ledger.
+                                  Count delivered crates or units before adding them to your inventory.
                                 </p>
                               </div>
                               <div className="flex items-center gap-2">
@@ -9376,7 +9376,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       </div>
                                       <div className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 flex flex-col justify-center">
                                         <span className="text-[10px] font-semibold text-slate-500">
-                                          New WAC Preview
+                                          Updated Unit Cost
                                         </span>
                                         <span className="text-xs font-extrabold text-[#059669] tabular-nums">
                                           {linkedSku
@@ -9413,11 +9413,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               })}
                             </div>
 
-                            {/* Settlement & Double-Entry ERP Journal Preview */}
+                            {/* Payment Terms & Summary */}
                             <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-2 border-t border-slate-200 text-xs">
                               <div>
                                 <label className="block font-semibold text-slate-600 mb-1">
-                                  ERP Settlement Account
+                                  Payment Terms
                                 </label>
                                 <select
                                   value={receiveDraftPaymentStatus}
@@ -9435,9 +9435,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       'read_only'
                                     }
                                   >
-                                    Accounts Payable (Cr 2010 AP)
+                                    Pay Later (Supplier Credit)
                                   </option>
-                                  <option value="paid">Cash / M-Pesa Paid (Cr 1010 Cash)</option>
+                                  <option value="paid">Paid (Cash / M-Pesa)</option>
                                 </select>
                               </div>
                               <div>
@@ -9476,7 +9476,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     }
                                     className="rounded border-slate-300 accent-[#059669]"
                                   />
-                                  Claim 16% Input VAT (Dr 1350)
+                                  Claim 16% Input VAT
                                 </label>
                               </div>
                             </div>
@@ -9484,13 +9484,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                               <div className="space-y-0.5 text-xs tabular-nums">
                                 <p className="font-bold text-slate-900">
-                                  ERP Journal Preview: Dr 1300 Inventory ({formatMoney(inventoryDebit)})
-                                  {vatAmount > 0 ? ` + Dr 1350 Input VAT (${formatMoney(vatAmount)})` : ''}{' '}
-                                  / Cr{' '}
+                                  Stock Value: {formatMoney(inventoryDebit)}
+                                  {vatAmount > 0 ? ` + VAT ${formatMoney(vatAmount)}` : ''}{' '}
+                                  · Total: {formatMoney(netTotal)} (
                                   {receiveDraftPaymentStatus === 'credit'
-                                    ? '2010 Accounts Payable'
-                                    : '1010 Cash'}{' '}
-                                  ({formatMoney(netTotal)})
+                                    ? 'Pay Later'
+                                    : 'Paid'}
+                                  )
                                 </p>
                                 {anyDiscrepancy && (
                                   <p className="text-[#DC2626] font-semibold">
@@ -10522,7 +10522,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             )}
                                             {typeof r.wac_after === 'number' && (
                                               <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 tabular-nums">
-                                                WAC {formatMoney(r.wac_after)}
+                                                Unit Cost {formatMoney(r.wac_after)}
                                               </span>
                                             )}
                                             {r.short_delivery_flagged && (
@@ -19156,12 +19156,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
       {v2SyncModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#111827]/60 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
           role="dialog"
           aria-modal="true"
           aria-label="Normalized Sync v2 Upgrade"
         >
-          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 space-y-4">
+          <div className="bg-white dark:bg-[#0A0A0A] rounded-2xl border border-slate-200 dark:border-neutral-800 max-w-2xl w-full mx-auto my-auto p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
@@ -19282,14 +19282,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
       {repaySaleTarget && (
         <div
-          className="fixed inset-0 z-50 bg-[#111827]/60 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
           role="dialog"
           aria-modal="true"
           aria-label="Record Customer Credit Payment"
         >
           <form
             onSubmit={handleSubmitCreditRepayment}
-            className="bg-[#FFFFFF] rounded-[8px] border border-[#E5E7EB] max-w-md w-full p-5 space-y-4"
+            className="bg-[#FFFFFF] dark:bg-[#0A0A0A] rounded-2xl border border-[#E5E7EB] dark:border-neutral-800 max-w-2xl w-full mx-auto my-auto p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -19398,15 +19398,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onSave={handleSaveRestockEdit}
       />
 
-      {/* POS & Store Database Sync Modal */}
+      {/* POS & Store Database Sync Modal (Full Screen) */}
       {posModalOpen && !isCashierLocked && (
         <div
-          className="fixed inset-0 z-50 bg-[#111827]/60 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="POS and Store Database Sync"
         >
-          <div className="bg-[#FFFFFF] rounded-[8px] border border-[#E5E7EB] max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5">
+          <div className="bg-[#FFFFFF] dark:bg-[#0A0A0A] w-full flex-1 p-5 sm:p-8 max-w-4xl mx-auto space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
@@ -19658,15 +19658,15 @@ Body:
         </div>
       )}
 
-      {/* Modal: Publish Event & Seats (Events & Planners) */}
+      {/* Modal: Publish Event & Seats (Full Screen) */}
       {eventPublishModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#111827]/60 flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="Publish Event and Seat Capacity"
         >
-          <div className="bg-[#FFFFFF] rounded-[8px] w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden border border-[#E5E7EB]">
+          <div className="bg-[#FFFFFF] dark:bg-[#0A0A0A] w-full max-w-3xl mx-auto flex-1 flex flex-col overflow-hidden border-x border-[#E5E7EB] dark:border-neutral-800">
             <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between bg-[#FFFFFF] shrink-0">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
@@ -19870,15 +19870,15 @@ Body:
         </div>
       )}
 
-      {/* Modal: Log Sold Tickets (Events & Planners) */}
+      {/* Modal: Log Sold Tickets (Full Screen) */}
       {eventTicketsModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#111827]/60 flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
           role="dialog"
           aria-modal="true"
           aria-label="Log Sold Tickets"
         >
-          <div className="bg-[#FFFFFF] rounded-[8px] w-full max-w-md overflow-hidden border border-[#E5E7EB]">
+          <div className="bg-[#FFFFFF] dark:bg-[#0A0A0A] rounded-2xl w-full max-w-2xl mx-auto my-auto overflow-hidden border border-[#E5E7EB] dark:border-neutral-800">
             <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between bg-[#FFFFFF]">
               <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
                 <Ticket className="w-4 h-4 text-[#C026D3]" />
@@ -19996,15 +19996,15 @@ Body:
         </div>
       )}
 
-      {/* Modal: Event Setup Cost (Events & Planners — does NOT add to sellable SKUs) */}
+      {/* Modal: Event Setup Cost (Full Screen) */}
       {eventCostModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#111827]/60 flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
           role="dialog"
           aria-modal="true"
           aria-label="Log Event Setup Cost"
         >
-          <div className="bg-[#FFFFFF] rounded-[8px] w-full max-w-md overflow-hidden border border-[#E5E7EB]">
+          <div className="bg-[#FFFFFF] dark:bg-[#0A0A0A] rounded-2xl w-full max-w-2xl mx-auto my-auto overflow-hidden border border-[#E5E7EB] dark:border-neutral-800">
             <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between bg-[#FFFFFF]">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900">Log Event Setup Cost</h2>
@@ -20120,15 +20120,15 @@ Body:
         </div>
       )}
 
-      {/* Modal: Add Route & Seats (Travelling & Transport) */}
+      {/* Modal: Add Route & Seats (Full Screen) */}
       {transportRouteModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#111827]/60 flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="Add Transport Route and Seats"
         >
-          <div className="bg-[#FFFFFF] rounded-[8px] w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden border border-[#E5E7EB]">
+          <div className="bg-[#FFFFFF] dark:bg-[#0A0A0A] w-full max-w-3xl mx-auto flex-1 flex flex-col overflow-hidden border-x border-[#E5E7EB] dark:border-neutral-800">
             <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between bg-[#FFFFFF] shrink-0">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
@@ -20402,8 +20402,8 @@ Body:
         onNotify={(msg) => onNotify(msg)}
       />
       {restockOrderModalListing && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-[8px] bg-[#FFFFFF] border border-[#E5E7EB] overflow-hidden">
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8">
+          <div className="w-full max-w-2xl mx-auto my-auto rounded-2xl bg-[#FFFFFF] dark:bg-[#0A0A0A] border border-[#E5E7EB] dark:border-neutral-800 overflow-hidden">
             <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between gap-3 bg-[#F6F6F4]">
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold text-[#0F5132]">
@@ -20497,8 +20497,8 @@ Body:
                   }
                   className="w-full rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 py-2 text-sm min-h-[40px]"
                 >
-                  <option value="credit">Direct Supplier Credit / Pay on Delivery (AP 2010)</option>
-                  <option value="paid">Direct M-Pesa / Bank / Cash on Order (1010)</option>
+                  <option value="credit">Pay on Delivery / Supplier Credit</option>
+                  <option value="paid">M-Pesa / Bank / Cash on Order</option>
                 </select>
               </div>
 

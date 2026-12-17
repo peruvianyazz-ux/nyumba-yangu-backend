@@ -499,12 +499,12 @@ export const PosReceiptModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={isCreditNote ? 'KRA Credit Note' : 'POS Sale Receipt'}
     >
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-2xl mx-auto w-full flex-1 flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
@@ -1052,12 +1052,12 @@ export const CreditNoteModal: React.FC<CreditNoteModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Issue KRA eTIMS Credit Note"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+      <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-3xl mx-auto w-full flex-1 flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1332,12 +1332,12 @@ export const StaffManagerModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Shop Staff and 4-Digit Till PINs"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full flex flex-col max-h-[90vh]">
+      <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-4xl mx-auto w-full flex-1 flex flex-col">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1611,14 +1611,14 @@ export const PinSwitchModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
       role="dialog"
       aria-modal="true"
       aria-label="Switch Cashier or Unlock Owner Mode"
     >
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-2xl border border-slate-200 max-w-sm w-full p-5 space-y-4"
+        className="bg-white dark:bg-[#0A0A0A] rounded-2xl border border-slate-200 dark:border-neutral-800 max-w-lg mx-auto my-auto w-full p-5 sm:p-6 space-y-4"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -1815,7 +1815,7 @@ export const EditSaleModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
       role="dialog"
       aria-modal="true"
       aria-label="Edit Sale Entry"
@@ -1846,7 +1846,7 @@ export const EditSaleModal: React.FC<{
             paid: paymentMethod === 'credit' ? paid : true,
           });
         }}
-        className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+        className="bg-white dark:bg-[#0A0A0A] rounded-2xl border border-slate-200 dark:border-neutral-800 max-w-2xl mx-auto my-auto w-full p-5 sm:p-6 space-y-4"
       >
         <div className="flex items-center justify-between">
           <div>
@@ -2137,7 +2137,7 @@ export const EditRestockModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
       role="dialog"
       aria-modal="true"
       aria-label="Edit Restock Entry"
@@ -2157,7 +2157,7 @@ export const EditRestockModal: React.FC<{
             paid: payStatus === 'paid',
           });
         }}
-        className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4"
+        className="bg-white dark:bg-[#0A0A0A] rounded-2xl border border-slate-200 dark:border-neutral-800 max-w-2xl mx-auto my-auto w-full p-5 sm:p-6 space-y-4"
       >
         <div className="flex items-center justify-between">
           <div>
@@ -2527,12 +2527,12 @@ export const EtimsSettingsModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="KRA eTIMS OSCU and VSCU Tax Configuration"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+      <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-4xl mx-auto w-full flex-1 flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -3354,12 +3354,12 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Shop M-Pesa Daraja and QR Setup"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4">
+      <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-4xl mx-auto w-full flex-1 overflow-y-auto p-5 sm:p-8 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -3879,8 +3879,8 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto">
+      <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-4xl mx-auto w-full flex-1 overflow-hidden flex flex-col">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
           <div>
             <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
@@ -4303,12 +4303,12 @@ export const CustomerQrDisplayModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
       role="dialog"
       aria-modal="true"
       aria-label="Customer Scan-to-Pay Display"
     >
-      <div className="bg-white rounded-3xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-2xl text-center">
+      <div className="bg-white dark:bg-[#0A0A0A] rounded-3xl border border-slate-200 dark:border-neutral-800 max-w-lg mx-auto my-auto w-full p-6 space-y-4 text-center">
         <div className="flex items-start justify-between gap-2 text-left">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -4606,12 +4606,12 @@ export const ShiftControlModal: React.FC<ShiftControlModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Register Shift & Blind Close Control"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4 shadow-xl">
+      <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-3xl mx-auto w-full flex-1 overflow-y-auto p-5 sm:p-8 space-y-4">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">

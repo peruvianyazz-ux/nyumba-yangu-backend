@@ -8,18 +8,23 @@ import {
   ChevronRight,
   CreditCard,
   Edit3,
+  MapPin,
   Package,
   Plus,
   Search,
   Share2,
   ShoppingBag,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
+import { api } from '../lib/api.ts';
 import {
-  CALENDAR_DOT_LEGEND,
   buildMonthCalendarSummary,
+  buildYearCalendarSummary,
+  type CalendarDotKind,
 } from '../shared/calendarCore.ts';
+import { KENYA_COUNTIES } from '../shared/kenyaLocations.ts';
 import {
   formatDisplayDate,
   formatMoney,
@@ -30,11 +35,13 @@ import {
 } from '../shared/summaryCore.ts';
 import { CADENCES, CATEGORIES, SUBSCRIPTION_FREQUENCIES, UNITS } from '../shared/syncCore.ts';
 import type {
+  EventCategory,
   HouseholdData,
   LocalEvent,
   MarketPriceEntry,
   Product,
   Purchase,
+  ShoppingTrip,
   SubscriptionRecord,
   VendorListing,
 } from '../shared/types.ts';
@@ -44,6 +51,7 @@ import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from 
 import { SHOWCASE_CATEGORY_TILES } from '../lib/visualAssets.ts';
 
 type CalendarPanelTab = 'calendar' | 'products' | 'habits' | 'events';
+type CalendarScope = 'month' | 'year';
 type ShareChoice = 'private' | 'username' | 'anonymous';
 
 interface CalendarViewProps {
@@ -116,6 +124,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 }) => {
   const today = new Date();
   const [panelTab, setPanelTab] = useState<CalendarPanelTab>('calendar');
+  const [calendarScope, setCalendarScope] = useState<CalendarScope>('month');
+  const [activeKindFilter, setActiveKindFilter] = useState<CalendarDotKind | 'all'>('all');
   const calendarSectionRef = useRef<HTMLElement | null>(null);
   const agendaSectionRef = useRef<HTMLDivElement | null>(null);
   const [viewYear, setViewYear] = useState(today.getFullYear());
@@ -234,11 +244,55 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     error: '',
   });
 
+  const [tripModal, setTripModal] = useState<{
+    open: boolean;
+    title: string;
+    date: string;
+    notes: string;
+    done: boolean;
+    error: string;
+  }>({
+    open: false,
+    title: '',
+    date: todayIsoDate(),
+    notes: '',
+    done: false,
+    error: '',
+  });
+
+  const [eventModal, setEventModal] = useState<{
+    open: boolean;
+    title: string;
+    category: EventCategory;
+    county: string;
+    venue: string;
+    event_date: string;
+    event_time: string;
+    description: string;
+    saving: boolean;
+    error: string;
+  }>({
+    open: false,
+    title: '',
+    category: 'Market & Pop-Up',
+    county: 'Nairobi',
+    venue: '',
+    event_date: todayIsoDate(),
+    event_time: '10:00',
+    description: '',
+    saving: false,
+    error: '',
+  });
+
   const [newHabit, setNewHabit] = useState('');
 
   const monthSummary = useMemo(
     () => buildMonthCalendarSummary(data, events, viewYear, viewMonth),
     [data, events, viewYear, viewMonth]
+  );
+  const yearSummary = useMemo(
+    () => buildYearCalendarSummary(data, events, viewYear),
+    [data, events, viewYear]
   );
   const {
     monthKey,
@@ -495,6 +549,32 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     });
   };
 
+  const openTripModal = () => {
+    setTripModal({
+      open: true,
+      title: '',
+      date: selectedIso,
+      notes: '',
+      done: false,
+      error: '',
+    });
+  };
+
+  const openEventModal = () => {
+    setEventModal({
+      open: true,
+      title: '',
+      category: 'Market & Pop-Up',
+      county: 'Nairobi',
+      venue: '',
+      event_date: selectedIso,
+      event_time: '10:00',
+      description: '',
+      saving: false,
+      error: '',
+    });
+  };
+
   const handleSavePurchaseModal = async (e: React.FormEvent) => {
     e.preventDefault();
     const product = purchaseModal.product.trim();
@@ -634,6 +714,72 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     setDepleteModal((s) => ({ ...s, open: false }));
   };
 
+  const handleSaveTripModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = tripModal.title.trim();
+    if (!title) {
+      setTripModal((s) => ({ ...s, error: 'Enter a trip or shopping plan title' }));
+      return;
+    }
+    const nextTrip: ShoppingTrip = {
+      id: Math.random().toString(36).slice(2, 12),
+      title,
+      date: tripModal.date || selectedIso,
+      notes: tripModal.notes.trim(),
+      done: tripModal.done,
+      by: username,
+    };
+    onUpdateData((prev) => ({
+      ...prev,
+      trips: [nextTrip, ...(prev.trips || [])],
+    }));
+    setTripModal((s) => ({ ...s, open: false }));
+  };
+
+  const toggleTripDone = (tripId: string) => {
+    if (readOnly) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      trips: (prev.trips || []).map((t) => (t.id === tripId ? { ...t, done: !t.done } : t)),
+    }));
+  };
+
+  const handleSaveEventModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = eventModal.title.trim();
+    const venue = eventModal.venue.trim();
+    if (!title) {
+      setEventModal((s) => ({ ...s, error: 'Enter an event title' }));
+      return;
+    }
+    if (!token) {
+      setEventModal((s) => ({ ...s, error: 'Sign in with an active session to save events.' }));
+      return;
+    }
+    setEventModal((s) => ({ ...s, saving: true, error: '' }));
+    try {
+      const res = await api.saveEvent(token, {
+        title,
+        category: eventModal.category,
+        county: eventModal.county || 'Nairobi',
+        venue: venue || 'Home / Local Venue',
+        event_date: eventModal.event_date || selectedIso,
+        event_time: eventModal.event_time.trim() || '10:00',
+        entry_fee_kes: 0,
+        description: eventModal.description.trim() || title,
+        organizer_name: username || 'Household Member',
+      });
+      onEventsUpdated?.([res.event, ...events.filter((ev) => ev.id !== res.event.id)]);
+      setEventModal((s) => ({ ...s, open: false, saving: false }));
+    } catch (err) {
+      setEventModal((s) => ({
+        ...s,
+        saving: false,
+        error: err instanceof Error ? err.message : 'Unable to save event',
+      }));
+    }
+  };
+
   const saveProductModal = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = productModal.name.trim();
@@ -713,18 +859,75 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const showCalendarSection = panelTab === 'calendar';
   const showHabitsSection = panelTab === 'calendar' || panelTab === 'habits';
 
+  const CALENDAR_HELPER_BUTTONS: ReadonlyArray<{
+    kind: CalendarDotKind;
+    label: string;
+    dotColor: string;
+    activeCls: string;
+  }> = [
+    {
+      kind: 'depleted',
+      label: 'Depleted',
+      dotColor: 'bg-[#BE123C]',
+      activeCls: 'border-[#BE123C] bg-[#FFE4E6] text-[#BE123C] dark:bg-[#2A0B12] dark:text-[#FDA4AF]',
+    },
+    {
+      kind: 'trip',
+      label: 'Trip',
+      dotColor: 'bg-[#D97706]',
+      activeCls: 'border-[#D97706] bg-[#FEF3C7] text-[#B45309] dark:bg-[#261904] dark:text-[#FCD34D]',
+    },
+    {
+      kind: 'subscription',
+      label: 'Subscription',
+      dotColor: 'bg-[#22C55E]',
+      activeCls: 'border-[#22C55E] bg-[#DCFCE7] text-[#15803D] dark:bg-[#052E16] dark:text-[#86EFAC]',
+    },
+    {
+      kind: 'event',
+      label: 'Event',
+      dotColor: 'bg-[#9333EA]',
+      activeCls: 'border-[#9333EA] bg-[#F3E8FF] text-[#7E22CE] dark:bg-[#1E0B33] dark:text-[#D8B4FE]',
+    },
+    {
+      kind: 'bought',
+      label: 'Bought',
+      dotColor: 'bg-[#0284C7]',
+      activeCls: 'border-[#0284C7] bg-[#E0F2FE] text-[#0369A1] dark:bg-[#082F49] dark:text-[#7DD3FC]',
+    },
+  ];
+
+  const showPurchaseItems = activeKindFilter === 'all' || activeKindFilter === 'bought';
+  const showDepletedItems = activeKindFilter === 'all' || activeKindFilter === 'depleted';
+  const showTripItems = activeKindFilter === 'all' || activeKindFilter === 'trip';
+  const showSubItems = activeKindFilter === 'all' || activeKindFilter === 'subscription';
+  const showEventItems = activeKindFilter === 'all' || activeKindFilter === 'event';
+
+  const visibleSelectedDayCount =
+    (showPurchaseItems ? selectedDayInfo.purchases.length : 0) +
+    (showDepletedItems ? selectedDayInfo.depletions.length : 0) +
+    (showTripItems ? selectedDayInfo.trips.length : 0) +
+    (showSubItems ? selectedDayInfo.subscriptions.length : 0) +
+    (showEventItems ? selectedDayInfo.localEvents.length : 0);
+
   return (
     <div className="space-y-4">
-      {/* Compact household ledger controls */}
-      <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-3 sm:p-4">
+      {/* Compact Scandinavian Household Overview Bar */}
+      <div className="rounded-3xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] p-4 sm:p-5">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#64748B]">Pantry &amp; Household Ledger</p>
-              <h2 className="mt-1 text-base sm:text-lg font-semibold text-[#111827] tracking-tight">{MONTH_NAMES[viewMonth]} {viewYear} Household Overview</h2>
-              <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
-                {data.products.length} tracked items · {data.purchases.length} purchases logged ·{' '}
-                {(data.subscriptions || []).length} recurring bills · {dailyHabitsDone}/{dailyHabitsTotal} habits today
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7A7A7E] dark:text-[#B4B4BA]">
+                Pantry &amp; Household Ledger
+              </p>
+              <h2 className="mt-1 text-base sm:text-lg font-bold text-[#141414] dark:text-white tracking-tight">
+                {calendarScope === 'year'
+                  ? `${viewYear} Household Overview`
+                  : `${MONTH_NAMES[viewMonth]} ${viewYear} Household Overview`}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums">
+                {data.products.length} tracked items · {data.purchases.length} purchases ·{' '}
+                {(data.subscriptions || []).length} subscriptions · {dailyHabitsDone}/{dailyHabitsTotal} habits today
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -733,24 +936,82 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   { id: 'calendar' as const, label: 'Calendar', icon: <CalendarDays className="w-3.5 h-3.5" /> },
                   { id: 'products' as const, label: 'Product', icon: <Package className="w-3.5 h-3.5" /> },
                   { id: 'habits' as const, label: 'Habits', icon: <Check className="w-3.5 h-3.5" /> },
-                  { id: 'events' as const, label: 'Events', icon: <CalendarDays className="w-3.5 h-3.5 text-amber-600" /> },
+                  { id: 'events' as const, label: 'Events', icon: <Sparkles className="w-3.5 h-3.5" /> },
                 ] as const
               ).map((btn) => (
-                <button key={btn.id} type="button" onClick={() => handleSelectPanelTab(btn.id)} className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] border text-xs font-semibold min-h-[36px] transition-colors ${
-                  panelTab === btn.id ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white shadow-sm' : 'bg-white border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC]'
-                }`}>
-                  {btn.icon}{btn.label}
-                  {btn.id === 'events' && events.length > 0 && <span className="ml-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">{events.length}</span>}
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => handleSelectPanelTab(btn.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold min-h-[36px] transition-colors ${
+                    panelTab === btn.id
+                      ? 'bg-[#141414] border-[#141414] text-white dark:bg-white dark:border-white dark:text-black'
+                      : 'bg-[#F0F0F2] dark:bg-[#141414] border-[#E5E5E7] dark:border-[#2C2C2E] text-[#141414] dark:text-[#E4E4E7] hover:opacity-85'
+                  }`}
+                >
+                  {btn.icon}
+                  <span>{btn.label}</span>
+                  {btn.id === 'events' && events.length > 0 && (
+                    <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] text-[10px] font-bold tabular-nums">
+                      {events.length}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
           </div>
           {!readOnly && (
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E2E8F0]">
-              <button type="button" onClick={() => openPurchaseModal()} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] shadow-sm min-h-[38px]"><Plus className="w-3.5 h-3.5" />Record Purchase</button>
-              <button type="button" onClick={openSubscriptionModal} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white text-[#1F5FCF] text-xs font-semibold hover:bg-[#F8FAFC] min-h-[38px]"><CreditCard className="w-3.5 h-3.5" />Record Subscription</button>
-              <button type="button" onClick={openDepleteModal} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-red-200 bg-white text-[#D92B2B] text-xs font-semibold hover:bg-red-50 min-h-[38px]">Mark Depleted</button>
-              <button type="button" onClick={() => setProductModal({ open: true, editingName: null, name: '', brand: '', category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen', cadence: allCadences[0] || 'Monthly', image_url: '', error: '' })} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white text-[#334155] text-xs font-semibold hover:bg-[#F8FAFC] min-h-[38px]"><Plus className="w-3.5 h-3.5" />New Product</button>
+            <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E5E5E7] dark:border-[#2C2C2E]">
+              <button
+                type="button"
+                onClick={() => openPurchaseModal()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold hover:opacity-90 min-h-[38px]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Record Purchase
+              </button>
+              <button
+                type="button"
+                onClick={openTripModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white text-xs font-semibold hover:opacity-85 min-h-[38px]"
+              >
+                <MapPin className="w-3.5 h-3.5 text-[#D97706]" />
+                Plan Trip
+              </button>
+              <button
+                type="button"
+                onClick={openSubscriptionModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white text-xs font-semibold hover:opacity-85 min-h-[38px]"
+              >
+                <CreditCard className="w-3.5 h-3.5 text-[#22C55E]" />
+                Subscription
+              </button>
+              <button
+                type="button"
+                onClick={openDepleteModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#FFE4E6] dark:border-[#BE123C]/40 bg-[#FFE4E6]/60 dark:bg-[#2A0B12] text-[#BE123C] dark:text-[#FDA4AF] text-xs font-semibold hover:opacity-85 min-h-[38px]"
+              >
+                Mark Depleted
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setProductModal({
+                    open: true,
+                    editingName: null,
+                    name: '',
+                    brand: '',
+                    category: allCategories.find((c) => c !== 'All') || 'Pantry & Kitchen',
+                    cadence: allCadences[0] || 'Monthly',
+                    image_url: '',
+                    error: '',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] text-[#141414] dark:text-white text-xs font-semibold hover:bg-[#F0F0F2] dark:hover:bg-[#141414] min-h-[38px]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New Product
+              </button>
             </div>
           )}
         </div>
@@ -1047,477 +1308,668 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </section>
         )}
 
-        {/* Calendar Card (Glassmorphic Ocean-Teal + Warm Golden Aura) */}
+        {/* Scandinavian Minimalist Calendar Card (Light Alabaster Default / Pure-Black Dark Mode) */}
         {showCalendarSection && (
           <section
             ref={calendarSectionRef}
             aria-label="Purchase, Subscription and Restock Calendar"
-            className="lg:col-span-7 relative overflow-hidden rounded-[28px] p-4 sm:p-6 shadow-[0_24px_60px_rgba(9,32,42,0.28)] flex flex-col"
-            style={{
-              background: 'linear-gradient(155deg, #0E3A47 0%, #0C2B37 48%, #091E29 100%)',
-            }}
+            className="lg:col-span-7 rounded-3xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] p-4 sm:p-6 flex flex-col gap-5"
           >
-            {/* Ambient warm golden orbs glowing softly behind the frosted glass */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-2 right-3 sm:top-4 sm:right-5 w-32 h-32 sm:w-40 sm:h-40 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(235, 203, 126, 0.92) 0%, rgba(217, 180, 92, 0.52) 55%, rgba(217, 180, 92, 0) 76%)',
-                filter: 'blur(2px)',
-              }}
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-16 -right-12 w-72 h-72 sm:w-88 sm:h-88 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(214, 177, 94, 0.55) 0%, rgba(192, 152, 72, 0.28) 48%, rgba(192, 152, 72, 0) 75%)',
-                filter: 'blur(28px)',
-              }}
-            />
-
-            {/* Main Frosted Glass Calendar Frame */}
-            <div className="relative z-10 rounded-[26px] border border-white/25 bg-[#123D49]/35 backdrop-blur-2xl px-4 py-4 sm:px-6 sm:py-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_18px_42px_rgba(6,22,30,0.34)]">
-              {/* Top Colored-Dot Legend (Bought · Depleted · Trip / Plan + Sub · Event) */}
-              <div
-                aria-label="Calendar dot color legend"
-                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pb-3 mb-3.5 border-b border-white/15"
-              >
-                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
-                  {CALENDAR_DOT_LEGEND.map((item) => (
-                    <span
-                      key={item.kind}
-                      className={`inline-flex items-center gap-1.5 ${
-                        item.primary
-                          ? 'text-[11px] font-semibold text-white/95'
-                          : 'text-[11px] font-medium text-white/80'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`w-2 h-2 rounded-full shrink-0 ${item.dotClass}`}
-                      />
-                      <span>{item.label}</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* Meta Year Row & Month Step Controls */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-[0.1em] text-white/75 tabular-nums whitespace-nowrap shrink-0">
-                  <label className="relative inline-flex items-center gap-0.5 cursor-pointer hover:text-white rounded px-1 py-0.5 hover:bg-white/10 transition-colors">
-                    <span>{viewYear}</span>
-                    <ChevronDown className="w-3 h-3 opacity-75" />
-                    <select
-                      aria-label="Select year"
-                      value={viewYear}
-                      onChange={(e) => {
-                        const y = Number.parseInt(e.target.value, 10);
-                        setViewYear(y);
-                        const maxD = new Date(y, viewMonth + 1, 0).getDate();
-                        setSelectedDay((d) => Math.min(d, maxD));
-                      }}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [color-scheme:dark]"
-                    >
-                      {yearOptions.map((y) => (
-                        <option key={y} value={y} className="bg-[#0D2B36] text-white">
-                          {y}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <span className="whitespace-nowrap">/ YOUR MONTH</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => shiftMonth(-1)}
-                    aria-label="Previous month"
-                    className="w-9 h-9 min-h-[38px] min-w-[38px] rounded-full text-white/85 hover:text-white hover:bg-white/15 flex items-center justify-center transition-colors"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const now = new Date();
-                      setViewYear(now.getFullYear());
-                      setViewMonth(now.getMonth());
-                      setSelectedDay(now.getDate());
-                    }}
-                    className="px-2.5 py-1 rounded-full border border-white/22 bg-white/10 text-[11px] font-semibold text-[#E6CB88] hover:bg-white/20 hover:text-white min-h-[32px] transition-colors"
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => shiftMonth(1)}
-                    aria-label="Next month"
-                    className="w-9 h-9 min-h-[38px] min-w-[38px] rounded-full text-white/85 hover:text-white hover:bg-white/15 flex items-center justify-center transition-colors"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Editorial Month Title (interactive dropdown trigger) + Tabular Month Number */}
-              <div className="mt-1.5 flex items-baseline justify-between gap-3">
-                <label className="relative inline-flex items-center gap-2 cursor-pointer group">
-                  <h2 className="text-3xl sm:text-[34px] font-light tracking-tight text-white leading-tight group-hover:text-[#E6CB88] transition-colors">
-                    {MONTH_NAMES[viewMonth]}
-                  </h2>
-                  <ChevronDown className="w-4 h-4 text-white/60 group-hover:text-[#E6CB88] transition-colors mt-1" />
+            {/* Top Bar: Year / Month Scope Toggle + Date Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                {/* Year Dropdown */}
+                <label className="relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] text-xs font-mono font-semibold text-[#141414] dark:text-white cursor-pointer hover:opacity-85 tabular-nums">
+                  <span>{viewYear}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-[#7A7A7E]" />
                   <select
-                    aria-label="Select month"
-                    value={viewMonth}
+                    aria-label="Select year"
+                    value={viewYear}
                     onChange={(e) => {
-                      const m = Number.parseInt(e.target.value, 10);
-                      setViewMonth(m);
-                      const maxD = new Date(viewYear, m + 1, 0).getDate();
+                      const y = Number.parseInt(e.target.value, 10);
+                      setViewYear(y);
+                      const maxD = new Date(y, viewMonth + 1, 0).getDate();
                       setSelectedDay((d) => Math.min(d, maxD));
                     }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [color-scheme:dark]"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   >
-                    {MONTH_NAMES.map((name, idx) => (
-                      <option key={name} value={idx} className="bg-[#0D2B36] text-white">
-                        {name}
+                    {yearOptions.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
                       </option>
                     ))}
                   </select>
                 </label>
-                <span className="text-2xl sm:text-[30px] font-light text-white/75 tabular-nums leading-none">
-                  {String(viewMonth + 1).padStart(2, '0')}
-                </span>
+
+                {/* Month / Year Segmented Toggle */}
+                <div
+                  role="tablist"
+                  aria-label="Calendar view mode"
+                  className="inline-flex items-center p-0.5 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#2C2C2E]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={calendarScope === 'month'}
+                    onClick={() => setCalendarScope('month')}
+                    className={`px-3 py-1 rounded-[10px] text-xs font-semibold transition-colors ${
+                      calendarScope === 'month'
+                        ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                        : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white'
+                    }`}
+                  >
+                    Month
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={calendarScope === 'year'}
+                    onClick={() => setCalendarScope('year')}
+                    className={`px-3 py-1 rounded-[10px] text-xs font-semibold transition-colors ${
+                      calendarScope === 'year'
+                        ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                        : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white'
+                    }`}
+                  >
+                    Year
+                  </button>
+                </div>
               </div>
 
-              {/* Warm Golden Weekday Capsule Bar */}
-              <div className="mt-4 mb-3 rounded-2xl bg-[#E6CB88] text-[#142830] py-2.5 px-1 grid grid-cols-7 text-center text-xs font-bold tracking-wider shadow-[0_6px_18px_rgba(230,203,136,0.22)]">
-                {WEEKDAYS_SINGLE.map((w, idx) => (
-                  <div key={`${w.full}-${idx}`} aria-label={w.full}>
-                    {w.short}
-                  </div>
-                ))}
-              </div>
-
-              {/* Airy 7-Column Numeric Grid */}
-              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-                {Array.from({ length: firstWeekdayMon0 }).map((_, idx) => (
-                  <div key={`pad-${idx}`} className="min-h-[46px] sm:min-h-[52px]" />
-                ))}
-                {Array.from({ length: daysInMonth }, (_, idx) => idx + 1).map((day) => {
-                  const ev = dayEvents.get(day);
-                  const hasCommunityEvent = Boolean(ev?.localEvents.length);
-                  const hasAnyDot = Boolean(
-                    ev?.purchases.length ||
-                      ev?.subscriptions.length ||
-                      ev?.depletions.length ||
-                      ev?.trips.length ||
-                      hasCommunityEvent
-                  );
-                  const isSelected = day === selectedDay;
-                  const isToday =
-                    viewYear === today.getFullYear() &&
-                    viewMonth === today.getMonth() &&
-                    day === today.getDate();
-
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      onClick={() => setSelectedDay(day)}
-                      className={`min-h-[46px] sm:min-h-[52px] rounded-[14px] flex flex-col items-center justify-center gap-1 py-1 px-0.5 transition-all ${
-                        isSelected
-                          ? 'bg-[#E6CB88] text-[#13262E] font-bold shadow-[0_8px_20px_rgba(230,203,136,0.35)]'
-                          : isToday
-                            ? 'bg-white/18 text-white font-semibold ring-1 ring-white/30'
-                            : 'text-white/90 hover:bg-white/10 font-normal'
-                      }`}
-                    >
-                      <span className="text-sm sm:text-[15px] tabular-nums leading-none">
-                        {day}
-                      </span>
-                      <div
-                        className={`flex items-center justify-center gap-1 min-h-[10px] ${
-                          isSelected && hasAnyDot
-                            ? 'bg-[#102E39]/90 px-1.5 py-0.5 rounded-full'
-                            : ''
-                        }`}
-                      >
-                        {ev?.purchases.length ? (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]"
-                            title={`Bought (${ev.purchases.length})`}
-                          />
-                        ) : null}
-                        {ev?.depletions.length ? (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-[#F87171]"
-                            title={`Depleted (${ev.depletions.length})`}
-                          />
-                        ) : null}
-                        {ev?.trips.length ? (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-[#FBBF24]"
-                            title={`Trip / Plan (${ev.trips.length})`}
-                          />
-                        ) : null}
-                        {ev?.subscriptions.length ? (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-[#34D399]"
-                            title={`Subscription (${ev.subscriptions.length})`}
-                          />
-                        ) : null}
-                        {hasCommunityEvent ? (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-[#E879F9]"
-                            title={`Event (${ev?.localEvents.length})`}
-                          />
-                        ) : null}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Card Bottom Footer Summary + View Agenda Trigger */}
-              <div className="mt-4 pt-3 border-t border-white/12 flex items-center justify-between gap-2 text-xs">
-                <span className="text-white/75 tabular-nums">
-                  {monthMomentsCount} {monthMomentsCount === 1 ? 'moment' : 'moments'} in{' '}
-                  {MONTH_NAMES[viewMonth].slice(0, 3)}
-                </span>
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() =>
-                    agendaSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                    calendarScope === 'year' ? setViewYear((y) => y - 1) : shiftMonth(-1)
                   }
-                  className="inline-flex items-center gap-1 font-medium text-[#E6CB88] hover:text-white transition-colors min-h-[34px] px-1"
+                  aria-label={calendarScope === 'year' ? 'Previous year' : 'Previous month'}
+                  className="w-9 h-9 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white hover:opacity-80 flex items-center justify-center transition-colors"
                 >
-                  <span>View agenda</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    setViewYear(now.getFullYear());
+                    setViewMonth(now.getMonth());
+                    setSelectedDay(now.getDate());
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white hover:opacity-80 min-h-[36px] transition-colors"
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    calendarScope === 'year' ? setViewYear((y) => y + 1) : shiftMonth(1)
+                  }
+                  aria-label={calendarScope === 'year' ? 'Next year' : 'Next month'}
+                  className="w-9 h-9 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white hover:opacity-80 flex items-center justify-center transition-colors"
+                >
+                  <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            {/* Frosted Agenda Strips Directly Below Calendar Card */}
-            <div ref={agendaSectionRef} className="relative z-10 mt-4 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-white/85">
-                  Agenda · {formatDisplayDate(selectedIso)}
-                </h3>
+            {/* Colored Small Helper Indicator Buttons (Depleted, Trip, Subscription, Event, Bought) */}
+            <div
+              aria-label="Activity type filters"
+              className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-[#E5E5E7] dark:border-[#2C2C2E]"
+            >
+              {CALENDAR_HELPER_BUTTONS.map((item) => {
+                const isActive = activeKindFilter === item.kind;
+                return (
+                  <button
+                    key={item.kind}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() =>
+                      setActiveKindFilter((prev) => (prev === item.kind ? 'all' : item.kind))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold transition-colors ${
+                      isActive
+                        ? item.activeCls
+                        : 'border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] text-[#141414] dark:text-[#E4E4E7] hover:bg-[#F0F0F2] dark:hover:bg-[#1F1F22]'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${item.dotColor}`} aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+              {activeKindFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveKindFilter('all')}
+                  className="px-2 py-1 rounded-full text-[11px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white"
+                >
+                  Show all
+                </button>
+              )}
+            </div>
+
+            {calendarScope === 'year' ? (
+              /* YEAR VIEW: All 12 months with activity counts & helper dots */
+              <div className="space-y-4">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#141414] dark:text-white">
+                    {viewYear}
+                  </h2>
+                  <span className="text-xs font-mono uppercase tracking-[0.12em] text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums">
+                    {yearSummary.reduce((acc, m) => acc + m.total, 0)} activities
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {yearSummary.map((m) => {
+                    const isCurrentMonth =
+                      viewYear === today.getFullYear() && m.monthIndex === today.getMonth();
+                    const isSelectedMonth = m.monthIndex === viewMonth;
+                    const countForFilter =
+                      activeKindFilter === 'all'
+                        ? m.total
+                        : activeKindFilter === 'bought'
+                          ? m.bought
+                          : activeKindFilter === 'depleted'
+                            ? m.depleted
+                            : activeKindFilter === 'trip'
+                              ? m.trips
+                              : activeKindFilter === 'subscription'
+                                ? m.subscriptions
+                                : m.events;
+
+                    return (
+                      <button
+                        key={m.monthKey}
+                        type="button"
+                        onClick={() => {
+                          setViewMonth(m.monthIndex);
+                          setSelectedDay(1);
+                          setCalendarScope('month');
+                        }}
+                        className={`text-left rounded-2xl border p-3.5 transition-colors flex flex-col justify-between gap-3 min-h-[108px] ${
+                          isSelectedMonth
+                            ? 'border-[#141414] dark:border-white bg-[#F0F0F2] dark:bg-[#141414]'
+                            : 'border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-black hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-sm font-bold text-[#141414] dark:text-white block">
+                              {MONTH_NAMES[m.monthIndex]}
+                            </span>
+                            {isCurrentMonth && (
+                              <span className="text-[10px] font-semibold text-[#22C55E]">
+                                Current
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-xs font-mono text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums">
+                            {String(m.monthIndex + 1).padStart(2, '0')}
+                          </span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {m.depleted > 0 && showDepletedItems && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#BE123C]">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#BE123C]" />
+                                {m.depleted}
+                              </span>
+                            )}
+                            {m.trips > 0 && showTripItems && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#D97706]">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
+                                {m.trips}
+                              </span>
+                            )}
+                            {m.subscriptions > 0 && showSubItems && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#16A34A]">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
+                                {m.subscriptions}
+                              </span>
+                            )}
+                            {m.events > 0 && showEventItems && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#9333EA]">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#9333EA]" />
+                                {m.events}
+                              </span>
+                            )}
+                            {m.bought > 0 && showPurchaseItems && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#0284C7]">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#0284C7]" />
+                                {m.bought}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums">
+                            {countForFilter === 0
+                              ? 'No entries'
+                              : `${countForFilter} ${countForFilter === 1 ? 'activity' : 'activities'}`}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              /* MONTH VIEW */
+              <div>
+                {/* Editorial Month Title + Tabular Month Index */}
+                <div className="flex items-baseline justify-between gap-3">
+                  <label className="relative inline-flex items-center gap-2 cursor-pointer group">
+                    <h2 className="text-2xl sm:text-[32px] font-bold tracking-tight text-[#141414] dark:text-white leading-tight group-hover:opacity-75 transition-opacity">
+                      {MONTH_NAMES[viewMonth]}
+                    </h2>
+                    <ChevronDown className="w-4 h-4 text-[#7A7A7E]" />
+                    <select
+                      aria-label="Select month"
+                      value={viewMonth}
+                      onChange={(e) => {
+                        const m = Number.parseInt(e.target.value, 10);
+                        setViewMonth(m);
+                        const maxD = new Date(viewYear, m + 1, 0).getDate();
+                        setSelectedDay((d) => Math.min(d, maxD));
+                      }}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    >
+                      {MONTH_NAMES.map((name, idx) => (
+                        <option key={name} value={idx}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span className="text-xl sm:text-2xl font-mono font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums leading-none">
+                    {String(viewMonth + 1).padStart(2, '0')}
+                  </span>
+                </div>
+
+                {/* Weekday Capsule Header */}
+                <div className="mt-4 mb-2 rounded-2xl bg-[#F0F0F2] dark:bg-[#141414] text-[#7A7A7E] dark:text-[#B4B4BA] py-2.5 px-1 grid grid-cols-7 text-center text-[11px] font-mono font-semibold tracking-wider">
+                  {WEEKDAYS_SINGLE.map((w, idx) => (
+                    <div key={`${w.full}-${idx}`} aria-label={w.full}>
+                      {w.short}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Crisp 7-Column Numeric Grid */}
+                <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+                  {Array.from({ length: firstWeekdayMon0 }).map((_, idx) => (
+                    <div key={`pad-${idx}`} className="min-h-[48px] sm:min-h-[54px]" />
+                  ))}
+                  {Array.from({ length: daysInMonth }, (_, idx) => idx + 1).map((day) => {
+                    const ev = dayEvents.get(day);
+                    const hasBought = Boolean(showPurchaseItems && ev?.purchases.length);
+                    const hasDepleted = Boolean(showDepletedItems && ev?.depletions.length);
+                    const hasTrip = Boolean(showTripItems && ev?.trips.length);
+                    const hasSub = Boolean(showSubItems && ev?.subscriptions.length);
+                    const hasEvent = Boolean(showEventItems && ev?.localEvents.length);
+                    const isSelected = day === selectedDay;
+                    const isToday =
+                      viewYear === today.getFullYear() &&
+                      viewMonth === today.getMonth() &&
+                      day === today.getDate();
+
+                    return (
+                      <button
+                        key={day}
+                        type="button"
+                        onClick={() => setSelectedDay(day)}
+                        className={`min-h-[48px] sm:min-h-[54px] rounded-2xl flex flex-col items-center justify-center gap-1 py-1 px-0.5 transition-colors ${
+                          isSelected
+                            ? 'bg-[#141414] text-white dark:bg-white dark:text-black font-bold'
+                            : isToday
+                              ? 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white font-semibold ring-1 ring-[#141414]/30 dark:ring-white/30'
+                              : 'text-[#141414] dark:text-[#F5F5F7] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] font-medium'
+                        }`}
+                      >
+                        <span className="text-sm font-mono tabular-nums leading-none">
+                          {day}
+                        </span>
+                        <div className="flex items-center justify-center gap-1 min-h-[8px]">
+                          {hasBought && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-[#0284C7]"
+                              title={`Bought (${ev?.purchases.length})`}
+                            />
+                          )}
+                          {hasDepleted && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-[#BE123C]"
+                              title={`Depleted (${ev?.depletions.length})`}
+                            />
+                          )}
+                          {hasTrip && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-[#D97706]"
+                              title={`Trip / Plan (${ev?.trips.length})`}
+                            />
+                          )}
+                          {hasSub && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-[#22C55E]"
+                              title={`Subscription (${ev?.subscriptions.length})`}
+                            />
+                          )}
+                          {hasEvent && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-[#9333EA]"
+                              title={`Event (${ev?.localEvents.length})`}
+                            />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Month Summary Footer */}
+                <div className="mt-4 pt-3 border-t border-[#E5E5E7] dark:border-[#2C2C2E] flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums">
+                    {monthMomentsCount} {monthMomentsCount === 1 ? 'activity' : 'activities'} in{' '}
+                    {MONTH_NAMES[viewMonth].slice(0, 3)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      agendaSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                    }
+                    className="inline-flex items-center gap-1 font-semibold text-[#141414] dark:text-white hover:opacity-75 transition-opacity min-h-[34px] px-1"
+                  >
+                    <span>Day details</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Selected Day Agenda & Direct Add-To-Day Actions */}
+            <div
+              ref={agendaSectionRef}
+              className="rounded-2xl bg-[#F8F8F8] dark:bg-black border border-[#E5E5E7] dark:border-[#2C2C2E] p-3.5 sm:p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-mono font-semibold uppercase tracking-[0.12em] text-[#141414] dark:text-white">
+                    {formatDisplayDate(selectedIso)}
+                  </h3>
+                  <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] mt-0.5 tabular-nums">
+                    {visibleSelectedDayCount === 0
+                      ? 'No logged or planned activities on this day'
+                      : `${visibleSelectedDayCount} ${visibleSelectedDayCount === 1 ? 'activity' : 'activities'} on selected date`}
+                  </p>
+                </div>
+
                 {!readOnly && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => openPurchaseModal()}
-                      className="text-xs font-semibold text-[#7DD3FC] hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 min-h-[34px] transition-colors"
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-90 min-h-[32px]"
                     >
-                      + Bought
+                      <Plus className="w-3 h-3" />
+                      <span>Purchase</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openTripModal}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] text-[#141414] dark:text-white px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-85 min-h-[32px]"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
+                      <span>+ Trip</span>
                     </button>
                     <button
                       type="button"
                       onClick={openSubscriptionModal}
-                      className="text-xs font-semibold text-[#6EE7B7] hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 min-h-[34px] transition-colors"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] text-[#141414] dark:text-white px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-85 min-h-[32px]"
                     >
-                      + Sub
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
+                      <span>+ Sub</span>
                     </button>
                     <button
                       type="button"
                       onClick={openDepleteModal}
-                      className="text-xs font-semibold text-[#FCA5A5] hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 min-h-[34px] transition-colors"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] text-[#BE123C] dark:text-[#FDA4AF] px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-85 min-h-[32px]"
                     >
-                      + Depleted
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#BE123C]" />
+                      <span>+ Depleted</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openEventModal}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] text-[#141414] dark:text-white px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-85 min-h-[32px]"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#9333EA]" />
+                      <span>+ Event</span>
                     </button>
                   </div>
                 )}
               </div>
 
-              {selectedDayInfo.purchases.length === 0 &&
-              selectedDayInfo.subscriptions.length === 0 &&
-              selectedDayInfo.depletions.length === 0 &&
-              selectedDayInfo.trips.length === 0 &&
-              selectedDayInfo.localEvents.length === 0 ? (
+              {visibleSelectedDayCount === 0 ? (
                 <div className="space-y-2">
-                  <div className="rounded-2xl border border-white/18 bg-white/10 backdrop-blur-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-white/80">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="text-base font-light text-white/75 tabular-nums w-6 shrink-0">
-                        {String(selectedDay).padStart(2, '0')}
-                      </span>
-                      <span className="truncate">
-                        No bought, depleted, or trip/plan entries on {formatDisplayDate(selectedIso)}.
-                      </span>
+                  {monthPreviewMoments.slice(0, 3).length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#7A7A7E] dark:text-[#B4B4BA]">
+                        Other active days in {MONTH_NAMES[viewMonth].slice(0, 3)}
+                      </p>
+                      {monthPreviewMoments.slice(0, 3).map((m) => {
+                        const dotColor =
+                          m.kind === 'bought'
+                            ? 'bg-[#0284C7]'
+                            : m.kind === 'depleted'
+                              ? 'bg-[#BE123C]'
+                              : m.kind === 'trip'
+                                ? 'bg-[#D97706]'
+                                : m.kind === 'subscription'
+                                  ? 'bg-[#22C55E]'
+                                  : 'bg-[#9333EA]';
+                        return (
+                          <button
+                            key={`preview-${m.day}-${m.kind}-${m.title}`}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDay(m.day);
+                              setCalendarScope('month');
+                            }}
+                            className="w-full text-left rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="text-sm font-mono font-semibold text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums w-6 shrink-0">
+                                {String(m.day).padStart(2, '0')}
+                              </span>
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+                              <span className="text-xs sm:text-sm font-medium text-[#141414] dark:text-white truncate">
+                                {m.title}
+                              </span>
+                            </div>
+                            <span className="text-xs font-mono text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums shrink-0">
+                              {m.meta}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </div>
-                  {monthPreviewMoments.slice(0, 3).map((m) => {
-                    const dotColor =
-                      m.kind === 'bought'
-                        ? 'bg-[#38BDF8]'
-                        : m.kind === 'depleted'
-                          ? 'bg-[#F87171]'
-                          : m.kind === 'trip'
-                            ? 'bg-[#FBBF24]'
-                            : m.kind === 'subscription'
-                              ? 'bg-[#34D399]'
-                              : 'bg-[#E879F9]';
-                    return (
-                      <button
-                        key={`preview-${m.day}-${m.kind}-${m.title}`}
-                        type="button"
-                        onClick={() => setSelectedDay(m.day)}
-                        className="w-full text-left rounded-2xl border border-white/16 bg-white/8 hover:bg-white/15 backdrop-blur-xl px-4 py-3 flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="text-lg font-light text-white/90 tabular-nums w-6 shrink-0">
-                            {String(m.day).padStart(2, '0')}
-                          </span>
-                          <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
-                          <span className="text-xs sm:text-sm font-medium text-white truncate">
-                            {m.title}
-                          </span>
-                        </div>
-                        <span className="text-xs font-medium text-[#E6CB88] tabular-nums shrink-0">
-                          {m.meta}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2 text-xs">
-                  {selectedDayInfo.purchases.map((p) => {
-                    const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
-                    const dayThumb = resolveProductThumbnailUrl({
-                      product: p.product,
-                      brand: p.brand,
-                      unit: p.unit,
-                      imageUrl: p.image_url,
-                      products: data.products,
-                      purchases: data.purchases,
-                      vendorListings,
-                      marketPrices,
-                    });
-                    return (
-                      <div
-                        key={`b-${p.id}`}
-                        className="rounded-2xl border border-white/18 bg-white/10 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white shadow-[0_6px_20px_rgba(6,20,28,0.2)]"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
-                            {String(selectedDay).padStart(2, '0')}
-                          </span>
-                          <span className="w-2 h-2 rounded-full bg-[#38BDF8] shrink-0" title="Bought" />
-                          <ProductThumbnail
-                            title={p.product}
-                            department={matchedCat}
-                            imageUrl={dayThumb}
-                            size="sm"
-                          />
-                          <span className="font-medium text-white truncate">
-                            Bought: {p.product}
-                            {p.brand ? ` (${p.brand})` : ''}
-                            {p.store ? ` · ${p.store}` : ''}
-                          </span>
-                        </div>
-                        <span className="font-mono tabular-nums text-[#E6CB88] shrink-0">
-                          {formatMoney((p.qty || 0) * (p.unit_price || 0))}
-                        </span>
-                      </div>
-                    );
-                  })}
-                  {selectedDayInfo.depletions.map((p) => {
-                    const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
-                    const depleteThumb = resolveProductThumbnailUrl({
-                      product: p.product,
-                      brand: p.brand,
-                      unit: p.unit,
-                      imageUrl: p.image_url,
-                      products: data.products,
-                      purchases: data.purchases,
-                      vendorListings,
-                      marketPrices,
-                    });
-                    return (
-                      <div
-                        key={`d-${p.id}`}
-                        className="rounded-2xl border border-red-300/25 bg-red-500/15 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
-                            {String(selectedDay).padStart(2, '0')}
-                          </span>
-                          <span className="w-2 h-2 rounded-full bg-[#F87171] shrink-0" title="Depleted" />
-                          <ProductThumbnail
-                            title={p.product}
-                            department={matchedCat}
-                            imageUrl={depleteThumb}
-                            size="sm"
-                          />
-                          <span className="font-medium text-white truncate">
-                            Depleted: {p.product}
-                            {p.brand ? ` (${p.brand})` : ''}
+                  {showPurchaseItems &&
+                    selectedDayInfo.purchases.map((p) => {
+                      const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                      const dayThumb = resolveProductThumbnailUrl({
+                        product: p.product,
+                        brand: p.brand,
+                        unit: p.unit,
+                        imageUrl: p.image_url,
+                        products: data.products,
+                        purchases: data.purchases,
+                        vendorListings,
+                        marketPrices,
+                      });
+                      return (
+                        <div
+                          key={`b-${p.id}`}
+                          className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-2 h-2 rounded-full bg-[#0284C7] shrink-0" title="Bought" />
+                            <ProductThumbnail
+                              title={p.product}
+                              department={matchedCat}
+                              imageUrl={dayThumb}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#141414] dark:text-white truncate">
+                                {p.product}
+                                {p.brand ? ` · ${p.brand}` : ''}
+                              </p>
+                              <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                                Bought · {p.qty} {p.unit || 'unit(s)'}
+                                {p.store ? ` at ${p.store}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="font-mono font-semibold tabular-nums text-[#141414] dark:text-white shrink-0">
+                            {formatMoney((p.qty || 0) * (p.unit_price || 0))}
                           </span>
                         </div>
-                        <span className="shrink-0 font-medium text-[#FCA5A5]">Restock</span>
+                      );
+                    })}
+
+                  {showDepletedItems &&
+                    selectedDayInfo.depletions.map((p) => {
+                      const matchedCat = data.products.find((pr) => pr.name === p.product)?.category;
+                      const depleteThumb = resolveProductThumbnailUrl({
+                        product: p.product,
+                        brand: p.brand,
+                        unit: p.unit,
+                        imageUrl: p.image_url,
+                        products: data.products,
+                        purchases: data.purchases,
+                        vendorListings,
+                        marketPrices,
+                      });
+                      return (
+                        <div
+                          key={`d-${p.id}`}
+                          className="rounded-2xl border border-[#FFE4E6] dark:border-[#BE123C]/40 bg-[#FFF5F6] dark:bg-[#1E080E] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-2 h-2 rounded-full bg-[#BE123C] shrink-0" title="Depleted" />
+                            <ProductThumbnail
+                              title={p.product}
+                              department={matchedCat}
+                              imageUrl={depleteThumb}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#141414] dark:text-white truncate">
+                                {p.product}
+                                {p.brand ? ` · ${p.brand}` : ''}
+                              </p>
+                              <p className="text-[11px] text-[#BE123C] dark:text-[#FDA4AF]">
+                                Depleted — ready to restock
+                              </p>
+                            </div>
+                          </div>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => openPurchaseModal(p.product, p.brand, depleteThumb)}
+                              className="shrink-0 px-2.5 py-1 rounded-xl bg-[#BE123C] text-white text-[11px] font-semibold hover:opacity-90"
+                            >
+                              Restock
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                  {showTripItems &&
+                    selectedDayInfo.trips.map((t) => (
+                      <div
+                        key={`t-${t.id}`}
+                        className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-2 h-2 rounded-full bg-[#D97706] shrink-0" title="Trip / Plan" />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#141414] dark:text-white truncate">
+                              {t.title}
+                            </p>
+                            {t.notes && (
+                              <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                                {t.notes}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={readOnly}
+                          onClick={() => toggleTripDone(t.id)}
+                          className={`shrink-0 px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-colors ${
+                            t.done
+                              ? 'bg-[#DCFCE7] text-[#15803D] dark:bg-[#052E16] dark:text-[#86EFAC]'
+                              : 'bg-[#FEF3C7] text-[#B45309] dark:bg-[#261904] dark:text-[#FCD34D]'
+                          }`}
+                        >
+                          {t.done ? 'Completed' : 'Planned'}
+                        </button>
                       </div>
-                    );
-                  })}
-                  {selectedDayInfo.trips.map((t) => (
-                    <div
-                      key={`t-${t.id}`}
-                      className="rounded-2xl border border-amber-300/25 bg-amber-400/12 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
-                          {String(selectedDay).padStart(2, '0')}
-                        </span>
-                        <span className="w-2 h-2 rounded-full bg-[#FBBF24] shrink-0" title="Trip / Plan" />
-                        <span className="font-medium text-white truncate">Trip / Plan: {t.title}</span>
-                      </div>
-                      <span className="shrink-0 font-medium text-[#E6CB88]">
-                        {t.done ? 'Completed' : 'Planned'}
-                      </span>
-                    </div>
-                  ))}
-                  {selectedDayInfo.subscriptions.map((s) => (
-                    <div
-                      key={`s-${s.id}`}
-                      className="rounded-2xl border border-emerald-300/25 bg-emerald-500/12 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
-                          {String(selectedDay).padStart(2, '0')}
-                        </span>
-                        <span className="w-2 h-2 rounded-full bg-[#34D399] shrink-0" title="Subscription" />
-                        <span className="font-medium text-white truncate">
-                          Subscription Paid: {s.name} ({s.frequency})
+                    ))}
+
+                  {showSubItems &&
+                    selectedDayInfo.subscriptions.map((s) => (
+                      <div
+                        key={`s-${s.id}`}
+                        className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-2 h-2 rounded-full bg-[#22C55E] shrink-0" title="Subscription" />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#141414] dark:text-white truncate">
+                              {s.name} ({s.frequency})
+                            </p>
+                            <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                              Subscription paid{s.provider ? ` · ${s.provider}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="font-mono font-semibold tabular-nums text-[#16A34A] shrink-0">
+                          {formatMoney(s.price)}
                         </span>
                       </div>
-                      <span className="font-mono tabular-nums text-[#6EE7B7] shrink-0">
-                        {formatMoney(s.price)}
-                      </span>
-                    </div>
-                  ))}
-                  {selectedDayInfo.localEvents.map((ev) => (
-                    <div
-                      key={`ev-${ev.id}`}
-                      className="rounded-2xl border border-fuchsia-300/25 bg-fuchsia-500/12 backdrop-blur-xl px-3.5 py-2.5 flex items-center justify-between gap-3 text-white"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-base font-light text-white/90 tabular-nums w-6 shrink-0">
-                          {String(selectedDay).padStart(2, '0')}
-                        </span>
-                        <span className="w-2 h-2 rounded-full bg-[#E879F9] shrink-0" title="Event" />
-                        <span className="font-medium text-white truncate">
-                          Event: {ev.title}
-                          {ev.venue ? ` · ${ev.venue}` : ''}
+                    ))}
+
+                  {showEventItems &&
+                    selectedDayInfo.localEvents.map((ev) => (
+                      <div
+                        key={`ev-${ev.id}`}
+                        className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-2 h-2 rounded-full bg-[#9333EA] shrink-0" title="Event" />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#141414] dark:text-white truncate">
+                              {ev.title}
+                            </p>
+                            <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                              Event{ev.venue ? ` · ${ev.venue}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="font-mono text-[11px] font-semibold text-[#9333EA] dark:text-[#D8B4FE] shrink-0">
+                          {ev.event_time || 'Scheduled'}
                         </span>
                       </div>
-                      <span className="shrink-0 font-medium text-[#E6CB88]">
-                        {ev.event_time || 'Scheduled'}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
                 </div>
               )}
             </div>
@@ -2326,6 +2778,244 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   Mark Depleted
                 </button>
               )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Plan Trip Modal (bound to selected calendar date) */}
+      {tripModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleSaveTripModal}
+            className="w-full max-w-md bg-white dark:bg-[#0A0A0A] rounded-3xl border border-[#E5E5E7] dark:border-[#2C2C2E] p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#141414] dark:text-white">
+                Add Trip / Shopping Plan
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTripModal((s) => ({ ...s, open: false }))}
+                className="text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {tripModal.error && (
+              <p className="text-xs text-[#BE123C] bg-[#FFE4E6] rounded-xl px-3 py-2">
+                {tripModal.error}
+              </p>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                Trip Title
+              </label>
+              <input
+                type="text"
+                value={tripModal.title}
+                onChange={(e) => setTripModal((s) => ({ ...s, title: e.target.value }))}
+                placeholder="e.g. Saturday Market Run, Hardware Restock"
+                className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-3 text-sm text-[#141414] dark:text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={tripModal.date}
+                  onChange={(e) => setTripModal((s) => ({ ...s, date: e.target.value }))}
+                  className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-3 text-sm font-mono text-[#141414] dark:text-white"
+                />
+              </div>
+              <div className="flex items-end">
+                <label className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-3 flex items-center gap-2 text-xs font-semibold text-[#141414] dark:text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tripModal.done}
+                    onChange={(e) => setTripModal((s) => ({ ...s, done: e.target.checked }))}
+                  />
+                  <span>Mark as completed</span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                Notes (Optional)
+              </label>
+              <input
+                type="text"
+                value={tripModal.notes}
+                onChange={(e) => setTripModal((s) => ({ ...s, notes: e.target.value }))}
+                placeholder="Items, shops, or transport plan"
+                className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-3 text-sm text-[#141414] dark:text-white"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTripModal((s) => ({ ...s, open: false }))}
+                className="px-4 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] text-xs font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold hover:opacity-90"
+              >
+                Save Trip
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Quick Event Modal (bound to selected calendar date) */}
+      {eventModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleSaveEventModal}
+            className="w-full max-w-md bg-white dark:bg-[#0A0A0A] rounded-3xl border border-[#E5E5E7] dark:border-[#2C2C2E] p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#141414] dark:text-white">
+                Add Event on {formatDisplayDate(eventModal.event_date)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEventModal((s) => ({ ...s, open: false }))}
+                className="text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {eventModal.error && (
+              <p className="text-xs text-[#BE123C] bg-[#FFE4E6] rounded-xl px-3 py-2">
+                {eventModal.error}
+              </p>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                Event Title
+              </label>
+              <input
+                type="text"
+                value={eventModal.title}
+                onChange={(e) => setEventModal((s) => ({ ...s, title: e.target.value }))}
+                placeholder="e.g. Farmers Market, Family Gathering"
+                className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-3 text-sm text-[#141414] dark:text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={eventModal.event_date}
+                  onChange={(e) => setEventModal((s) => ({ ...s, event_date: e.target.value }))}
+                  className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-3 text-sm font-mono text-[#141414] dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                  Time
+                </label>
+                <input
+                  type="time"
+                  value={eventModal.event_time}
+                  onChange={(e) => setEventModal((s) => ({ ...s, event_time: e.target.value }))}
+                  className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-3 text-sm font-mono text-[#141414] dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                  County
+                </label>
+                <select
+                  value={eventModal.county}
+                  onChange={(e) => setEventModal((s) => ({ ...s, county: e.target.value }))}
+                  className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-2.5 text-sm text-[#141414] dark:text-white"
+                >
+                  {KENYA_COUNTIES.map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                  Category
+                </label>
+                <select
+                  value={eventModal.category}
+                  onChange={(e) =>
+                    setEventModal((s) => ({ ...s, category: e.target.value as EventCategory }))
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-2.5 text-sm text-[#141414] dark:text-white"
+                >
+                  {(
+                    [
+                      'Market & Pop-Up',
+                      'Community & Charity',
+                      'Sports & Fitness',
+                      'Music & Culture',
+                      'Tech & Business',
+                      'Family & Church',
+                    ] as const
+                  ).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
+                Venue / Location
+              </label>
+              <input
+                type="text"
+                value={eventModal.venue}
+                onChange={(e) => setEventModal((s) => ({ ...s, venue: e.target.value }))}
+                placeholder="e.g. Kilimani Grounds"
+                className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-3 text-sm text-[#141414] dark:text-white"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEventModal((s) => ({ ...s, open: false }))}
+                className="px-4 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] text-xs font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={eventModal.saving}
+                className="px-4 py-2 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold hover:opacity-90 disabled:opacity-60"
+              >
+                {eventModal.saving ? 'Saving...' : 'Save Event'}
+              </button>
             </div>
           </form>
         </div>

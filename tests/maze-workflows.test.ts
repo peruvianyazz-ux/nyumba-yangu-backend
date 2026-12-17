@@ -5807,16 +5807,20 @@ test('Maze Mall 4K storefront & crisp WebP compression constants are properly co
   assert.equal(imgSrc.includes('0.85'), true);
   assert.equal(cssSrc.includes('.crisp-studio-img'), true);
 
-  assert.equal(mallSrc.includes('bg-[#FFFFFF]'), true);
-  assert.equal(mallSrc.includes('#0F5132'), true);
-  assert.equal(mallSrc.includes('#E85D04'), true);
-  assert.equal(mallSrc.includes('#DC2626'), true);
-  assert.equal(mallSrc.includes('#E5E7EB'), true);
-  assert.equal(mallSrc.includes('All Offers in One Place'), true);
-  assert.equal(mallSrc.includes('Campus & Weekend Bundles'), true);
-  assert.equal(mallSrc.includes('Flash Deals'), true);
-  assert.equal(mallSrc.includes('Message'), true);
-  assert.equal(mallSrc.includes('crisp-studio-img'), true);
+  assert.equal(mallSrc.includes('bg-[#F8F8F8]'), true);
+  assert.equal(mallSrc.includes('bg-[#F0F0F2]'), true);
+  assert.equal(mallSrc.includes('#141414'), true);
+  assert.equal(mallSrc.includes('#7A7A7E'), true);
+  assert.equal(mallSrc.includes('#FFE4E6'), true);
+  assert.equal(mallSrc.includes('#BE123C'), true);
+  assert.equal(mallSrc.includes('#22C55E'), true);
+  assert.equal(mallSrc.includes('dark:bg-black'), true);
+  assert.equal(mallSrc.includes('Verified Storefronts'), true);
+  assert.equal(mallSrc.includes('canOfferLocalDelivery'), true);
+  assert.equal(mallSrc.includes('KSh '), true);
+  assert.equal(mallSrc.includes('tabular-nums'), true);
+  assert.equal(mallSrc.includes('MessageCircle'), true);
+  assert.equal(mallSrc.includes('ProductStudioImage'), true);
 });
 
 test('Consumer Vendor Prices uses Crisp Supermarket header, 6-col/2-col grid, and Quick-View Modal', async () => {
@@ -6333,16 +6337,18 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
     'utf8'
   );
 
-  // Mobile density in Maze Mall (2-col on phones, up to 6-col on desktop + compact image stage)
+  // Adaptive Scandinavian responsive grid (2-col mobile, 3-col tablet, 4/5-col desktop)
   assert.equal(
-    mallSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5'),
+    mallSrc.includes('grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5'),
     true
   );
-  assert.equal(mallSrc.includes('h-28 sm:h-32'), true);
-  assert.equal(mallSrc.includes('PromoPriceDisplay'), true);
+  assert.equal(mallSrc.includes('rounded-[20px]'), true);
+  assert.equal(mallSrc.includes('line-through'), true);
+  assert.equal(mallSrc.includes('Save '), true);
+  assert.equal(mallSrc.includes('bg-[#BE123C]'), true);
 
-  // Cancelled secondary ink initial price + flat red promo badge + Save KES amount
-  for (const src of [mallSrc, bizSrc, offersSrc, bannerSrc, marketSrc]) {
+  // Cancelled secondary ink initial price + flat red promo badge + Save KES amount across merchant promo surfaces
+  for (const src of [bizSrc, offersSrc, bannerSrc, marketSrc]) {
     assert.equal(src.includes('line-through'), true);
     assert.equal(src.includes('text-[#6B7280]'), true);
     assert.equal(src.includes('bg-[#DC2626]'), true);

@@ -246,7 +246,7 @@ export const VoiceNoteRecorderBar: React.FC<VoiceNoteRecorderBarProps> = ({
 
   if (phase === 'preview' && recorded) {
     return (
-      <div className="rounded-2xl border border-white/20 bg-slate-950/55 backdrop-blur-md p-2.5 sm:p-3 space-y-2.5">
+      <div className="rounded-2xl border border-[#2C2C2E] bg-[#141414] dark:bg-[#0A0A0A] p-2.5 sm:p-3 space-y-2.5">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
           <div className="flex-1 min-w-0">
             <ChatAudioPlayer
@@ -297,7 +297,7 @@ export const VoiceNoteRecorderBar: React.FC<VoiceNoteRecorderBarProps> = ({
   }
 
   return (
-    <div className="rounded-full border border-red-400/35 bg-slate-950/70 backdrop-blur-md px-3 py-1.5 flex items-center gap-2.5 shadow-lg">
+    <div className="rounded-full border border-red-400/35 bg-[#141414] dark:bg-[#0A0A0A] px-3 py-1.5 flex items-center gap-2.5">
       <button
         type="button"
         onClick={handleDiscard}
@@ -332,7 +332,7 @@ export const VoiceNoteRecorderBar: React.FC<VoiceNoteRecorderBarProps> = ({
         onClick={handleStopToPreview}
         disabled={phase !== 'recording'}
         aria-label="Stop recording and preview"
-        className="min-h-[38px] px-3.5 rounded-full bg-white text-slate-950 hover:bg-slate-100 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 transition-colors"
+        className="min-h-[38px] px-3.5 rounded-full bg-white text-[#141414] hover:bg-[#F0F0F2] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 transition-colors"
       >
         <Square className="w-3 h-3 fill-current" />
         <span>Preview</span>

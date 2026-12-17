@@ -202,3 +202,80 @@ export function buildMonthCalendarSummary(
     monthPreviewMoments,
   };
 }
+
+export interface YearMonthOverview {
+  monthIndex: number; // 0..11
+  monthKey: string;
+  bought: number;
+  depleted: number;
+  trips: number;
+  subscriptions: number;
+  events: number;
+  total: number;
+}
+
+export function buildYearCalendarSummary(
+  data: HouseholdData,
+  events: LocalEvent[],
+  viewYear: number
+): YearMonthOverview[] {
+  const yearPrefix = `${viewYear}-`;
+  const months: YearMonthOverview[] = Array.from({ length: 12 }, (_, idx) => ({
+    monthIndex: idx,
+    monthKey: `${viewYear}-${String(idx + 1).padStart(2, '0')}`,
+    bought: 0,
+    depleted: 0,
+    trips: 0,
+    subscriptions: 0,
+    events: 0,
+    total: 0,
+  }));
+
+  const monthIdxFromIso = (iso?: string): number => {
+    if (!iso || !iso.startsWith(yearPrefix)) return -1;
+    const m = Number.parseInt(iso.slice(5, 7), 10) - 1;
+    return m >= 0 && m <= 11 ? m : -1;
+  };
+
+  for (const p of data.purchases || []) {
+    const bm = monthIdxFromIso(p.bought);
+    if (bm >= 0) {
+      months[bm].bought += 1;
+      months[bm].total += 1;
+    }
+    if (tracksDepletion(data.products || [], p.product)) {
+      const dm = monthIdxFromIso(p.depleted);
+      if (dm >= 0) {
+        months[dm].depleted += 1;
+        months[dm].total += 1;
+      }
+    }
+  }
+
+  for (const s of data.subscriptions || []) {
+    const sm = monthIdxFromIso(s.paid_date);
+    if (sm >= 0) {
+      months[sm].subscriptions += 1;
+      months[sm].total += 1;
+    }
+  }
+
+  for (const t of data.trips || []) {
+    const tm = monthIdxFromIso(t.date);
+    if (tm >= 0) {
+      months[tm].trips += 1;
+      months[tm].total += 1;
+    }
+  }
+
+  for (const ev of events || []) {
+    const em = monthIdxFromIso(ev.event_date);
+    if (em >= 0) {
+      months[em].events += 1;
+      months[em].total += 1;
+    }
+  }
+
+  return months;
+}
+

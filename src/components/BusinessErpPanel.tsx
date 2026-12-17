@@ -336,7 +336,7 @@ const WORKSPACE_TABS: ReadonlyArray<{
     label: 'Inventory Valuation',
     shortLabel: 'Valuation',
     category: 'operations',
-    description: 'FIFO / Weighted Average stock cost & write-downs',
+    description: 'Stock cost valuation & inventory adjustments',
   },
   {
     id: 'inventory_science',
@@ -3560,13 +3560,12 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </div>
       </div>
 
-      {/* ---------------- ALL ERP MODULES SLIDE-OVER DRAWER ---------------- */}
+      {/* ---------------- ALL ERP MODULES FULL-SCREEN VIEW ---------------- */}
       {modulesDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/45" onClick={() => setModulesDrawerOpen(false)}>
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col">
           <aside
             aria-label="All ERP Modules"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#FFFFFF] h-full border-l border-[#E2E8F0] flex flex-col"
+            className="w-full max-w-4xl mx-auto bg-[#FFFFFF] dark:bg-[#0A0A0A] h-full border-x border-[#E2E8F0] dark:border-neutral-800 flex flex-col"
           >
             <div className="px-4 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
               <div>
@@ -3669,13 +3668,12 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </div>
       )}
 
-      {/* ---------------- CUSTOMIZE WIDGETS SLIDE-OVER DRAWER ---------------- */}
+      {/* ---------------- CUSTOMIZE WIDGETS FULL-SCREEN VIEW ---------------- */}
       {widgetsDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/45" onClick={() => setWidgetsDrawerOpen(false)}>
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col">
           <aside
             aria-label="Customize ERP Widgets"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#FFFFFF] h-full border-l border-[#E2E8F0] flex flex-col"
+            className="w-full max-w-4xl mx-auto bg-[#FFFFFF] dark:bg-[#0A0A0A] h-full border-x border-[#E2E8F0] dark:border-neutral-800 flex flex-col"
           >
             <div className="px-4 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
               <div>
@@ -3768,10 +3766,10 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </div>
       )}
 
-      {/* ---------------- MANUAL JOURNAL MODAL ---------------- */}
+      {/* ---------------- MANUAL JOURNAL FULL-SCREEN VIEW ---------------- */}
       {journalModalOpen && erp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto">
+          <div className="w-full max-w-4xl mx-auto flex-1 flex flex-col border-x border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A]">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
                 Post Balanced Double-Entry Journal
@@ -3938,10 +3936,10 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </div>
       )}
 
-      {/* ---------------- CAPITALIZE FIXED ASSET MODAL ---------------- */}
+      {/* ---------------- CAPITALIZE FIXED ASSET FULL-SCREEN VIEW ---------------- */}
       {assetModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto">
+          <div className="w-full max-w-3xl mx-auto flex-1 flex flex-col border-x border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A]">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">Capitalize Fixed Asset (PPE)</h3>
               <button

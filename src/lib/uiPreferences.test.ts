@@ -54,7 +54,7 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
   Object.defineProperty(globalThis, 'document', { configurable: true, value: fakeDocument });
 
   try {
-    assert.deepEqual(readMazeUiPreferences(), { theme: 'system', language: 'en' });
+    assert.deepEqual(readMazeUiPreferences(), { theme: 'light', language: 'en' });
 
     // Restricted webviews may not implement matchMedia; startup must still work.
     Object.defineProperty(fakeWindow, 'matchMedia', { configurable: true, value: undefined });
@@ -63,21 +63,21 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
 
     Object.defineProperty(fakeWindow, 'matchMedia', { configurable: true, value: () => systemQuery });
     initializeMazeUiPreferences();
-    assert.equal(root.dataset.mazeTheme, 'dark');
+    assert.equal(root.dataset.mazeTheme, 'light');
     assert.equal(root.lang, 'en');
-    assert.equal(root.style.colorScheme, 'dark');
+    assert.equal(root.style.colorScheme, 'light');
 
     let notifications = 0;
     const unsubscribe = subscribeMazeUiPreferences(() => { notifications += 1; });
-    const saved = saveMazeUiPreferences({ theme: 'light', language: 'sw' });
-    assert.deepEqual(saved, { theme: 'light', language: 'sw' });
+    const saved = saveMazeUiPreferences({ theme: 'dark', language: 'sw' });
+    assert.deepEqual(saved, { theme: 'dark', language: 'sw' });
     assert.equal(storage.getItem('maze_ui_preferences_v1'), JSON.stringify(saved));
-    assert.equal(root.dataset.mazeTheme, 'light');
+    assert.equal(root.dataset.mazeTheme, 'dark');
     assert.equal(root.lang, 'sw');
     assert.equal(notifications, 1);
 
     // An update from another tab invalidates the local cache and refreshes the document.
-    const externalValue = JSON.stringify({ theme: 'dark', language: 'en' });
+    const externalValue = JSON.stringify({ theme: 'light', language: 'en' });
     storage.setItem('maze_ui_preferences_v1', externalValue);
     const storageListener = windowListeners.get('storage');
     assert.ok(storageListener);
@@ -87,17 +87,18 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
       newValue: externalValue,
       storageArea: storage,
     } as StorageEvent);
-    assert.deepEqual(readMazeUiPreferences(), { theme: 'dark', language: 'en' });
-    assert.equal(root.dataset.mazeTheme, 'dark');
+    assert.deepEqual(readMazeUiPreferences(), { theme: 'light', language: 'en' });
+    assert.equal(root.dataset.mazeTheme, 'light');
     assert.equal(notifications, 2);
 
     // Device theme changes apply only when the saved preference is "system".
     saveMazeUiPreferences({ theme: 'system' });
+    assert.equal(root.dataset.mazeTheme, 'dark');
     systemPrefersDark = false;
     mediaListeners.get('change')?.({ matches: false } as MediaQueryListEvent);
     assert.equal(root.dataset.mazeTheme, 'light');
 
-    // Invalid stored values are safely normalized to supported preferences.
+    // Invalid stored values are safely normalized to supported preferences (light default).
     const invalidValue = JSON.stringify({ theme: 'neon', language: 'fr' });
     storage.setItem('maze_ui_preferences_v1', invalidValue);
     storageListener({
@@ -106,7 +107,7 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
       newValue: invalidValue,
       storageArea: storage,
     } as StorageEvent);
-    assert.deepEqual(readMazeUiPreferences(), { theme: 'system', language: 'en' });
+    assert.deepEqual(readMazeUiPreferences(), { theme: 'light', language: 'en' });
     assert.equal(root.lang, 'en');
 
     saveMazeUiPreferences({ theme: 'system' });

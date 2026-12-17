@@ -245,7 +245,7 @@ export const ChatMediaBubble: React.FC<ChatMediaBubbleProps> = ({
       {/* Fullscreen Lightbox Modal for Photos & Videos */}
       {lightboxAtt && (lightboxAtt.remoteUrl || lightboxAtt.localObjectUrl) && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`Media preview: ${lightboxAtt.name}`}

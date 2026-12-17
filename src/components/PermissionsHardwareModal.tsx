@@ -138,12 +138,12 @@ export const PermissionsHardwareModal: React.FC<PermissionsHardwareModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-50 w-full h-full flex flex-col bg-[#F8F8F8] dark:bg-black"
       role="dialog"
       aria-modal="true"
       aria-label="App Permissions and POS Hardware Devices"
     >
-      <div className="bento-glass w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-white/80">
+      <div className="bg-white dark:bg-[#0A0A0A] w-full max-w-3xl mx-auto flex-1 flex flex-col overflow-hidden border-x border-slate-200 dark:border-neutral-800">
         <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span

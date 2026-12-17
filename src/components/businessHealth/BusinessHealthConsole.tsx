@@ -1386,10 +1386,10 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
 
       {/* Challenge Modal */}
       {challengeTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8">
           <form
             onSubmit={handleSubmitChallenge}
-            className="w-full max-w-md rounded-xl bg-white border border-slate-200 shadow-xl p-5 space-y-4"
+            className="w-full max-w-2xl mx-auto my-auto rounded-2xl bg-white dark:bg-[#0A0A0A] border border-slate-200 dark:border-neutral-800 p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -1485,10 +1485,10 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
         </div>
       )}
 
-      {/* Supporting Transaction Evidence Drawer */}
+      {/* Supporting Transaction Evidence Full-Screen View */}
       {evidenceOpen && evidenceLink && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 flex justify-end">
-          <div className="w-full max-w-2xl bg-white h-full overflow-y-auto p-5 space-y-4 shadow-2xl border-l border-slate-200">
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col">
+          <div className="w-full max-w-4xl mx-auto bg-white dark:bg-[#0A0A0A] h-full overflow-y-auto p-5 sm:p-8 space-y-4 border-x border-slate-200 dark:border-neutral-800">
             <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-3">
               <div>
                 <h4 className="text-sm font-bold text-slate-900">

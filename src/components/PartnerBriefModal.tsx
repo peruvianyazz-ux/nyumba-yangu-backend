@@ -179,12 +179,12 @@ export const PartnerBriefModal: React.FC<PartnerBriefModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col"
       role="dialog"
       aria-modal="true"
       aria-label="Technical Architecture Brief and Founding Partner Pilot"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+      <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-4xl mx-auto w-full flex-1 flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-emerald-50/70 shrink-0">
           <div>
             <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#248F3B]">

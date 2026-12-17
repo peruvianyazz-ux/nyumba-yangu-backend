@@ -222,12 +222,12 @@ export const WholesaleDeskPanel: React.FC<WholesaleDeskPanelProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4">
+    <div className="fixed inset-0 z-50 w-full h-full flex flex-col bg-[#F8F8F8] dark:bg-black">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Wholesale & Distribution Desk"
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden text-slate-900"
+        className="w-full max-w-5xl mx-auto flex-1 flex flex-col border-x border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] overflow-hidden text-slate-900 dark:text-white"
       >
         {/* Header */}
         <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">

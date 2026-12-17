@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-maze-theme="dark"], [data-maze-theme="dark"] *, .dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -448,53 +449,103 @@ button .truncate,
 }
 
 
-/* Maze UI preference tokens — preserve existing component-specific styling. */
+/* Maze UI preference tokens — Light default + pure-black high-contrast Dark theme */
 :root {
   color-scheme: light;
+  --maze-canvas: #f8f8f8;
   --maze-surface: #ffffff;
-  --maze-surface-muted: #f7f7f4;
-  --maze-text: #202321;
-  --maze-text-muted: #6b716d;
-  --maze-border: #e5e7e3;
+  --maze-surface-muted: #f0f0f2;
+  --maze-text: #141414;
+  --maze-text-muted: #7a7a7e;
+  --maze-border: #e5e5e7;
 }
 
 html[data-maze-theme="dark"] {
   color-scheme: dark;
+  --maze-canvas: #000000;
   --maze-surface: #0a0a0a;
   --maze-surface-muted: #141414;
-  --maze-text: #fafafa;
-  --maze-text-muted: #b8b8b8;
-  --maze-border: #303030;
+  --maze-surface-elevated: #1c1c1e;
+  --maze-text: #ffffff;
+  --maze-text-muted: #b4b4ba;
+  --maze-border: #2c2c2e;
 }
 
 html[data-maze-theme="dark"] body,
-html[data-maze-theme="dark"] #root {
-  background-color: #000000;
-  color: var(--maze-text);
+html[data-maze-theme="dark"] #root,
+html[data-maze-theme="dark"] .warm-bento-canvas {
+  background-color: #000000 !important;
+  color: #ffffff !important;
 }
 
-html[data-maze-theme="dark"] .bg-white {
+html[data-maze-theme="dark"] .bento-glass {
+  background-color: #0a0a0a !important;
+  border-color: #2c2c2e !important;
+  color: #ffffff !important;
+}
+
+html[data-maze-theme="dark"] .bg-white,
+html[data-maze-theme="dark"] .bg-\[\#FFFFFF\],
+html[data-maze-theme="dark"] .bg-\[\#ffffff\] {
   background-color: var(--maze-surface) !important;
 }
 
+html[data-maze-theme="dark"] .bg-\[\#F8F8F8\],
+html[data-maze-theme="dark"] .bg-\[\#F6F7F5\],
+html[data-maze-theme="dark"] .bg-\[\#F7F7F4\],
+html[data-maze-theme="dark"] .bg-\[\#F5F7FA\],
+html[data-maze-theme="dark"] .bg-\[\#F8FAFC\],
+html[data-maze-theme="dark"] .bg-\[\#F0F0F2\],
 html[data-maze-theme="dark"] .bg-slate-50,
+html[data-maze-theme="dark"] .bg-slate-50\/60,
+html[data-maze-theme="dark"] .bg-slate-50\/70,
 html[data-maze-theme="dark"] .bg-slate-100 {
   background-color: var(--maze-surface-muted) !important;
 }
 
+html[data-maze-theme="dark"] .bg-slate-900,
+html[data-maze-theme="dark"] .bg-slate-950,
+html[data-maze-theme="dark"] .bg-\[\#0F172A\],
+html[data-maze-theme="dark"] .bg-\[\#111827\] {
+  background-color: #000000 !important;
+}
+
+html[data-maze-theme="dark"] .bg-slate-900\/50,
+html[data-maze-theme="dark"] .bg-slate-900\/60,
+html[data-maze-theme="dark"] .bg-slate-950\/60,
+html[data-maze-theme="dark"] .bg-slate-950\/70,
+html[data-maze-theme="dark"] .bg-slate-950\/72,
+html[data-maze-theme="dark"] .bg-slate-950\/90,
+html[data-maze-theme="dark"] .bg-slate-950\/95 {
+  background-color: rgba(0, 0, 0, 0.92) !important;
+}
+
 html[data-maze-theme="dark"] .text-slate-900,
 html[data-maze-theme="dark"] .text-slate-800,
-html[data-maze-theme="dark"] .text-slate-700 {
+html[data-maze-theme="dark"] .text-slate-700,
+html[data-maze-theme="dark"] .text-\[\#0F172A\],
+html[data-maze-theme="dark"] .text-\[\#111827\],
+html[data-maze-theme="dark"] .text-\[\#141414\],
+html[data-maze-theme="dark"] .text-\[\#202321\],
+html[data-maze-theme="dark"] .text-\[\#334155\] {
   color: var(--maze-text) !important;
 }
 
 html[data-maze-theme="dark"] .text-slate-600,
-html[data-maze-theme="dark"] .text-slate-500 {
+html[data-maze-theme="dark"] .text-slate-500,
+html[data-maze-theme="dark"] .text-slate-400,
+html[data-maze-theme="dark"] .text-\[\#475569\],
+html[data-maze-theme="dark"] .text-\[\#64748B\],
+html[data-maze-theme="dark"] .text-\[\#7A7A7E\] {
   color: var(--maze-text-muted) !important;
 }
 
+html[data-maze-theme="dark"] .border-slate-100,
 html[data-maze-theme="dark"] .border-slate-200,
-html[data-maze-theme="dark"] .border-slate-300 {
+html[data-maze-theme="dark"] .border-slate-300,
+html[data-maze-theme="dark"] .border-\[\#E2E8F0\],
+html[data-maze-theme="dark"] .border-\[\#E5E5E7\],
+html[data-maze-theme="dark"] .border-\[\#E5E7E3\] {
   border-color: var(--maze-border) !important;
 }
 
@@ -505,7 +556,7 @@ html[data-maze-theme="dark"] .bg-gray-100 {
 
 html[data-maze-theme="dark"] .bg-gray-200,
 html[data-maze-theme="dark"] .bg-gray-300 {
-  background-color: #292929 !important;
+  background-color: #262626 !important;
 }
 
 html[data-maze-theme="dark"] .text-gray-900,
@@ -571,18 +622,8 @@ html[data-maze-theme="dark"] textarea {
   }
 }
 
-
-/* Owner UI constraint: consumer page entry points remain compact and functional.
-   Remove full-bleed hero photography while retaining the section's controls/content. */
-
-
-
-
-
 html[data-maze-theme="dark"] .maze-ui-preferences-panel button[aria-pressed="true"] {
-  border-color: #737373 !important;
-  background-color: #262626 !important;
-  color: #ffffff !important;
+  border-color: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #000000 !important;
 }
-
-

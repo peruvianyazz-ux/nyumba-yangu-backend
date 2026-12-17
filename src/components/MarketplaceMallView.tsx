@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,13 +6,12 @@ import {
   BadgeCheck,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
+  ChevronUp,
   Copy,
   Download,
+  Heart,
   HeartPulse,
   MapPin,
-  Menu,
   MessageCircle,
   Minus,
   Plus,
@@ -24,6 +23,7 @@ import {
   ShoppingBag,
   ShoppingBasket,
   Smartphone,
+  Sparkles,
   Store,
   Tag,
   Ticket,
@@ -42,9 +42,9 @@ import {
   saveMarketplaceCart,
   type MarketplaceCartEntry,
 } from '../lib/localCache.ts';
-import { MALL_CAMPAIGN_BANNERS, resolveAdBannerImage } from '../lib/visualAssets.ts';
+import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
-import { computePromoSavings, type PromoSavingsBreakdown } from '../shared/syncCore.ts';
+import { computePromoSavings } from '../shared/syncCore.ts';
 import type {
   AffiliateAttributionRecord,
   MarketplaceFulfillmentMode,
@@ -55,7 +55,7 @@ import type {
   VendorListing,
 } from '../shared/types.ts';
 import { QrSvgGraphic } from './BusinessModals.tsx';
-import { ProductStudioImage, resolveProductThumbnailUrl, resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
+import { ProductStudioImage, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SponsoredSlotStrip } from './adMarketplace/SponsoredSlotStrip.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
@@ -74,143 +74,87 @@ interface MarketplaceMallViewProps {
   onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
-interface MallAisleCategory {
+interface MallCollectionCategory {
   id: string;
   label: string;
-  sublabel: string;
   searchHint?: string;
   categoryFilter?: string;
   dealsOnly?: boolean;
-  tileBg: string;
-  accentBg: string;
-  accentText: string;
-  accentBorder: string;
   icon: React.ReactNode;
 }
 
-const MALL_AISLE_CATEGORIES: MallAisleCategory[] = [
+const MALL_COLLECTIONS: MallCollectionCategory[] = [
+  {
+    id: 'all',
+    label: 'All',
+    icon: <Sparkles className="w-4 h-4" strokeWidth={1.9} />,
+  },
   {
     id: 'groceries',
     label: 'Groceries',
-    sublabel: 'Fresh & pantry',
     categoryFilter: 'Pantry & Kitchen',
-    tileBg: 'bg-[#FAF5EE] hover:bg-[#F3E9DB]',
-    accentBg: 'bg-[#0F5132]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#E6D5C1] hover:border-[#0F5132]',
-    icon: <ShoppingBasket className="w-5 h-5" strokeWidth={2} />,
+    icon: <ShoppingBasket className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'pharmacy',
     label: 'Pharmacy',
-    sublabel: 'Chemist & care',
     searchHint: 'Pharmacy',
-    tileBg: 'bg-[#ECFDF5] hover:bg-[#DCFCE7]',
-    accentBg: 'bg-[#15803D]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#BBF7D0] hover:border-[#15803D]',
-    icon: <HeartPulse className="w-5 h-5" strokeWidth={2} />,
+    icon: <HeartPulse className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'electronics',
     label: 'Electronics',
-    sublabel: 'Phones & tech',
     searchHint: 'Electronics',
-    tileBg: 'bg-[#EFF6FF] hover:bg-[#DBEAFE]',
-    accentBg: 'bg-[#0284C7]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#BFDBFE] hover:border-[#0284C7]',
-    icon: <Smartphone className="w-5 h-5" strokeWidth={2} />,
+    icon: <Smartphone className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'fashion',
     label: 'Fashion',
-    sublabel: 'Apparel & shoes',
     searchHint: 'Fashion',
-    tileBg: 'bg-[#FFF3E6] hover:bg-[#FFEDD5]',
-    accentBg: 'bg-[#E85D04]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#FED7AA] hover:border-[#E85D04]',
-    icon: <Shirt className="w-5 h-5" strokeWidth={2} />,
+    icon: <Shirt className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'hardware',
     label: 'Hardware',
-    sublabel: 'Tools & paint',
     searchHint: 'Hardware',
-    tileBg: 'bg-[#FEF3C7]/80 hover:bg-[#FDE68A]/70',
-    accentBg: 'bg-[#B45309]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#FCD34D] hover:border-[#B45309]',
-    icon: <Wrench className="w-5 h-5" strokeWidth={2} />,
+    icon: <Wrench className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'food_cafe',
     label: 'Food & Cafe',
-    sublabel: 'Meals & bakery',
     searchHint: 'Food',
-    tileBg: 'bg-[#FFF1F2] hover:bg-[#FFE4E6]',
-    accentBg: 'bg-[#DC2626]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#FECDD3] hover:border-[#DC2626]',
-    icon: <UtensilsCrossed className="w-5 h-5" strokeWidth={2} />,
+    icon: <UtensilsCrossed className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'solar_energy',
-    label: 'Solar & Energy',
-    sublabel: 'LPG & inverters',
+    label: 'Solar',
     searchHint: 'Solar',
-    tileBg: 'bg-[#F0FDFA] hover:bg-[#CCFBF1]',
-    accentBg: 'bg-[#0D9488]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#99F6E4] hover:border-[#0D9488]',
-    icon: <Zap className="w-5 h-5" strokeWidth={2} />,
+    icon: <Zap className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'salon_pro',
-    label: 'Salon & Pro',
-    sublabel: 'Beauty & spa',
+    label: 'Salon',
     searchHint: 'Salon',
-    tileBg: 'bg-[#FDF2F8] hover:bg-[#FCE7F3]',
-    accentBg: 'bg-[#BE185D]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#FBCFE8] hover:border-[#BE185D]',
-    icon: <Scissors className="w-5 h-5" strokeWidth={2} />,
+    icon: <Scissors className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'events_tickets',
-    label: 'Events & Tickets',
-    sublabel: 'Live passes',
+    label: 'Events',
     searchHint: 'Ticket',
-    tileBg: 'bg-[#FAF5EE] hover:bg-[#F3E8D8]',
-    accentBg: 'bg-[#C2410C]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#FDBA74] hover:border-[#C2410C]',
-    icon: <Ticket className="w-5 h-5" strokeWidth={2} />,
+    icon: <Ticket className="w-4 h-4" strokeWidth={1.9} />,
   },
   {
     id: 'all_promos',
-    label: 'All Promos',
-    sublabel: 'Price discounts',
+    label: 'Offers',
     dealsOnly: true,
-    tileBg: 'bg-[#FEF2F2] hover:bg-[#FEE2E2]',
-    accentBg: 'bg-[#DC2626]',
-    accentText: 'text-white',
-    accentBorder: 'border-[#FCA5A5] hover:border-[#DC2626]',
-    icon: <Tag className="w-5 h-5" strokeWidth={2} />,
+    icon: <Tag className="w-4 h-4" strokeWidth={1.9} />,
   },
 ];
 
-function chunkMallRows<T>(items: T[], size = 6): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    out.push(items.slice(i, i + size));
-  }
-  return out;
-}
-
 const SAVED_VOUCHERS_STORAGE_KEY = 'maze_mall_saved_vouchers_v1';
 const LOYALTY_POINTS_STORAGE_KEY = 'maze_mall_loyalty_points_v1';
+const WISHLIST_STORAGE_KEY = 'maze_mall_wishlist_v1';
+const ONBOARDING_DISMISSED_KEY = 'maze_mall_welcome_dismissed_v1';
 
 interface SavedLoyaltyVoucher {
   code: string;
@@ -246,6 +190,26 @@ function loadSavedLoyaltyPoints(fallbackVoucherCount: number): number {
   return Math.max(0, fallbackVoucherCount * 50);
 }
 
+function loadWishlistIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(WISHLIST_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadWelcomeDismissed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(ONBOARDING_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 function extractSkuIdFromListing(listing: VendorListing): string {
   const raw = String(listing.id || '');
   if (raw.startsWith(`${listing.vendor_uid}:`)) {
@@ -256,7 +220,7 @@ function extractSkuIdFromListing(listing: VendorListing): string {
 }
 
 function formatKesAmount(val: number): string {
-  return `Ksh ${Math.round(Number(val || 0)).toLocaleString('en-US')}`;
+  return `KSh ${Math.round(Number(val || 0)).toLocaleString('en-US')}`;
 }
 
 function effectiveListingUnitPrice(listing: VendorListing): {
@@ -289,128 +253,62 @@ function effectiveListingUnitPrice(listing: VendorListing): {
   };
 }
 
-const PromoPriceDisplay: React.FC<{
-  hasDeal: boolean;
-  effective: number;
-  regular: number;
-}> = ({ hasDeal, effective, regular }) => {
-  return (
-    <div className="flex items-baseline gap-1.5 flex-wrap tabular-nums">
-      <span className="text-sm sm:text-base font-bold text-gray-900">
-        {formatKesAmount(effective)}
-      </span>
-      {hasDeal && regular > effective && (
-        <span className="text-[11px] text-gray-400 line-through">
-          {formatKesAmount(regular)}
-        </span>
-      )}
-    </div>
-  );
-};
+function chunkMallRows<T>(items: T[], size = 12): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
 
-function getStockPillBadge(listing: VendorListing): {
+function getStockStatusMeta(listing: VendorListing): {
   label: string;
-  className: string;
+  inStock: boolean;
+  dotColor: string;
 } {
   if (listing.listing_type === 'affiliate') {
-    return {
-      label: 'External Affiliate',
-      className: 'bg-[#F1F5F9] text-[#334155]',
-    };
+    return { label: 'Partner Link', inStock: true, dotColor: 'bg-[#22C55E]' };
   }
   if (listing.listing_type === 'partner' || listing.platform_controlled_stock === false) {
-    return {
-      label: 'Partner Availability',
-      className: 'bg-[#FEF3C7] text-[#92400E]',
-    };
+    return { label: 'Available in store', inStock: true, dotColor: 'bg-[#22C55E]' };
   }
-  if (Number(listing.units_remaining ?? 0) <= 0) {
-    return {
-      label: 'Out of Stock',
-      className: 'bg-[#FEE2E2] text-[#B91C1C]',
-    };
-  }
-  if (listing.units_remaining > 0 && listing.units_remaining <= 5) {
-    return {
-      label: 'Few Left',
-      className: 'bg-[#FEE2E2] text-[#B91C1C]',
-    };
+  const rem = Number(listing.units_remaining ?? 0);
+  if (rem <= 0) {
+    return { label: 'Out of stock', inStock: false, dotColor: 'bg-[#BE123C]' };
   }
   return {
-    label: 'In Stock',
-    className: 'bg-[#DCFCE7] text-[#15803D]',
+    label: `In stock, ${rem} available`,
+    inStock: true,
+    dotColor: 'bg-[#22C55E]',
   };
 }
 
-const ProductCardMedia: React.FC<{
-  imageUrl?: string | null;
-  title: string;
-  category?: string;
-  hasDeal: boolean;
-  promoLabel?: string;
-  discountPct: number;
-  stockBadge: { label: string; className: string };
-  justAdded?: boolean;
-  onQuickAdd: () => void;
-}> = ({
-  imageUrl,
-  title,
-  category,
-  hasDeal,
-  promoLabel,
-  discountPct,
-  stockBadge,
-  justAdded = false,
-  onQuickAdd,
-}) => {
-  const resolved = resolveProductThumbnailUrl({ product: title, imageUrl: imageUrl || undefined });
-
-  let badgeLabel = stockBadge.label;
-  let badgeClass = stockBadge.className;
-  if (discountPct > 0) {
-    badgeLabel = `${discountPct}% Off`;
-    badgeClass = 'bg-[#FFEDD5] text-[#C2410C]';
-  } else if (hasDeal || (promoLabel && promoLabel.trim())) {
-    badgeLabel = promoLabel?.trim() || 'Deal';
-    badgeClass = 'bg-[#FFEDD5] text-[#C2410C]';
-  }
-
-  return (
-    <div className="relative h-28 sm:h-32 w-full bg-white p-2 border-b border-gray-100 flex items-center justify-center overflow-hidden">
-      <span
-        className={`absolute top-1.5 left-1.5 z-10 text-[10px] px-2 py-0.5 font-semibold rounded-full truncate max-w-[75%] ${badgeClass}`}
-      >
-        {badgeLabel}
-      </span>
-
-      <ProductStudioImage
-        title={title}
-        department={category}
-        imageUrl={resolved || undefined}
-        className="w-full h-full p-0 bg-transparent"
-      />
-
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onQuickAdd();
-        }}
-        aria-label={`Quick add ${title} to cart`}
-        title="Quick add to cart"
-        className={`absolute bottom-1.5 right-1.5 z-10 w-7 h-7 sm:w-8 sm:h-8 rounded-full text-white flex items-center justify-center shadow-sm hover:scale-105 transition-transform ${
-          justAdded ? 'bg-[#15803D]' : 'bg-[#E03A26]'
-        }`}
-      >
-        {justAdded ? (
-          <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
-        ) : (
-          <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-        )}
-      </button>
-    </div>
-  );
-};
+function buildStoreInquiryListing(
+  store: MarketplaceStoreDirectoryEntry,
+  sampleListing?: VendorListing
+): VendorListing {
+  if (sampleListing) return sampleListing;
+  return {
+    id: `${store.business_id}:store-inquiry`,
+    vendor_uid: store.business_id,
+    vendor_username: store.store_slug,
+    vendor_icon: store.icon,
+    business_type: store.business_type,
+    shop_name: store.shop_name,
+    county: store.county,
+    town: store.town,
+    exact_location: store.exact_location,
+    contact_info: store.contact_info,
+    allow_message: true,
+    product: `${store.shop_name} — General Store Inquiry`,
+    category: store.business_type || 'General',
+    unit: 'inquiry',
+    price: 0,
+    store_slug: store.store_slug,
+    units_remaining: 1,
+    updated: new Date().toISOString(),
+  };
+}
 
 export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   initialStoreSlug = null,
@@ -430,38 +328,40 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     setActiveStoreSlug(initialStoreSlug || null);
   }, [initialStoreSlug]);
 
-  // Search, Filter & Sort states
+  // Welcome / Onboarding Screen 1 state
+  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => loadWelcomeDismissed());
+  const dismissWelcome = () => {
+    setWelcomeDismissed(true);
+    try {
+      localStorage.setItem(ONBOARDING_DISMISSED_KEY, '1');
+    } catch {
+      // ignore
+    }
+  };
+
+  // Search, Filter, Wishlist & Sort state
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [activeAisleId, setActiveAisleId] = useState<string | null>(null);
+  const [activeAisleId, setActiveAisleId] = useState<string>('all');
   const [selectedCounty, setSelectedCounty] = useState('All');
   const [selectedTown, setSelectedTown] = useState('');
   const [dealsOnly, setDealsOnly] = useState(false);
-  const [promoBrowseExpanded, setPromoBrowseExpanded] = useState(false);
+  const [wishlistOnly, setWishlistOnly] = useState(false);
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => loadWishlistIds());
   const [mallSortBy, setMallSortBy] = useState<
     'recommended' | 'lowest_price' | 'biggest_discount' | 'nearest_store'
   >('recommended');
-  const [mallMobileMenuOpen, setMallMobileMenuOpen] = useState(false);
-  const [mallMoreOpen, setMallMoreOpen] = useState(false);
   const [justAddedListingId, setJustAddedListingId] = useState<string | null>(null);
 
-  const isSearchOrFilterActive = Boolean(
-    query.trim() ||
-      activeAisleId ||
-      selectedCategory !== 'All' ||
-      dealsOnly ||
-      selectedCounty !== 'All' ||
-      selectedTown.trim()
-  );
+  // Adaptive header UI state
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+  const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
+  const [storeSearchInput, setStoreSearchInput] = useState('');
+  const [storeSearchApplied, setStoreSearchApplied] = useState('');
 
-  useEffect(() => {
-    if (!isSearchOrFilterActive) {
-      setPromoBrowseExpanded(false);
-    }
-  }, [isSearchOrFilterActive]);
-
-  // Campaign Carousel state
-  const [campaignSlideIdx, setCampaignSlideIdx] = useState(0);
+  const storesDropdownRef = useRef<HTMLDivElement | null>(null);
+  const locationPickerRef = useRef<HTMLDivElement | null>(null);
 
   // Storefront data
   const [loading, setLoading] = useState(true);
@@ -492,7 +392,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [checkoutError, setCheckoutError] = useState('');
   const [placedOrders, setPlacedOrders] = useState<MarketplaceOrder[] | null>(null);
 
-  // Loyalty & Vouchers Drawer + Claim/Message Store Modal
+  // Loyalty & Vouchers + Full-Screen Product Detail Page (PDP)
   const [savedVouchers, setSavedVouchers] = useState<SavedLoyaltyVoucher[]>(() =>
     loadSavedVouchers()
   );
@@ -501,7 +401,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   );
   const [loyaltyModalOpen, setLoyaltyModalOpen] = useState(false);
   const [claimTarget, setClaimTarget] = useState<VendorListing | null>(null);
-  const [claimTab, setClaimTab] = useState<'voucher' | 'message'>('voucher');
+  const [claimTab, setClaimTab] = useState<'details' | 'voucher' | 'message'>('details');
+  const [pdpQty, setPdpQty] = useState(1);
+  const [pdpDescExpanded, setPdpDescExpanded] = useState(false);
+  const [pdpVariantIdx, setPdpVariantIdx] = useState(0);
   const [claimName, setClaimName] = useState(defaultShopperName);
   const [claimPhone, setClaimPhone] = useState(defaultShopperPhone);
   const [claimBusy, setClaimBusy] = useState(false);
@@ -516,9 +419,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   useEffect(() => {
     try {
+      localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistIds));
+    } catch {
+      // ignore
+    }
+  }, [wishlistIds]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(SAVED_VOUCHERS_STORAGE_KEY, JSON.stringify(savedVouchers));
     } catch {
-      // ignore quota issues
+      // ignore
     }
   }, [savedVouchers]);
 
@@ -526,9 +437,24 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     try {
       localStorage.setItem(LOYALTY_POINTS_STORAGE_KEY, String(Math.max(0, loyaltyPointsTotal)));
     } catch {
-      // ignore quota issues
+      // ignore
     }
   }, [loyaltyPointsTotal]);
+
+  // Close popovers on outside click
+  useEffect(() => {
+    const handleClickOutside = (ev: MouseEvent) => {
+      const target = ev.target as Node;
+      if (storesDropdownOpen && storesDropdownRef.current && !storesDropdownRef.current.contains(target)) {
+        setStoresDropdownOpen(false);
+      }
+      if (locationPickerOpen && locationPickerRef.current && !locationPickerRef.current.contains(target)) {
+        setLocationPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [storesDropdownOpen, locationPickerOpen]);
 
   const loadDirectory = useCallback(async () => {
     setLoading(true);
@@ -578,7 +504,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       setStoreDetail(null);
       const timer = window.setTimeout(() => {
         void loadDirectory();
-      }, 150);
+      }, 140);
       return () => window.clearTimeout(timer);
     }
   }, [activeStoreSlug, loadStoreMiniPage, loadDirectory]);
@@ -591,6 +517,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   }, [stores, storeDetail]);
 
   const openStore = (slug: string) => {
+    setStoresDropdownOpen(false);
+    setClaimTarget(null);
     setActiveStoreSlug(slug);
     onNavigateStore?.(slug);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -613,11 +541,21 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     }
   };
 
-  const handleAddToBag = (listing: VendorListing) => {
+  const toggleWishlist = (listingId: string) => {
+    setWishlistIds((prev) => {
+      const exists = prev.includes(listingId);
+      const next = exists ? prev.filter((id) => id !== listingId) : [listingId, ...prev];
+      onNotify?.(exists ? 'Removed from Wishlist' : 'Saved to Wishlist', 'ok');
+      return next;
+    });
+  };
+
+  const handleAddToBag = (listing: VendorListing, qtyToAdd = 1) => {
     const skuId = extractSkuIdFromListing(listing);
     const storeMeta = storeByUid.get(listing.vendor_uid);
     const slug = listing.store_slug || storeMeta?.store_slug || listing.vendor_uid;
     const pricing = effectiveListingUnitPrice(listing);
+    const safeQty = Math.max(1, Math.round(qtyToAdd));
 
     setCart((prev) => {
       const idx = prev.findIndex(
@@ -627,7 +565,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         const next = [...prev];
         next[idx] = {
           ...next[idx],
-          qty: Number((next[idx].qty + 1).toFixed(2)),
+          qty: Number((next[idx].qty + safeQty).toFixed(2)),
           promo_price_kes: pricing.hasDeal ? pricing.effective : next[idx].promo_price_kes,
         };
         return next;
@@ -642,7 +580,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           listing_id: listing.id,
           product_name: listing.product,
           unit: listing.unit || 'unit',
-          qty: 1,
+          qty: safeQty,
           unit_price_kes: pricing.regular,
           promo_price_kes: pricing.hasDeal ? pricing.effective : undefined,
           image_url: listing.image_url,
@@ -653,11 +591,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         },
       ];
     });
-    onNotify?.(`Added ${listing.product} to Bag`, 'ok');
+    onNotify?.(`Added ${safeQty > 1 ? `${safeQty}× ` : ''}${listing.product} to cart`, 'ok');
     setJustAddedListingId(listing.id);
     window.setTimeout(() => {
       setJustAddedListingId((cur) => (cur === listing.id ? null : cur));
-    }, 1600);
+    }, 1500);
   };
 
   const updateCartQty = (businessId: string, skuId: string, delta: number) => {
@@ -723,9 +661,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     return Array.from(map.values());
   }, [cart, storeByUid]);
 
-  // A shared checkout can request delivery only when every merchant in the bag supports it.
+  // STRICT LOCAL DELIVERY RULE: Only allow local delivery when EVERY merchant in the bag explicitly offers it.
   const canOfferLocalDelivery =
     bagGroups.length > 0 && bagGroups.every((group) => group.local_delivery_enabled);
+
+  const pickupOnlyStoresInBag = useMemo(
+    () => bagGroups.filter((group) => !group.local_delivery_enabled),
+    [bagGroups]
+  );
 
   useEffect(() => {
     if (!canOfferLocalDelivery && fulfillmentMode === 'LOCAL_DELIVERY') {
@@ -741,7 +684,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const bagTotals = useMemo(() => {
     const itemsTotal = bagGroups.reduce((sum, g) => sum + g.itemsSubtotalKes, 0);
     const deliveryTotal =
-      fulfillmentMode === 'LOCAL_DELIVERY'
+      fulfillmentMode === 'LOCAL_DELIVERY' && canOfferLocalDelivery
         ? bagGroups.reduce(
             (sum, g) => sum + (g.local_delivery_enabled ? g.local_delivery_fee_kes : 0),
             0
@@ -754,7 +697,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       grandTotal: Math.round((itemsTotal + deliveryTotal) * 100) / 100,
       anyStkSupported,
     };
-  }, [bagGroups, fulfillmentMode]);
+  }, [bagGroups, fulfillmentMode, canOfferLocalDelivery]);
 
   useEffect(() => {
     if (!bagTotals.anyStkSupported && paymentMethod === 'VENDOR_MPESA_STK') {
@@ -771,11 +714,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     }
     const cleanPhone = shopperPhone.trim();
     if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 9) {
-      setCheckoutError('Enter a valid Kenya mobile number for order tracking / M-Pesa STK.');
+      setCheckoutError('Enter a valid mobile number for order updates or M-Pesa STK.');
       return;
     }
     if (fulfillmentMode === 'LOCAL_DELIVERY' && !canOfferLocalDelivery) {
-      setCheckoutError('Local delivery is not available for every store in your bag. Choose Click & Collect or remove stores that do not offer delivery.');
+      setCheckoutError(
+        'Local delivery is only available when all selected businesses support local delivery. Use Click & Collect.'
+      );
       return;
     }
     if (fulfillmentMode === 'LOCAL_DELIVERY' && !deliveryAddress.trim()) {
@@ -787,9 +732,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       const res = await api.createMarketplaceOrders({
         shopper_name: shopperName.trim() || 'Shopper',
         shopper_phone: cleanPhone,
-        fulfillment_mode: fulfillmentMode,
+        fulfillment_mode: canOfferLocalDelivery ? fulfillmentMode : 'CLICK_COLLECT',
         payment_method: paymentMethod,
-        delivery_address: fulfillmentMode === 'LOCAL_DELIVERY' ? deliveryAddress.trim() : undefined,
+        delivery_address:
+          fulfillmentMode === 'LOCAL_DELIVERY' && canOfferLocalDelivery
+            ? deliveryAddress.trim()
+            : undefined,
         source_surface: activeStoreSlug ? 'store_mini_page' : 'marketplace_mall',
         groups: bagGroups.map((g) => ({
           business_id: g.business_id,
@@ -817,16 +765,44 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     }
   };
 
-  const openClaimModal = (listing: VendorListing, initialTab: 'voucher' | 'message' = 'voucher') => {
+  const openProductDetail = (
+    listing: VendorListing,
+    initialTab: 'details' | 'voucher' | 'message' = 'details'
+  ) => {
     setClaimTarget(listing);
     setClaimTab(initialTab);
+    setPdpQty(1);
+    setPdpDescExpanded(false);
+    setPdpVariantIdx(0);
     setClaimError('');
     setIssuedClaim(null);
+    const storeMeta = storeByUid.get(listing.vendor_uid);
+    const storeDeliverySupported = Boolean(storeMeta?.local_delivery_enabled);
     setGuestInquiryText(
       `Hi ${listing.shop_name}, is ${listing.product} available for ${
-        fulfillmentMode === 'LOCAL_DELIVERY' ? 'Local Delivery' : 'Click & Collect'
+        storeDeliverySupported ? 'Local Delivery or Click & Collect' : 'Click & Collect'
       }?`
     );
+  };
+
+  const handleMessageSpecificStore = (
+    store: MarketplaceStoreDirectoryEntry,
+    optionalListing?: VendorListing
+  ) => {
+    setStoresDropdownOpen(false);
+    const targetListing =
+      optionalListing ||
+      buildStoreInquiryListing(
+        store,
+        listings.find((l) => l.vendor_uid === store.business_id) ||
+          storeListings.find((l) => l.vendor_uid === store.business_id)
+      );
+    if (onMessageStore && isSignedIn) {
+      setClaimTarget(null);
+      onMessageStore(targetListing);
+      return;
+    }
+    openProductDetail(targetListing, 'message');
   };
 
   const handleClaimVoucher = async (e: React.FormEvent) => {
@@ -882,174 +858,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     [selectedCounty]
   );
 
-  // Two stacked Sponsored Promo Cards powered by M-Pesa Express Ads (vibrant Ocean Blue & Teal supermarket banners)
-  const sponsoredPromoPair = useMemo(() => {
-    const cards: Array<{
-      id: string;
-      title: string;
-      subtitle: string;
-      badge: string;
-      badgeClass: string;
-      cardBgClass: string;
-      imageUrl: string;
-      ctaClass: string;
-      savings?: PromoSavingsBreakdown;
-      onShop: () => void;
-    }> = [];
-
-    ads.slice(0, 2).forEach((ad, idx) => {
-      const matchedStore = stores.find(
-        (s) => s.business_id === ad.owner_uid || s.shop_name === ad.sponsor
-      );
-      const savings = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
-      cards.push({
-        id: ad.id,
-        title: ad.title,
-        subtitle: ad.description || `${ad.sponsor} · ${ad.county}`,
-        badge:
-          ad.promo_badge ||
-          (savings.hasDiscount
-            ? `Save ${savings.discountPct}% · KES ${Math.round(savings.savedAmount).toLocaleString()}`
-            : idx === 0
-            ? 'Featured Offer'
-            : 'Verified Deal'),
-        badgeClass: idx === 0 ? 'bg-[#DC2626] text-white' : 'bg-[#F59E0B] text-[#0F172A]',
-        cardBgClass:
-          idx === 0
-            ? 'bg-gradient-to-br from-[#0284C7] via-[#0EA5E9] to-[#0369A1] text-white border-[#0369A1]'
-            : 'bg-gradient-to-br from-[#0D9488] via-[#14B8A6] to-[#0F5132] text-white border-[#0F5132]',
-        imageUrl: resolveAdBannerImage(ad.title, ad.description, ad.image_url || matchedStore?.banner_image_url),
-        ctaClass:
-          idx === 0
-            ? 'bg-[#FFFFFF] hover:bg-[#F0F9FF] text-[#0369A1]'
-            : 'bg-[#FFFFFF] hover:bg-[#ECFDF5] text-[#0F5132]',
-        savings: savings.hasPromo ? savings : undefined,
-        onShop: () => {
-          if (matchedStore) openStore(matchedStore.store_slug);
-          else {
-            setDealsOnly(true);
-            setQuery(ad.sponsor || '');
-          }
-        },
-      });
-    });
-
-    if (cards.length < 2) {
-      const topFlash = flashDeals[0];
-      const topFlashPricing = topFlash ? effectiveListingUnitPrice(topFlash) : null;
-      const fallbacks = [
-        {
-          id: 'fallback_flash_promo',
-          title: topFlash
-            ? `${topFlash.product} — Save ${topFlashPricing!.discountPct}%`
-            : 'Weekend Supermarket & Pantry Saver Deals',
-          subtitle: topFlash
-            ? `${topFlash.shop_name} · ${topFlash.town}`
-            : 'Verified Kenyan retailers · Direct M-Pesa Till/Paybill',
-          badge: 'Promo',
-          badgeClass: 'bg-[#DC2626] text-white',
-          cardBgClass: 'bg-gradient-to-br from-[#0284C7] via-[#0EA5E9] to-[#0369A1] text-white border-[#0369A1]',
-          imageUrl:
-            resolveRenderableMediaUrl(topFlash?.image_url) || MALL_CAMPAIGN_BANNERS.flash,
-          ctaClass: 'bg-[#FFFFFF] hover:bg-[#F0F9FF] text-[#0369A1]',
-          savings:
-            topFlashPricing && topFlashPricing.hasDeal
-              ? computePromoSavings(topFlashPricing.regular, topFlashPricing.effective)
-              : undefined,
-          onShop: () => {
-            if (topFlash?.store_slug) openStore(topFlash.store_slug);
-            else setDealsOnly(true);
-          },
-        },
-        {
-          id: 'fallback_store_promo',
-          title: stores[0]
-            ? `Shop Direct at ${stores[0].shop_name}`
-            : 'Direct Checkout Across 47 Counties',
-          subtitle: stores[0]
-            ? `${stores[0].town}, ${stores[0].county} · ${stores[0].listing_count} live items`
-            : 'Compare retail shelves, reserve orders & pay merchants directly',
-          badge: 'Verified Shop',
-          badgeClass: 'bg-[#F59E0B] text-[#0F172A]',
-          cardBgClass: 'bg-gradient-to-br from-[#0D9488] via-[#14B8A6] to-[#0F5132] text-white border-[#0F5132]',
-          imageUrl:
-            resolveRenderableMediaUrl(stores[0]?.banner_image_url) || MALL_CAMPAIGN_BANNERS.bundles,
-          ctaClass: 'bg-[#FFFFFF] hover:bg-[#ECFDF5] text-[#0F5132]',
-          onShop: () => {
-            if (stores[0]) openStore(stores[0].store_slug);
-            else {
-              const el = document.getElementById('mall-stores-directory');
-              el?.scrollIntoView({ behavior: 'smooth' });
-            }
-          },
-        },
-      ];
-      while (cards.length < 2) {
-        cards.push(fallbacks[cards.length]);
-      }
+  // Dynamic category collections merged with curated Scandinavian tiles
+  const handleSelectCollection = (aisle: MallCollectionCategory) => {
+    if (aisle.id === 'all') {
+      setActiveAisleId('all');
+      setSelectedCategory('All');
+      setQuery('');
+      setDealsOnly(false);
+      return;
     }
-
-    return cards;
-  }, [ads, stores, flashDeals]);
-
-  // 3-Column Featured Deals Carousel (colorful Kenyan retail circular surfaces)
-  const campaignSlides = useMemo(
-    () => [
-      {
-        id: 'offers',
-        title: 'All Offers in One Place',
-        subtitle: 'Compare live retail discounts and claim instant CLM counter vouchers.',
-        ctaLabel: 'Browse All Offers',
-        cardTint: 'bg-[#FFF1F2] border-[#FECACA] hover:border-[#DC2626]',
-        ctaClass: 'bg-[#DC2626] hover:bg-[#B91C1C] text-white',
-        imageUrl: MALL_CAMPAIGN_BANNERS.offers,
-        onAction: () => {
-          setDealsOnly(true);
-          setActiveAisleId('all_promos');
-          document.getElementById('mall-catalog-grid')?.scrollIntoView({ behavior: 'smooth' });
-        },
-      },
-      {
-        id: 'bundles',
-        title: 'Campus & Weekend Bundles',
-        subtitle: 'Stock unga, cooking oil, dairy & home care with Click & Collect ready.',
-        ctaLabel: 'Shop Bundles',
-        cardTint: 'bg-[#FFF7ED] border-[#FED7AA] hover:border-[#E85D04]',
-        ctaClass: 'bg-[#E85D04] hover:bg-[#C2410C] text-white',
-        imageUrl: MALL_CAMPAIGN_BANNERS.bundles,
-        onAction: () => {
-          setDealsOnly(false);
-          setSelectedCategory('Pantry & Kitchen');
-          setActiveAisleId('groceries');
-          document.getElementById('mall-catalog-grid')?.scrollIntoView({ behavior: 'smooth' });
-        },
-      },
-      {
-        id: 'flash',
-        title: 'Flash Deals',
-        subtitle: 'Discounts on electronics, solar kits, pharmacy & fresh produce today.',
-        ctaLabel: 'Grab Flash Deals',
-        cardTint: 'bg-[#ECFDF5] border-[#A7F3D0] hover:border-[#0F5132]',
-        ctaClass: 'bg-[#0F5132] hover:bg-[#0B3D26] text-white',
-        imageUrl: MALL_CAMPAIGN_BANNERS.flash,
-        onAction: () => {
-          setDealsOnly(true);
-          setActiveAisleId('all_promos');
-          document.getElementById('mall-flash-strip')?.scrollIntoView({ behavior: 'smooth' });
-        },
-      },
-    ],
-    []
-  );
-
-  const orderedCampaignSlides = useMemo(() => {
-    const len = campaignSlides.length;
-    return [0, 1, 2].map((offset) => campaignSlides[(campaignSlideIdx + offset) % len]);
-  }, [campaignSlides, campaignSlideIdx]);
-
-  const handleSelectAisle = (aisle: MallAisleCategory) => {
     if (activeAisleId === aisle.id) {
-      setActiveAisleId(null);
+      setActiveAisleId('all');
       setSelectedCategory('All');
       setQuery('');
       setDealsOnly(false);
@@ -1076,20 +895,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     return `${window.location.origin}/store/${storeDetail.store_slug}`;
   }, [storeDetail]);
 
-  const navCategories = useMemo(() => {
-    const base = ['All', ...categories];
-    return Array.from(new Set(base)).slice(0, 10);
-  }, [categories]);
-
   const sortMallItems = useCallback(
     (source: VendorListing[]) => {
+      const filtered = wishlistOnly ? source.filter((item) => wishlistIds.includes(item.id)) : source;
       if (mallSortBy === 'lowest_price') {
-        return [...source].sort(
+        return [...filtered].sort(
           (a, b) => effectiveListingUnitPrice(a).effective - effectiveListingUnitPrice(b).effective
         );
       }
       if (mallSortBy === 'biggest_discount') {
-        return [...source].sort((a, b) => {
+        return [...filtered].sort((a, b) => {
           const pa = effectiveListingUnitPrice(a);
           const pb = effectiveListingUnitPrice(b);
           if (pb.discountPct !== pa.discountPct) return pb.discountPct - pa.discountPct;
@@ -1100,7 +915,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       if (mallSortBy === 'nearest_store') {
         const targetTown = selectedTown.trim().toLowerCase();
         const targetCounty = selectedCounty !== 'All' ? selectedCounty.toLowerCase() : '';
-        return [...source].sort((a, b) => {
+        return [...filtered].sort((a, b) => {
           const score = (item: VendorListing) => {
             let s = 0;
             if (targetTown && item.town?.toLowerCase().includes(targetTown)) s += 10;
@@ -1114,9 +929,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           );
         });
       }
-      return source;
+      return filtered;
     },
-    [mallSortBy, selectedCounty, selectedTown]
+    [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds]
   );
 
   const sortedListings = useMemo(() => sortMallItems(listings), [listings, sortMallItems]);
@@ -1124,6 +939,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     () => sortMallItems(storeListings),
     [storeListings, sortMallItems]
   );
+
+  const filteredVerifiedStores = useMemo(() => {
+    const term = (storeSearchApplied || storeSearchInput).trim().toLowerCase();
+    if (!term) return stores;
+    return stores.filter((st) =>
+      `${st.shop_name} ${st.town} ${st.county} ${st.business_type} ${st.exact_location}`
+        .toLowerCase()
+        .includes(term)
+    );
+  }, [stores, storeSearchApplied, storeSearchInput]);
 
   const handlePromoAdMessage = useCallback(
     (
@@ -1140,28 +965,186 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         if (onMessageStore && isSignedIn) {
           onMessageStore(matched);
         } else {
-          openClaimModal(matched, 'message');
+          openProductDetail(matched, 'message');
         }
         return;
       }
-      onNotify?.(`Open store ${meta?.shop_name || targetUsername} to send an inquiry${topic ? ` (${topic})` : ''}`, 'ok');
+      const matchedStore = stores.find((s) => s.business_id === targetUid);
+      if (matchedStore) {
+        handleMessageSpecificStore(matchedStore);
+        return;
+      }
+      onNotify?.(
+        `Open store ${meta?.shop_name || targetUsername} to send an inquiry${topic ? ` (${topic})` : ''}`,
+        'ok'
+      );
     },
-    [listings, storeListings, flashDeals, onMessageStore, isSignedIn, onNotify]
+    [listings, storeListings, flashDeals, stores, onMessageStore, isSignedIn, onNotify]
   );
 
+  const locationPillLabel = useMemo(() => {
+    if (selectedCounty === 'All') return 'Kenya • All Areas';
+    return selectedTown ? `${selectedCounty} • ${selectedTown}` : selectedCounty;
+  }, [selectedCounty, selectedTown]);
+
+  const renderProductCard = (item: VendorListing, storeNameOverride?: string) => {
+    const pr = effectiveListingUnitPrice(item);
+    const isSaved = wishlistIds.includes(item.id);
+    const justAdded = justAddedListingId === item.id;
+    const storeMeta = storeByUid.get(item.vendor_uid);
+    const storeSlug = item.store_slug || storeMeta?.store_slug || item.vendor_uid;
+    const resolvedThumb = resolveProductThumbnailUrl({
+      product: item.product,
+      imageUrl: item.image_url || undefined,
+    });
+    const displayShopName = storeNameOverride || item.shop_name;
+
+    return (
+      <article
+        key={item.id}
+        onClick={() => openProductDetail(item, 'details')}
+        className="group rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] border border-transparent hover:border-[#141414]/15 dark:hover:border-neutral-700 p-3 sm:p-4 flex flex-col justify-between cursor-pointer transition-colors min-w-0"
+      >
+        <div className="space-y-3 min-w-0">
+          {/* Card top bar: discount/promo badge + wishlist heart */}
+          <div className="flex items-center justify-between gap-2 min-h-[24px]">
+            {pr.discountPct > 0 ? (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#BE123C] text-white text-[10px] font-semibold tracking-wide tabular-nums">
+                -{pr.discountPct}%
+              </span>
+            ) : pr.hasDeal || (item.promo_label && item.promo_label.trim()) ? (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/20 dark:text-[#FDA4AF] text-[10px] font-semibold truncate max-w-[140px]">
+                {item.promo_label?.trim() || 'Offer'}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[#7A7A7E] dark:text-neutral-400">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    Number(item.units_remaining ?? 0) > 0 || item.listing_type !== 'direct_vendor'
+                      ? 'bg-[#22C55E]'
+                      : 'bg-[#BE123C]'
+                  }`}
+                />
+                <span className="truncate">{item.category || 'Catalog'}</span>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleWishlist(item.id);
+              }}
+              aria-label={isSaved ? `Remove ${item.product} from wishlist` : `Save ${item.product} to wishlist`}
+              className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                isSaved
+                  ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
+                  : 'bg-white/80 dark:bg-[#141414] text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white'
+              }`}
+            >
+              <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
+            </button>
+          </div>
+
+          {/* Studio Photo Surface */}
+          <div className="relative h-32 sm:h-40 w-full rounded-[14px] bg-white dark:bg-[#141414] flex items-center justify-center overflow-hidden p-3">
+            <ProductStudioImage
+              title={item.product}
+              department={item.business_type || item.category}
+              imageUrl={resolvedThumb || undefined}
+              className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
+            />
+          </div>
+
+          {/* Store / Brand attribution + Product title (ZERO SKUs on card) */}
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openStore(storeSlug);
+                }}
+                className="text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 hover:text-[#141414] dark:hover:text-white truncate text-left"
+              >
+                {displayShopName}
+                {item.town ? ` · ${item.town}` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onMessageStore && isSignedIn) {
+                    onMessageStore(item);
+                  } else {
+                    openProductDetail(item, 'message');
+                  }
+                }}
+                aria-label={`Message ${displayShopName}`}
+                title={`Message ${displayShopName}`}
+                className="p-1 rounded-full text-[#7A7A7E] hover:text-[#141414] dark:text-neutral-400 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <h3 className="text-[13px] sm:text-sm font-semibold text-[#141414] dark:text-white leading-snug line-clamp-2 min-h-[2.5em]">
+              {item.product}
+            </h3>
+          </div>
+        </div>
+
+        {/* Footer: Price (tabular-nums KSh) + 34x34 Charcoal circular quick-add bag */}
+        <div className="pt-3 mt-2 flex items-end justify-between gap-2">
+          <div className="min-w-0 tabular-nums">
+            <p className="text-sm sm:text-[15px] font-bold text-[#141414] dark:text-white tracking-tight truncate">
+              {formatKesAmount(pr.effective)}
+            </p>
+            {pr.hasDeal && pr.regular > pr.effective && (
+              <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-500 line-through truncate">
+                {formatKesAmount(pr.regular)}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleAddToBag(item, 1);
+            }}
+            aria-label={`Quick add ${item.product} to cart`}
+            title="Add to cart"
+            className={`w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 ${
+              justAdded
+                ? 'bg-[#22C55E] text-white'
+                : 'bg-[#141414] text-white hover:bg-black dark:bg-white dark:text-black dark:hover:bg-neutral-200'
+            }`}
+          >
+            {justAdded ? (
+              <Check className="w-4 h-4" strokeWidth={2.2} />
+            ) : (
+              <ShoppingBag className="w-4 h-4" strokeWidth={2} />
+            )}
+          </button>
+        </div>
+      </article>
+    );
+  };
+
   return (
-    <div className="min-h-screen bg-[#F4F5F7] text-[#0F172A]">
-      {/* ADAPTIVE HEADER: Mobile (<768px) compact bar + drawer + stacked search/filters; Desktop (>=768px) clean 2-tier header */}
-      <header className="sticky top-0 z-30 bg-white border-b border-gray-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        {/* Tier 1: Brand + Primary Nav (>=768px) OR Brand + Bag + Hamburger (<768px) */}
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
+    <div className="min-h-screen bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased">
+      {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
+      <header className="sticky top-0 z-30 bg-[#F8F8F8]/95 dark:bg-black/95 backdrop-blur-md border-b border-black/5 dark:border-neutral-900">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-12 h-16 flex items-center justify-between gap-3">
+          {/* Left: Back (optional) + Marketplace Wordmark + Delivery Area Pill */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {onBack && (
               <button
                 type="button"
                 onClick={onBack}
-                className="p-1.5 rounded-lg border border-gray-200 text-gray-800 hover:bg-gray-100 transition-colors shrink-0"
+                className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/10 dark:hover:bg-neutral-800 flex items-center justify-center text-[#141414] dark:text-white transition-colors shrink-0"
                 title="Back to Maze App"
+                aria-label="Back to Maze App"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
@@ -1169,795 +1152,469 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <button
               type="button"
               onClick={exitStoreToMall}
-              className="flex items-center gap-2 text-left min-w-0"
+              className="hidden sm:inline-flex items-center gap-1.5 text-left shrink-0"
             >
-              <div className="w-8 h-8 rounded-[9px] bg-[#E03A26] text-white flex items-center justify-center shrink-0">
-                <Store className="w-4 h-4" />
-              </div>
-              <div className="leading-none min-w-0">
-                <span className="text-sm sm:text-base font-extrabold tracking-tight text-gray-900 block truncate">
-                  Maze<span className="text-[#E03A26]">®</span> Mall
-                </span>
-                <span className="hidden xl:block text-[10px] font-medium text-gray-500 mt-0.5">
-                  Merchant Catalogue
-                </span>
-              </div>
+              <span className="text-lg font-bold tracking-tight text-[#141414] dark:text-white">
+                Maze<span className="text-[#7A7A7E] font-medium">.</span>
+              </span>
             </button>
-          </div>
 
-          {/* Desktop Primary Nav (>=768px) */}
-          <nav className="hidden md:flex items-center gap-1 lg:gap-1.5" aria-label="Mall navigation">
-            {onBack && (
+            {/* Location Selector Pill */}
+            <div className="relative min-w-0" ref={locationPickerRef}>
               <button
                 type="button"
-                onClick={onBack}
-                className="px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap"
+                onClick={() => setLocationPickerOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-[175px] sm:max-w-[215px]"
               >
-                Prices
+                <MapPin className="w-3.5 h-3.5 text-[#7A7A7E] dark:text-neutral-400 shrink-0" />
+                <span className="truncate">{locationPillLabel}</span>
+                <ChevronDown className="w-3 h-3 text-[#7A7A7E] shrink-0" />
               </button>
-            )}
+
+              {locationPickerOpen && (
+                <div className="absolute left-0 mt-2 w-72 rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-black/10 dark:border-neutral-800 p-4 z-50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-[#141414] dark:text-white">
+                      Browse Area
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setLocationPickerOpen(false)}
+                      className="p-1 rounded-full text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                      aria-label="Close location selector"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
+                        County
+                      </label>
+                      <select
+                        aria-label="Select County"
+                        value={selectedCounty}
+                        onChange={(e) => {
+                          setSelectedCounty(e.target.value);
+                          setSelectedTown('');
+                          if (activeStoreSlug) exitStoreToMall();
+                        }}
+                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
+                      >
+                        <option value="All">All Counties</option>
+                        {Array.from(
+                          new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
+                        ).map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
+                        Town / Estate
+                      </label>
+                      <select
+                        aria-label="Select Town"
+                        value={selectedTown}
+                        onChange={(e) => {
+                          setSelectedTown(e.target.value);
+                          if (activeStoreSlug) exitStoreToMall();
+                        }}
+                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
+                      >
+                        <option value="">All Towns</option>
+                        {townOptions.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCounty('All');
+                        setSelectedTown('');
+                        setLocationPickerOpen(false);
+                      }}
+                      className="text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                    >
+                      Reset area
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLocationPickerOpen(false)}
+                      className="px-3.5 py-1.5 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Center: Desktop/Tablet Pill-Shaped Global Search Bar (>= 768px) */}
+          <div className="hidden md:flex flex-1 max-w-[480px] mx-2">
+            <div className="relative flex items-center w-full">
+              <Search className="w-4 h-4 text-[#7A7A7E] absolute left-3.5 pointer-events-none" />
+              <input
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (activeStoreSlug) exitStoreToMall();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void loadDirectory();
+                  }
+                }}
+                placeholder="Search products, brands, or stores..."
+                className="w-full h-10 pl-10 pr-20 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs sm:text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-neutral-500 focus:outline-none focus:ring-1 focus:ring-[#141414]/20 dark:focus:ring-neutral-700"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="absolute right-14 p-1 rounded-full text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadDirectory()}
+                className="absolute right-1.5 px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[11px] font-semibold"
+              >
+                Search
+              </button>
+            </div>
+          </div>
+
+          {/* Right: Search (mobile), Wishlist, Vouchers, Cart trigger, Account */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileSearchOpen((o) => !o)}
+              aria-label="Toggle search"
+              className="md:hidden w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
+            >
+              {mobileSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
+            </button>
+
             <button
               type="button"
               onClick={() => {
-                setDealsOnly(false);
                 if (activeStoreSlug) exitStoreToMall();
-                document.getElementById('mall-catalog-grid')?.scrollIntoView({ behavior: 'smooth' });
+                setWishlistOnly((w) => !w);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap ${
-                !dealsOnly && !activeStoreSlug
-                  ? 'bg-[#E03A26] text-white shadow-xs'
-                  : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+              aria-label="Toggle saved wishlist items"
+              title="Wishlist"
+              className={`relative w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+                wishlistOnly
+                  ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
+                  : 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white hover:bg-black/10 dark:hover:bg-neutral-800'
               }`}
             >
-              Mall Catalog
+              <Heart className={`w-4 h-4 ${wishlistOnly ? 'fill-current' : ''}`} />
+              {wishlistIds.length > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {wishlistIds.length}
+                </span>
+              )}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDealsOnly(true);
-                if (activeStoreSlug) exitStoreToMall();
-                document.getElementById('mall-catalog-grid')?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap ${
-                dealsOnly
-                  ? 'bg-[#E03A26] text-white shadow-xs'
-                  : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
-              }`}
-            >
-              Promos
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (activeStoreSlug) exitStoreToMall();
-                window.setTimeout(() => {
-                  document.getElementById('mall-stores-directory')?.scrollIntoView({ behavior: 'smooth' });
-                }, 60);
-              }}
-              className="px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap"
-            >
-              Stores
-            </button>
+
             <button
               type="button"
               onClick={() => setLoyaltyModalOpen(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap"
+              aria-label="Vouchers and points"
+              title="Vouchers & Points"
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 hover:bg-black/10 dark:hover:bg-neutral-800 transition-colors"
             >
-              <Award className="w-3.5 h-3.5 text-[#E03A26]" />
+              <Award className="w-3.5 h-3.5 text-[#7A7A7E]" />
               <span>Vouchers</span>
               {savedVouchers.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#FFEDD5] text-[#C2410C] text-[10px] font-bold tabular-nums">
+                <span className="px-1.5 py-0.2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[10px] font-semibold tabular-nums">
                   {savedVouchers.length}
                 </span>
               )}
             </button>
 
-            {/* Desktop More ▾ Dropdown */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setMallMoreOpen((p) => !p)}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs lg:text-sm font-semibold whitespace-nowrap ${
-                  mallMoreOpen
-                    ? 'bg-gray-900 text-white'
-                    : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
-                }`}
-              >
-                <span>More</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${mallMoreOpen ? 'rotate-180' : ''}`} />
-              </button>
-              {mallMoreOpen && (
-                <div className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white border border-gray-200 shadow-lg py-2 px-2 z-50 space-y-1.5">
-                  <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                    Fulfillment Mode
-                  </p>
-                  <div className="grid grid-cols-2 gap-1 px-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFulfillmentMode('CLICK_COLLECT');
-                        setMallMoreOpen(false);
-                      }}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold ${
-                        fulfillmentMode === 'CLICK_COLLECT'
-                          ? 'bg-[#E03A26] text-white'
-                          : 'bg-gray-100 text-gray-700'
-                      }`}
-                    >
-                      Click &amp; Collect
-                    </button>
-                    {canOfferLocalDelivery && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFulfillmentMode('LOCAL_DELIVERY');
-                        setMallMoreOpen(false);
-                      }}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold ${
-                        fulfillmentMode === 'LOCAL_DELIVERY'
-                          ? 'bg-[#E03A26] text-white'
-                          : 'bg-gray-100 text-gray-700'
-                      }`}
-                    >
-                      Local Delivery
-                    </button>
-                    )}
-                  </div>
-                  <div className="border-t border-gray-100 pt-1" />
-                  {onOpenDownloads && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMallMoreOpen(false);
-                        onOpenDownloads();
-                      }}
-                      className="w-full px-2.5 py-1.5 text-left rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center gap-2"
-                    >
-                      <Download className="w-3.5 h-3.5 text-gray-500" />
-                      <span>Get Mobile &amp; Desktop App</span>
-                    </button>
-                  )}
-                  {onOpenLogin && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMallMoreOpen(false);
-                        onOpenLogin();
-                      }}
-                      className="w-full px-2.5 py-1.5 text-left rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50 flex items-center gap-2"
-                    >
-                      <User className="w-3.5 h-3.5 text-gray-500" />
-                      <span>{isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign In / Account'}</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          </nav>
-
-          {/* Right Strip: Desktop Account + Mobile Bag & Hamburger */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {onOpenLogin && (
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800 transition-colors"
-              >
-                <User className="w-3.5 h-3.5" />
-                <span className="max-w-[85px] truncate">
-                  {isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign In'}
-                </span>
-              </button>
-            )}
-
-            {/* Mobile (<768px): Basket / Bag Pill */}
             <button
               type="button"
               onClick={() => {
                 setPlacedOrders(null);
                 setBagOpen(true);
               }}
-              className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#E03A26] text-white text-xs font-bold shadow-xs tabular-nums"
+              aria-label={`Open shopping cart with ${totalBagCount} items`}
+              className="relative inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold tabular-nums transition-colors hover:bg-black dark:hover:bg-neutral-200"
             >
               <ShoppingBag className="w-3.5 h-3.5" />
-              <span>Bag</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-white/25 text-white text-[10px]">
+              <span className="hidden sm:inline">Cart</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-white/20 dark:bg-black/15 text-[10px] font-bold leading-tight">
                 {totalBagCount}
               </span>
             </button>
 
-            {/* Mobile (<768px): Hamburger Toggle */}
-            <button
-              type="button"
-              onClick={() => setMallMobileMenuOpen((p) => !p)}
-              aria-label={mallMobileMenuOpen ? 'Close navigation drawer' : 'Open navigation drawer'}
-              aria-expanded={mallMobileMenuOpen}
-              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-white text-gray-800"
-            >
-              {mallMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
+            {onOpenLogin && (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="hidden lg:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/10 dark:hover:bg-neutral-800 text-xs font-semibold text-[#141414] dark:text-white transition-colors"
+              >
+                <User className="w-3.5 h-3.5 text-[#7A7A7E]" />
+                <span className="max-w-[90px] truncate">
+                  {isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign in'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Mobile Drawer (<768px) */}
-        {mallMobileMenuOpen && (
-          <div className="md:hidden border-t border-gray-200 bg-white px-3 py-3 space-y-2.5 shadow-lg">
-            <div className="grid grid-cols-2 gap-2">
-              {onBack && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMallMobileMenuOpen(false);
-                    onBack();
-                  }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-semibold text-gray-800"
-                >
-                  <ArrowLeft className="w-4 h-4 text-[#E03A26]" />
-                  <span>Live Prices</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMallMobileMenuOpen(false);
-                  setLoyaltyModalOpen(true);
-                }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-semibold text-gray-800"
-              >
-                <Award className="w-4 h-4 text-[#E03A26]" />
-                <span>Vouchers ({savedVouchers.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMallMobileMenuOpen(false);
-                  setDealsOnly((d) => !d);
+        {/* Mobile Expandable Search Bar (< 768px) */}
+        {mobileSearchOpen && (
+          <div className="md:hidden px-4 pb-3 border-t border-black/5 dark:border-neutral-900 pt-2.5">
+            <div className="relative flex items-center w-full">
+              <Search className="w-4 h-4 text-[#7A7A7E] absolute left-3.5 pointer-events-none" />
+              <input
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
                   if (activeStoreSlug) exitStoreToMall();
                 }}
-                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold ${
-                  dealsOnly
-                    ? 'bg-[#E03A26] border-[#E03A26] text-white'
-                    : 'bg-gray-50 border-gray-200 text-gray-800'
-                }`}
-              >
-                <Tag className="w-4 h-4" />
-                <span>Promo Deals</span>
-              </button>
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void loadDirectory();
+                  }
+                }}
+                placeholder="Search products, brands, or stores..."
+                className="w-full h-10 pl-10 pr-20 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] focus:outline-none"
+              />
               <button
                 type="button"
-                onClick={() => {
-                  setMallMobileMenuOpen(false);
-                  if (activeStoreSlug) exitStoreToMall();
-                  window.setTimeout(() => {
-                    document.getElementById('mall-stores-directory')?.scrollIntoView({ behavior: 'smooth' });
-                  }, 60);
-                }}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-semibold text-gray-800"
+                onClick={() => void loadDirectory()}
+                className="absolute right-1.5 px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
               >
-                <Store className="w-4 h-4 text-[#E03A26]" />
-                <span>All Stores</span>
+                Search
               </button>
-            </div>
-            <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
-              {onOpenLogin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMallMobileMenuOpen(false);
-                    onOpenLogin();
-                  }}
-                  className="flex-1 px-3 py-2 rounded-xl bg-gray-900 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>{isSignedIn && shopperUsername ? `@${shopperUsername}` : 'Sign In'}</span>
-                </button>
-              )}
-              {onOpenDownloads && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMallMobileMenuOpen(false);
-                    onOpenDownloads();
-                  }}
-                  className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-800 inline-flex items-center justify-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#E03A26]" />
-                  <span>Get App</span>
-                </button>
-              )}
             </div>
           </div>
         )}
-
-        {/* Tier 2 Search & Location Bar: Desktop 1-row (All Counties, All Towns, Search, Bag) & Mobile stacked Search + scrolling pills */}
-        <div className="bg-[#E03A26] text-white">
-          <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-2.5">
-            {/* Desktop (>=768px): All Counties, All Towns, Search Bar, and Bag Pill on one aligned row */}
-            <div className="hidden md:flex items-center gap-2.5">
-              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0">
-                <MapPin className="w-3.5 h-3.5 text-[#E03A26] mr-1.5 shrink-0" />
-                <select
-                  aria-label="Select County"
-                  value={selectedCounty}
-                  onChange={(e) => {
-                    setSelectedCounty(e.target.value);
-                    setSelectedTown('');
-                    if (activeStoreSlug) exitStoreToMall();
-                  }}
-                  className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none cursor-pointer pr-1 max-w-[130px] truncate"
-                >
-                  <option value="All">All Counties</option>
-                  {Array.from(new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])).map(
-                    (c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    )
-                  )}
-                </select>
-              </div>
-
-              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0">
-                <select
-                  aria-label="Select Town"
-                  value={selectedTown}
-                  onChange={(e) => {
-                    setSelectedTown(e.target.value);
-                    if (activeStoreSlug) exitStoreToMall();
-                  }}
-                  className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none cursor-pointer pr-1 max-w-[130px] truncate"
-                >
-                  <option value="">All Towns</option>
-                  {townOptions.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="relative flex items-center flex-1 min-w-0">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 pointer-events-none" />
-                <input
-                  type="text"
-                  inputMode="search"
-                  enterKeyHint="search"
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setPromoBrowseExpanded(false);
-                    if (activeStoreSlug) exitStoreToMall();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      setPromoBrowseExpanded(false);
-                      void loadDirectory();
-                    }
-                  }}
-                  placeholder="Search merchant catalogue, products, services, or promos..."
-                  className="w-full h-10 pl-9 pr-20 rounded-lg bg-white text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    onClick={() => setQuery('')}
-                    className="absolute right-14 p-1 rounded text-gray-400 hover:text-gray-700"
-                    aria-label="Clear search"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPromoBrowseExpanded(false);
-                    void loadDirectory();
-                  }}
-                  className="absolute right-1.5 px-3 py-1 rounded-md bg-[#E03A26] hover:bg-[#C8321F] text-white text-xs font-bold whitespace-nowrap"
-                >
-                  Find
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPlacedOrders(null);
-                  setBagOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-full bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors tabular-nums shadow-xs"
-              >
-                <ShoppingBag className="w-4 h-4" />
-                <span>Basket</span>
-                <span className="px-1.5 py-0.5 rounded-full bg-[#E03A26] text-white text-[10px] font-bold leading-none">
-                  {totalBagCount}
-                </span>
-              </button>
-            </div>
-
-            {/* Mobile (<768px): Stacked Search Input + Horizontal-Scrolling Location/Filter Pills */}
-            <div className="md:hidden space-y-2">
-              <div className="relative flex items-center w-full">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 pointer-events-none" />
-                <input
-                  type="text"
-                  inputMode="search"
-                  enterKeyHint="search"
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setPromoBrowseExpanded(false);
-                    if (activeStoreSlug) exitStoreToMall();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      setPromoBrowseExpanded(false);
-                      void loadDirectory();
-                    }
-                  }}
-                  placeholder="Search merchant products, stores..."
-                  className="w-full h-10 pl-9 pr-16 rounded-lg bg-white text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    onClick={() => setQuery('')}
-                    className="absolute right-12 p-1 rounded text-gray-400 hover:text-gray-700"
-                    aria-label="Clear search"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPromoBrowseExpanded(false);
-                    void loadDirectory();
-                  }}
-                  className="absolute right-1.5 px-2.5 py-1 rounded-md bg-[#E03A26] text-white text-xs font-bold"
-                >
-                  Go
-                </button>
-              </div>
-
-              <div className="flex overflow-x-auto whitespace-nowrap gap-1.5 pb-0.5 no-scrollbar items-center">
-                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white text-gray-900 text-xs font-semibold shrink-0">
-                  <MapPin className="w-3 h-3 text-[#E03A26] shrink-0" />
-                  <select
-                    aria-label="Select County"
-                    value={selectedCounty}
-                    onChange={(e) => {
-                      setSelectedCounty(e.target.value);
-                      setSelectedTown('');
-                      if (activeStoreSlug) exitStoreToMall();
-                    }}
-                    className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none max-w-[115px]"
-                  >
-                    <option value="All">All Counties</option>
-                    {Array.from(new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])).map(
-                      (c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      )
-                    )}
-                  </select>
-                </label>
-
-                <label className="inline-flex items-center px-2.5 py-1.5 rounded-full bg-white text-gray-900 text-xs font-semibold shrink-0">
-                  <select
-                    aria-label="Select Town"
-                    value={selectedTown}
-                    onChange={(e) => {
-                      setSelectedTown(e.target.value);
-                      if (activeStoreSlug) exitStoreToMall();
-                    }}
-                    className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none max-w-[105px]"
-                  >
-                    <option value="">All Towns</option>
-                    {townOptions.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => setDealsOnly((cur) => !cur)}
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold shrink-0 ${
-                    dealsOnly
-                      ? 'bg-gray-900 text-white'
-                      : 'bg-white/20 text-white border border-white/40'
-                  }`}
-                >
-                  <Tag className="w-3 h-3" />
-                  <span>Deals Only</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFulfillmentMode((m) =>
-                      m === 'CLICK_COLLECT' ? 'LOCAL_DELIVERY' : 'CLICK_COLLECT'
-                    )
-                  }
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/20 text-white border border-white/40 text-xs font-semibold shrink-0"
-                >
-                  <Truck className="w-3 h-3" />
-                  <span>{fulfillmentMode === 'LOCAL_DELIVERY' ? 'Local Delivery' : 'Click & Collect'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       </header>
 
-      <main className="max-w-[1320px] mx-auto px-2.5 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
+      {/* ---------------- MAIN CONTAINER ---------------- */}
+      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8 space-y-8">
         {activeStoreSlug ? (
           /* ---------------- STORE MINI-PAGE VIEW (/store/:slug) ---------------- */
-          <section className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4">
+          <section className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={exitStoreToMall}
-                className="inline-flex items-center gap-2 text-sm font-semibold text-[#0F5132] hover:underline"
+                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#141414] dark:text-white hover:opacity-75 transition-opacity"
               >
                 <ArrowLeft className="w-4 h-4" />
-                Back to Maze® Mall
+                Back to Marketplace
               </button>
+
               {storeDetail && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleCopyText(currentMiniPageUrl, 'Storefront link');
-                    setCopiedSlugUrl(true);
-                    window.setTimeout(() => setCopiedSlugUrl(false), 2200);
-                  }}
-                  className="px-3.5 py-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F6F6F4] text-xs font-semibold text-[#111827] inline-flex items-center gap-2 transition-colors"
-                >
-                  {copiedSlugUrl ? (
-                    <Check className="w-3.5 h-3.5 text-[#0F5132]" />
-                  ) : (
-                    <Share2 className="w-3.5 h-3.5 text-[#0F5132]" />
-                  )}
-                  {copiedSlugUrl ? 'Link Copied' : `Share /store/${storeDetail.store_slug}`}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleMessageSpecificStore(storeDetail)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    Message Shop
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCopyText(currentMiniPageUrl, 'Storefront link');
+                      setCopiedSlugUrl(true);
+                      window.setTimeout(() => setCopiedSlugUrl(false), 2200);
+                    }}
+                    className="px-3.5 py-2 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white inline-flex items-center gap-1.5"
+                  >
+                    {copiedSlugUrl ? (
+                      <Check className="w-3.5 h-3.5 text-[#22C55E]" />
+                    ) : (
+                      <Share2 className="w-3.5 h-3.5 text-[#7A7A7E]" />
+                    )}
+                    {copiedSlugUrl ? 'Link Copied' : `Share /store/${storeDetail.store_slug}`}
+                  </button>
+                </div>
               )}
             </div>
 
             {loading ? (
-              <div className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-10 text-center text-sm text-[#6B7280]">
+              <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center text-sm text-[#7A7A7E]">
                 Loading storefront...
               </div>
             ) : error || !storeDetail ? (
-              <div className="rounded-[8px] border border-[#DC2626]/30 bg-[#FFFFFF] p-8 text-center space-y-3">
-                <p className="text-sm font-semibold text-[#DC2626]">
+              <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-10 text-center space-y-3">
+                <p className="text-sm font-semibold text-[#BE123C]">
                   {error || 'Storefront could not be loaded.'}
                 </p>
                 <button
                   type="button"
                   onClick={exitStoreToMall}
-                  className="px-4 py-2 rounded-[6px] bg-[#0F5132] text-white text-xs font-semibold"
+                  className="px-4 py-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
                 >
                   Browse All Merchants
                 </button>
               </div>
             ) : (
               <>
-                <div className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden">
-                  <div className="p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div className="flex items-start gap-4 min-w-0">
-                      <StoreAvatar name={storeDetail.shop_name} icon={storeDetail.icon} size="md" />
-                      <div className="min-w-0">
-                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F5132]">
-                          <BadgeCheck className="w-4 h-4" />
-                          <span>Verified Merchant</span>
-                          <span className="text-[#6B7280]">·</span>
-                          <span className="text-[#6B7280]">
-                            {storeDetail.town}, {storeDetail.county}
-                          </span>
-                        </div>
-                        <h1 className="text-base sm:text-lg font-semibold text-[#111827] tracking-tight mt-1">
-                          {storeDetail.shop_name}
-                        </h1>
-                        <p className="text-sm text-[#6B7280] mt-1">
-                          {[
-                            storeDetail.exact_location,
-                            storeDetail.contact_info,
-                            storeDetail.mpesa_till_or_paybill
-                              ? `M-Pesa ${storeDetail.mpesa_till_or_paybill}`
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-                          <span className="px-2.5 py-0.5 rounded-[4px] bg-[#ECFDF5] border border-[#BBF7D0] text-[#0F5132] font-semibold font-mono tabular-nums">
-                            {storeDetail.listing_count} items
-                          </span>
-                          <span className="px-2.5 py-0.5 rounded-[4px] bg-[#FFF7ED] border border-[#FED7AA] text-[#E85D04] font-semibold">
-                            {storeDetail.local_delivery_enabled
-                              ? `Delivery (${formatKesAmount(storeDetail.local_delivery_fee_kes)})`
-                              : 'Click & Collect at Counter'}
-                          </span>
-                          <span className="px-2.5 py-0.5 rounded-[4px] bg-[#F6F6F4] border border-[#E5E7EB] text-[#111827] font-semibold">
-                            {storeDetail.has_daraja_stk
-                              ? 'Direct M-Pesa STK Push'
-                              : 'Pay Direct at Counter / Delivery'}
-                          </span>
-                        </div>
+                <div className="rounded-[24px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
+                  <div className="flex items-start gap-4 min-w-0">
+                    <StoreAvatar name={storeDetail.shop_name} icon={storeDetail.icon} size="md" />
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#7A7A7E] dark:text-neutral-400">
+                        <BadgeCheck className="w-4 h-4 text-[#22C55E]" />
+                        <span className="text-[#141414] dark:text-white font-semibold">
+                          Verified Shop
+                        </span>
+                        <span>·</span>
+                        <span>
+                          {storeDetail.town}, {storeDetail.county}
+                        </span>
+                      </div>
+                      <h1 className="text-xl sm:text-2xl font-bold text-[#141414] dark:text-white tracking-tight">
+                        {storeDetail.shop_name}
+                      </h1>
+                      <p className="text-xs sm:text-sm text-[#7A7A7E] dark:text-neutral-400">
+                        {[
+                          storeDetail.exact_location,
+                          storeDetail.contact_info,
+                          storeDetail.mpesa_till_or_paybill
+                            ? `M-Pesa ${storeDetail.mpesa_till_or_paybill}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                      <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="px-3 py-1 rounded-full bg-white dark:bg-[#141414] text-[#141414] dark:text-white font-medium tabular-nums">
+                          {storeDetail.listing_count} items
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-medium ${
+                            storeDetail.local_delivery_enabled
+                              ? 'bg-white dark:bg-[#141414] text-[#141414] dark:text-white'
+                              : 'bg-white/70 dark:bg-[#141414] text-[#7A7A7E] dark:text-neutral-400'
+                          }`}
+                        >
+                          {storeDetail.local_delivery_enabled ? (
+                            <>
+                              <Truck className="w-3.5 h-3.5 text-[#22C55E]" />
+                              Local Delivery ({formatKesAmount(storeDetail.local_delivery_fee_kes)})
+                            </>
+                          ) : (
+                            <>
+                              <Store className="w-3.5 h-3.5" />
+                              Click &amp; Collect Only
+                            </>
+                          )}
+                        </span>
                       </div>
                     </div>
                   </div>
                 </div>
 
                 {storeAds.length > 0 && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {storeAds.map((ad) => {
                       const adSav = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
                       return (
                         <div
                           key={ad.id}
-                          className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-4 sm:p-5 space-y-1.5"
+                          className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-5 space-y-2"
                         >
-                          <p className="text-xs font-semibold text-[#DC2626]">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#BE123C]">
                             {[ad.tier_label || ad.department || 'Store Offer', ad.promo_badge]
                               .filter(Boolean)
                               .join(' · ')}
                           </p>
-                          <h3 className="text-base font-semibold text-[#111827]">{ad.title}</h3>
+                          <h3 className="text-base font-bold text-[#141414] dark:text-white">
+                            {ad.title}
+                          </h3>
                           {adSav.hasPromo && (
-                            <div className="flex flex-wrap items-center gap-1.5 py-0.5 font-mono tabular-nums">
-                              <span className="px-2 py-0.5 rounded-[4px] bg-[#DC2626] text-white text-sm font-semibold">
+                            <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                              <span className="text-sm font-bold text-[#141414] dark:text-white">
                                 {formatKesAmount(adSav.current)}
                               </span>
                               {adSav.hasDiscount && (
                                 <>
-                                  <span className="text-xs text-[#6B7280] line-through font-normal">
+                                  <span className="text-xs text-[#7A7A7E] line-through">
                                     {formatKesAmount(adSav.original)}
                                   </span>
-                                  <span className="px-2 py-0.5 rounded-[4px] bg-[#ECFDF5] border border-[#BBF7D0] text-[#0F5132] text-[10px] font-semibold">
-                                    Save {formatKesAmount(adSav.savedAmount)} (-{adSav.discountPct}%)
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] text-[11px] font-semibold">
+                                    Save {formatKesAmount(adSav.savedAmount)}
                                   </span>
                                 </>
                               )}
                             </div>
                           )}
-                          <p className="text-sm text-[#6B7280]">{ad.description}</p>
+                          <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                            {ad.description}
+                          </p>
                         </div>
                       );
                     })}
                   </div>
                 )}
 
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-base sm:text-lg font-bold text-gray-900">Store Catalog</h2>
-                    <div className="flex items-center gap-3 text-xs sm:text-sm">
-                      <span className="font-medium text-gray-600 tabular-nums">
-                        Showing <strong className="text-gray-900">{sortedStoreListings.length}</strong> items
-                      </span>
-                      <label className="inline-flex items-center gap-1.5 text-gray-600 shrink-0">
-                        <span className="text-xs font-medium text-gray-500">Sort by:</span>
-                        <select
-                          value={mallSortBy}
-                          onChange={(e) =>
-                            setMallSortBy(
-                              e.target.value as
-                                | 'recommended'
-                                | 'lowest_price'
-                                | 'biggest_discount'
-                                | 'nearest_store'
-                            )
-                          }
-                          aria-label="Sort store catalog"
-                          className="rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#E03A26] cursor-pointer"
-                        >
-                          <option value="recommended">Recommended</option>
-                          <option value="lowest_price">Lowest Price</option>
-                          <option value="biggest_discount">Biggest Discount</option>
-                          <option value="nearest_store">Nearest Store</option>
-                        </select>
-                      </label>
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-lg font-bold tracking-tight text-[#141414] dark:text-white">
+                      Catalog ({sortedStoreListings.length})
+                    </h2>
+                    <div className="flex items-center gap-2.5">
+                      <select
+                        value={mallSortBy}
+                        onChange={(e) =>
+                          setMallSortBy(
+                            e.target.value as
+                              | 'recommended'
+                              | 'lowest_price'
+                              | 'biggest_discount'
+                              | 'nearest_store'
+                          )
+                        }
+                        aria-label="Sort store catalog"
+                        className="rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-3.5 py-2 text-xs font-semibold text-[#141414] dark:text-white focus:outline-none cursor-pointer"
+                      >
+                        <option value="recommended">Recommended</option>
+                        <option value="lowest_price">Lowest Price</option>
+                        <option value="biggest_discount">Biggest Discount</option>
+                        <option value="nearest_store">Nearest Store</option>
+                      </select>
                     </div>
                   </div>
 
                   {sortedStoreListings.length === 0 ? (
-                    <div className="rounded-xl border border-gray-200 bg-white p-10 text-center text-sm text-gray-500">
-                      This merchant has not published catalog items yet.
+                    <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center text-sm text-[#7A7A7E]">
+                      This shop has not published items yet.
                     </div>
                   ) : (
-                    <div className="space-y-4">
-                      {chunkMallRows(sortedStoreListings, 18).map((batchItems, batchIdx, allBatches) => {
-                        const adSource = storeAds.length > 0 ? storeAds : ads;
-                        const rotatedAds =
-                          adSource.length > 0
-                            ? Array.from({ length: Math.min(3, adSource.length) }, (_, offset) =>
-                                adSource[(batchIdx * 2 + offset) % adSource.length]
-                              )
-                            : [];
-                        const storePromoPool = sortedStoreListings.filter(
-                          (item) =>
-                            effectiveListingUnitPrice(item).hasDeal ||
-                            Boolean(item.promo_label && item.promo_label.trim())
-                        );
-                        const rotatedPromoListings =
-                          storePromoPool.length > 0
-                            ? Array.from(
-                                { length: Math.min(4, storePromoPool.length) },
-                                (_, offset) =>
-                                  storePromoPool[(batchIdx * 2 + offset) % storePromoPool.length]
-                              )
-                            : [];
-                        const showPromoBand =
-                          (rotatedAds.length > 0 || rotatedPromoListings.length > 0) &&
-                          (batchIdx < allBatches.length - 1 ||
-                            (allBatches.length === 1 && sortedStoreListings.length >= 6));
-
-                        return (
-                          <React.Fragment key={`store-batch-${batchIdx}`}>
-                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
-                              {batchItems.map((item) => {
-                                const pr = effectiveListingUnitPrice(item);
-                                const stockBadge = getStockPillBadge(item);
-                                return (
-                                  <article
-                                    key={item.id}
-                                    onClick={() => openClaimModal(item, 'voucher')}
-                                    className="group rounded-xl border border-[#E5E7EB] bg-white overflow-hidden flex flex-col cursor-pointer hover:shadow-md hover:border-gray-300 transition-all min-w-0"
-                                  >
-                                    <ProductCardMedia
-                                      imageUrl={item.image_url}
-                                      title={item.product}
-                                      category={item.business_type || item.category}
-                                      hasDeal={pr.hasDeal}
-                                      promoLabel={item.promo_label}
-                                      discountPct={pr.discountPct}
-                                      stockBadge={stockBadge}
-                                      justAdded={justAddedListingId === item.id}
-                                      onQuickAdd={() => handleAddToBag(item)}
-                                    />
-                                    <div className="p-2.5 space-y-1 flex-1 flex flex-col justify-between min-w-0">
-                                      <div className="space-y-1">
-                                        <PromoPriceDisplay
-                                          hasDeal={pr.hasDeal}
-                                          effective={pr.effective}
-                                          regular={pr.regular}
-                                        />
-                                        <h3 className="text-xs sm:text-sm font-medium text-gray-800 leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#E03A26] transition-colors">
-                                          {item.product}
-                                        </h3>
-                                      </div>
-                                      <div className="text-[11px] text-gray-500 truncate pt-1 border-t border-gray-100 flex items-center gap-1">
-                                        <Store className="w-3 h-3 shrink-0 text-gray-400" />
-                                        <span className="truncate">
-                                          {storeDetail.shop_name}
-                                          {storeDetail.town ? ` · ${storeDetail.town}` : ''}
-                                        </span>
-                                      </div>
-                                    </div>
-                                  </article>
-                                );
-                              })}
-                            </div>
-                            {showPromoBand && (
-                              <SponsoredAdBanner
-                                ads={rotatedAds}
-                                promoListings={rotatedPromoListings}
-                                variant="row_break"
-                                themeIndex={batchIdx}
-                                onMessageUser={handlePromoAdMessage}
-                                onSelectPromoListing={(lst) => openClaimModal(lst, 'voucher')}
-                                onQuickAddPromoListing={(lst) => handleAddToBag(lst)}
-                              />
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
+                      {sortedStoreListings.map((item) =>
+                        renderProductCard(item, storeDetail.shop_name)
+                      )}
                     </div>
                   )}
                 </div>
@@ -1965,365 +1622,341 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             )}
           </section>
         ) : (
-          /* ---------------- MAIN MAZE MALL DIRECTORY ---------------- */
+          /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            {/* Compact Rolled-Up Search & Filter Bar when user searches/filters */}
-            {isSearchOrFilterActive && (
-              <section
-                aria-label="Active search results controls"
-                className="rounded-[10px] border border-[#BBF7D0] bg-[#FFFFFF] px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-wrap items-center justify-between gap-2 shadow-xs"
-              >
-                <div className="min-w-0 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#15803D] text-white font-semibold whitespace-nowrap shrink-0">
-                    <Search className="w-3.5 h-3.5" />
-                    {query.trim()
-                      ? `Results for "${query.trim()}"`
-                      : dealsOnly
-                        ? 'Flash Deals Filter'
-                        : selectedCategory !== 'All'
-                          ? selectedCategory
-                          : selectedCounty !== 'All'
-                            ? `${selectedTown ? `${selectedTown}, ` : ''}${selectedCounty}`
-                            : 'Filtered Results'}
-                  </span>
-                  <span className="text-[#334155] font-medium">
-                    {listings.length} item{listings.length === 1 ? '' : 's'}
-                    {stores.length > 0 ? ` · ${stores.length} store${stores.length === 1 ? '' : 's'}` : ''}
-                  </span>
+            {/* Screen 1: Collapsible Scandinavian Welcome Experience */}
+            {!welcomeDismissed && !activeStoreSlug && !query.trim() && (
+              <section className="relative rounded-[24px] overflow-hidden bg-[#141414] text-white min-h-[260px] sm:min-h-[300px] grid grid-cols-1 md:grid-cols-12">
+                <img
+                  src={CONSUMER_GALLERY_BANNERS.sunlitPromenade}
+                  alt="Curated marketplace interiors"
+                  className="absolute inset-0 w-full h-full object-cover opacity-55"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-black/20 md:bg-gradient-to-r md:from-black/80 md:via-black/45 md:to-transparent" />
+
+                <div className="relative z-10 md:col-span-7 p-6 sm:p-10 flex flex-col justify-between gap-6">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/80">
+                      Maze® Marketplace
+                    </span>
+                    <button
+                      type="button"
+                      onClick={dismissWelcome}
+                      className="md:hidden text-xs font-medium text-white/80 hover:text-white"
+                    >
+                      Skip
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 max-w-md">
+                    <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white">
+                      Maze® Mall.
+                    </h1>
+                    <p className="text-xs sm:text-sm text-white/85 leading-relaxed">
+                      Curated local shops bringing everyday essentials, furniture, tech, and pantry
+                      staples together in one quiet, fast marketplace.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {onOpenLogin && !isSignedIn && (
+                      <button
+                        type="button"
+                        onClick={onOpenLogin}
+                        className="px-6 py-2.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-semibold hover:bg-white/25 transition-colors"
+                      >
+                        Login
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={dismissWelcome}
+                      className="px-6 py-2.5 rounded-full bg-[#141414] text-white text-xs sm:text-sm font-semibold border border-white/15 hover:bg-black transition-colors"
+                    >
+                      Get Started
+                    </button>
+                    {onOpenLogin && !isSignedIn && (
+                      <button
+                        type="button"
+                        onClick={onOpenLogin}
+                        className="text-xs text-white/80 hover:text-white underline underline-offset-4 ml-1"
+                      >
+                        Doesn&apos;t have an account? Register
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+
+                <div className="relative z-10 hidden md:flex md:col-span-5 p-6 items-start justify-end">
                   <button
                     type="button"
-                    onClick={() => setPromoBrowseExpanded((v) => !v)}
-                    className="px-3 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-xs font-semibold text-[#0F172A] whitespace-nowrap transition-colors"
+                    onClick={dismissWelcome}
+                    className="px-3.5 py-1.5 rounded-full bg-black/30 backdrop-blur-sm text-xs font-medium text-white/90 hover:text-white"
                   >
-                    {promoBrowseExpanded ? 'Hide Departments' : 'Departments & Circulars'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuery('');
-                      setSelectedCategory('All');
-                      setActiveAisleId(null);
-                      setSelectedCounty('All');
-                      setSelectedTown('');
-                      setDealsOnly(false);
-                      setPromoBrowseExpanded(false);
-                    }}
-                    className="px-3 py-1.5 rounded-[7px] bg-[#E85D04] hover:bg-[#C2410C] text-white text-xs font-semibold whitespace-nowrap transition-colors"
-                  >
-                    Clear Filters
+                    Skip
                   </button>
                 </div>
               </section>
             )}
 
-            {/* Upper Promotional & Department Sections — automatically rolled up while searching/filtering */}
-            {(!isSearchOrFilterActive || promoBrowseExpanded) && (
-              <>
-                {/* ---------------- (b) CATEGORIES GRID (LEFT 2/3) + STACKED PROMO BANNERS (RIGHT 1/3) ---------------- */}
-                <section className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 items-stretch">
-                  <div className="lg:col-span-8 rounded-[10px] border border-[#E5E7EB] bg-[#FFFFFF] p-4 sm:p-5 flex flex-col justify-between space-y-3 sm:space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h1 className="text-base sm:text-lg font-bold tracking-tight text-[#0F172A]">
-                          Shop by Supermarket Department
-                        </h1>
-                        <p className="text-[11px] sm:text-xs text-[#64748B]">
-                          Direct store pricing with M-Pesa Till, STK Push &amp; Counter Pickup
-                        </p>
-                      </div>
-                      {(activeAisleId || dealsOnly || selectedCategory !== 'All' || query) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveAisleId(null);
-                            setSelectedCategory('All');
-                            setQuery('');
-                            setDealsOnly(false);
-                            setPromoBrowseExpanded(false);
-                          }}
-                          className="px-3 py-1 rounded-[7px] border border-[#E5E7EB] text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
-                        >
-                          Show All
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex overflow-x-auto pb-1 sm:pb-0 sm:grid sm:grid-cols-5 gap-2 sm:gap-2.5">
-                      {MALL_AISLE_CATEGORIES.map((aisle) => {
-                        const isActive = activeAisleId === aisle.id;
-                        return (
-                          <button
-                            key={aisle.id}
-                            type="button"
-                            onClick={() => handleSelectAisle(aisle)}
-                            className={`group min-w-[96px] sm:min-w-0 shrink-0 rounded-[12px] border p-2.5 sm:p-3 text-left transition-all flex flex-col justify-between min-h-[82px] sm:min-h-[100px] ${
-                              isActive
-                                ? 'bg-[#FFF3E6] border-[#E85D04] ring-1 ring-[#E85D04]/40 shadow-xs'
-                                : `${aisle.tileBg} ${aisle.accentBorder}`
-                            }`}
-                          >
-                            <div
-                              className={`w-9 h-9 sm:w-10 sm:h-10 rounded-[10px] flex items-center justify-center transition-transform group-hover:scale-105 shadow-xs ${aisle.accentBg} ${aisle.accentText}`}
-                            >
-                              {aisle.icon}
-                            </div>
-                            <div className="mt-1.5 sm:mt-2">
-                              <p className="text-[11px] sm:text-xs font-bold text-[#0F172A] leading-tight truncate">
-                                {aisle.label}
-                              </p>
-                              <p className="hidden sm:block text-[10px] text-[#475569] truncate mt-0.5">
-                                {aisle.sublabel}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Right 1/3: Two Stacked Vibrant Supermarket Flyer Promo Cards */}
-                  <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-col gap-2.5 sm:gap-3 justify-between">
-                    {sponsoredPromoPair.map((card) => (
-                      <div
-                        key={card.id}
-                        className={`relative flex-1 rounded-[12px] border p-3.5 sm:p-4 overflow-hidden flex items-center justify-between gap-3 min-h-[120px] sm:min-h-[146px] shadow-sm transition-transform hover:-translate-y-0.5 ${card.cardBgClass}`}
-                      >
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-sans font-bold uppercase tracking-wide shadow-xs ${card.badgeClass}`}>
-                            {card.badge}
-                          </span>
-                          <h2 className="text-xs sm:text-sm font-extrabold leading-snug line-clamp-2 text-white">
-                            {card.title}
-                          </h2>
-                          {card.savings && card.savings.hasPromo && (
-                            <div className="inline-flex flex-wrap items-center gap-1.5 font-mono tabular-nums">
-                              <span className="px-1.5 py-0.5 rounded-[5px] bg-black/25 text-white text-xs font-bold">
-                                {formatKesAmount(card.savings.current)}
-                              </span>
-                              {card.savings.hasDiscount && (
-                                <span className="text-[11px] text-white/80 line-through">
-                                  {formatKesAmount(card.savings.original)}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                          <p className="text-[11px] text-white/85 line-clamp-1">{card.subtitle}</p>
-                          <div className="pt-0.5">
-                            <button
-                              type="button"
-                              onClick={card.onShop}
-                              className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap shadow-xs transition-colors ${card.ctaClass}`}
-                            >
-                              <span>Shop Deal</span>
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[10px] overflow-hidden bg-white shrink-0 p-1 shadow-sm">
-                          <img
-                            src={card.imageUrl}
-                            alt={card.title}
-                            referrerPolicy="no-referrer"
-                            className="crisp-studio-img w-full h-full object-cover rounded-[7px]"
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                {/* ---------------- (c) 3-COLUMN FEATURED OFFERS CAROUSEL ---------------- */}
-                <section className="space-y-2.5 sm:space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <h2 className="text-sm sm:text-base font-extrabold text-[#0F172A] tracking-tight">
-                      Weekly Supermarket Circulars &amp; Featured Offers
-                    </h2>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-label="Previous campaign slide"
-                        onClick={() =>
-                          setCampaignSlideIdx(
-                            (i) => (i - 1 + campaignSlides.length) % campaignSlides.length
-                          )
-                        }
-                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#FFF7ED] flex items-center justify-center text-[#0F172A]"
-                      >
-                        <ChevronLeft className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Next campaign slide"
-                        onClick={() =>
-                          setCampaignSlideIdx((i) => (i + 1) % campaignSlides.length)
-                        }
-                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#FFF7ED] flex items-center justify-center text-[#0F172A]"
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex overflow-x-auto snap-x snap-mandatory pb-1 md:pb-0 md:grid md:grid-cols-3 gap-3 sm:gap-4">
-                    {orderedCampaignSlides.map((slide) => (
-                      <div
-                        key={slide.id}
-                        className={`w-[calc(100vw-2.25rem)] max-w-[330px] sm:w-[300px] md:w-auto md:min-w-0 snap-start shrink-0 min-w-0 rounded-[12px] border p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3 overflow-hidden transition-colors shadow-xs ${slide.cardTint}`}
-                      >
-                        <div className="min-w-0 flex-1 space-y-1.5 overflow-hidden">
-                          <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A] leading-tight truncate">
-                            {slide.title}
-                          </h3>
-                          <p className="text-[11px] sm:text-xs text-[#475569] line-clamp-2 break-words">{slide.subtitle}</p>
-                          <div className="pt-0.5">
-                            <button
-                              type="button"
-                              onClick={slide.onAction}
-                              className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors shadow-xs ${slide.ctaClass}`}
-                            >
-                              <span>{slide.ctaLabel}</span>
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-[10px] overflow-hidden border border-white/80 bg-[#FFFFFF] shrink-0 p-1 shadow-xs">
-                          <img
-                            src={slide.imageUrl}
-                            alt={slide.title}
-                            className="crisp-studio-img w-full h-full object-cover rounded-[7px]"
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                {/* Single-Row Horizontal Category Strip (never wraps into multiple rows) */}
-                <section className="flex items-center justify-between gap-2 border-y border-gray-200 py-1 bg-white px-2 rounded-xl">
-                  <div className="flex overflow-x-auto whitespace-nowrap gap-2 py-2 no-scrollbar flex-1 min-w-0">
-                    {navCategories.map((cat) => {
-                      const active = selectedCategory === cat;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => {
-                            setSelectedCategory(cat);
-                            setActiveAisleId(null);
-                          }}
-                          className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                            active
-                              ? 'bg-[#E03A26] border-[#E03A26] text-white shadow-xs'
-                              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-gray-300'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
+            {/* Screen 2: Collection Strip (48x48 12px-radius minimalist tiles) */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white">
+                  Collection
+                </h2>
+                <div className="flex items-center gap-2">
+                  {onOpenDownloads && (
+                    <button
+                      type="button"
+                      onClick={onOpenDownloads}
+                      className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Get App
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setDealsOnly((cur) => !cur)}
-                    className={`hidden sm:inline-flex px-3 py-1.5 rounded-full border text-xs font-bold items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap ${
-                      dealsOnly
-                        ? 'bg-[#E03A26] border-[#E03A26] text-white'
-                        : 'bg-white border-red-200 text-[#E03A26] hover:bg-red-50'
+                    onClick={() => {
+                      setDealsOnly(false);
+                      setWishlistOnly(false);
+                      setActiveAisleId('all');
+                      setSelectedCategory('All');
+                      setQuery('');
+                    }}
+                    className="text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                  >
+                    See all
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex overflow-x-auto no-scrollbar gap-3 pb-1">
+                {MALL_COLLECTIONS.map((col) => {
+                  const isActive = activeAisleId === col.id && !wishlistOnly;
+                  return (
+                    <button
+                      key={col.id}
+                      type="button"
+                      onClick={() => {
+                        setWishlistOnly(false);
+                        handleSelectCollection(col);
+                      }}
+                      className="group flex flex-col items-center gap-1.5 shrink-0"
+                    >
+                      <span
+                        className={`w-12 h-12 rounded-[12px] flex items-center justify-center transition-colors ${
+                          isActive
+                            ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                            : 'bg-[#F0F0F2] text-[#141414] hover:bg-black/10 dark:bg-[#141414] dark:text-neutral-200 dark:hover:bg-neutral-800'
+                        }`}
+                      >
+                        {col.icon}
+                      </span>
+                      <span
+                        className={`text-[11px] font-medium whitespace-nowrap ${
+                          isActive
+                            ? 'text-[#141414] dark:text-white font-semibold'
+                            : 'text-[#7A7A7E] dark:text-neutral-400'
+                        }`}
+                      >
+                        {col.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Toolbar Row: Verified Storefronts Dropdown + Category Pill + Deals + Sort */}
+            <section className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* VERIFIED STOREFRONTS DROPDOWN BUTTON (scales cleanly to 1,000+ shops) */}
+                <div className="relative" ref={storesDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setStoresDropdownOpen((o) => !o)}
+                    aria-expanded={storesDropdownOpen}
+                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${
+                      storesDropdownOpen
+                        ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                        : 'bg-[#F0F0F2] text-[#141414] hover:bg-black/10 dark:bg-[#141414] dark:text-white dark:hover:bg-neutral-800'
                     }`}
                   >
-                    <Tag className="w-3.5 h-3.5" />
-                    {dealsOnly ? 'Flash Deals Only' : 'Promo Deals'}
+                    <Store className="w-3.5 h-3.5" />
+                    <span>Verified Storefronts</span>
+                    <span className="px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/15 text-[10px] font-semibold tabular-nums">
+                      {stores.length}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        storesDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
                   </button>
-                </section>
 
-                {/* Flash Deals Highlight Showcase Band */}
-                {flashDeals.length > 0 && (
-                  <section
-                    id="mall-flash-strip"
-                    className="rounded-xl bg-gradient-to-r from-[#E03A26] via-[#DC2626] to-[#B91C1C] p-3.5 sm:p-4 space-y-3 shadow-sm"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <h2 className="text-sm sm:text-base font-extrabold tracking-tight text-white">
-                          Flash Deals &amp; Price Drops
-                        </h2>
-                        <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-bold tabular-nums">
-                          {flashDeals.length} active
-                        </span>
+                  {storesDropdownOpen && (
+                    <div className="absolute left-0 mt-2 w-[min(92vw,420px)] rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-black/10 dark:border-neutral-800 p-4 z-40 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-[#141414] dark:text-white">
+                            Verified Storefronts ({stores.length})
+                          </p>
+                          <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
+                            Search a shop to view its items or message directly
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStoresDropdownOpen(false)}
+                          className="p-1.5 rounded-full text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                          aria-label="Close verified storefronts"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDealsOnly(true);
-                          document.getElementById('mall-catalog-grid')?.scrollIntoView({ behavior: 'smooth' });
-                        }}
-                        className="px-3 py-1 rounded-full bg-white text-[#E03A26] hover:bg-red-50 text-xs font-extrabold whitespace-nowrap shadow-xs transition-colors"
-                      >
-                        See More Deals
-                      </button>
-                    </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
-                      {flashDeals.slice(0, 12).map((deal) => {
-                        const pr = effectiveListingUnitPrice(deal);
-                        const stockBadge = getStockPillBadge(deal);
-                        const storeSlug =
-                          deal.store_slug ||
-                          storeByUid.get(deal.vendor_uid)?.store_slug ||
-                          deal.vendor_uid;
-                        return (
-                          <article
-                            key={`deal_${deal.id}`}
-                            onClick={() => openClaimModal(deal, 'voucher')}
-                            className="group rounded-xl border border-white/80 bg-white overflow-hidden flex flex-col cursor-pointer hover:shadow-md transition-all min-w-0"
-                          >
-                            <ProductCardMedia
-                              imageUrl={deal.image_url}
-                              title={deal.product}
-                              category={deal.business_type || deal.category}
-                              hasDeal={pr.hasDeal}
-                              promoLabel={deal.promo_label}
-                              discountPct={pr.discountPct}
-                              stockBadge={stockBadge}
-                              justAdded={justAddedListingId === deal.id}
-                              onQuickAdd={() => handleAddToBag(deal)}
-                            />
-                            <div className="p-2.5 space-y-1 flex-1 flex flex-col justify-between min-w-0">
-                              <div className="space-y-1">
-                                <PromoPriceDisplay
-                                  hasDeal={pr.hasDeal}
-                                  effective={pr.effective}
-                                  regular={pr.regular}
-                                />
-                                <h3 className="text-xs sm:text-sm font-medium text-gray-800 leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#E03A26] transition-colors">
-                                  {deal.product}
-                                </h3>
-                              </div>
+                      {/* Search Bar + Explicit Search Button */}
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative flex-1 min-w-0">
+                          <Search className="w-3.5 h-3.5 text-[#7A7A7E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={storeSearchInput}
+                            onChange={(e) => {
+                              setStoreSearchInput(e.target.value);
+                              setStoreSearchApplied(e.target.value);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                setStoreSearchApplied(storeSearchInput);
+                              }
+                            }}
+                            placeholder="Search verified shop name or town..."
+                            className="w-full h-9 pl-8 pr-3 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs text-[#141414] dark:text-white placeholder:text-[#7A7A7E] focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStoreSearchApplied(storeSearchInput)}
+                          className="h-9 px-3.5 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold shrink-0"
+                        >
+                          Search
+                        </button>
+                      </div>
+
+                      {/* Scrollable Shops List */}
+                      <div className="max-h-72 overflow-y-auto divide-y divide-black/5 dark:divide-neutral-900">
+                        {filteredVerifiedStores.length === 0 ? (
+                          <div className="py-8 text-center text-xs text-[#7A7A7E]">
+                            No verified shops match &ldquo;{storeSearchApplied || storeSearchInput}&rdquo;.
+                          </div>
+                        ) : (
+                          filteredVerifiedStores.slice(0, 60).map((st) => (
+                            <div
+                              key={st.business_id}
+                              className="py-2.5 flex items-center justify-between gap-2.5"
+                            >
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openStore(storeSlug);
-                                }}
-                                className="w-full text-left text-[11px] text-gray-500 hover:text-[#E03A26] truncate pt-1 border-t border-gray-100 flex items-center gap-1"
+                                onClick={() => openStore(st.store_slug)}
+                                className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
                               >
-                                <Store className="w-3 h-3 shrink-0 text-gray-400" />
-                                <span className="truncate">
-                                  {deal.shop_name}
-                                  {deal.town ? ` · ${deal.town}` : ''}
-                                </span>
+                                <StoreAvatar name={st.shop_name} icon={st.icon} size="sm" />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-xs font-semibold text-[#141414] dark:text-white truncate group-hover:underline">
+                                      {st.shop_name}
+                                    </span>
+                                    <BadgeCheck className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+                                  </div>
+                                  <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400 truncate tabular-nums">
+                                    {st.town}, {st.county} · {st.listing_count} items ·{' '}
+                                    {st.local_delivery_enabled ? 'Local Delivery' : 'Pickup Only'}
+                                  </p>
+                                </div>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleMessageSpecificStore(st)}
+                                aria-label={`Message ${st.shop_name}`}
+                                title={`Message ${st.shop_name}`}
+                                className="w-8 h-8 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-[#141414] hover:text-white dark:hover:bg-white dark:hover:text-black text-[#141414] dark:text-neutral-200 flex items-center justify-center shrink-0 transition-colors"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
                               </button>
                             </div>
-                          </article>
-                        );
-                      })}
+                          ))
+                        )}
+                      </div>
                     </div>
-                  </section>
+                  )}
+                </div>
+
+                {/* Department Selector */}
+                {categories.length > 0 && (
+                  <select
+                    aria-label="Filter by department"
+                    value={selectedCategory}
+                    onChange={(e) => {
+                      setSelectedCategory(e.target.value);
+                      setActiveAisleId('all');
+                    }}
+                    className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
+                  >
+                    <option value="All">All Departments</option>
+                    {categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
                 )}
-              </>
-            )}
+
+                <button
+                  type="button"
+                  onClick={() => setDealsOnly((d) => !d)}
+                  className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
+                    dealsOnly
+                      ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
+                      : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
+                  }`}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>Showroom Offers</span>
+                </button>
+              </div>
+
+              {/* Sort & Count */}
+              <div className="flex items-center gap-3 text-xs">
+                <span className="text-[#7A7A7E] dark:text-neutral-400 tabular-nums">
+                  <strong className="text-[#141414] dark:text-white">{sortedListings.length}</strong>{' '}
+                  items
+                </span>
+                <select
+                  value={mallSortBy}
+                  onChange={(e) =>
+                    setMallSortBy(
+                      e.target.value as
+                        | 'recommended'
+                        | 'lowest_price'
+                        | 'biggest_discount'
+                        | 'nearest_store'
+                    )
+                  }
+                  aria-label="Sort marketplace items"
+                  className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
+                >
+                  <option value="recommended">Recommended</option>
+                  <option value="lowest_price">Lowest Price</option>
+                  <option value="biggest_discount">Biggest Discount</option>
+                  <option value="nearest_store">Nearest Store</option>
+                </select>
+              </div>
+            </section>
 
             <SponsoredSlotStrip
               slot="hero_banner"
@@ -2334,93 +1967,88 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               onSelectStoreSlug={openStore}
             />
 
-            {/* ---------------- (d) MERCHANT CATALOG GRID ---------------- */}
-            <section id="mall-catalog-grid" className="space-y-3">
-              {/* Compact Utility & Sort Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-gray-900">
-                    {query.trim()
+            {/* Screen 2: Product Discovery Grid */}
+            <section id="mall-catalog-grid" className="space-y-4">
+              <div className="flex items-baseline justify-between gap-4">
+                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white">
+                  {wishlistOnly
+                    ? 'Saved Wishlist'
+                    : query.trim()
                       ? `Results for "${query.trim()}"`
                       : dealsOnly
-                        ? 'Discounted Store Offers'
-                        : 'Merchant Catalogue'}
-                  </h2>
-                </div>
-                <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto text-xs sm:text-sm">
-                  <span className="font-medium text-gray-600 tabular-nums">
-                    Showing <strong className="text-gray-900">{sortedListings.length}</strong> items
-                  </span>
-                  <label className="inline-flex items-center gap-1.5 text-gray-600 shrink-0">
-                    <span className="text-xs font-medium text-gray-500">Sort by:</span>
-                    <select
-                      value={mallSortBy}
-                      onChange={(e) =>
-                        setMallSortBy(
-                          e.target.value as
-                            | 'recommended'
-                            | 'lowest_price'
-                            | 'biggest_discount'
-                            | 'nearest_store'
-                        )
-                      }
-                      aria-label="Sort merchant catalogue"
-                      className="rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#E03A26] cursor-pointer"
-                    >
-                      <option value="recommended">Recommended</option>
-                      <option value="lowest_price">Lowest Price</option>
-                      <option value="biggest_discount">Biggest Discount</option>
-                      <option value="nearest_store">Nearest Store</option>
-                    </select>
-                  </label>
-                </div>
+                        ? 'Showroom Offers'
+                        : 'Discover Products'}
+                </h2>
+                {(query.trim() ||
+                  dealsOnly ||
+                  wishlistOnly ||
+                  selectedCategory !== 'All' ||
+                  selectedCounty !== 'All') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setSelectedCategory('All');
+                      setActiveAisleId('all');
+                      setSelectedCounty('All');
+                      setSelectedTown('');
+                      setDealsOnly(false);
+                      setWishlistOnly(false);
+                    }}
+                    className="text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                  >
+                    Clear filters
+                  </button>
+                )}
               </div>
 
               {loading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                     <div
                       key={n}
-                      className="rounded-xl border border-gray-200 bg-white h-52 sm:h-56"
+                      className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] h-64 sm:h-72 animate-pulse"
                     />
                   ))}
                 </div>
               ) : error ? (
-                <div className="rounded-xl border border-red-200 bg-white p-8 text-center space-y-3">
-                  <p className="text-sm font-semibold text-[#DC2626]">{error}</p>
+                <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-10 text-center space-y-3">
+                  <p className="text-sm font-semibold text-[#BE123C]">{error}</p>
                   <button
                     type="button"
                     onClick={() => void loadDirectory()}
-                    className="px-4 py-2 rounded-lg bg-[#E03A26] text-white text-xs font-semibold"
+                    className="px-5 py-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
                   >
                     Retry
                   </button>
                 </div>
               ) : sortedListings.length === 0 ? (
-                <div className="rounded-xl border border-gray-200 bg-white p-10 text-center space-y-2">
-                  <p className="text-sm font-semibold text-gray-900">No matching products or services found</p>
-                  <p className="text-xs text-gray-500">
-                    Try clearing your search, county, category, or Promo Deals filter.
+                <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center space-y-3">
+                  <p className="text-sm font-semibold text-[#141414] dark:text-white">
+                    No matching products found
+                  </p>
+                  <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                    Try clearing your search or selecting a different area or collection.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
                       setQuery('');
                       setSelectedCategory('All');
-                      setActiveAisleId(null);
+                      setActiveAisleId('all');
                       setSelectedCounty('All');
                       setSelectedTown('');
                       setDealsOnly(false);
-                      setPromoBrowseExpanded(false);
+                      setWishlistOnly(false);
                     }}
-                    className="mt-2 px-4 py-2 rounded-lg bg-[#E03A26] text-white text-xs font-semibold"
+                    className="mt-1 px-5 py-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
                   >
                     Reset Filters
                   </button>
                 </div>
               ) : (
-                <div className="space-y-4">
-                  {chunkMallRows(sortedListings, 18).map((batchItems, batchIdx, allBatches) => {
+                <div className="space-y-6">
+                  {chunkMallRows(sortedListings, 15).map((batchItems, batchIdx, allBatches) => {
                     const rotatedAds =
                       ads.length > 0
                         ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
@@ -2448,60 +2076,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
                     return (
                       <React.Fragment key={`mall-batch-${batchIdx}`}>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
-                          {batchItems.map((item) => {
-                            const pr = effectiveListingUnitPrice(item);
-                            const stockBadge = getStockPillBadge(item);
-                            const storeSlug =
-                              item.store_slug ||
-                              storeByUid.get(item.vendor_uid)?.store_slug ||
-                              item.vendor_uid;
-                            return (
-                              <article
-                                key={item.id}
-                                onClick={() => openClaimModal(item, 'voucher')}
-                                className="group rounded-xl border border-[#E5E7EB] bg-white overflow-hidden flex flex-col cursor-pointer hover:shadow-md hover:border-gray-300 transition-all min-w-0"
-                              >
-                                <ProductCardMedia
-                                  imageUrl={item.image_url}
-                                  title={item.product}
-                                  category={item.business_type || item.category}
-                                  hasDeal={pr.hasDeal}
-                                  promoLabel={item.promo_label}
-                                  discountPct={pr.discountPct}
-                                  stockBadge={stockBadge}
-                                  justAdded={justAddedListingId === item.id}
-                                  onQuickAdd={() => handleAddToBag(item)}
-                                />
-                                <div className="p-2.5 space-y-1 flex-1 flex flex-col justify-between min-w-0">
-                                  <div className="space-y-1">
-                                    <PromoPriceDisplay
-                                      hasDeal={pr.hasDeal}
-                                      effective={pr.effective}
-                                      regular={pr.regular}
-                                    />
-                                    <h3 className="text-xs sm:text-sm font-medium text-gray-800 leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#E03A26] transition-colors">
-                                      {item.product}
-                                    </h3>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openStore(storeSlug);
-                                    }}
-                                    className="w-full text-left text-[11px] text-gray-500 hover:text-[#E03A26] truncate pt-1 border-t border-gray-100 flex items-center gap-1"
-                                  >
-                                    <Store className="w-3 h-3 shrink-0 text-gray-400" />
-                                    <span className="truncate">
-                                      {item.shop_name}
-                                      {item.town ? ` · ${item.town}` : ''}
-                                    </span>
-                                  </button>
-                                </div>
-                              </article>
-                            );
-                          })}
+                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
+                          {batchItems.map((item) => renderProductCard(item))}
                         </div>
                         {showPromoBand && (
                           <SponsoredAdBanner
@@ -2510,8 +2086,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             variant="row_break"
                             themeIndex={batchIdx}
                             onMessageUser={handlePromoAdMessage}
-                            onSelectPromoListing={(lst) => openClaimModal(lst, 'voucher')}
-                            onQuickAddPromoListing={(lst) => handleAddToBag(lst)}
+                            onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
+                            onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
                           />
                         )}
                       </React.Fragment>
@@ -2528,85 +2104,503 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               town={selectedTown || undefined}
               onSelectStoreSlug={openStore}
             />
-
-            {/* Verified Kenyan Stores Directory */}
-            {stores.length > 0 && (
-              <section id="mall-stores-directory" className="space-y-4 pt-5 border-t border-[#EAE4DA]">
-                <div className="flex items-baseline justify-between gap-4">
-                  <div>
-                    <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#0F172A]">
-                      Verified Storefronts
-                    </h2>
-                    <p className="text-xs text-[#64748B] mt-0.5">
-                      Open a store shelf for M-Pesa Till &amp; pickup hours
-                    </p>
-                  </div>
-                  <span className="text-xs font-bold text-[#0F5132] font-mono tabular-nums">
-                    {stores.length} shops
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {stores.slice(0, 9).map((st, stIdx) => {
-                    const stCardTint = [
-                      'bg-[#FFFFFF] border-[#E6DFD3] hover:border-[#0F5132]',
-                      'bg-[#F8FDF9] border-[#CBEBD8] hover:border-[#15803D]',
-                      'bg-[#FFFDF8] border-[#FDE2C8] hover:border-[#E85D04]',
-                    ][stIdx % 3];
-                    return (
-                      <button
-                        key={st.business_id}
-                        type="button"
-                        onClick={() => openStore(st.store_slug)}
-                        className={`text-left rounded-[12px] border p-4 hover:shadow-sm transition-all flex items-start gap-3.5 ${stCardTint}`}
-                      >
-                        <StoreAvatar name={st.shop_name} icon={st.icon} size="md" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <h3 className="text-sm font-bold text-[#0F172A] truncate">
-                              {st.shop_name}
-                            </h3>
-                            <BadgeCheck className="w-3.5 h-3.5 text-[#0F5132] shrink-0" />
-                          </div>
-                          <p className="text-xs text-[#64748B] truncate mt-0.5">
-                            {st.business_type} · {st.town}, {st.county}
-                          </p>
-                          <p className="text-xs font-semibold text-[#0F172A] mt-2 font-mono tabular-nums">
-                            {st.listing_count} items
-                            {st.flash_deal_count > 0 ? ` · ${st.flash_deal_count} promos` : ''}
-                            {st.local_delivery_enabled
-                              ? ` · Delivery ${formatKesAmount(st.local_delivery_fee_kes)}`
-                              : ' · Click & Collect'}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
           </>
         )}
       </main>
 
-      {/* ---------------- MULTI-VENDOR BAG SLIDE-OVER DRAWER ---------------- */}
+      {/* ---------------- SCREEN 3: FULL-SCREEN PRODUCT DETAIL PAGE (PDP) ---------------- */}
+      {claimTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={claimTarget.product}
+          className="fixed inset-0 z-50 bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
+        >
+          {/* Sticky PDP Header */}
+          <div className="sticky top-0 z-20 bg-[#F8F8F8]/95 dark:bg-black/95 backdrop-blur-md border-b border-black/5 dark:border-neutral-900">
+            <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-12 h-16 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setClaimTarget(null)}
+                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#141414] dark:text-white"
+              >
+                <span className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center">
+                  <ArrowLeft className="w-4 h-4" />
+                </span>
+                <span className="hidden sm:inline">Back to Catalog</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const slug =
+                      claimTarget.store_slug ||
+                      storeByUid.get(claimTarget.vendor_uid)?.store_slug ||
+                      claimTarget.vendor_uid;
+                    const shareUrl =
+                      typeof window !== 'undefined'
+                        ? `${window.location.origin}/store/${slug}`
+                        : '';
+                    void handleCopyText(shareUrl, 'Product link');
+                  }}
+                  aria-label="Share product"
+                  className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleWishlist(claimTarget.id)}
+                  aria-label="Toggle wishlist"
+                  className={`w-9 h-9 rounded-full flex items-center justify-center ${
+                    wishlistIds.includes(claimTarget.id)
+                      ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
+                      : 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white'
+                  }`}
+                >
+                  <Heart
+                    className={`w-4 h-4 ${wishlistIds.includes(claimTarget.id) ? 'fill-current' : ''}`}
+                  />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* PDP Split Body: 55% Gallery Left / 45% Details Right on Desktop */}
+          <div className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-12 py-6 pb-28 md:pb-12">
+            {(() => {
+              const pricing = effectiveListingUnitPrice(claimTarget);
+              const stockMeta = getStockStatusMeta(claimTarget);
+              const storeMeta = storeByUid.get(claimTarget.vendor_uid);
+              const storeSlug =
+                claimTarget.store_slug || storeMeta?.store_slug || claimTarget.vendor_uid;
+              const resolvedThumb = resolveProductThumbnailUrl({
+                product: claimTarget.product,
+                imageUrl: claimTarget.image_url || undefined,
+              });
+              const variantOptions = [
+                claimTarget.unit || 'Standard',
+                ...(claimTarget.specs
+                  ? claimTarget.specs
+                      .split(/[,|/]/)
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                      .slice(0, 3)
+                  : []),
+              ];
+
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 lg:gap-12 items-start">
+                  {/* Left 55% (7 cols): Sticky Studio Gallery */}
+                  <div className="md:col-span-7 md:sticky md:top-24 space-y-3">
+                    <div className="rounded-[24px] bg-[#F0F0F2] dark:bg-[#0A0A0A] aspect-[4/3] sm:aspect-square max-h-[520px] w-full flex items-center justify-center p-8 sm:p-12 overflow-hidden">
+                      <ProductStudioImage
+                        title={claimTarget.product}
+                        department={claimTarget.business_type || claimTarget.category}
+                        imageUrl={resolvedThumb || undefined}
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Right 45% (5 cols): Scrollable Details, Storefront Card, Variants, CTAs */}
+                  <div className="md:col-span-5 space-y-5">
+                    {/* Title & Price */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {pricing.hasDeal && (
+                          <span className="px-3 py-1 rounded-full bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/20 dark:text-[#FDA4AF] text-[11px] font-semibold tabular-nums">
+                            {claimTarget.promo_label?.trim() || 'Showroom Edit'} • Save{' '}
+                            {formatKesAmount(pricing.savedAmount)}
+                          </span>
+                        )}
+                        <span className="px-3 py-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-300">
+                          {claimTarget.category || 'Marketplace'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-start justify-between gap-4">
+                        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#141414] dark:text-white leading-tight">
+                          {claimTarget.product}
+                        </h1>
+                        <div className="text-right shrink-0 tabular-nums">
+                          <p className="text-xl sm:text-2xl font-bold text-[#141414] dark:text-white">
+                            {formatKesAmount(pricing.effective)}
+                          </p>
+                          {pricing.hasDeal && pricing.regular > pricing.effective && (
+                            <p className="text-xs text-[#7A7A7E] line-through">
+                              {formatKesAmount(pricing.regular)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Storefront Card with Visit Store + Small Message Button */}
+                    <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-4 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <StoreAvatar
+                          name={claimTarget.shop_name}
+                          icon={claimTarget.vendor_icon || storeMeta?.icon}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1">
+                            <p className="text-sm font-semibold text-[#141414] dark:text-white truncate">
+                              {claimTarget.shop_name}
+                            </p>
+                            <BadgeCheck className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+                          </div>
+                          <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400 truncate">
+                            {claimTarget.town}, {claimTarget.county} ·{' '}
+                            {storeMeta?.local_delivery_enabled
+                              ? `Local Delivery (${formatKesAmount(storeMeta.local_delivery_fee_kes)})`
+                              : 'Click & Collect'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onMessageStore && isSignedIn) {
+                              const target = claimTarget;
+                              setClaimTarget(null);
+                              onMessageStore(target);
+                            } else {
+                              setClaimTab('message');
+                            }
+                          }}
+                          aria-label={`Message ${claimTarget.shop_name}`}
+                          title={`Message ${claimTarget.shop_name}`}
+                          className="w-9 h-9 rounded-full bg-white dark:bg-[#141414] text-[#141414] dark:text-white flex items-center justify-center hover:bg-black/5 dark:hover:bg-neutral-800"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openStore(storeSlug)}
+                          className="px-3.5 py-2 rounded-full bg-white dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white hover:bg-black/5 dark:hover:bg-neutral-800"
+                        >
+                          Visit Store &rsaquo;
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Variant / Unit Swatches (48x48 12px radius feel) */}
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-[#7A7A7E] dark:text-neutral-400">
+                        Option:{' '}
+                        <span className="font-semibold text-[#141414] dark:text-white">
+                          ({variantOptions[pdpVariantIdx] || claimTarget.unit})
+                        </span>
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {variantOptions.map((opt, idx) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setPdpVariantIdx(idx)}
+                            className={`min-w-[48px] h-12 px-3 rounded-[12px] text-xs font-semibold transition-colors ${
+                              pdpVariantIdx === idx
+                                ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                                : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Live Stock Indicator (#22C55E green dot) */}
+                    <div className="flex items-center gap-2 text-xs font-medium text-[#141414] dark:text-neutral-200">
+                      <span className={`w-2 h-2 rounded-full ${stockMeta.dotColor}`} />
+                      <span>{stockMeta.label}</span>
+                    </div>
+
+                    {/* Collapsible Product Description */}
+                    <div className="space-y-1.5 border-t border-black/5 dark:border-neutral-900 pt-4">
+                      <p
+                        className={`text-xs sm:text-sm text-[#7A7A7E] dark:text-neutral-400 leading-relaxed ${
+                          pdpDescExpanded ? '' : 'line-clamp-3'
+                        }`}
+                      >
+                        Sold directly by {claimTarget.shop_name} in {claimTarget.exact_location || claimTarget.town}.{' '}
+                        {claimTarget.specs ? `${claimTarget.specs}. ` : ''}
+                        {storeMeta?.local_delivery_enabled
+                          ? `Eligible for Click & Collect or Local Delivery (${formatKesAmount(
+                              storeMeta.local_delivery_fee_kes
+                            )}).`
+                          : 'Available for Click & Collect counter pickup.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setPdpDescExpanded((v) => !v)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#141414] dark:text-white"
+                      >
+                        <span>{pdpDescExpanded ? 'Show less' : 'Show more'}</span>
+                        {pdpDescExpanded ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Desktop Qty Stepper + Add to Cart CTA */}
+                    <div className="hidden md:flex items-center gap-3 pt-2">
+                      <div className="inline-flex items-center h-12 rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-2">
+                        <button
+                          type="button"
+                          onClick={() => setPdpQty((q) => Math.max(1, q - 1))}
+                          aria-label="Decrease quantity"
+                          className="w-8 h-8 rounded-full flex items-center justify-center text-[#141414] dark:text-white"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="w-8 text-center text-sm font-semibold tabular-nums">
+                          {pdpQty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPdpQty((q) => q + 1)}
+                          aria-label="Increase quantity"
+                          className="w-8 h-8 rounded-full flex items-center justify-center text-[#141414] dark:text-white"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleAddToBag(claimTarget, pdpQty);
+                          setClaimTarget(null);
+                          setBagOpen(true);
+                        }}
+                        className="flex-1 h-12 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-sm font-semibold hover:bg-black dark:hover:bg-neutral-200 transition-colors"
+                      >
+                        Add to cart · {formatKesAmount(pricing.effective * pdpQty)}
+                      </button>
+                    </div>
+
+                    {/* Secondary Actions: Claim Counter Voucher / Direct Message Store */}
+                    <div className="pt-2 space-y-3 border-t border-black/5 dark:border-neutral-900">
+                      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414]">
+                        <button
+                          type="button"
+                          onClick={() => setClaimTab('details')}
+                          className={`py-2 rounded-full text-xs font-semibold transition-colors ${
+                            claimTab === 'details'
+                              ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                              : 'text-[#7A7A7E]'
+                          }`}
+                        >
+                          Overview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setClaimTab('voucher')}
+                          className={`py-2 rounded-full text-xs font-semibold transition-colors ${
+                            claimTab === 'voucher'
+                              ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                              : 'text-[#7A7A7E]'
+                          }`}
+                        >
+                          Voucher
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setClaimTab('message')}
+                          className={`py-2 rounded-full text-xs font-semibold transition-colors ${
+                            claimTab === 'message'
+                              ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                              : 'text-[#7A7A7E]'
+                          }`}
+                        >
+                          Message Shop
+                        </button>
+                      </div>
+
+                      {claimTab === 'voucher' && (
+                        <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-4 space-y-3">
+                          {issuedClaim ? (
+                            <div className="text-center space-y-3">
+                              <div className="flex justify-center">
+                                <QrSvgGraphic
+                                  value={issuedClaim.code}
+                                  label="Present at Shop POS Counter"
+                                  sizePx={136}
+                                />
+                              </div>
+                              <div className="rounded-[12px] bg-white dark:bg-[#141414] py-2 px-3.5 flex items-center justify-between">
+                                <span className="font-mono text-base font-bold text-[#141414] dark:text-white">
+                                  {issuedClaim.code}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyText(issuedClaim.code, 'Voucher code')}
+                                  className="text-xs font-semibold text-[#141414] dark:text-white inline-flex items-center gap-1"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                  {copiedCode === issuedClaim.code ? 'Copied' : 'Copy'}
+                                </button>
+                              </div>
+                              <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
+                                Present this voucher code at {claimTarget.shop_name} counter (+50
+                                Loyalty Points).
+                              </p>
+                            </div>
+                          ) : (
+                            <form onSubmit={handleClaimVoucher} className="space-y-3">
+                              <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                                Lock in this price for in-store pickup (+50 Loyalty Points).
+                              </p>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={claimName}
+                                  onChange={(e) => setClaimName(e.target.value)}
+                                  placeholder="Your name (optional)"
+                                  className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-xs text-[#141414] dark:text-white focus:outline-none"
+                                />
+                                <input
+                                  type="tel"
+                                  value={claimPhone}
+                                  onChange={(e) => setClaimPhone(e.target.value)}
+                                  placeholder="07XXXXXXXX"
+                                  className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-xs font-mono text-[#141414] dark:text-white focus:outline-none"
+                                />
+                              </div>
+                              {claimError && (
+                                <p className="text-xs text-[#BE123C]">{claimError}</p>
+                              )}
+                              <button
+                                type="submit"
+                                disabled={claimBusy}
+                                className="w-full py-2.5 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold disabled:opacity-50"
+                              >
+                                {claimBusy ? 'Issuing Voucher...' : 'Claim Store Voucher'}
+                              </button>
+                            </form>
+                          )}
+                        </div>
+                      )}
+
+                      {claimTab === 'message' && (
+                        <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-4 space-y-3">
+                          <textarea
+                            rows={3}
+                            value={guestInquiryText}
+                            onChange={(e) => setGuestInquiryText(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-xs text-[#141414] dark:text-white focus:outline-none"
+                          />
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            {onMessageStore && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const target = claimTarget;
+                                  setClaimTarget(null);
+                                  onMessageStore(target);
+                                }}
+                                className="flex-1 py-2.5 px-4 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                {isSignedIn ? 'Open Chat with Shop' : 'Sign In & Message Shop'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyText(
+                                  `${guestInquiryText}${
+                                    claimTarget.contact_info
+                                      ? ` (Tel: ${claimTarget.contact_info})`
+                                      : ''
+                                  }`,
+                                  'Inquiry message'
+                                )
+                              }
+                              className="py-2.5 px-4 rounded-full bg-white dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white inline-flex items-center justify-center gap-1.5"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy Inquiry
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Mobile Sticky Bottom Bar on PDP */}
+          {(() => {
+            const pricing = effectiveListingUnitPrice(claimTarget);
+            return (
+              <div className="md:hidden fixed bottom-0 inset-x-0 bg-[#F8F8F8]/95 dark:bg-black/95 backdrop-blur-md border-t border-black/5 dark:border-neutral-900 px-4 py-3 flex items-center gap-3 z-30">
+                <div className="inline-flex items-center h-11 rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPdpQty((q) => Math.max(1, q - 1))}
+                    aria-label="Decrease quantity"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#141414] dark:text-white"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="w-7 text-center text-xs font-semibold tabular-nums">
+                    {pdpQty}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPdpQty((q) => q + 1)}
+                    aria-label="Increase quantity"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#141414] dark:text-white"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleAddToBag(claimTarget, pdpQty);
+                    setClaimTarget(null);
+                    setBagOpen(true);
+                  }}
+                  className="flex-1 h-11 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold tabular-nums"
+                >
+                  Add to cart · {formatKesAmount(pricing.effective * pdpQty)}
+                </button>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* ---------------- SLIDE-OVER CART & CHECKOUT DRAWER ---------------- */}
       {bagOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-[#0F172A]/60 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg bg-[#FFFFFF] h-full flex flex-col border-l border-[#E5E7EB] shadow-2xl">
-            <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between gap-4">
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[2px]">
+          <div className="w-full max-w-lg bg-[#F8F8F8] dark:bg-black h-full flex flex-col border-l border-black/10 dark:border-neutral-900">
+            <div className="px-6 py-4 bg-white dark:bg-[#0A0A0A] border-b border-black/5 dark:border-neutral-900 flex items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold text-[#111827]">
-                  Multi-Store Cart (<span className="font-mono tabular-nums">{totalBagCount}</span>)
+                <h2 className="text-base font-bold text-[#141414] dark:text-white">
+                  Cart (<span className="tabular-nums">{totalBagCount}</span>)
                 </h2>
-                <p className="text-xs text-[#6B7280]">
-                  Orders split per merchant with direct settlement
+                <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                  Orders settle directly with each merchant
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setBagOpen(false)}
-                className="p-2 rounded-[6px] text-[#6B7280] hover:text-[#111827] hover:bg-[#F6F6F4]"
-                aria-label="Close bag"
+                className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
+                aria-label="Close cart"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2615,35 +2609,36 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
               {placedOrders ? (
                 <div className="space-y-4">
-                  <div className="rounded-[8px] border border-[#BBF7D0] bg-[#ECFDF5] p-4 space-y-1">
-                    <p className="text-sm font-semibold text-[#0F5132]">
-                      Order(s) Submitted Successfully
-                    </p>
-                    <p className="text-xs text-[#0F5132]">
-                      Show your order code at the merchant counter or await delivery dispatch.
+                  <div className="rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-[#22C55E]/30 p-5 space-y-1">
+                    <div className="flex items-center gap-2 text-sm font-bold text-[#141414] dark:text-white">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#22C55E]" />
+                      Order(s) Placed
+                    </div>
+                    <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                      Present your order code at the shop counter or await local dispatch.
                     </p>
                   </div>
 
                   {placedOrders.map((ord) => (
                     <div
                       key={ord.id}
-                      className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-4 space-y-3"
+                      className="rounded-[20px] bg-white dark:bg-[#0A0A0A] p-5 space-y-3"
                     >
                       <div className="flex items-start justify-between gap-4">
                         <div>
-                          <p className="text-xs text-[#6B7280]">
+                          <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
                             {ord.shop_name} ·{' '}
                             {ord.fulfillment_mode === 'LOCAL_DELIVERY'
                               ? 'Local Delivery'
                               : 'Click & Collect'}
                           </p>
-                          <p className="text-lg font-mono font-semibold text-[#111827] mt-0.5">
+                          <p className="text-lg font-mono font-bold text-[#141414] dark:text-white mt-0.5">
                             {ord.order_code}
                           </p>
-                          <p className="text-xs text-[#6B7280] mt-1">
+                          <p className="text-xs text-[#7A7A7E] dark:text-neutral-400 mt-1">
                             {ord.payment_status === 'STK_PENDING_VENDOR_DIRECT'
-                              ? 'M-Pesa STK prompt sent directly from merchant Paybill/Till. Check your phone to enter PIN.'
-                              : 'Pay merchant directly at counter or upon delivery.'}
+                              ? 'M-Pesa STK prompt sent directly from merchant Paybill/Till.'
+                              : 'Pay directly at counter or upon delivery.'}
                           </p>
                         </div>
                         <QrSvgGraphic
@@ -2653,14 +2648,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         />
                       </div>
 
-                      <div className="border-t border-[#E5E7EB] pt-2.5 flex items-center justify-between text-xs">
-                        <span className="text-[#6B7280] font-mono tabular-nums">
-                          {ord.items.length} line(s) · Total {formatKesAmount(ord.total_kes)}
+                      <div className="border-t border-black/5 dark:border-neutral-900 pt-2.5 flex items-center justify-between text-xs tabular-nums">
+                        <span className="text-[#7A7A7E] dark:text-neutral-400">
+                          {ord.items.length} item(s) · {formatKesAmount(ord.total_kes)}
                         </span>
                         <button
                           type="button"
                           onClick={() => void handleCopyText(ord.order_code, 'Order code')}
-                          className="inline-flex items-center gap-1 font-semibold text-[#0F5132] hover:underline"
+                          className="inline-flex items-center gap-1 font-semibold text-[#141414] dark:text-white hover:underline"
                         >
                           <Copy className="w-3.5 h-3.5" />
                           {copiedCode === ord.order_code ? 'Copied' : 'Copy Code'}
@@ -2675,17 +2670,19 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setPlacedOrders(null);
                       setBagOpen(false);
                     }}
-                    className="w-full py-2.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-sm font-semibold"
+                    className="w-full py-3 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-sm font-semibold"
                   >
                     Continue Shopping
                   </button>
                 </div>
               ) : bagGroups.length === 0 ? (
-                <div className="py-16 text-center space-y-2">
-                  <ShoppingBag className="w-8 h-8 text-[#6B7280] mx-auto" />
-                  <p className="text-sm font-semibold text-[#111827]">Your shopping cart is empty</p>
-                  <p className="text-xs text-[#6B7280]">
-                    Tap the + button on any product to add it to your bag.
+                <div className="py-20 text-center space-y-2">
+                  <ShoppingBag className="w-8 h-8 text-[#7A7A7E] mx-auto" />
+                  <p className="text-sm font-semibold text-[#141414] dark:text-white">
+                    Your cart is empty
+                  </p>
+                  <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                    Tap the bag icon on any product to add it to your cart.
                   </p>
                 </div>
               ) : (
@@ -2693,15 +2690,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   {bagGroups.map((group) => (
                     <div
                       key={group.business_id}
-                      className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden"
+                      className="rounded-[20px] bg-white dark:bg-[#0A0A0A] overflow-hidden"
                     >
-                      <div className="px-4 py-2.5 bg-[#F6F6F4] border-b border-[#E5E7EB] flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#111827]">{group.shop_name}</span>
-                        <span className="font-semibold text-[#0F5132] font-mono tabular-nums">
-                          Subtotal {formatKesAmount(group.itemsSubtotalKes)}
+                      <div className="px-4 py-3 bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#141414] dark:text-white">
+                          {group.shop_name}
+                        </span>
+                        <span className="font-semibold text-[#141414] dark:text-white tabular-nums">
+                          {formatKesAmount(group.itemsSubtotalKes)}
                         </span>
                       </div>
-                      <div className="divide-y divide-[#E5E7EB]">
+                      <div className="divide-y divide-black/5 dark:divide-neutral-900">
                         {group.items.map((item) => {
                           const eff =
                             item.promo_price_kes && item.promo_price_kes < item.unit_price_kes
@@ -2713,10 +2712,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                               className="p-3.5 flex items-center justify-between gap-3"
                             >
                               <div className="min-w-0 flex-1">
-                                <p className="text-sm font-semibold text-[#111827] truncate">
+                                <p className="text-sm font-semibold text-[#141414] dark:text-white truncate">
                                   {item.product_name}
                                 </p>
-                                <p className="text-xs text-[#6B7280] font-mono tabular-nums mt-0.5">
+                                <p className="text-xs text-[#7A7A7E] dark:text-neutral-400 tabular-nums mt-0.5">
                                   {formatKesAmount(eff)} / {item.unit}
                                 </p>
                               </div>
@@ -2724,18 +2723,18 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => updateCartQty(item.business_id, item.sku_id, -1)}
-                                  className="w-7 h-7 rounded-[4px] border border-[#E5E7EB] flex items-center justify-center text-[#111827] hover:bg-[#F6F6F4]"
+                                  className="w-7 h-7 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
                                   aria-label="Decrease quantity"
                                 >
                                   <Minus className="w-3 h-3" />
                                 </button>
-                                <span className="w-8 text-center text-xs font-semibold font-mono tabular-nums">
+                                <span className="w-7 text-center text-xs font-semibold tabular-nums">
                                   {item.qty}
                                 </span>
                                 <button
                                   type="button"
                                   onClick={() => updateCartQty(item.business_id, item.sku_id, 1)}
-                                  className="w-7 h-7 rounded-[4px] border border-[#E5E7EB] flex items-center justify-center text-[#111827] hover:bg-[#F6F6F4]"
+                                  className="w-7 h-7 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
                                   aria-label="Increase quantity"
                                 >
                                   <Plus className="w-3 h-3" />
@@ -2743,7 +2742,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => removeCartItem(item.business_id, item.sku_id)}
-                                  className="p-1.5 text-[#6B7280] hover:text-[#DC2626]"
+                                  className="p-1.5 text-[#7A7A7E] hover:text-[#BE123C]"
                                   aria-label="Remove item"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -2753,57 +2752,67 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           );
                         })}
                       </div>
-                      {fulfillmentMode === 'LOCAL_DELIVERY' && (
-                        <div className="px-4 py-2 bg-[#F6F6F4] border-t border-[#E5E7EB] text-[11px] text-[#6B7280] flex items-center justify-between font-mono tabular-nums">
-                          <span>Local rider delivery</span>
-                          <span>
-                            {group.local_delivery_enabled
-                              ? formatKesAmount(group.local_delivery_fee_kes)
-                              : 'Pickup only (Click & Collect)'}
-                          </span>
-                        </div>
-                      )}
+                      <div className="px-4 py-2 bg-[#F8F8F8] dark:bg-black/40 text-[11px] text-[#7A7A7E] dark:text-neutral-400 flex items-center justify-between tabular-nums">
+                        <span>Delivery availability</span>
+                        <span>
+                          {group.local_delivery_enabled
+                            ? `Local delivery ${formatKesAmount(group.local_delivery_fee_kes)}`
+                            : 'Click & Collect only'}
+                        </span>
+                      </div>
                     </div>
                   ))}
 
                   <form id="mall-checkout-form" onSubmit={handleCheckoutSubmit} className="space-y-4">
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-[#111827]">
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-[#141414] dark:text-white">
                         Fulfillment Option
                       </label>
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           onClick={() => setFulfillmentMode('CLICK_COLLECT')}
-                          className={`p-2.5 rounded-[6px] border text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                          className={`p-3 rounded-[14px] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                             fulfillmentMode === 'CLICK_COLLECT'
-                              ? 'border-[#E85D04] bg-[#E85D04] text-white'
-                              : 'border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:bg-[#F6F6F4]'
+                              ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                              : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
                           }`}
                         >
                           <Store className="w-3.5 h-3.5" />
                           Click &amp; Collect
                         </button>
-                        {canOfferLocalDelivery && (
                         <button
                           type="button"
-                          onClick={() => setFulfillmentMode('LOCAL_DELIVERY')}
-                          className={`p-2.5 rounded-[6px] border text-xs font-semibold flex items-center justify-center gap-1.5 ${
-                            fulfillmentMode === 'LOCAL_DELIVERY'
-                              ? 'border-[#E85D04] bg-[#E85D04] text-white'
-                              : 'border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:bg-[#F6F6F4]'
+                          disabled={!canOfferLocalDelivery}
+                          onClick={() => {
+                            if (canOfferLocalDelivery) setFulfillmentMode('LOCAL_DELIVERY');
+                          }}
+                          className={`p-3 rounded-[14px] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                            !canOfferLocalDelivery
+                              ? 'bg-[#F0F0F2] text-[#7A7A7E]/60 dark:bg-[#141414] dark:text-neutral-600 cursor-not-allowed'
+                              : fulfillmentMode === 'LOCAL_DELIVERY'
+                                ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                                : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
                           }`}
                         >
                           <Truck className="w-3.5 h-3.5" />
                           Local Delivery
                         </button>
-                        )}
                       </div>
+                      {!canOfferLocalDelivery && pickupOnlyStoresInBag.length > 0 && (
+                        <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
+                          Local delivery is unavailable because{' '}
+                          <span className="font-semibold text-[#141414] dark:text-neutral-200">
+                            {pickupOnlyStoresInBag.map((g) => g.shop_name).join(', ')}
+                          </span>{' '}
+                          only supports Click &amp; Collect.
+                        </p>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-[#6B7280] mb-1">
+                        <label className="block text-xs font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                           Your Name
                         </label>
                         <input
@@ -2811,11 +2820,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           value={shopperName}
                           onChange={(e) => setShopperName(e.target.value)}
                           placeholder="e.g. Wanjiku Kamau"
-                          className="w-full px-3 py-2 rounded-[6px] border border-[#E5E7EB] text-sm"
+                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm text-[#141414] dark:text-white focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-[#6B7280] mb-1">
+                        <label className="block text-xs font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                           M-Pesa Phone *
                         </label>
                         <input
@@ -2824,14 +2833,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           value={shopperPhone}
                           onChange={(e) => setShopperPhone(e.target.value)}
                           placeholder="0712345678"
-                          className="w-full px-3 py-2 rounded-[6px] border border-[#E5E7EB] text-sm font-mono"
+                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm font-mono text-[#141414] dark:text-white focus:outline-none"
                         />
                       </div>
                     </div>
 
-                    {fulfillmentMode === 'LOCAL_DELIVERY' && (
+                    {fulfillmentMode === 'LOCAL_DELIVERY' && canOfferLocalDelivery && (
                       <div>
-                        <label className="block text-xs font-medium text-[#6B7280] mb-1">
+                        <label className="block text-xs font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                           Delivery Estate / Drop-off Point *
                         </label>
                         <input
@@ -2840,51 +2849,51 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           value={deliveryAddress}
                           onChange={(e) => setDeliveryAddress(e.target.value)}
                           placeholder="e.g. Kilimani, Denis Pritt Rd, Apt 4B"
-                          className="w-full px-3 py-2 rounded-[6px] border border-[#E5E7EB] text-sm"
+                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm text-[#141414] dark:text-white focus:outline-none"
                         />
                       </div>
                     )}
 
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-[#111827]">
-                        Direct Merchant Payment
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-[#141414] dark:text-white">
+                        Payment Option
                       </label>
                       <div className="space-y-2">
                         {bagTotals.anyStkSupported && (
                           <button
                             type="button"
                             onClick={() => setPaymentMethod('VENDOR_MPESA_STK')}
-                            className={`w-full text-left p-3 rounded-[6px] border text-xs ${
+                            className={`w-full text-left p-3.5 rounded-[14px] text-xs transition-colors ${
                               paymentMethod === 'VENDOR_MPESA_STK'
-                                ? 'border-[#0F5132] bg-[#ECFDF5] text-[#111827]'
-                                : 'border-[#E5E7EB] bg-[#FFFFFF] text-[#111827]'
+                                ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                                : 'bg-white dark:bg-[#141414] text-[#141414] dark:text-white'
                             }`}
                           >
-                            <p className="font-semibold">Direct Vendor M-Pesa STK Push</p>
-                            <p className="text-[11px] text-[#6B7280] mt-0.5">
-                              Prompt sent straight from the merchant&apos;s own Paybill/Till
+                            <p className="font-semibold">Direct M-Pesa STK Push</p>
+                            <p className="text-[11px] opacity-75 mt-0.5">
+                              Prompt sent straight from the merchant&apos;s Paybill or Till
                             </p>
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => setPaymentMethod('CASH_ON_PICKUP_DELIVERY')}
-                          className={`w-full text-left p-3 rounded-[6px] border text-xs ${
+                          className={`w-full text-left p-3.5 rounded-[14px] text-xs transition-colors ${
                             paymentMethod === 'CASH_ON_PICKUP_DELIVERY'
-                              ? 'border-[#0F5132] bg-[#ECFDF5] text-[#111827]'
-                              : 'border-[#E5E7EB] bg-[#FFFFFF] text-[#111827]'
+                              ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                              : 'bg-white dark:bg-[#141414] text-[#141414] dark:text-white'
                           }`}
                         >
-                          <p className="font-semibold">Pay at Shop Counter or on Delivery</p>
-                          <p className="text-[11px] text-[#6B7280] mt-0.5">
-                            Reserve inventory with an ORD code and settle directly with Cash or M-Pesa Till
+                          <p className="font-semibold">Pay at Shop Counter or Delivery</p>
+                          <p className="text-[11px] opacity-75 mt-0.5">
+                            Reserve items with an order code and settle directly
                           </p>
                         </button>
                       </div>
                     </div>
 
                     {checkoutError && (
-                      <div className="rounded-[6px] border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs text-[#DC2626]">
+                      <div className="rounded-[14px] bg-[#FFE4E6] px-3.5 py-2.5 text-xs text-[#BE123C]">
                         {checkoutError}
                       </div>
                     )}
@@ -2894,22 +2903,22 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             </div>
 
             {!placedOrders && bagGroups.length > 0 && (
-              <div className="p-5 border-t border-[#E5E7EB] bg-[#F6F6F4] space-y-3">
-                <div className="space-y-1 text-xs font-mono tabular-nums">
-                  <div className="flex justify-between text-[#6B7280]">
+              <div className="p-5 border-t border-black/5 dark:border-neutral-900 bg-white dark:bg-[#0A0A0A] space-y-3">
+                <div className="space-y-1 text-xs tabular-nums">
+                  <div className="flex justify-between text-[#7A7A7E] dark:text-neutral-400">
                     <span>
-                      Items Subtotal ({bagGroups.length} merchant{bagGroups.length > 1 ? 's' : ''})
+                      Subtotal ({bagGroups.length} shop{bagGroups.length > 1 ? 's' : ''})
                     </span>
                     <span>{formatKesAmount(bagTotals.itemsTotal)}</span>
                   </div>
-                  {fulfillmentMode === 'LOCAL_DELIVERY' && (
-                    <div className="flex justify-between text-[#6B7280]">
+                  {fulfillmentMode === 'LOCAL_DELIVERY' && canOfferLocalDelivery && (
+                    <div className="flex justify-between text-[#7A7A7E] dark:text-neutral-400">
                       <span>Delivery Fees</span>
                       <span>{formatKesAmount(bagTotals.deliveryTotal)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between text-sm font-semibold text-[#111827] pt-1 border-t border-[#E5E7EB]">
-                    <span>Total Due to Merchants</span>
+                  <div className="flex justify-between text-sm font-bold text-[#141414] dark:text-white pt-1.5 border-t border-black/5 dark:border-neutral-900">
+                    <span>Total</span>
                     <span>{formatKesAmount(bagTotals.grandTotal)}</span>
                   </div>
                 </div>
@@ -2917,9 +2926,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   type="submit"
                   form="mall-checkout-form"
                   disabled={checkoutBusy}
-                  className="w-full py-3 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] disabled:opacity-60 text-white text-sm font-semibold transition-colors min-h-[44px]"
+                  className="w-full py-3 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-sm font-semibold disabled:opacity-50"
                 >
-                  {checkoutBusy ? 'Submitting Order...' : 'Confirm & Generate Order Code'}
+                  {checkoutBusy ? 'Placing Order...' : 'Confirm Order'}
                 </button>
               </div>
             )}
@@ -2927,290 +2936,77 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         </div>
       )}
 
-      {/* ---------------- SHOPPER LOYALTY POINTS & SAVED VOUCHERS MODAL ---------------- */}
+      {/* ---------------- LOYALTY POINTS & VOUCHERS FULL-SCREEN VIEW ---------------- */}
       {loyaltyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between bg-[#F6F6F4]">
-              <div className="flex items-center gap-2">
-                <Award className="w-5 h-5 text-[#E85D04]" />
-                <div>
-                  <h3 className="text-sm font-semibold text-[#111827]">
-                    Shopper Loyalty Points &amp; Vouchers
-                  </h3>
-                  <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
-                    Balance: <strong>{loyaltyPointsTotal} pts</strong> · {savedVouchers.length}{' '}
-                    claimed code(s)
-                  </p>
-                </div>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Shopper Loyalty Points and Vouchers"
+          className="fixed inset-0 z-50 bg-[#F8F8F8] dark:bg-black flex flex-col overflow-hidden"
+        >
+          <div className="px-6 py-4 bg-white dark:bg-[#0A0A0A] border-b border-black/5 dark:border-neutral-900 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white">
+                <Award className="w-5 h-5" />
               </div>
-              <button
-                type="button"
-                onClick={() => setLoyaltyModalOpen(false)}
-                className="p-1.5 rounded-[6px] text-[#6B7280] hover:bg-[#FFFFFF]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div>
+                <h3 className="text-base font-bold text-[#141414] dark:text-white">
+                  Loyalty Points &amp; Claimed Vouchers
+                </h3>
+                <p className="text-xs text-[#7A7A7E] dark:text-neutral-400 tabular-nums">
+                  {loyaltyPointsTotal} pts · {savedVouchers.length} claimed voucher(s)
+                </p>
+              </div>
             </div>
-            <div className="p-5 max-h-[70vh] overflow-y-auto space-y-3">
+            <button
+              type="button"
+              onClick={() => setLoyaltyModalOpen(false)}
+              className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
+              aria-label="Close vouchers"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-6">
+            <div className="max-w-2xl mx-auto space-y-3">
               {savedVouchers.length === 0 ? (
-                <div className="text-center py-8 space-y-2">
-                  <QrCode className="w-8 h-8 text-[#6B7280] mx-auto" />
-                  <p className="text-sm font-semibold text-[#111827]">No claimed vouchers yet</p>
-                  <p className="text-xs text-[#6B7280]">
-                    Tap Claim on any product to get a counter voucher (+50 pts) or place an order (+10 pts per item).
+                <div className="rounded-[20px] bg-white dark:bg-[#0A0A0A] p-12 text-center space-y-2">
+                  <QrCode className="w-8 h-8 text-[#7A7A7E] mx-auto" />
+                  <p className="text-sm font-semibold text-[#141414] dark:text-white">
+                    No claimed vouchers yet
+                  </p>
+                  <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                    Open any product and tap Claim Store Voucher (+50 pts) or place an order (+10
+                    pts per item).
                   </p>
                 </div>
               ) : (
                 savedVouchers.map((v) => (
                   <div
                     key={v.code}
-                    className="rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] p-3 flex items-center justify-between gap-3"
+                    className="rounded-[20px] bg-white dark:bg-[#0A0A0A] p-4 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <p className="font-mono text-sm font-semibold text-[#0F5132]">{v.code}</p>
-                      <p className="text-xs font-semibold text-[#111827] truncate">{v.product}</p>
-                      <p className="text-[11px] text-[#6B7280] font-mono tabular-nums truncate">
+                      <p className="font-mono text-sm font-bold text-[#141414] dark:text-white">
+                        {v.code}
+                      </p>
+                      <p className="text-xs font-semibold text-[#141414] dark:text-neutral-200 truncate">
+                        {v.product}
+                      </p>
+                      <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400 tabular-nums truncate">
                         {v.shopName} · {formatKesAmount(v.estTotalKes)}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleCopyText(v.code, 'Voucher code')}
-                      className="px-3 py-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-xs font-semibold text-[#111827] hover:bg-[#F6F6F4] shrink-0"
+                      className="px-4 py-2 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white shrink-0"
                     >
                       {copiedCode === v.code ? 'Copied' : 'Copy'}
                     </button>
                   </div>
                 ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ---------------- 1-TAP CLAIM VOUCHER / MESSAGE STORE MODAL ---------------- */}
-      {claimTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <QrCode className="w-4 h-4 text-[#0F5132]" />
-                <h3 className="text-sm font-semibold text-[#111827]">
-                  Direct Checkout &amp; Store Contact
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setClaimTarget(null)}
-                className="p-1.5 rounded-[6px] text-[#6B7280] hover:bg-[#F6F6F4]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {!issuedClaim && (
-              <div className="grid grid-cols-2 border-b border-[#E5E7EB] text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setClaimTab('voucher')}
-                  className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-                    claimTab === 'voucher'
-                      ? 'border-[#0F5132] text-[#0F5132] bg-[#ECFDF5]'
-                      : 'border-transparent text-[#6B7280] hover:text-[#111827]'
-                  }`}
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  Claim POS Voucher
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setClaimTab('message')}
-                  className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-                    claimTab === 'message'
-                      ? 'border-[#0F5132] text-[#0F5132] bg-[#ECFDF5]'
-                      : 'border-transparent text-[#6B7280] hover:text-[#111827]'
-                  }`}
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  Message Store
-                </button>
-              </div>
-            )}
-
-            <div className="p-5">
-              {issuedClaim ? (
-                <div className="text-center space-y-4">
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-[#0F5132]">
-                      {claimTarget.shop_name} · {claimTarget.town}
-                    </p>
-                    <h4 className="text-base font-semibold text-[#111827]">{claimTarget.product}</h4>
-                  </div>
-
-                  <div className="flex justify-center">
-                    <QrSvgGraphic
-                      value={issuedClaim.code}
-                      label="Present at Shop POS Counter"
-                      sizePx={148}
-                    />
-                  </div>
-
-                  <div className="rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] py-2.5 px-4 flex items-center justify-between">
-                    <span className="font-mono text-lg font-semibold tracking-wider text-[#111827]">
-                      {issuedClaim.code}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyText(issuedClaim.code, 'Voucher code')}
-                      className="text-xs font-semibold text-[#0F5132] hover:underline inline-flex items-center gap-1"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      {copiedCode === issuedClaim.code ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-
-                  <p className="text-xs text-[#6B7280] leading-relaxed">
-                    Present this code at the cashier POS counter to lock in your Maze® Mall rate
-                    and KRA eTIMS receipt (+50 Loyalty Points added).
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={() => setClaimTarget(null)}
-                    className="w-full py-2.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-sm font-semibold"
-                  >
-                    Done
-                  </button>
-                </div>
-              ) : claimTab === 'message' ? (
-                <div className="space-y-4">
-                  <div className="rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] p-3.5 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F5132]">
-                      <Store className="w-3.5 h-3.5" />
-                      <span>{claimTarget.shop_name}</span>
-                      <span>·</span>
-                      <span>{claimTarget.town}</span>
-                    </div>
-                    <p className="text-sm font-semibold text-[#111827]">{claimTarget.product}</p>
-                    <p className="text-xs font-medium text-[#6B7280] font-mono tabular-nums">
-                      Price: {formatKesAmount(effectiveListingUnitPrice(claimTarget).effective)}
-                      {claimTarget.contact_info ? ` · Store Contact: ${claimTarget.contact_info}` : ''}
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#111827] mb-1">
-                      Direct Store Inquiry Message
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={guestInquiryText}
-                      onChange={(e) => setGuestInquiryText(e.target.value)}
-                      className="w-full px-3 py-2 rounded-[6px] border border-[#E5E7EB] text-sm"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    {onMessageStore && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const target = claimTarget;
-                          setClaimTarget(null);
-                          onMessageStore(target);
-                        }}
-                        className="w-full py-2.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-sm font-semibold flex items-center justify-center gap-2 min-h-[42px]"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        {isSignedIn
-                          ? 'Open Encrypted Maze Chat with Store'
-                          : 'Sign In & Message Store in Maze Chat'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyText(
-                          `${guestInquiryText}${claimTarget.contact_info ? ` (Tel: ${claimTarget.contact_info})` : ''}`,
-                          'Inquiry & store contact'
-                        )
-                      }
-                      className="w-full py-2.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] hover:bg-[#F6F6F4] text-[#111827] text-xs font-semibold flex items-center justify-center gap-1.5"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      Copy Inquiry &amp; Store Contact
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const slug =
-                          claimTarget.store_slug ||
-                          storeByUid.get(claimTarget.vendor_uid)?.store_slug ||
-                          claimTarget.vendor_uid;
-                        setClaimTarget(null);
-                        openStore(slug);
-                      }}
-                      className="w-full py-2 rounded-[6px] text-xs font-semibold text-[#0F5132] hover:bg-[#ECFDF5]"
-                    >
-                      Visit Store Mini-Page (/store/...)
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <form onSubmit={handleClaimVoucher} className="space-y-4">
-                  <div className="rounded-[6px] border border-[#E5E7EB] bg-[#F6F6F4] p-3 space-y-1">
-                    <p className="text-xs font-semibold text-[#0F5132]">{claimTarget.shop_name}</p>
-                    <p className="text-sm font-semibold text-[#111827]">{claimTarget.product}</p>
-                    <div className="pt-1">
-                      <PromoPriceDisplay
-                        hasDeal={effectiveListingUnitPrice(claimTarget).hasDeal}
-                        effective={effectiveListingUnitPrice(claimTarget).effective}
-                        regular={effectiveListingUnitPrice(claimTarget).regular}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#111827] mb-1">
-                      Your Name
-                    </label>
-                    <input
-                      type="text"
-                      value={claimName}
-                      onChange={(e) => setClaimName(e.target.value)}
-                      placeholder="Optional name for cashier lookup"
-                      className="w-full px-3 py-2 rounded-[6px] border border-[#E5E7EB] text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#111827] mb-1">
-                      Phone Number
-                    </label>
-                    <input
-                      type="tel"
-                      value={claimPhone}
-                      onChange={(e) => setClaimPhone(e.target.value)}
-                      placeholder="07XXXXXXXX"
-                      className="w-full px-3 py-2 rounded-[6px] border border-[#E5E7EB] text-sm font-mono"
-                    />
-                  </div>
-
-                  {claimError && (
-                    <div className="rounded-[6px] border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs text-[#DC2626]">
-                      {claimError}
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={claimBusy}
-                    className="w-full py-2.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] disabled:opacity-60 text-white text-sm font-semibold min-h-[42px]"
-                  >
-                    {claimBusy ? 'Issuing Voucher...' : 'Generate In-Store CLM Code'}
-                  </button>
-                </form>
               )}
             </div>
           </div>

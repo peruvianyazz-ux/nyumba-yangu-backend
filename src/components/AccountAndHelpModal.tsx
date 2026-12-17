@@ -528,80 +528,89 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex flex-col w-full h-full bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-white"
       role="dialog"
       aria-modal="true"
       aria-label="Account, Help & Admin Console"
     >
-      <div className="w-full max-w-3xl bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[92vh]">
-        {/* Modal Header & Tabs */}
-        <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1 sm:gap-1.5 min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => {
-                setFeedback(null);
-                setTab('account');
-              }}
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
-                tab === 'account' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <User className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                Settings<span className="hidden sm:inline"> &amp; Account</span>
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setFeedback(null);
-                setTab('help');
-              }}
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
-                tab === 'help' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Help &amp; Legal</span>
-            </button>
-            {session.admin && (
+      <div className="w-full h-full flex flex-col min-h-0">
+        {/* Full-Screen Sticky Header & Tabs */}
+        <div className="w-full border-b border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] shrink-0">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-stretch gap-1 sm:gap-1.5 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => {
                   setFeedback(null);
-                  setTab('admin');
+                  setTab('account');
                 }}
-                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold min-w-0 ${
-                  tab === 'admin' ? 'bg-[#1F5FCF] text-white' : 'text-slate-600 hover:bg-slate-100'
+                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold min-w-0 transition-colors ${
+                  tab === 'account'
+                    ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                    : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
                 }`}
               >
-                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <User className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">
-                  Admin<span className="hidden sm:inline"> Console</span>
+                  Settings<span className="hidden sm:inline"> &amp; Account</span>
                 </span>
               </button>
-            )}
-          </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedback(null);
+                  setTab('help');
+                }}
+                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold min-w-0 transition-colors ${
+                  tab === 'help'
+                    ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                    : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Help &amp; Legal</span>
+              </button>
+              {session.admin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedback(null);
+                    setTab('admin');
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold min-w-0 transition-colors ${
+                    tab === 'admin'
+                      ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                      : 'text-[#7A7A7E] dark:text-[#B4B4BA] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
+                  }`}
+                >
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    Admin<span className="hidden sm:inline"> Console</span>
+                  </span>
+                </button>
+              )}
+            </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close settings"
+              className="p-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white hover:opacity-80 shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        {/* Body */}
-        <div className="p-5 overflow-y-auto space-y-5 flex-1 min-h-0">
+        {/* Full-Screen Scrollable Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-4">
           {feedback && (
             <div
-              className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+              className={`rounded-2xl border px-4 py-3 text-xs font-medium ${
                 feedback.type === 'ok'
-                  ? 'border-emerald-200 bg-emerald-50 text-[#16A34A]'
-                  : 'border-red-200 bg-red-50 text-[#D92B2B]'
+                  ? 'border-emerald-300 bg-emerald-50 text-[#15803D] dark:border-emerald-700/60 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'border-red-300 bg-red-50 text-[#D92B2B] dark:border-red-700/60 dark:bg-red-950/50 dark:text-red-300'
               }`}
             >
               {feedback.text}
@@ -610,24 +619,22 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
           {tab === 'account' && (
             <>
-              <UiPreferencesPanel />
-
               {/* Profile & Cloud Sync */}
-              <div className="p-4 rounded-xl bg-[#F5F7FA] border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <p className="text-sm font-bold text-slate-900">
+                  <p className="text-base font-bold text-[#141414] dark:text-white">
                     {session.username}{' '}
                     {session.admin && (
-                      <span className="ml-1 text-xs font-semibold text-[#1F5FCF]">(Admin)</span>
+                      <span className="ml-1 text-xs font-semibold text-[#141414] dark:text-white">(Admin)</span>
                     )}
                     {session.role === 'vendor' && (
-                      <span className="ml-1 text-xs font-semibold text-[#15803D]">(Vendor)</span>
+                      <span className="ml-1 text-xs font-semibold text-[#15803D] dark:text-emerald-400">(Vendor)</span>
                     )}
                   </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] mt-0.5">
                     {session.email || 'Verified account'}
                   </p>
-                  <p className="text-xs text-slate-600 mt-1.5 tabular-nums">
+                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] mt-1.5 tabular-nums">
                     {pendingCount > 0
                       ? `${pendingCount} local edit(s) pending sync`
                       : 'All changes synced with cloud'}
@@ -640,7 +647,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     type="button"
                     disabled={syncing}
                     onClick={onSyncNow}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-60 min-h-[40px]"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold hover:opacity-90 disabled:opacity-60 min-h-[40px]"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                     {syncing ? 'Syncing...' : 'Sync Now'}
@@ -648,7 +655,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   <button
                     type="button"
                     onClick={onSignOut}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white hover:opacity-90 min-h-[40px]"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     Sign Out
@@ -658,28 +665,28 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
               {/* Conflict Resolver */}
               {conflicts.length > 0 && (
-                <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 space-y-3">
-                  <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <div className="p-4 rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 space-y-3">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[#141414] dark:text-white">
                     <AlertTriangle className="w-4 h-4 text-[#D97706]" />
                     Sync Conflicts ({conflicts.length})
                   </div>
-                  <p className="text-xs text-slate-700">
+                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">
                     Another device edited the same record. Choose which version to keep:
                   </p>
                   <div className="space-y-2">
                     {conflicts.map((c, idx) => (
                       <div
                         key={`${c.kind}-${c.key}-${idx}`}
-                        className="p-3 rounded-xl bg-white border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        className="p-3 rounded-xl bg-white dark:bg-[#0A0A0A] border border-amber-200 dark:border-[#2C2C2E] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                       >
-                        <div className="text-xs text-slate-700 min-w-0">
-                          <p className="font-semibold text-slate-900">
+                        <div className="text-xs min-w-0">
+                          <p className="font-semibold text-[#141414] dark:text-white">
                             {c.kind} · {c.key}
                           </p>
-                          <p className="text-slate-500 truncate">
+                          <p className="text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
                             This device: {JSON.stringify(c.mine)}
                           </p>
-                          <p className="text-slate-500 truncate">
+                          <p className="text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
                             Cloud: {JSON.stringify(c.theirs)}
                           </p>
                         </div>
@@ -687,14 +694,14 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           <button
                             type="button"
                             onClick={() => onResolveConflict(c, 'mine')}
-                            className="px-3 py-1.5 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold"
+                            className="px-3 py-1.5 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
                           >
                             Keep Mine
                           </button>
                           <button
                             type="button"
                             onClick={() => onResolveConflict(c, 'theirs')}
-                            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+                            className="px-3 py-1.5 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] text-xs font-semibold text-[#141414] dark:text-white"
                           >
                             Keep Cloud
                           </button>
@@ -705,418 +712,450 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               )}
 
-              {/* Message Search Visibility */}
-              <div className="p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <Eye className="w-4 h-4 text-[#1F5FCF]" />
-                    Visible in Message Search
+              {/* Visibility Toggle Switch */}
+              <div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h4 className="text-sm font-bold text-[#141414] dark:text-white flex items-center gap-1.5">
+                    <Eye className="w-4 h-4 text-[#141414] dark:text-white shrink-0" />
+                    <span>Visibility</span>
                   </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Allow other users to find your username in Messages or reply to your
-                    non-anonymous market price listings.
+                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] mt-0.5">
+                    Allow other users to find your username in Messages or reply to your listings.
                   </p>
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={Boolean(session.msg_visible)}
+                  aria-label="Visibility"
                   disabled={busy}
                   onClick={handleVisibilityToggle}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold min-h-[40px] shrink-0 border ${
+                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141414] dark:focus-visible:outline-white disabled:opacity-60 ${
                     session.msg_visible
-                      ? 'bg-[#16A34A] border-[#16A34A] text-white'
-                      : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-[#22C55E] border-[#22C55E]'
+                      : 'bg-[#E5E5E7] border-[#D4D4D8] dark:bg-[#262626] dark:border-[#3F3F46]'
                   }`}
                 >
-                  {session.msg_visible ? 'Visible: ON' : 'Visible: OFF'}
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                      session.msg_visible ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
                 </button>
               </div>
 
-              {/* Rename Username with explicit release warning */}
-              <details className="rounded-xl border border-slate-200 bg-white group">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-slate-900 [&::-webkit-details-marker]:hidden">
-                  <span>Username</span>
-                  <span className="text-xs font-medium text-slate-500 group-open:hidden">@{session.username} · Expand</span>
-                  <span className="hidden text-xs text-slate-500 group-open:inline">Collapse</span>
+              {/* Collapsed Section 1: Appearance & Language */}
+              <UiPreferencesPanel />
+
+              {/* Collapsed Section 2: Combined Username & Password */}
+              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
+                  <span className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 shrink-0" />
+                    <span>Username &amp; Password</span>
+                  </span>
+                  <span className="flex items-center gap-2 text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">
+                    <span className="group-open:hidden">@{session.username}</span>
+                    <span className="text-sm font-semibold group-open:hidden">+</span>
+                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                  </span>
                 </summary>
-                <div className="border-t border-slate-200 p-4">
-              <form
-                onSubmit={handleRename}
-                className="p-4 rounded-xl border border-slate-200 space-y-3"
-              >
-                <h4 className="text-sm font-bold text-slate-900">Display / Login Username</h4>
-                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                  <strong>Note:</strong> Once you change your username, your previous username is
-                  released and there is no guarantee you can switch back to it if another account
-                  claims it.
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <input
-                    type="text"
-                    value={newUsername}
-                    onChange={(e) => setNewUsername(e.target.value)}
-                    minLength={2}
-                    maxLength={30}
-                    className="flex-1 min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busy || newUsername.trim() === session.username}
-                    className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 min-h-[42px] shrink-0"
-                  >
-                    Update Username
-                  </button>
-                </div>
-              </form>
-                </div>
-              </details>
-
-              {/* Active Signed-in Devices */}
-              <details className="rounded-xl border border-slate-200 bg-white group">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-slate-900 [&::-webkit-details-marker]:hidden">
-                  <span>Signed-in devices ({activeSessions.length})</span>
-                  <span className="text-xs font-medium text-slate-500 group-open:hidden">Expand</span>
-                  <span className="hidden text-xs text-slate-500 group-open:inline">Collapse</span>
-                </summary>
-                <div className="border-t border-slate-200 p-4">
-              <div className="p-4 rounded-xl border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <Laptop className="w-4 h-4 text-[#1F5FCF]" />
-                    Where You&apos;re Signed In ({activeSessions.length})
-                  </h4>
-                  {loadingSessions && <span className="text-xs text-slate-400">Checking...</span>}
-                </div>
-                {activeSessions.length === 0 ? (
-                  <p className="text-xs text-slate-500">Current session active.</p>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {activeSessions.map((s) => (
-                      <div
-                        key={s.id}
-                        className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                      >
-                        <div>
-                          <p className="font-semibold text-slate-900">
-                            {s.device_label}{' '}
-                            {s.current && (
-                              <span className="ml-1 px-1.5 py-0.5 rounded-md bg-blue-100 text-[#1F5FCF] text-[10px]">
-                                This device
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-slate-500">
-                            Signed in {new Date(s.created).toLocaleDateString()} · Last active{' '}
-                            {new Date(s.last_seen).toLocaleString()}
-                          </p>
-                        </div>
-                        {!s.current && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleRevokeSession(s.id)}
-                            className="px-3 py-1.5 rounded-xl border border-red-200 text-xs font-semibold text-[#D92B2B] hover:bg-red-50 self-start sm:self-center"
-                          >
-                            Sign Out Device
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-                </div>
-              </details>
-
-              {/* Optional Zero-Knowledge Encrypted Vault & Binary R2 Attachments */}
-              <div className="p-4 rounded-xl border border-slate-200 space-y-3 bg-slate-50/60">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Lock className="w-4 h-4 text-[#1F5FCF]" />
-                      Encryption &amp; Sync Mode ({hasVault ? 'Zero-Knowledge E2EE' : 'Standard Cloud Sync'})
-                    </h4>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      {!hasVault
-                        ? 'Standard Cloud Sync is active (automatic multi-device access without a Recovery Key). Enable optional E2EE anytime below.'
-                        : vaultDek
-                          ? `Unlocked in memory · Vault v${vaultVersion} · Client-side WebP compression + HKDF per-file keys`
-                          : 'Vault locked on this page reload — unlock with your password to decrypt or switch modes.'}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!hasVault && onEnableEncryption && !showEnableE2eeForm && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFeedback(null);
-                          setShowEnableE2eeForm(true);
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
-                      >
-                        Enable End-to-End Encryption
-                      </button>
-                    )}
-                    {hasVault && !vaultDek && onRequestUnlockVault && (
-                      <button
-                        type="button"
-                        onClick={onRequestUnlockVault}
-                        className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] min-h-[38px]"
-                      >
-                        Unlock Vault
-                      </button>
-                    )}
-                    {hasVault && onDisableEncryption && !showDisableE2eeForm && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFeedback(null);
-                          if (!vaultDek) {
-                            onRequestUnlockVault?.();
-                            setFeedback({
-                              type: 'err',
-                              text: 'Unlock your vault first so your records migrate safely to Standard Cloud Sync.',
-                            });
-                            return;
-                          }
-                          setShowDisableE2eeForm(true);
-                        }}
-                        className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 min-h-[38px]"
-                      >
-                        Disable Encryption (Standard Cloud Sync)
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {!hasVault && showEnableE2eeForm && onEnableEncryption && (
+                <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-4">
                   <form
-                    onSubmit={handleEnableE2EE}
-                    className="rounded-xl border border-blue-200 bg-white p-3.5 space-y-2.5"
+                    onSubmit={handleRename}
+                    className="p-4 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] space-y-3"
                   >
-                    <p className="text-xs text-slate-700 leading-relaxed">
-                      {hasLocalPassword
-                        ? 'Enter your current account password to seal your household ledger into a zero-knowledge encrypted vault and generate a 26-character Recovery Key.'
-                        : 'Set a local login & vault password (minimum 8 characters) to wrap your encrypted vault and generate your Recovery Key.'}
-                    </p>
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    <h4 className="text-sm font-bold text-[#141414] dark:text-white">Display / Login Username</h4>
+                    <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-700/50 text-xs text-amber-900 dark:text-amber-200">
+                      <strong>Note:</strong> Once you change your username, your previous username is
+                      released and there is no guarantee you can switch back to it if another account
+                      claims it.
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        type="text"
+                        value={newUsername}
+                        onChange={(e) => setNewUsername(e.target.value)}
+                        minLength={2}
+                        maxLength={30}
+                        className="flex-1 min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3 py-2 text-sm text-[#141414] dark:text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || newUsername.trim() === session.username}
+                        className="px-4 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] text-xs font-semibold text-[#141414] dark:text-white hover:opacity-85 disabled:opacity-50 min-h-[42px] shrink-0"
+                      >
+                        Update Username
+                      </button>
+                    </div>
+                  </form>
+
+                  <form
+                    onSubmit={handlePasswordChange}
+                    className="p-4 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-[#141414] dark:text-white flex items-center gap-2">
+                        <KeyRound className="w-4 h-4 shrink-0" />
+                        {hasLocalPassword ? 'Change Password' : 'Set Local Password (Optional)'}
+                      </h4>
+                      {!hasLocalPassword && (
+                        <span className="text-[11px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">
+                          Signed in with {session.auth_provider === 'phone' ? 'Phone SMS' : 'Google'}
+                        </span>
+                      )}
+                    </div>
+                    <div className={`grid grid-cols-1 ${hasLocalPassword ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
+                      {hasLocalPassword && (
+                        <input
+                          type="password"
+                          value={currPass}
+                          onChange={(e) => setCurrPass(e.target.value)}
+                          placeholder="Current password"
+                          className="min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3 py-2 text-sm text-[#141414] dark:text-white"
+                        />
+                      )}
                       <input
                         type="password"
-                        value={e2eePassphrase}
-                        onChange={(e) => setE2eePassphrase(e.target.value)}
-                        placeholder={
-                          hasLocalPassword
-                            ? 'Confirm your account password'
-                            : 'Create password (min 8 chars)'
-                        }
-                        className="flex-1 min-h-[40px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        value={newPass}
+                        onChange={(e) => setNewPass(e.target.value)}
+                        placeholder="New password (min 8)"
+                        className="min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3 py-2 text-sm text-[#141414] dark:text-white"
                       />
-                      <button
-                        type="submit"
-                        disabled={busy || e2eePassphrase.length < 8}
-                        className="px-4 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] disabled:opacity-50 min-h-[40px]"
-                      >
-                        {busy ? 'Encrypting...' : 'Activate Encrypted Vault'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowEnableE2eeForm(false)}
-                        className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 min-h-[40px]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {hasVault && showDisableE2eeForm && onDisableEncryption && (
-                  <form
-                    onSubmit={handleDisableE2EE}
-                    className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2.5"
-                  >
-                    <p className="text-xs text-amber-950 leading-relaxed">
-                      We will sync your decrypted household records to Standard Cloud Sync first so zero data is lost, then remove your encrypted vault envelope.
-                    </p>
-                    <div className="flex flex-col sm:flex-row gap-2">
                       <input
-                        type={hasLocalPassword ? 'password' : 'text'}
-                        value={disableAuthInput}
-                        onChange={(e) => setDisableAuthInput(e.target.value)}
-                        placeholder={
-                          hasLocalPassword
-                            ? 'Confirm your password'
-                            : 'Type DISABLE to confirm'
-                        }
-                        className="flex-1 min-h-[40px] rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm"
+                        type="password"
+                        value={newPass2}
+                        onChange={(e) => setNewPass2(e.target.value)}
+                        placeholder="Repeat new password"
+                        className="min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3 py-2 text-sm text-[#141414] dark:text-white"
                       />
+                    </div>
+                    <div className="flex justify-end">
                       <button
                         type="submit"
-                        disabled={busy || !disableAuthInput}
-                        className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 min-h-[40px]"
+                        disabled={busy}
+                        className="px-4 py-2 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold hover:opacity-90 disabled:opacity-50 min-h-[40px]"
                       >
-                        {busy ? 'Migrating...' : 'Sync & Disable Encryption'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowDisableE2eeForm(false)}
-                        className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 min-h-[40px]"
-                      >
-                        Cancel
+                        {hasLocalPassword ? 'Save New Password' : 'Set Local Password'}
                       </button>
                     </div>
                   </form>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
-                  <div className="text-xs text-slate-600 flex items-center gap-1.5">
-                    <Paperclip className="w-3.5 h-3.5 text-slate-500" />
-                    <span>
-                      Private Encrypted Attachments ({encryptedFiles.length}) · Max 2 MB WebP
-                    </span>
-                  </div>
-                  <label
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 min-h-[36px] ${
-                      fileBusy || !vaultDek ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                    }`}
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#1F5FCF]" />
-                    <span>{fileBusy ? 'Encrypting...' : 'Encrypt & Upload File'}</span>
-                    <input
-                      type="file"
-                      accept="image/*,.pdf,.txt"
-                      disabled={fileBusy || !vaultDek}
-                      onChange={handleUploadEncryptedAttachment}
-                      className="sr-only"
-                    />
-                  </label>
                 </div>
+              </details>
 
-                {encryptedFiles.length > 0 && (
-                  <div className="space-y-1.5">
-                    {encryptedFiles.map((f) => (
-                      <div
-                        key={f.file_id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-mono font-semibold text-slate-800 truncate">
-                            {f.file_id.slice(0, 12)}… · {f.mime_type}
-                          </p>
-                          <p className="text-[11px] text-slate-500 tabular-nums">
-                            {Math.max(1, Math.round(f.size_bytes / 1024))} KB encrypted
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            disabled={fileBusy || !vaultDek}
-                            onClick={() => handleOpenEncryptedAttachment(f)}
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-50"
-                          >
-                            Decrypt
-                          </button>
-                          <button
-                            type="button"
-                            disabled={fileBusy}
-                            onClick={() => handleDeleteEncryptedAttachment(f.file_id)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-[#D92B2B] hover:bg-red-50"
-                            aria-label="Delete encrypted attachment"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+              {/* Collapsed Section 3: Signed-in Devices */}
+              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
+                  <span className="flex items-center gap-2">
+                    <Laptop className="w-4 h-4 shrink-0" />
+                    <span>Signed-in devices ({activeSessions.length})</span>
+                  </span>
+                  <span className="flex items-center gap-2 text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">
+                    <span className="text-sm font-semibold group-open:hidden">+</span>
+                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                  </span>
+                </summary>
+                <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#7A7A7E] dark:text-[#B4B4BA]">
+                      Active Sessions ({activeSessions.length})
+                    </h4>
+                    {loadingSessions && <span className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">Checking...</span>}
                   </div>
-                )}
-
-                {previewAttachment && (
-                  <div className="rounded-xl border border-blue-200 bg-white p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-800">
-                        Decrypted locally {previewAttachment.fromCache ? '(IndexedDB cache)' : '(R2 stream)'}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <a
-                          href={previewAttachment.url}
-                          download={`maze-file-${previewAttachment.fileId.slice(0, 8)}`}
-                          className="text-[#1F5FCF] font-semibold hover:underline"
+                  {activeSessions.length === 0 ? (
+                    <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">Current session active.</p>
+                  ) : (
+                    <div className="divide-y divide-[#E5E5E7] dark:divide-[#2C2C2E]">
+                      {activeSessions.map((s) => (
+                        <div
+                          key={s.id}
+                          className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                         >
-                          Save
-                        </a>
+                          <div>
+                            <p className="font-semibold text-[#141414] dark:text-white">
+                              {s.device_label}{' '}
+                              {s.current && (
+                                <span className="ml-1 px-1.5 py-0.5 rounded-md bg-[#F0F0F2] dark:bg-[#1C1C1E] text-[#141414] dark:text-white text-[10px]">
+                                  This device
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[#7A7A7E] dark:text-[#B4B4BA]">
+                              Signed in {new Date(s.created).toLocaleDateString()} · Last active{' '}
+                              {new Date(s.last_seen).toLocaleString()}
+                            </p>
+                          </div>
+                          {!s.current && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleRevokeSession(s.id)}
+                              className="px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-800 text-xs font-semibold text-[#D92B2B] hover:bg-red-50 dark:hover:bg-red-950/30 self-start sm:self-center"
+                            >
+                              Sign Out Device
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </details>
+
+              {/* Collapsed Section 4: Encryption & Sync Mode */}
+              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
+                  <span className="flex items-center gap-2">
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <span>Encryption &amp; Sync Mode</span>
+                  </span>
+                  <span className="flex items-center gap-2 text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">
+                    <span className="group-open:hidden">
+                      {hasVault ? 'E2EE' : 'Standard'}
+                    </span>
+                    <span className="text-sm font-semibold group-open:hidden">+</span>
+                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                  </span>
+                </summary>
+                <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-3 bg-[#F8F8F8] dark:bg-[#141414] rounded-b-2xl">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-[#141414] dark:text-white flex items-center gap-2">
+                        <Lock className="w-4 h-4 shrink-0" />
+                        {hasVault ? 'Zero-Knowledge E2EE' : 'Standard Cloud Sync'}
+                      </h4>
+                      <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] mt-0.5">
+                        {!hasVault
+                          ? 'Standard Cloud Sync is active. Enable optional end-to-end encryption anytime below.'
+                          : vaultDek
+                            ? `Unlocked in memory · Vault v${vaultVersion}`
+                            : 'Vault locked on this page reload — unlock with your password to decrypt or switch modes.'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!hasVault && onEnableEncryption && !showEnableE2eeForm && (
                         <button
                           type="button"
                           onClick={() => {
-                            URL.revokeObjectURL(previewAttachment.url);
-                            setPreviewAttachment(null);
+                            setFeedback(null);
+                            setShowEnableE2eeForm(true);
                           }}
-                          className="text-slate-400 hover:text-slate-700"
+                          className="px-3.5 py-2 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold hover:opacity-90 min-h-[38px]"
                         >
-                          Close
+                          Enable End-to-End Encryption
+                        </button>
+                      )}
+                      {hasVault && !vaultDek && onRequestUnlockVault && (
+                        <button
+                          type="button"
+                          onClick={onRequestUnlockVault}
+                          className="px-3.5 py-2 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold hover:opacity-90 min-h-[38px]"
+                        >
+                          Unlock Vault
+                        </button>
+                      )}
+                      {hasVault && onDisableEncryption && !showDisableE2eeForm && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFeedback(null);
+                            if (!vaultDek) {
+                              onRequestUnlockVault?.();
+                              setFeedback({
+                                type: 'err',
+                                text: 'Unlock your vault first so your records migrate safely to Standard Cloud Sync.',
+                              });
+                              return;
+                            }
+                            setShowDisableE2eeForm(true);
+                          }}
+                          className="px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 text-xs font-semibold hover:opacity-90 min-h-[38px]"
+                        >
+                          Disable Encryption (Standard Cloud Sync)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {!hasVault && showEnableE2eeForm && onEnableEncryption && (
+                    <form
+                      onSubmit={handleEnableE2EE}
+                      className="rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] p-3.5 space-y-2.5"
+                    >
+                      <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] leading-relaxed">
+                        {hasLocalPassword
+                          ? 'Enter your current account password to seal your household ledger and generate a 26-character Recovery Key.'
+                          : 'Set a local login & vault password (minimum 8 characters) to generate your Recovery Key.'}
+                      </p>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="password"
+                          value={e2eePassphrase}
+                          onChange={(e) => setE2eePassphrase(e.target.value)}
+                          placeholder={
+                            hasLocalPassword
+                              ? 'Confirm your account password'
+                              : 'Create password (min 8 chars)'
+                          }
+                          className="flex-1 min-h-[40px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] px-3 py-2 text-sm"
+                        />
+                        <button
+                          type="submit"
+                          disabled={busy || e2eePassphrase.length < 8}
+                          className="px-4 py-2 rounded-xl bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold hover:opacity-90 disabled:opacity-50 min-h-[40px]"
+                        >
+                          {busy ? 'Encrypting...' : 'Activate Encrypted Vault'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowEnableE2eeForm(false)}
+                          className="px-3 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] text-xs font-semibold min-h-[40px]"
+                        >
+                          Cancel
                         </button>
                       </div>
-                    </div>
-                    {previewAttachment.mimeType.startsWith('image/') && (
-                      <img
-                        src={previewAttachment.url}
-                        alt="Decrypted encrypted attachment"
-                        className="max-h-56 rounded-lg object-contain border border-slate-200 bg-slate-50"
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
+                    </form>
+                  )}
 
-              {/* Change Password or Set Local Password */}
-              <form
-                onSubmit={handlePasswordChange}
-                className="p-4 rounded-xl border border-slate-200 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-[#1F5FCF]" />
-                    {hasLocalPassword ? 'Change Password' : 'Set Local Password (Optional)'}
-                  </h4>
-                  {!hasLocalPassword && (
-                    <span className="text-[11px] font-medium text-slate-500">
-                      Signed in with {session.auth_provider === 'phone' ? 'Phone SMS' : 'Google'}
-                    </span>
+                  {hasVault && showDisableE2eeForm && onDisableEncryption && (
+                    <form
+                      onSubmit={handleDisableE2EE}
+                      className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/30 p-3.5 space-y-2.5"
+                    >
+                      <p className="text-xs text-amber-950 dark:text-amber-200 leading-relaxed">
+                        We will sync your decrypted household records to Standard Cloud Sync first so zero data is lost, then remove your encrypted vault envelope.
+                      </p>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type={hasLocalPassword ? 'password' : 'text'}
+                          value={disableAuthInput}
+                          onChange={(e) => setDisableAuthInput(e.target.value)}
+                          placeholder={
+                            hasLocalPassword
+                              ? 'Confirm your password'
+                              : 'Type DISABLE to confirm'
+                          }
+                          className="flex-1 min-h-[40px] rounded-xl border border-amber-300 bg-white dark:bg-[#0A0A0A] px-3 py-2 text-sm"
+                        />
+                        <button
+                          type="submit"
+                          disabled={busy || !disableAuthInput}
+                          className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 min-h-[40px]"
+                        >
+                          {busy ? 'Migrating...' : 'Sync & Disable Encryption'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowDisableE2eeForm(false)}
+                          className="px-3 py-2 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] text-xs font-semibold min-h-[40px]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5E5E7] dark:border-[#2C2C2E]">
+                    <div className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] flex items-center gap-1.5">
+                      <Paperclip className="w-3.5 h-3.5" />
+                      <span>
+                        Private Encrypted Attachments ({encryptedFiles.length}) · Max 2 MB WebP
+                      </span>
+                    </div>
+                    <label
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] text-xs font-semibold text-[#141414] dark:text-white min-h-[36px] ${
+                        fileBusy || !vaultDek ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                      }`}
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{fileBusy ? 'Encrypting...' : 'Encrypt & Upload File'}</span>
+                      <input
+                        type="file"
+                        accept="image/*,.pdf,.txt"
+                        disabled={fileBusy || !vaultDek}
+                        onChange={handleUploadEncryptedAttachment}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+
+                  {encryptedFiles.length > 0 && (
+                    <div className="space-y-1.5">
+                      {encryptedFiles.map((f) => (
+                        <div
+                          key={f.file_id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-mono font-semibold text-[#141414] dark:text-white truncate">
+                              {f.file_id.slice(0, 12)}… · {f.mime_type}
+                            </p>
+                            <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums">
+                              {Math.max(1, Math.round(f.size_bytes / 1024))} KB encrypted
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={fileBusy || !vaultDek}
+                              onClick={() => handleOpenEncryptedAttachment(f)}
+                              className="px-2.5 py-1 rounded-lg border border-[#E5E5E7] dark:border-[#2C2C2E] text-[#141414] dark:text-white font-semibold disabled:opacity-50"
+                            >
+                              Decrypt
+                            </button>
+                            <button
+                              type="button"
+                              disabled={fileBusy}
+                              onClick={() => handleDeleteEncryptedAttachment(f.file_id)}
+                              className="p-1.5 rounded-lg text-[#7A7A7E] hover:text-[#D92B2B]"
+                              aria-label="Delete encrypted attachment"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {previewAttachment && (
+                    <div className="rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold">
+                          Decrypted locally
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={previewAttachment.url}
+                            download={`maze-file-${previewAttachment.fileId.slice(0, 8)}`}
+                            className="font-semibold hover:underline"
+                          >
+                            Save
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              URL.revokeObjectURL(previewAttachment.url);
+                              setPreviewAttachment(null);
+                            }}
+                            className="text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                      {previewAttachment.mimeType.startsWith('image/') && (
+                        <img
+                          src={previewAttachment.url}
+                          alt="Decrypted encrypted attachment"
+                          className="max-h-56 rounded-lg object-contain border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-black"
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
-                <div className={`grid grid-cols-1 ${hasLocalPassword ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
-                  {hasLocalPassword && (
-                    <input
-                      type="password"
-                      value={currPass}
-                      onChange={(e) => setCurrPass(e.target.value)}
-                      placeholder="Current password"
-                      className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  )}
-                  <input
-                    type="password"
-                    value={newPass}
-                    onChange={(e) => setNewPass(e.target.value)}
-                    placeholder="New password (min 8)"
-                    className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="password"
-                    value={newPass2}
-                    onChange={(e) => setNewPass2(e.target.value)}
-                    placeholder="Repeat new password"
-                    className="min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 min-h-[40px]"
-                  >
-                    {hasLocalPassword ? 'Save New Password' : 'Set Local Password'}
-                  </button>
-                </div>
-              </form>
+              </details>
 
               {/* Danger Zone */}
               <div className="p-4 rounded-xl border border-red-200 bg-red-50/40 space-y-3">
@@ -1246,13 +1285,13 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     onChange={(e) => setHelpQuery(e.target.value)}
                     placeholder="Search setup, GPS permissions, eTIMS, POS, or any business type..."
                     aria-label="Search User Documentation"
-                    className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white pl-9 pr-14 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1F5FCF]"
+                    className="w-full min-h-[40px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] pl-9 pr-14 py-2 text-xs text-[#141414] dark:text-white placeholder:text-[#7A7A7E] focus:outline-none focus:border-[#141414] dark:focus:border-white"
                   />
                   {helpQuery && (
                     <button
                       type="button"
                       onClick={() => setHelpQuery('')}
-                      className="absolute right-2.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                      className="absolute right-2.5 text-[11px] font-semibold text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
                     >
                       Clear
                     </button>
@@ -1279,8 +1318,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       }}
                       className={`px-2.5 py-2 rounded-xl text-xs font-semibold min-w-0 truncate text-center transition-colors ${
                         !helpQuery.trim() && helpSection === secKey
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                          : 'bg-[#F0F0F2] dark:bg-[#141414] text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white'
                       }`}
                     >
                       {label}
@@ -1297,24 +1336,24 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 helpSection === 'troubleshooting') && (
                 <div className="space-y-3">
                   {filteredGeneralDocs.map((sec) => (
-                    <div key={sec.id} className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
+                    <div key={sec.id} className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <h4 className="text-sm font-bold text-slate-900">{sec.title}</h4>
-                          <p className="text-xs text-slate-600 mt-0.5">{sec.summary}</p>
+                          <h4 className="text-sm font-bold text-[#141414] dark:text-white">{sec.title}</h4>
+                          <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] mt-0.5">{sec.summary}</p>
                         </div>
-                        <BookOpen className="w-4 h-4 text-[#1F5FCF] shrink-0 mt-0.5" />
+                        <BookOpen className="w-4 h-4 text-[#141414] dark:text-white shrink-0 mt-0.5" />
                       </div>
-                      <ul className="space-y-1.5 text-xs text-slate-700 list-disc pl-5 leading-relaxed">
+                      <ul className="space-y-1.5 text-xs text-[#141414] dark:text-[#E4E4E7] list-disc pl-5 leading-relaxed">
                         {sec.steps.map((step, i) => (
                           <li key={i}>{step}</li>
                         ))}
                       </ul>
                       {sec.tips && sec.tips.length > 0 && (
-                        <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600 space-y-1">
+                        <div className="rounded-xl bg-[#F0F0F2] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#2C2C2E] px-3 py-2 text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] space-y-1">
                           {sec.tips.map((tip, idx) => (
                             <p key={idx}>
-                              <strong>Tip:</strong> {tip}
+                              <strong className="text-[#141414] dark:text-white">Tip:</strong> {tip}
                             </p>
                           ))}
                         </div>
@@ -1326,13 +1365,13 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
               {/* Custom 21 Business Vertical Guides */}
               {(helpQuery.trim() || helpSection === 'verticals') && (
-                <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3">
+                <div className="p-4 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-[#0A0A0A] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h4 className="text-sm font-bold text-slate-900">
+                      <h4 className="text-sm font-bold text-[#141414] dark:text-white">
                         Custom Guide by Business Type ({BUSINESS_VERTICALS.length} Workspaces)
                       </h4>
-                      <p className="text-[11px] text-slate-600">
+                      <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA]">
                         Every business category opens tailored inventory fields, expense tracking, and POS workflows.
                       </p>
                     </div>
@@ -1362,7 +1401,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           `Maze_Business_${activeVerticalDoc.id.replace(/[^a-z0-9]+/gi, '_')}_Guide.pdf`
                         )
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#141414] border border-emerald-300 dark:border-emerald-800 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:opacity-85 whitespace-nowrap shrink-0"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Download {activeVerticalDoc.id} PDF
@@ -1381,8 +1420,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                               onClick={() => setSelectedVerticalDoc(v.id)}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                                 active
-                                  ? 'bg-[#2EAB48] text-white'
-                                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-emerald-50'
+                                  ? 'bg-[#22C55E] text-black'
+                                  : 'bg-white dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#2C2C2E] text-[#141414] dark:text-[#E4E4E7] hover:bg-[#F0F0F2] dark:hover:bg-[#1F1F22]'
                               }`}
                             >
                               {v.gridLabel}
@@ -1391,17 +1430,17 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         })}
                       </div>
 
-                      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs text-slate-700">
+                      <div className="rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] p-4 space-y-2.5 text-xs text-[#141414] dark:text-[#E4E4E7]">
                         <div>
-                          <p className="text-sm font-bold text-slate-900">
+                          <p className="text-sm font-bold text-[#141414] dark:text-white">
                             {activeVerticalDoc.id} — {activeVerticalDoc.title}
                           </p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
+                          <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] mt-0.5">
                             <strong>Ideal for:</strong> {activeVerticalDoc.idealFor}
                           </p>
                         </div>
                         <div>
-                          <p className="font-bold text-slate-800 mb-1">Inventory &amp; Data Fields:</p>
+                          <p className="font-bold text-[#141414] dark:text-white mb-1">Inventory &amp; Data Fields:</p>
                           <ul className="list-disc pl-5 space-y-1">
                             {activeVerticalDoc.inventorySetup.map((line, i) => (
                               <li key={i}>{line}</li>
@@ -1409,14 +1448,14 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           </ul>
                         </div>
                         <p>
-                          <strong className="text-slate-800">Purchases &amp; Expenses:</strong>{' '}
+                          <strong className="text-[#141414] dark:text-white">Purchases &amp; Expenses:</strong>{' '}
                           {activeVerticalDoc.purchasesAndExpenses}
                         </p>
                         <p>
-                          <strong className="text-slate-800">POS &amp; Operations:</strong>{' '}
+                          <strong className="text-[#141414] dark:text-white">POS &amp; Operations:</strong>{' '}
                           {activeVerticalDoc.posAndOperations}
                         </p>
-                        <p className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px]">
+                        <p className="rounded-lg bg-[#F0F0F2] dark:bg-black border border-[#E5E5E7] dark:border-[#2C2C2E] px-3 py-2 text-[11px]">
                           <strong>Tax &amp; eTIMS Note:</strong> {activeVerticalDoc.taxAndComplianceTip}
                         </p>
                       </div>
@@ -1426,12 +1465,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       {filteredVerticalDocs.map((doc) => (
                         <div
                           key={doc.id}
-                          className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1.5 text-xs text-slate-700"
+                          className="rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] p-3.5 space-y-1.5 text-xs text-[#141414] dark:text-[#E4E4E7]"
                         >
-                          <p className="font-bold text-slate-900">
+                          <p className="font-bold text-[#141414] dark:text-white">
                             {doc.id} — {doc.title}
                           </p>
-                          <p className="text-[11px] text-slate-500">{doc.idealFor}</p>
+                          <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA]">{doc.idealFor}</p>
                           <ul className="list-disc pl-5 space-y-0.5">
                             {doc.inventorySetup.map((line, i) => (
                               <li key={i}>{line}</li>
@@ -1453,7 +1492,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
               {helpQuery.trim() &&
                 filteredGeneralDocs.length === 0 &&
                 filteredVerticalDocs.length === 0 && (
-                  <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] bg-[#F0F0F2] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#2C2C2E] rounded-xl px-4 py-3">
                     No help topic matches &ldquo;{helpQuery.trim()}&rdquo;. Clear the search box or switch sections above.
                   </p>
                 )}
@@ -1461,9 +1500,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
               {/* Legal Policies, Setup Summary & EULA */}
               {(helpSection === 'legal' || helpSection === 'setup') && !helpQuery.trim() && (
                 <div className="space-y-3">
-                  <div className="p-4 rounded-xl border border-slate-200">
+                  <div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A]">
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <h4 className="text-sm font-bold text-slate-900">Quick Setup Summary</h4>
+                      <h4 className="text-sm font-bold text-[#141414] dark:text-white">Quick Setup Summary</h4>
                       <button
                         type="button"
                         onClick={() =>
@@ -1474,21 +1513,21 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                             'Maze_User_and_Setup_Guide.pdf'
                           )
                         }
-                        className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                        className="text-xs font-semibold text-[#141414] dark:text-white hover:underline"
                       >
                         Download PDF
                       </button>
                     </div>
-                    <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                    <p className="text-xs text-[#141414] dark:text-[#E4E4E7] whitespace-pre-wrap leading-relaxed">
                       {policies.setup_guide}
                     </p>
                   </div>
 
                   {helpSection === 'legal' && (
                     <>
-                      <div className="p-4 rounded-xl border border-slate-200">
+                      <div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A]">
                         <div className="flex items-center justify-between gap-2 mb-2">
-                          <h4 className="text-sm font-bold text-slate-900">
+                          <h4 className="text-sm font-bold text-[#141414] dark:text-white">
                             Privacy &amp; Advertising Policy
                           </h4>
                           <button
@@ -1507,21 +1546,21 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                                 'Maze_Privacy_Policy.pdf'
                               )
                             }
-                            className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                            className="text-xs font-semibold text-[#141414] dark:text-white hover:underline"
                           >
                             Download PDF
                           </button>
                         </div>
-                        <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                        <p className="text-xs text-[#141414] dark:text-[#E4E4E7] whitespace-pre-wrap leading-relaxed">
                           {policies.privacy_policy}
                           {'\n\n'}
                           {policies.ad_policy}
                         </p>
                       </div>
 
-                      <div className="p-4 rounded-xl border border-slate-200">
+                      <div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A]">
                         <div className="flex items-center justify-between gap-2 mb-2">
-                          <h4 className="text-sm font-bold text-slate-900">Terms of Service &amp; EULA</h4>
+                          <h4 className="text-sm font-bold text-[#141414] dark:text-white">Terms of Service &amp; EULA</h4>
                           <button
                             type="button"
                             onClick={() =>
@@ -1532,12 +1571,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                                 'Maze_Terms_of_Service.pdf'
                               )
                             }
-                            className="text-xs font-semibold text-[#1F5FCF] hover:underline"
+                            className="text-xs font-semibold text-[#141414] dark:text-white hover:underline"
                           >
                             Download PDF
                           </button>
                         </div>
-                        <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                        <p className="text-xs text-[#141414] dark:text-[#E4E4E7] whitespace-pre-wrap leading-relaxed">
                           {policies.terms_of_service}
                         </p>
                       </div>
@@ -1546,10 +1585,11 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               )}
 
-              <p className="text-[11px] text-slate-500 text-center">{COPYRIGHT_NOTICE}</p>
+              <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] text-center">{COPYRIGHT_NOTICE}</p>
             </div>
           )}
 
+          </div>
         </div>
       </div>
 

@@ -109,7 +109,7 @@ function formatChatDateChip(iso?: string): string {
   ) {
     return 'Yesterday';
   }
-  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 }
 
 function formatListTime(iso?: string): string {
@@ -145,12 +145,16 @@ function renderStatusTicks(opts: {
   delivered?: string | null;
   read?: string | null;
   compact?: boolean;
+  lightSurface?: boolean;
 }) {
-  const iconCls = opts.compact ? 'w-3.5 h-3.5' : 'w-3.5 h-3.5';
+  const iconCls = 'w-3.5 h-3.5';
+  const mutedTickCls = opts.lightSurface
+    ? 'text-[#7A7A7E] dark:text-[#A1A1AA]'
+    : 'text-white/70';
   if (opts.queued) {
     return (
       <span
-        className="inline-flex items-center gap-0.5 text-amber-300"
+        className="inline-flex items-center gap-0.5 text-amber-500"
         title="Waiting to send"
         aria-label="Waiting to send"
       >
@@ -162,7 +166,7 @@ function renderStatusTicks(opts: {
   if (opts.read) {
     return (
       <span
-        className="inline-flex items-center gap-0.5 text-[#38BDF8] drop-shadow-[0_0_5px_rgba(56,189,248,0.6)]"
+        className="inline-flex items-center gap-0.5 text-[#0EA5E9]"
         title="Read"
         aria-label="Read"
       >
@@ -174,7 +178,7 @@ function renderStatusTicks(opts: {
   if (opts.delivered) {
     return (
       <span
-        className="inline-flex items-center gap-0.5 text-slate-300/80"
+        className={`inline-flex items-center gap-0.5 ${mutedTickCls}`}
         title="Delivered"
         aria-label="Delivered"
       >
@@ -185,7 +189,7 @@ function renderStatusTicks(opts: {
   }
   return (
     <span
-      className="inline-flex items-center gap-0.5 text-slate-300/85"
+      className={`inline-flex items-center gap-0.5 ${mutedTickCls}`}
       title="Sent"
       aria-label="Sent"
     >
@@ -197,47 +201,17 @@ function renderStatusTicks(opts: {
 
 const CHAT_THEMES = {
   consumer: {
-    shellBg: '#090D16',
-    shadow: 'shadow-slate-950/75',
-    auraTop: 'radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(79,70,229,0.08) 55%, rgba(9,13,22,0) 75%)',
-    sidebarBg: '#0D1320',
-    headerBg: 'rgba(13, 19, 32, 0.92)',
-    activeRowBg: 'rgba(37, 99, 235, 0.18)',
-    activeRowBorder: 'rgba(56, 189, 248, 0.42)',
-    unreadPill: 'bg-[#38BDF8] text-slate-950',
-    unreadTime: 'text-[#38BDF8]',
-    accentText: 'text-sky-300',
-    accentSub: 'text-slate-300/75',
-    myBubbleBg: 'linear-gradient(135deg, #2563EB 0%, #4F46E5 100%)',
-    myBubbleBorder: '1px solid rgba(129, 140, 248, 0.30)',
-    otherBubbleBg: '#162033',
-    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.09)',
-    composerBg: '#11192A',
-    composerBorder: '1px solid rgba(148, 163, 184, 0.22)',
-    sendBtnBg: 'linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%)',
-    plusFabBg: 'linear-gradient(135deg, #38BDF8 0%, #2563EB 100%)',
+    unreadPill: 'bg-[#22C55E] text-white',
+    unreadTime: 'text-[#16A34A] dark:text-[#22C55E]',
+    accentText: 'text-[#141414] dark:text-white',
+    accentSub: 'text-[#7A7A7E] dark:text-[#B4B4BA]',
     badgeLabel: 'Maze Direct & Stores',
   },
   business: {
-    shellBg: '#0B141A',
-    shadow: 'shadow-emerald-950/75',
-    auraTop: 'radial-gradient(circle, rgba(37,211,102,0.16) 0%, rgba(5,150,105,0.06) 55%, rgba(11,20,26,0) 75%)',
-    sidebarBg: '#111B21',
-    headerBg: 'rgba(17, 27, 33, 0.94)',
-    activeRowBg: 'rgba(37, 211, 102, 0.14)',
-    activeRowBorder: 'rgba(37, 211, 102, 0.40)',
-    unreadPill: 'bg-[#25D366] text-[#052E16]',
-    unreadTime: 'text-[#25D366]',
-    accentText: 'text-emerald-300',
-    accentSub: 'text-slate-300/75',
-    myBubbleBg: '#005C4B',
-    myBubbleBorder: '1px solid rgba(37, 211, 102, 0.24)',
-    otherBubbleBg: '#202C33',
-    otherBubbleBorder: '1px solid rgba(255, 255, 255, 0.08)',
-    composerBg: '#202C33',
-    composerBorder: '1px solid rgba(255, 255, 255, 0.12)',
-    sendBtnBg: '#00A884',
-    plusFabBg: '#00A884',
+    unreadPill: 'bg-[#22C55E] text-white',
+    unreadTime: 'text-[#16A34A] dark:text-[#22C55E]',
+    accentText: 'text-[#15803D] dark:text-[#22C55E]',
+    accentSub: 'text-[#7A7A7E] dark:text-[#B4B4BA]',
     badgeLabel: 'Maze Business Inbox',
   },
 } as const;
@@ -722,44 +696,45 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const totalUnread = threads.reduce((acc, t) => acc + (t.unread || 0), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/72 backdrop-blur-md p-2 sm:p-4">
-      <div
-        className={`relative w-full max-w-4xl rounded-[26px] border border-white/15 shadow-2xl ${theme.shadow} flex flex-col md:grid md:grid-cols-[330px_1fr] md:grid-rows-[minmax(0,1fr)] h-[90vh] max-h-[760px] overflow-hidden text-white`}
-        style={{ background: theme.shellBg }}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Maze Messages"
-      >
-        {/* Subtle ambient atmospheric highlight */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[500px] h-[240px] rounded-full opacity-55 blur-3xl"
-          style={{ background: theme.auraTop }}
-        />
-
-        {/* LEFT PANE: WhatsApp-style Chats List View */}
+    <div
+      className="fixed inset-0 z-50 w-full h-full flex flex-col bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-white"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Maze Messages"
+    >
+      <div className="w-full h-full flex flex-col md:grid md:grid-cols-[360px_1fr] md:grid-rows-[minmax(0,1fr)] overflow-hidden">
+        {/* LEFT PANE: Minimalist Chats List */}
         <aside
-          className={`relative z-10 flex flex-col min-h-0 md:h-full md:min-h-0 overflow-hidden border-b md:border-b-0 md:border-r border-white/12 ${
+          className={`relative z-10 flex flex-col min-h-0 md:h-full overflow-hidden bg-white dark:bg-[#0A0A0A] border-b md:border-b-0 md:border-r border-[#E5E5E7] dark:border-[#262626] ${
             mobilePane === 'list' ? 'flex-1 md:flex-initial' : 'hidden md:flex'
           }`}
-          style={{ background: theme.sidebarBg }}
         >
           {/* List Header */}
-          <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2 border-b border-white/10 shrink-0">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
-                  Chats
-                </h3>
-                {totalUnread > 0 && (
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${theme.unreadPill}`}
-                  >
-                    {totalUnread}
-                  </span>
-                )}
+          <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Back to app"
+                className="p-2 -ml-1 rounded-full text-[#141414] dark:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base sm:text-lg font-bold tracking-tight text-[#141414] dark:text-white">
+                    Messages
+                  </h3>
+                  {totalUnread > 0 && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${theme.unreadPill}`}
+                    >
+                      {totalUnread}
+                    </span>
+                  )}
+                </div>
+                <p className={`text-[11px] ${theme.accentSub} truncate`}>{theme.badgeLabel}</p>
               </div>
-              <p className={`text-[11px] ${theme.accentSub} truncate`}>{theme.badgeLabel}</p>
             </div>
 
             <div className="flex items-center gap-1">
@@ -768,34 +743,38 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 onClick={onRefresh}
                 disabled={loading}
                 aria-label="Refresh chats"
-                className="p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
+                className="p-2 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
               >
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
               <button
                 type="button"
-                onClick={onClose}
-                aria-label="Close chat"
-                className="md:hidden p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
+                onClick={() => {
+                  setInboxMode((m) => (m === 'search' ? 'threads' : 'search'));
+                  setMobilePane('chat');
+                }}
+                title="Find User or Store"
+                aria-label="Start new chat"
+                className="p-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black min-h-[36px] min-w-[36px] flex items-center justify-center transition-opacity hover:opacity-90"
               >
-                <X className="w-5 h-5" />
+                <Plus className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Search Pill Bar + WhatsApp/IG Inbox Filter Chips */}
-          <div className="px-3 py-2.5 border-b border-white/10 shrink-0 space-y-2">
+          {/* Rounded Search Bar + Filter Tabs */}
+          <div className="px-4 py-2 border-b border-[#E5E5E7] dark:border-[#262626] shrink-0 space-y-2.5">
             <div className="relative">
-              <Search className="w-4 h-4 text-white/55 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#7A7A7E] dark:text-[#B4B4BA] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={listFilter}
                 onChange={(e) => setListFilter(e.target.value)}
-                placeholder="Search chats or announcements..."
-                className="w-full min-h-[38px] rounded-full border border-white/12 bg-white/[0.07] pl-10 pr-3.5 text-xs sm:text-sm text-white placeholder:text-white/50 focus:border-white/35 focus:outline-none"
+                placeholder="Search your chats here"
+                className="w-full min-h-[40px] rounded-full border border-transparent bg-[#F0F0F2] dark:bg-[#1C1C1E] pl-10 pr-3.5 text-xs sm:text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:border-[#141414] dark:focus:border-white focus:outline-none"
               />
             </div>
-            <div className="flex items-center gap-1.5" role="tablist" aria-label="Chat inbox filters">
+            <div className="flex items-center gap-1.5 pb-0.5" role="tablist" aria-label="Chat inbox filters">
               {([
                 { id: 'all', label: 'All' },
                 { id: 'unread', label: totalUnread > 0 ? `Unread (${totalUnread})` : 'Unread' },
@@ -811,8 +790,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     onClick={() => setInboxFilter(tab.id)}
                     className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors ${
                       active
-                        ? 'bg-white text-[#0F172A]'
-                        : 'bg-white/[0.07] text-white/75 hover:bg-white/[0.12] hover:text-white'
+                        ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                        : 'bg-[#F0F0F2] text-[#7A7A7E] hover:text-[#141414] dark:bg-[#1C1C1E] dark:text-[#B4B4BA] dark:hover:text-white'
                     }`}
                   >
                     {tab.label}
@@ -822,10 +801,10 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
             </div>
           </div>
 
-          {/* Scrollable Chats List */}
-          <div className="relative flex-1 overflow-y-auto px-2 py-2 space-y-1 pb-24">
+          {/* Hairline-Divided Chats List */}
+          <div className="relative flex-1 overflow-y-auto px-3 py-1 pb-20 divide-y divide-[#E5E5E7] dark:divide-[#262626]">
             {filteredThreads.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs text-white/65">
+              <div className="px-3 py-10 text-center text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">
                 {threads.length === 0
                   ? 'No conversations yet. Tap + to message a store or member.'
                   : 'No chats matched your filter.'}
@@ -860,18 +839,11 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     key={id}
                     type="button"
                     onClick={() => handleOpenThread(id)}
-                    className="w-full text-left px-3 py-2.5 rounded-[14px] flex items-center gap-3 transition-all border"
-                    style={
+                    className={`w-full text-left px-2.5 py-3 flex items-center gap-3 transition-colors rounded-xl ${
                       selected
-                        ? {
-                            background: theme.activeRowBg,
-                            borderColor: theme.activeRowBorder,
-                          }
-                        : {
-                            background: 'transparent',
-                            borderColor: 'transparent',
-                          }
-                    }
+                        ? 'bg-[#F0F0F2] dark:bg-[#1C1C1E]'
+                        : 'hover:bg-[#F8F8F8] dark:hover:bg-[#141414]'
+                    }`}
                   >
                     <StoreAvatar
                       icon={
@@ -889,16 +861,16 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-sm font-bold text-white truncate">{label}</span>
+                          <span className="text-sm font-bold text-[#141414] dark:text-white truncate">{label}</span>
                           {isAnn && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-cyan-400/20 border border-cyan-300/35 text-cyan-200 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white text-[9px] font-bold uppercase tracking-wide shrink-0">
                               Official
                             </span>
                           )}
                         </div>
                         <span
                           className={`text-[11px] shrink-0 tabular-nums ${
-                            t.unread > 0 ? `${theme.unreadTime} font-bold` : 'text-white/55'
+                            t.unread > 0 ? `${theme.unreadTime} font-bold` : 'text-[#7A7A7E] dark:text-[#B4B4BA]'
                           }`}
                         >
                           {formatListTime(t.last?.received || t.last?.created)}
@@ -913,17 +885,20 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                               delivered: t.last.delivered,
                               read: t.last.read,
                               compact: true,
+                              lightSurface: true,
                             })}
-                          <p className="text-xs text-white/70 truncate">{lastPreview}</p>
+                          <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                            {lastSentByMe ? `You: ${lastPreview}` : lastPreview}
+                          </p>
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
                           {isAnn && !isAdmin && (
-                            <Lock className="w-3 h-3 text-white/45" aria-label="Read only" />
+                            <Lock className="w-3 h-3 text-[#7A7A7E] dark:text-[#B4B4BA]" aria-label="Read only" />
                           )}
                           {t.unread > 0 && (
                             <span
-                              className={`min-w-[20px] h-5 px-1.5 rounded-full inline-flex items-center justify-center text-[10px] font-extrabold tabular-nums ${theme.unreadPill}`}
+                              className={`min-w-[20px] h-5 px-1.5 rounded-full inline-flex items-center justify-center text-[10px] font-bold tabular-nums ${theme.unreadPill}`}
                             >
                               {t.unread}
                             </span>
@@ -937,8 +912,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
             )}
           </div>
 
-          {/* Floating Energy Orb + New Chat (+) Stack (2nd photo layout inspo) */}
-          <div className="pointer-events-none absolute bottom-3.5 right-3.5 z-20 flex flex-col items-center gap-2.5">
+          {/* Compact Support Quick-Jump */}
+          <div className="pointer-events-none absolute bottom-3.5 right-3.5 z-20 flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -952,31 +927,18 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     (isAdmin ? ANNOUNCEMENTS_THREAD_ID : myUid)
                 );
               }}
-              title="Open Maze Support & Assistant"
+              title="Open Maze Support"
               aria-label="Open Maze Support"
-              className="pointer-events-auto p-0.5 rounded-full bg-black/80 border border-sky-400/35 backdrop-blur-md hover:scale-105 transition-transform shadow-lg"
+              className="pointer-events-auto p-1 rounded-full bg-white dark:bg-[#1C1C1E] border border-[#E5E5E7] dark:border-[#2C2C2E] hover:scale-105 transition-transform"
             >
               <EnergyOrb size="sm" active={sending || loading} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setInboxMode((m) => (m === 'search' ? 'threads' : 'search'));
-                setMobilePane('chat');
-              }}
-              title="Find User or Store"
-              aria-label="Start new chat"
-              className="pointer-events-auto w-12 h-12 rounded-2xl text-slate-950 font-bold flex items-center justify-center shadow-lg hover:scale-105 transition-transform"
-              style={{ background: theme.plusFabBg }}
-            >
-              <Plus className="w-5 h-5 stroke-[2.5]" />
             </button>
           </div>
         </aside>
 
-        {/* RIGHT PANE: Active Conversation + Directory Search */}
+        {/* RIGHT PANE: Full-Screen Conversation View */}
         <section
-          className={`relative z-10 flex flex-col min-h-0 md:h-full md:min-h-0 overflow-hidden flex-1 ${
+          className={`relative z-10 flex flex-col min-h-0 md:h-full overflow-hidden flex-1 bg-[#F8F8F8] dark:bg-black ${
             mobilePane === 'chat' ? 'flex' : 'hidden md:flex'
           }`}
           onDragOver={(e) => {
@@ -1001,23 +963,21 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           }}
         >
           {dragOverFeed && (
-            <div className="pointer-events-none absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-sky-300/80 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-center p-6">
-              <Paperclip className="w-8 h-8 text-sky-300" />
-              <p className="text-sm font-bold text-white">Drop photos, videos, audio or documents to stage</p>
-              <p className="text-xs text-white/70">Local browser preview only until cloud storage is enabled</p>
+            <div className="pointer-events-none absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-[#141414] dark:border-white bg-white/90 dark:bg-black/90 flex flex-col items-center justify-center gap-2 text-center p-6">
+              <Paperclip className="w-8 h-8 text-[#141414] dark:text-white" />
+              <p className="text-sm font-bold text-[#141414] dark:text-white">Drop photos, videos, audio or documents to stage</p>
+              <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">Local preview until sent</p>
             </div>
           )}
+
           {/* Conversation Header */}
-          <div
-            className="px-3.5 sm:px-5 py-3 border-b border-white/12 backdrop-blur-md flex items-center justify-between gap-2.5 shrink-0"
-            style={{ background: theme.headerBg }}
-          >
+          <div className="px-4 sm:px-6 py-3 border-b border-[#E5E5E7] dark:border-[#262626] bg-white dark:bg-[#0A0A0A] flex items-center justify-between gap-2.5 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobilePane('list')}
                 aria-label="Back to chats list"
-                className="md:hidden p-2 -ml-1 rounded-xl text-white/85 hover:text-white hover:bg-white/10 min-h-[38px] min-w-[38px] flex items-center justify-center"
+                className="md:hidden p-2 -ml-1 rounded-full text-[#141414] dark:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -1045,14 +1005,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                  <h3 className="text-sm sm:text-base font-bold text-[#141414] dark:text-white truncate">
                     {headerTitle}
                   </h3>
                   {activeThreadSummary?.role === 'vendor' && (
-                    <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <BadgeCheck className="w-4 h-4 text-[#22C55E] shrink-0" />
                   )}
                   {isAnnouncements && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-400/20 border border-cyan-300/35 text-cyan-200 text-[10px] font-bold shrink-0">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F0F0F2] dark:bg-[#1C1C1E] text-[#141414] dark:text-white text-[10px] font-bold shrink-0">
                       <Megaphone className="w-3 h-3" />
                       All Users
                     </span>
@@ -1066,10 +1026,10 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               <button
                 type="button"
                 onClick={() => setInboxMode((m) => (m === 'search' ? 'threads' : 'search'))}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold min-h-[36px] transition-all ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[36px] transition-colors ${
                   inboxMode === 'search'
-                    ? 'bg-white/22 border-white/45 text-white'
-                    : 'bg-white/[0.08] border-white/15 text-white/90 hover:bg-white/[0.15]'
+                    ? 'bg-[#141414] border-[#141414] text-white dark:bg-white dark:border-white dark:text-black'
+                    : 'bg-[#F0F0F2] border-[#E5E5E7] text-[#141414] hover:bg-[#E5E5E7] dark:bg-[#1C1C1E] dark:border-[#2C2C2E] dark:text-white'
                 }`}
               >
                 <UserPlus className="w-3.5 h-3.5" />
@@ -1081,7 +1041,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 onClick={onRefresh}
                 disabled={loading}
                 aria-label="Refresh chat"
-                className="hidden md:flex p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 min-h-[36px] min-w-[36px] items-center justify-center transition-colors"
+                className="hidden md:flex p-2 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[36px] min-w-[36px] items-center justify-center transition-colors"
               >
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -1089,7 +1049,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close chat"
-                className="p-2 rounded-xl text-white/80 hover:text-white hover:bg-white/10 min-h-[36px] min-w-[36px] flex items-center justify-center transition-colors"
+                className="p-2 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[36px] min-w-[36px] flex items-center justify-center transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1098,25 +1058,25 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
           {/* Find Visible Users & Stores Drawer */}
           {inboxMode === 'search' && (
-            <div className="relative z-10 p-4 border-b border-white/12 bg-slate-950/65 backdrop-blur-xl space-y-3 shrink-0">
+            <div className="relative z-10 p-4 border-b border-[#E5E5E7] dark:border-[#262626] bg-white dark:bg-[#0A0A0A] space-y-3 shrink-0">
               <div className="relative">
-                <Search className="w-4 h-4 text-white/65 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[#7A7A7E] dark:text-[#B4B4BA] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
-                  placeholder="Search visible usernames, shop names, or towns..."
-                  className="w-full min-h-[42px] rounded-2xl border border-white/20 bg-white/10 pl-10 pr-3.5 text-sm text-white placeholder:text-white/55 focus:border-white/50 focus:outline-none"
+                  placeholder="Search usernames, shop names, or towns..."
+                  className="w-full min-h-[42px] rounded-full border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#1C1C1E] pl-10 pr-3.5 text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:border-[#141414] dark:focus:border-white focus:outline-none"
                 />
               </div>
               <p className={`text-[11px] ${theme.accentSub}`}>
-                Privacy Opt-In (Kenya DPA 2019): Only members &amp; stores that enabled &ldquo;Visible in Message Search&rdquo; appear here.
+                Only members &amp; stores that turned on Visibility appear here.
               </p>
-              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
                 {searchingUsers ? (
-                  <p className="text-xs text-white/70 py-2">Searching stores and members...</p>
+                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] py-2">Searching stores and members...</p>
                 ) : foundUsers.length === 0 ? (
-                  <p className="text-xs text-white/70 py-2">
+                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] py-2">
                     No visible users or stores matched your search.
                   </p>
                 ) : (
@@ -1125,7 +1085,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                       key={u.uid}
                       type="button"
                       onClick={() => handleOpenThread(canonicalPeerThreadId(myUid, u.uid))}
-                      className="w-full text-left px-3 py-2.5 rounded-2xl bg-white/[0.08] border border-white/15 hover:bg-white/[0.15] hover:border-white/35 flex items-center justify-between gap-2.5 transition-all"
+                      className="w-full text-left px-3 py-2.5 rounded-2xl bg-[#F8F8F8] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#2C2C2E] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center justify-between gap-2.5 transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <StoreAvatar
@@ -1136,23 +1096,23 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           role={u.role}
                         />
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                          <p className="text-xs font-bold text-[#141414] dark:text-white truncate flex items-center gap-1.5">
                             <span>{u.shop_name || u.username}</span>
                             {u.role === 'vendor' && (
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[10px]">
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-[#15803D] dark:text-[#22C55E] text-[10px]">
                                 <Store className="w-2.5 h-2.5" />
                                 Store
                               </span>
                             )}
                           </p>
-                          <p className="text-[11px] text-white/65 truncate">
+                          <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
                             @{u.username}
                             {u.town ? ` · ${u.town}` : ''}
                             {u.county ? ` (${u.county})` : ''}
                           </p>
                         </div>
                       </div>
-                      <span className={`text-[11px] font-semibold ${theme.accentText} shrink-0`}>
+                      <span className="text-[11px] font-semibold text-[#141414] dark:text-white shrink-0">
                         Message →
                       </span>
                     </button>
@@ -1162,8 +1122,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
             </div>
           )}
 
-          {/* Messages Feed (WhatsApp Doodle Wallpaper + IG DM Greeting + Date Separator Chips) */}
-          <div className="maze-chat-doodle relative z-10 flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3">
+          {/* Messages Feed */}
+          <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-3 bg-[#F8F8F8] dark:bg-black">
             {combined.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8">
                 {isPeerThread ? (
@@ -1187,21 +1147,21 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                   />
                 )}
 
-                <h4 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                <h4 className="text-xl sm:text-2xl font-bold tracking-tight text-[#141414] dark:text-white">
                   {isAnnouncements
                     ? 'Official Maze Announcements'
                     : isPeerThread
                       ? headerTitle
                       : 'How can I help you today?'}
                 </h4>
-                <p className="text-xs sm:text-sm text-white/75 mt-2 max-w-sm leading-relaxed">
+                <p className="text-xs sm:text-sm text-[#7A7A7E] dark:text-[#B4B4BA] mt-2 max-w-sm leading-relaxed">
                   {isAnnouncements
                     ? isAdmin
-                      ? 'Broadcast updates, promos, or system alerts below. Every consumer and business user on Maze receives them here.'
-                      : 'Important updates, maintenance alerts, and official news from Maze Admin will appear right here.'
+                      ? 'Broadcast updates, promos, or system alerts below.'
+                      : 'Important updates and official notices from Maze Admin appear here.'
                     : isPeerThread && !activeThreadSummary
                       ? 'Send your message below to start the direct chat with this vendor or member.'
-                      : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting with multiple stores & members.`}
+                      : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting.`}
                 </p>
 
                 {!isAnnouncements && (
@@ -1217,7 +1177,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           setDraft(prompt);
                           composerInputRef.current?.focus();
                         }}
-                        className="px-3 py-1.5 rounded-full border border-white/18 bg-white/[0.08] hover:bg-white/[0.15] text-[11px] font-medium text-white/90 transition-colors"
+                        className="px-3.5 py-1.5 rounded-full border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] text-[11px] font-semibold text-[#141414] dark:text-white transition-colors"
                       >
                         {prompt}
                       </button>
@@ -1237,19 +1197,19 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                   return (
                     <React.Fragment key={msg.id}>
                       {showDateChip && (
-                        <div className="flex justify-center my-2">
-                          <span className="px-3 py-1 rounded-full bg-black/45 border border-white/10 text-[11px] font-medium text-white/75">
+                        <div className="flex justify-center my-3">
+                          <span className="px-3 py-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#262626] text-[11px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]">
                             {formatChatDateChip(msgIso)}
                           </span>
                         </div>
                       )}
-                      <div className="mx-auto max-w-md rounded-2xl border border-amber-300/35 bg-amber-500/15 backdrop-blur-md px-4 py-3 text-xs text-amber-50">
-                        <div className="flex items-center gap-1.5 font-semibold text-amber-300 mb-1">
+                      <div className="mx-auto max-w-md rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-950 dark:text-amber-100">
+                        <div className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300 mb-1">
                           <ShieldAlert className="w-3.5 h-3.5" />
                           Moderation Notice
                         </div>
                         <p className="leading-relaxed whitespace-pre-wrap">{msg.body}</p>
-                        <p className="mt-1.5 text-[11px] text-amber-200/75 font-mono">
+                        <p className="mt-1.5 text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] font-mono">
                           {formatMessageTime(msgIso)}
                         </p>
                       </div>
@@ -1286,14 +1246,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 return (
                   <React.Fragment key={msg.id}>
                     {showDateChip && (
-                      <div className="flex justify-center my-2">
-                        <span className="px-3 py-1 rounded-full bg-black/45 border border-white/10 text-[11px] font-medium text-white/75">
+                      <div className="flex justify-center my-3">
+                        <span className="px-3 py-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#262626] text-[11px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]">
                           {formatChatDateChip(msgIso)}
                         </span>
                       </div>
                     )}
                     <div
-                      className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
+                      className={`flex items-end gap-2.5 ${mine ? 'justify-end' : 'justify-start'}`}
                     >
                       {!mine && (
                         <StoreAvatar
@@ -1302,64 +1262,57 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           size="sm"
                           verified={incomingRole === 'vendor' || isAnnouncements || (!isPeerThread && !isAdmin)}
                           role={incomingRole}
-                          className="mb-0.5"
+                          className="mb-4"
                         />
                       )}
-                      <div
-                        className={`max-w-[80%] rounded-[16px] px-3.5 py-2 text-sm shadow-sm ${
-                          mine ? 'text-white rounded-tr-[4px]' : 'text-white rounded-tl-[4px]'
-                        }`}
-                        style={
-                          mine
-                            ? {
-                                background: theme.myBubbleBg,
-                                border: theme.myBubbleBorder,
+                      <div className={`max-w-[78%] flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                        <div
+                          className={`rounded-2xl px-4 py-2.5 text-sm ${
+                            mine
+                              ? 'bg-[#141414] text-white dark:bg-[#262626] dark:text-white rounded-br-sm'
+                              : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-white border border-[#E5E5E7] dark:border-[#262626] rounded-bl-sm'
+                          }`}
+                        >
+                          {!mine && (
+                            <p className={`text-[11px] font-bold ${theme.accentText} mb-0.5 flex items-center gap-1`}>
+                              <span>{incomingDisplayName}</span>
+                              {incomingRole === 'vendor' && (
+                                <BadgeCheck className="w-3 h-3 text-[#22C55E] shrink-0" />
+                              )}
+                              {isAnnouncements && (
+                                <span className="px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10 text-[9px] font-bold">
+                                  ADMIN
+                                </span>
+                              )}
+                            </p>
+                          )}
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <ChatMediaBubble
+                              attachments={msg.attachments}
+                              appMode={appMode}
+                              onRemoveLocalMessage={
+                                msg.localOnly
+                                  ? () => handleRemoveLocalMessage(activeThreadId, msg.id)
+                                  : undefined
                               }
-                            : {
-                                background: theme.otherBubbleBg,
-                                border: theme.otherBubbleBorder,
+                              onRetryAttachment={
+                                msg.localOnly
+                                  ? (attId) => void handleRetryLocalAttachment(activeThreadId, msg.id, attId)
+                                  : undefined
                               }
-                        }
-                      >
-                        {!mine && (
-                          <p className={`text-[11px] font-bold ${theme.accentText} mb-0.5 flex items-center gap-1`}>
-                            <span>{incomingDisplayName}</span>
-                            {incomingRole === 'vendor' && (
-                              <BadgeCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-                            )}
-                            {isAnnouncements && (
-                              <span className="px-1.5 py-0.2 rounded bg-cyan-400/20 text-cyan-200 text-[9px] font-bold">
-                                ADMIN
-                              </span>
-                            )}
-                          </p>
-                        )}
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <ChatMediaBubble
-                            attachments={msg.attachments}
-                            appMode={appMode}
-                            onRemoveLocalMessage={
-                              msg.localOnly
-                                ? () => handleRemoveLocalMessage(activeThreadId, msg.id)
-                                : undefined
-                            }
-                            onRetryAttachment={
-                              msg.localOnly
-                                ? (attId) => void handleRetryLocalAttachment(activeThreadId, msg.id, attId)
-                                : undefined
-                            }
-                          />
-                        )}
-                        {msg.body && (
-                          <p className="whitespace-pre-wrap leading-relaxed text-white">{msg.body}</p>
-                        )}
-                        <div className="mt-1 flex items-center justify-end gap-1.5 text-[10.5px] text-white/70">
+                            />
+                          )}
+                          {msg.body && (
+                            <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
+                          )}
+                        </div>
+                        <div className="mt-1 px-1 flex items-center gap-1.5 text-[10.5px] text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums">
                           <span>{formatMessageTime(msg.created || msg.received)}</span>
                           {mine &&
                             (msg.localOnly ? (
                               <span
-                                className="inline-flex items-center gap-1 text-amber-200"
-                                title="Local browser preview only — not delivered to recipient"
+                                className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300"
+                                title="Local browser preview only"
                               >
                                 <HardDrive className="w-3 h-3" />
                                 <span>Local only</span>
@@ -1369,6 +1322,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                                 queued: msg.queued,
                                 delivered: msg.delivered,
                                 read: msg.read,
+                                compact: true,
+                                lightSurface: true,
                               })
                             ))}
                         </div>
@@ -1383,15 +1338,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
           {/* Composer OR Admin-Only Notice for Announcements */}
           {isReadOnlyChannel ? (
-            <div className="relative z-10 p-3.5 sm:p-4 border-t border-white/12 bg-slate-950/35 backdrop-blur-md shrink-0">
-              <div className="flex items-center justify-center gap-2 rounded-full border border-white/18 bg-white/[0.07] px-4 py-2.5 text-xs text-white/80">
-                <Lock className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            <div className="relative z-10 p-3.5 sm:p-4 border-t border-[#E5E5E7] dark:border-[#262626] bg-white dark:bg-[#0A0A0A] shrink-0">
+              <div className="flex items-center justify-center gap-2 rounded-full border border-[#E5E5E7] dark:border-[#262626] bg-[#F0F0F2] dark:bg-[#141414] px-4 py-2.5 text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>Only Maze Admin can send messages in this announcements channel.</span>
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="relative z-10 p-3 sm:p-4 shrink-0 space-y-2">
-              {/* Hidden File Inputs */}
+            <form onSubmit={handleSubmit} className="relative z-10 px-4 py-3 border-t border-[#E5E5E7] dark:border-[#262626] bg-white dark:bg-[#0A0A0A] shrink-0 space-y-2">
               <input
                 ref={mediaInputRef}
                 type="file"
@@ -1432,14 +1386,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               {sendError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-red-400/40 bg-red-500/20 px-3 py-2 text-xs text-red-100 flex items-center justify-between gap-2"
+                  className="rounded-xl border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs text-[#D92B2B] dark:text-red-200 flex items-center justify-between gap-2"
                 >
                   <span>{sendError}</span>
                   <button
                     type="button"
                     onClick={() => setSendError(null)}
                     aria-label="Dismiss error"
-                    className="p-0.5 rounded hover:bg-white/10 shrink-0"
+                    className="p-0.5 rounded shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1449,17 +1403,17 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               {mediaNotice && (
                 <div
                   role="status"
-                  className="rounded-xl border border-amber-300/35 bg-amber-500/18 px-3 py-2 text-xs text-amber-50 flex items-start justify-between gap-2"
+                  className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-100 flex items-start justify-between gap-2"
                 >
                   <div className="flex items-start gap-2 min-w-0">
-                    <HardDrive className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                    <HardDrive className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
                     <span className="leading-snug">{mediaNotice}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setMediaNotice(null)}
                     aria-label="Dismiss notice"
-                    className="p-0.5 rounded hover:bg-white/10 shrink-0"
+                    className="p-0.5 rounded shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1482,34 +1436,74 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                   onSendVoiceNote={handleSendVoiceNote}
                 />
               ) : (
-                <div
-                  className="relative flex items-center gap-1.5 sm:gap-2 rounded-full px-2 sm:px-3 py-1.5 shadow-lg shadow-slate-950/50"
-                  style={{
-                    background: theme.composerBg,
-                    backdropFilter: 'blur(16px)',
-                    WebkitBackdropFilter: 'blur(16px)',
-                    border: theme.composerBorder,
-                    boxShadow:
-                      'inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 8px 24px rgba(15, 23, 42, 0.45)',
-                  }}
-                >
-                  {/* Attachment Picker Trigger & WhatsApp-style Popover */}
+                <div className="flex items-center gap-2">
+                  {/* Rounded Pill Input Container matching screenshot */}
+                  <div className="flex-1 flex items-center gap-1.5 rounded-full bg-[#F0F0F2] dark:bg-[#1C1C1E] border border-[#E5E5E7] dark:border-[#2C2C2E] px-2.5 py-1">
+                    {draft.trim() || stagedEntries.length > 0 ? (
+                      <button
+                        type="submit"
+                        disabled={sending || uploadingMedia || (isAdmin && !activeThreadId)}
+                        aria-label="Send message"
+                        className="w-8 h-8 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black flex items-center justify-center shrink-0 transition-opacity hover:opacity-90 disabled:opacity-45"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => composerInputRef.current?.focus()}
+                        aria-label="Compose message"
+                        className="w-8 h-8 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] flex items-center justify-center shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    <input
+                      ref={composerInputRef}
+                      type="text"
+                      value={draft}
+                      onChange={(e) => {
+                        setDraft(e.target.value);
+                        if (sendError) setSendError(null);
+                      }}
+                      onPaste={(e) => {
+                        const files = e.clipboardData?.files;
+                        if (files && files.length > 0) {
+                          e.preventDefault();
+                          handleStageSelectedFiles(files);
+                        }
+                      }}
+                      maxLength={1000}
+                      disabled={isAdmin && !activeThreadId}
+                      placeholder={
+                        stagedEntries.length > 0
+                          ? 'Add a caption (optional)...'
+                          : isAnnouncements
+                            ? 'Broadcast an official Maze announcement...'
+                            : 'Start typing here...'
+                      }
+                      className="flex-1 min-w-0 min-h-[38px] bg-transparent px-1.5 text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:outline-none disabled:opacity-50"
+                    />
+                  </div>
+
+                  {/* + Attachment & Voice Note Action Trigger */}
                   <div ref={attachMenuWrapRef} className="relative shrink-0">
                     <button
                       type="button"
                       onClick={() => setAttachMenuOpen((o) => !o)}
                       disabled={uploadingMedia || (isAdmin && !activeThreadId)}
-                      aria-label="Attach media or document"
+                      aria-label="More message actions"
                       aria-expanded={attachMenuOpen}
-                      title="Attach photo, video, audio or document"
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full text-white/85 hover:text-white hover:bg-white/12 flex items-center justify-center transition-colors disabled:opacity-45"
+                      title="Attach photo, video, document or record voice note"
+                      className="w-10 h-10 rounded-full bg-[#F0F0F2] dark:bg-[#1C1C1E] border border-[#E5E5E7] dark:border-[#2C2C2E] text-[#141414] dark:text-white hover:opacity-85 flex items-center justify-center transition-colors disabled:opacity-45"
                     >
-                      <Paperclip className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                      <Plus className="w-5 h-5" />
                     </button>
 
                     {attachMenuOpen && (
                       <div
-                        className="absolute bottom-12 left-0 z-30 w-60 rounded-2xl border border-white/18 bg-slate-950/95 backdrop-blur-xl p-1.5 shadow-2xl space-y-1"
+                        className="absolute bottom-12 right-0 z-30 w-60 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] p-1.5 shadow-xl space-y-1"
                         role="menu"
                         aria-label="Attachment options"
                       >
@@ -1520,14 +1514,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             setAttachMenuOpen(false);
                             mediaInputRef.current?.click();
                           }}
-                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[#141414] dark:text-white transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
                             <ImageIcon className="w-4 h-4" />
                           </span>
                           <div>
                             <p className="font-semibold">Photos &amp; Videos</p>
-                            <p className="text-[10px] text-white/60">JPG, PNG, WEBP, GIF, MP4, WEBM</p>
+                            <p className="text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">JPG, PNG, WEBP, MP4</p>
                           </div>
                         </button>
 
@@ -1538,14 +1532,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             setAttachMenuOpen(false);
                             audioInputRef.current?.click();
                           }}
-                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[#141414] dark:text-white transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
                             <Music className="w-4 h-4" />
                           </span>
                           <div>
                             <p className="font-semibold">Audio File</p>
-                            <p className="text-[10px] text-white/60">MP3, M4A, OGG, WAV, AAC</p>
+                            <p className="text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">MP3, M4A, OGG, WAV</p>
                           </div>
                         </button>
 
@@ -1556,84 +1550,38 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             setAttachMenuOpen(false);
                             docInputRef.current?.click();
                           }}
-                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 flex items-center gap-2.5 text-xs text-white transition-colors"
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[#141414] dark:text-white transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/35 text-amber-200 flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
                             <FileText className="w-4 h-4" />
                           </span>
                           <div>
                             <p className="font-semibold">Document</p>
-                            <p className="text-[10px] text-white/60">PDF, DOCX, XLSX, CSV</p>
+                            <p className="text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">PDF, DOCX, XLSX, CSV</p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            setSendError(null);
+                            setRecordingVoice(true);
+                          }}
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[#141414] dark:text-white transition-colors"
+                        >
+                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
+                            <Mic className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <p className="font-semibold">Record Voice Note</p>
+                            <p className="text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">Hold &amp; preview audio</p>
                           </div>
                         </button>
                       </div>
                     )}
                   </div>
-
-                  <input
-                    ref={composerInputRef}
-                    type="text"
-                    value={draft}
-                    onChange={(e) => {
-                      setDraft(e.target.value);
-                      if (sendError) setSendError(null);
-                    }}
-                    onPaste={(e) => {
-                      const files = e.clipboardData?.files;
-                      if (files && files.length > 0) {
-                        e.preventDefault();
-                        handleStageSelectedFiles(files);
-                      }
-                    }}
-                    maxLength={1000}
-                    disabled={isAdmin && !activeThreadId}
-                    placeholder={
-                      stagedEntries.length > 0
-                        ? 'Add a caption (optional)...'
-                        : isAnnouncements
-                          ? 'Broadcast an official Maze announcement to all users...'
-                          : 'Write a message...'
-                    }
-                    className="flex-1 min-w-0 min-h-[42px] bg-transparent px-1.5 sm:px-2.5 text-sm text-white placeholder:text-white/60 focus:outline-none disabled:opacity-50"
-                  />
-
-                  {draft.trim() || stagedEntries.length > 0 ? (
-                    <button
-                      type="submit"
-                      disabled={sending || uploadingMedia || (isAdmin && !activeThreadId)}
-                      className="min-h-[40px] px-3.5 sm:px-4 rounded-full text-white text-xs sm:text-sm font-semibold disabled:opacity-45 inline-flex items-center gap-1.5 shrink-0 transition-all shadow-sm"
-                      style={{ background: theme.sendBtnBg }}
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>
-                        {uploadingMedia
-                          ? 'Preparing...'
-                          : sending
-                            ? 'Sending...'
-                            : stagedEntries.length > 0
-                              ? 'Preview Send'
-                              : isAnnouncements
-                                ? 'Broadcast'
-                                : 'Send'}
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSendError(null);
-                        setAttachMenuOpen(false);
-                        setRecordingVoice(true);
-                      }}
-                      disabled={sending || uploadingMedia || (isAdmin && !activeThreadId)}
-                      aria-label="Record voice note"
-                      title="Record voice note"
-                      className="w-10 h-10 rounded-full text-white flex items-center justify-center shrink-0 transition-all shadow-sm hover:scale-105 disabled:opacity-45"
-                      style={{ background: theme.sendBtnBg }}
-                    >
-                      <Mic className="w-4 h-4" />
-                    </button>
-                  )}
                 </div>
               )}
             </form>

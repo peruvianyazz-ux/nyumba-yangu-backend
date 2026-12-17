@@ -9,7 +9,7 @@ export interface MazeUiPreferences {
 }
 
 const STORAGE_KEY = 'maze_ui_preferences_v1';
-const DEFAULT_PREFERENCES: MazeUiPreferences = { theme: 'system', language: 'en' };
+const DEFAULT_PREFERENCES: MazeUiPreferences = { theme: 'light', language: 'en' };
 const listeners = new Set<() => void>();
 let cachedPreferences: MazeUiPreferences | null = null;
 let mediaQuery: MediaQueryList | null = null;

@@ -295,15 +295,13 @@ export const AboutThisNumberDrawer: React.FC<AboutThisNumberDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
-      onClick={onClose}
+      className="fixed inset-0 z-50 w-full h-full flex flex-col bg-[#F8F8F8] dark:bg-black"
       role="dialog"
       aria-modal="true"
       aria-label="About this number"
     >
       <div
-        className="flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-slate-200 bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-4xl mx-auto flex-col overflow-hidden border-x border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A]"
       >
         {/* Top bar */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">

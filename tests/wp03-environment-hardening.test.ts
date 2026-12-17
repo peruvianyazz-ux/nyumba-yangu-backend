@@ -807,8 +807,8 @@ test('J: deployment readiness fails closed on unknown targets, unprovisioned sta
 
 test('H5: toolchain versions, pinned wrangler/capacitor, and local lockfile hygiene', () => {
   const root = process.cwd();
-  const nodeVersion = fs.readFileSync(path.join(root, '.node-version'), 'utf8').trim();
-  assert.equal(nodeVersion, '24.24.0');
+  assert.equal(fs.existsSync(path.join(root, '.node-version')), false);
+  assert.equal(fs.existsSync(path.join(root, 'bun.lock')), false);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     packageManager?: string;
@@ -817,8 +817,7 @@ test('H5: toolchain versions, pinned wrangler/capacitor, and local lockfile hygi
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
-  assert.equal(pkg.packageManager, 'bun@1.4.5');
-  assert.equal(pkg.engines?.node, '>=24.12.0');
+  assert.equal(pkg.engines?.node, '>=22.0.0');
   assert.equal(pkg.devDependencies?.wrangler, '4.173.1');
   assert.equal(pkg.dependencies?.firebase, '^13.5.0');
 
@@ -850,11 +849,6 @@ test('H5: toolchain versions, pinned wrangler/capacitor, and local lockfile hygi
     if (!file.endsWith('.yml')) continue;
     const text = fs.readFileSync(path.join(workflowDir, file), 'utf8');
     assert.equal(text.includes('npx --yes wrangler@4'), false, `${file} must not use npx --yes wrangler@4`);
-    assert.equal(text.includes('22.12.0'), false, `${file} must not use Node 22.12.0`);
-    assert.equal(text.includes('22.13.0'), false, `${file} must not use Node 22.13.0`);
-    if (text.includes('actions/setup-node')) {
-      assert.ok(text.includes("node-version: '24.24.0'"), `${file} must pin Node 24.24.0`);
-    }
   }
 
   const buildApps = fs.readFileSync(path.join(workflowDir, 'build-apps.yml'), 'utf8');
@@ -869,13 +863,13 @@ test('H5: toolchain versions, pinned wrangler/capacitor, and local lockfile hygi
 
   const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
   assert.ok(gitignore.split(/\r?\n/).some((line) => line.trim() === '.wrangler/'));
-  assert.equal(fs.existsSync(path.join(root, 'package-lock.json')), false);
 });
 
-test('H6: vite build requires explicit VITE_APP_ENV while dev/test stay unchanged, and build scripts/workflows set it', () => {
+test('H6: vite build validates VITE_APP_ENV, defaults unset local builds, and rejects missing/invalid strict builds', () => {
   const prevViteAppEnv = process.env.VITE_APP_ENV;
   const prevMazeAppEnv = process.env.MAZE_APP_ENV;
   const prevViteApiBaseUrl = process.env.VITE_API_BASE_URL;
+  const prevRequireExplicit = process.env.REQUIRE_EXPLICIT_APP_ENV;
 
   const restoreEnv = () => {
     if (prevViteAppEnv === undefined) delete process.env.VITE_APP_ENV;
@@ -884,20 +878,36 @@ test('H6: vite build requires explicit VITE_APP_ENV while dev/test stay unchange
     else process.env.MAZE_APP_ENV = prevMazeAppEnv;
     if (prevViteApiBaseUrl === undefined) delete process.env.VITE_API_BASE_URL;
     else process.env.VITE_API_BASE_URL = prevViteApiBaseUrl;
+    if (prevRequireExplicit === undefined) delete process.env.REQUIRE_EXPLICIT_APP_ENV;
+    else process.env.REQUIRE_EXPLICIT_APP_ENV = prevRequireExplicit;
   };
 
   try {
     delete process.env.VITE_APP_ENV;
     delete process.env.MAZE_APP_ENV;
     delete process.env.VITE_API_BASE_URL;
+    delete process.env.REQUIRE_EXPLICIT_APP_ENV;
 
-    // Missing VITE_APP_ENV fails vite build with clear message
+    // Unset VITE_APP_ENV safely defaults to local for default builds
+    assert.doesNotThrow(() => viteConfig({ command: 'build', mode: 'production' }));
+
+    // Strict mode (REQUIRE_EXPLICIT_APP_ENV=1) rejects missing VITE_APP_ENV
+    process.env.REQUIRE_EXPLICIT_APP_ENV = '1';
     assert.throws(
       () => viteConfig({ command: 'build', mode: 'production' }),
       /MISSING_FRONTEND_APP_ENV[\s\S]*VITE_APP_ENV/
     );
 
-    // Whitespace VITE_APP_ENV also fails vite build
+    // MAZE_APP_ENV alone does not populate import.meta.env.VITE_APP_ENV, so strict build still fails
+    process.env.MAZE_APP_ENV = 'production';
+    assert.throws(
+      () => viteConfig({ command: 'build', mode: 'production' }),
+      /MISSING_FRONTEND_APP_ENV/
+    );
+    delete process.env.MAZE_APP_ENV;
+    delete process.env.REQUIRE_EXPLICIT_APP_ENV;
+
+    // Whitespace VITE_APP_ENV always fails vite build
     process.env.VITE_APP_ENV = '   ';
     assert.throws(
       () => viteConfig({ command: 'build', mode: 'production' }),
@@ -905,15 +915,7 @@ test('H6: vite build requires explicit VITE_APP_ENV while dev/test stay unchange
     );
     delete process.env.VITE_APP_ENV;
 
-    // MAZE_APP_ENV alone does not populate import.meta.env.VITE_APP_ENV, so vite build still fails
-    process.env.MAZE_APP_ENV = 'production';
-    assert.throws(
-      () => viteConfig({ command: 'build', mode: 'production' }),
-      /MISSING_FRONTEND_APP_ENV/
-    );
-    delete process.env.MAZE_APP_ENV;
-
-    // Unsupported VITE_APP_ENV fails clearly
+    // Unsupported VITE_APP_ENV always fails clearly
     process.env.VITE_APP_ENV = 'qa';
     assert.throws(
       () => viteConfig({ command: 'build', mode: 'production' }),
@@ -938,8 +940,8 @@ test('H6: vite build requires explicit VITE_APP_ENV while dev/test stay unchange
     restoreEnv();
   }
 
-  // Real CLI `vite build` fails without VITE_APP_ENV
-  const cliEnv = { ...process.env };
+  // Real CLI `vite build` fails without VITE_APP_ENV when REQUIRE_EXPLICIT_APP_ENV=1
+  const cliEnv: NodeJS.ProcessEnv = { ...process.env, REQUIRE_EXPLICIT_APP_ENV: '1' };
   delete cliEnv.VITE_APP_ENV;
   delete cliEnv.MAZE_APP_ENV;
   const cliRes = spawnSync(

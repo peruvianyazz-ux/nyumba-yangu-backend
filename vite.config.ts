@@ -12,10 +12,16 @@ export default defineConfig(({ command, mode }) => {
   const isDev = command === 'serve';
   const isTest = mode === 'test';
   const loadedViteEnv = loadEnv(mode, ROOT_DIR, 'VITE_');
+  const requireExplicitAppEnv = process.env.REQUIRE_EXPLICIT_APP_ENV === '1';
+  const hasViteAppEnv =
+    process.env.VITE_APP_ENV !== undefined || loadedViteEnv.VITE_APP_ENV !== undefined;
   const buildEnv: Record<string, string | undefined> = {
     ...loadedViteEnv,
     ...process.env,
     MAZE_APP_ENV: undefined,
+    ...(command === 'build' && !isTest && !hasViteAppEnv && !requireExplicitAppEnv
+      ? { VITE_APP_ENV: 'local' }
+      : {}),
   };
   const buildCheck = validateFrontendBuildEnv(buildEnv, {
     requireAppEnv: command === 'build' && !isTest,

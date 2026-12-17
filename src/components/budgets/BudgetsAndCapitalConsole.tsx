@@ -1275,10 +1275,10 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
           )}
 
           {showPostModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="fixed inset-0 z-50 w-full h-full flex flex-col overflow-y-auto bg-[#F8F8F8] dark:bg-black p-4 sm:p-8">
               <form
                 onSubmit={handlePostBudgetJournal}
-                className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 space-y-3 text-xs"
+                className="w-full max-w-2xl mx-auto my-auto rounded-2xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 sm:p-6 space-y-3 text-xs"
               >
                 <div className="flex items-center justify-between">
                   <h4 className="font-bold text-sm text-slate-900">

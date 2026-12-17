@@ -1292,10 +1292,10 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
 
       {/* Note Disclosure Modal */}
       {editingNote && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8">
           <form
             onSubmit={handleSaveNote}
-            className="bg-white rounded-xl border border-slate-200 max-w-lg w-full p-5 space-y-3"
+            className="bg-white dark:bg-[#0A0A0A] rounded-2xl border border-slate-200 dark:border-neutral-800 max-w-2xl mx-auto my-auto w-full p-5 sm:p-6 space-y-3"
           >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
@@ -1346,8 +1346,8 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
 
       {/* Journal Drill-Down Modal */}
       {drillCtx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-4xl w-full max-h-[85vh] flex flex-col">
+        <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col">
+          <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-5xl mx-auto w-full flex-1 flex flex-col">
             <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-3">
               <div>
                 <h4 className="text-sm font-bold text-slate-900">
