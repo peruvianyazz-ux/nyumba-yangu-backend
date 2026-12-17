@@ -52,9 +52,9 @@ async function call(env: TestEnv, token: string, method: 'GET' | 'POST', path: s
 const source = readFileSync('worker/modules/costAccounting/routes.ts', 'utf8');
 const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
 
-function route(path: string): string {
+function route(path: string, method: 'get' | 'post' = 'post'): string {
   const marker = `router.`;
-  const routeStart = source.lastIndexOf(`'/api/v2/cost-accounting/${path}'`);
+  const routeStart = source.indexOf(`router.${method}('/api/v2/cost-accounting/${path}'`);
   assert.notEqual(routeStart, -1, `missing route ${path}`);
   const start = source.lastIndexOf(marker, routeStart);
   const next = source.indexOf('\n    router.', routeStart);
@@ -130,7 +130,7 @@ test('Cost Accounting route policies retain gateway authorization for all 17 rou
 });
 
 test('Cost Accounting branch-owned read endpoints do not return other branches data', () => {
-  const jobs = route('jobs');
+  const jobs = route('jobs', 'get');
   assert.match(source, /cost_jobs WHERE business_id = \?[\s\S]*?AND branch_id = \?/);
   assert.match(source, /cost_job_entries[\s\S]*?AND branch_id = \?/);
   assert.match(source, /abc_activity_pools[\s\S]*?AND branch_id = \?/);
@@ -167,7 +167,7 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
 
     const jobs = await call(env, token, 'GET', '/api/v2/cost-accounting/jobs', undefined, staffId);
     assert.equal(jobs.status, 200);
-    assert.deepEqual((jobs.data.jobs as Array<{ id: string }>).map((x) => x.id), ['job_branch_a']);
+    assert.deepEqual((jobs.data.jobs as Array<{ job: { id: string } }>).map((x) => x.job.id), ['job_branch_a']);
 
     const abc = await call(env, token, 'GET', '/api/v2/cost-accounting/abc?period_ym=2026-12', undefined, staffId);
     assert.equal(abc.status, 200);
