@@ -56,6 +56,8 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [preferences] = useMazeUiPreferences();
   const t = copy[preferences.language];
   const results = useMemo(
@@ -66,12 +68,16 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
   useEffect(() => {
     if (!open) return;
     const previousOverflow = document.body.style.overflow;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.style.overflow = 'hidden';
     setQuery('');
     setActiveIndex(0);
     inputRef.current?.focus();
     return () => {
       document.body.style.overflow = previousOverflow;
+      previousFocusRef.current?.focus({ preventScroll: true });
+      previousFocusRef.current = null;
     };
   }, [open]);
 
@@ -82,10 +88,7 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
   if (!open) return null;
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose();
-    } else if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActiveIndex((current) => results.length ? (current + 1) % results.length : 0);
     } else if (event.key === 'ArrowUp') {
@@ -97,6 +100,32 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
     }
   };
 
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+    );
+    if (!focusable?.length) {
+      event.preventDefault();
+      inputRef.current?.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-[100] flex items-start justify-center bg-[#0F172A]/35 px-3 pt-[12vh] sm:px-6"
@@ -105,6 +134,8 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
       }}
     >
       <section
+        ref={dialogRef}
+        onKeyDown={handleDialogKeyDown}
         role="dialog"
         aria-modal="true"
         aria-labelledby="maze-global-search-title"
