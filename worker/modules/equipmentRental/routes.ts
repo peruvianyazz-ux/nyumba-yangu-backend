@@ -1740,13 +1740,14 @@ export const equipmentRentalModule: WorkerModule = {
           .prepare(
             `UPDATE rental_equipment
              SET status = ?, current_meter_reading = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           )
           .bind(
             nextEqStatus,
             Math.max(eq.current_meter_reading, checkoutMeter),
             nowIso,
             businessId,
+            branchId,
             eq.id
           )
       );
