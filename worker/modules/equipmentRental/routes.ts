@@ -2280,6 +2280,7 @@ export const equipmentRentalModule: WorkerModule = {
           created_by: actorUid,
         });
         if (settledRes.journal) {
+          requirePermission(ctx, 'ledger.post', branchId);
           settledRes.journal.source_type = 'RENTAL_CONSUMABLE_SALE';
           const posted = await buildJournalStatementsForBusiness(
             env.DB,
@@ -2530,14 +2531,7 @@ export const equipmentRentalModule: WorkerModule = {
         settlement_method: settlementMethod,
         created_by: actorUid,
       });
-      if (
-        settlement.deposit_applied_minor > 0 ||
-        settlement.deposit_refunded_minor > 0 ||
-        feeSplit.taxableMinor > 0 ||
-        feeSplit.taxMinor > 0
-      ) {
-        requirePermission(ctx, 'ledger.post', branchId);
-      }
+      if (settlement.journal) requirePermission(ctx, 'ledger.post', branchId);
 
       const statements: D1Statement[] = [];
       let settlementJournalId: string | null = null;
