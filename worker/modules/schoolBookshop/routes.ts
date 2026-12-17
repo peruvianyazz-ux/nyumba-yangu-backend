@@ -896,7 +896,7 @@ export const schoolBookshopModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const updated: IsbnCatalogueRecord = {
         ...current,
-        branch_id: branchId,
+        branch_id: current.branch_id,
         academic_level: body.academic_level ? normalizeAcademicLevel(body.academic_level) : current.academic_level,
         cbc_grade: cleanText(body.cbc_grade, 60) || current.cbc_grade,
         edition: cleanText(body.edition, 80) || current.edition,
@@ -1091,6 +1091,18 @@ export const schoolBookshopModule: WorkerModule = {
       const nowIso = new Date().toISOString();
 
       const itemsRaw = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+      await Promise.all(itemsRaw.slice(0, 80).map(async (item) => {
+        const stationeryId = cleanText(item.stationery_item_id, 64);
+        const isbnEntryId = cleanText(item.isbn_entry_id, 64);
+        if (stationeryId) await assertBookshopStationeryInBranch(env.DB, businessId, branchId, stationeryId);
+        if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
+      }));
+      const codeOwner = await env.DB.prepare(
+        'SELECT id, branch_id FROM bookshop_course_catalogues WHERE business_id = ? AND catalogue_code = ? LIMIT 1'
+      ).bind(businessId, code).first<{ id: string; branch_id: string }>();
+      if (codeOwner && codeOwner.id !== id) {
+        throw new GuardError(409, 'COURSE_CODE_CONFLICT', 'Catalogue code is already in use by another course catalogue.');
+      }
       const stmts: D1Statement[] = [
         env.DB
           .prepare(
@@ -1824,6 +1836,13 @@ export const schoolBookshopModule: WorkerModule = {
         as_of_date: quoteDate,
       });
 
+      const catalogueId = cleanText(body.catalogue_id, 64);
+      if (catalogueId) {
+        const catalogue = await env.DB.prepare(
+          'SELECT id FROM bookshop_course_catalogues WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, catalogueId).first<{ id: string }>();
+        if (!catalogue) throw new GuardError(404, 'COURSE_CATALOGUE_NOT_FOUND', 'Course catalogue not found in this branch.');
+      }
       const normalizedInputLines = rawLines.slice(0, 120).map((l) => ({
         item_kind: (String(l.item_kind) === 'STATIONERY' ? 'STATIONERY' : 'ISBN_BOOK') as 'ISBN_BOOK' | 'STATIONERY',
         isbn_entry_id: cleanText(l.isbn_entry_id, 64),
@@ -1837,6 +1856,18 @@ export const schoolBookshopModule: WorkerModule = {
         tax_exempt: l.tax_exempt === true,
         is_consignment: l.is_consignment === true || Number(l.is_consignment || 0) === 1,
         consignment_batch_id: cleanText(l.consignment_batch_id, 64),
+      }));
+
+      await Promise.all(normalizedInputLines.map(async (line) => {
+        if (line.stationery_item_id) await assertBookshopStationeryInBranch(env.DB, businessId, branchId, line.stationery_item_id);
+        if (line.isbn_entry_id) await assertBookshopIsbnExists(env.DB, businessId, line.isbn_entry_id);
+        if (line.consignment_batch_id) {
+          const batch = await assertBookshopConsignmentInBranch(env.DB, businessId, branchId, line.consignment_batch_id);
+          if (line.isbn_entry_id && batch.isbn_entry_id && line.isbn_entry_id !== batch.isbn_entry_id) {
+            throw new GuardError(409, 'CONSIGNMENT_ISBN_MISMATCH', 'Consignment batch does not match the selected ISBN entry.');
+          }
+          if (!line.is_consignment) throw new GuardError(400, 'CONSIGNMENT_FLAG_REQUIRED', 'Consignment batch lines must be marked as consignment.');
+        }
       }));
 
       const discountMinor = Math.max(0, Math.round(Number(body.discount_minor || 0)));
@@ -1898,7 +1929,7 @@ export const schoolBookshopModule: WorkerModule = {
         contact_person: cleanText(body.contact_person, 100),
         contact_phone: cleanText(body.contact_phone, 40),
         school_kra_pin: cleanText(body.school_kra_pin, 24),
-        catalogue_id: cleanText(body.catalogue_id, 64),
+        catalogue_id: catalogueId,
         academic_term: cleanText(body.academic_term, 40) || 'Term 1',
         academic_year: cleanText(body.academic_year, 16) || String(new Date().getFullYear()),
         status,
@@ -2184,6 +2215,15 @@ export const schoolBookshopModule: WorkerModule = {
             .bind(businessId, String(l.id))
         );
       }
+
+      await Promise.all(lines.map(async (line) => {
+        const stationeryId = line.stationery_item_id ? String(line.stationery_item_id) : '';
+        const isbnEntryId = line.isbn_entry_id ? String(line.isbn_entry_id) : '';
+        const consignmentBatchId = line.consignment_batch_id ? String(line.consignment_batch_id) : '';
+        if (stationeryId) await assertBookshopStationeryInBranch(env.DB, businessId, order.branch_id, stationeryId);
+        if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
+        if (consignmentBatchId) await assertBookshopConsignmentInBranch(env.DB, businessId, order.branch_id, consignmentBatchId);
+      }));
 
       const finalMethod = parsePaymentMethod(body.final_payment_method, order.payment_method || 'credit');
 
