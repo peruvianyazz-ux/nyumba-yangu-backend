@@ -1303,6 +1303,12 @@ export const priceIntelligenceModule: WorkerModule = {
       const user = await requireSessionUser(request, env);
       const body = await readJsonBody(request);
       const canonicalId = cleanText(body.canonical_id, 96);
+      if (canonicalId) {
+        const canonical = await env.DB.prepare('SELECT id FROM canonical_catalog WHERE id = ? LIMIT 1')
+          .bind(canonicalId)
+          .first<{ id: string }>();
+        if (!canonical) throw new GuardError(404, 'CANONICAL_NOT_FOUND', 'Canonical product does not exist.');
+      }
       const nowIso = new Date().toISOString();
       const res = await runPriceAlertEvaluation(env, {
         canonicalId,
