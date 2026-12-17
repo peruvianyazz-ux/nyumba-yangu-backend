@@ -429,10 +429,21 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
     corrective_action: 'Branch B fridge checked and quarantined affected stock',
   }, { idemKey: 'pharmacy-branch-b-cold-chain-ack' });
   assert.equal(branchBColdChainAck.status, 200);
+  const branchBStatusRestore = await apiCall(env, 'tok_pharm_a', 'POST',
+    '/api/v2/pharmacy/batches/' + branchBBatch.id + '/status?branch_id=branch_b',
+    { status: 'ACTIVE' },
+    { idemKey: 'pharmacy-branch-b-batch-status' });
+  assert.equal(branchBStatusRestore.status, 200);
+  const branchBWriteoff = await apiCall(env, 'tok_pharm_a', 'POST',
+    '/api/v2/pharmacy/batches/' + branchBBatch.id + '/writeoff?branch_id=branch_b',
+    { qty: 1, reason_code: 'DAMAGED' },
+    { idemKey: 'pharmacy-branch-b-batch-writeoff' });
+  assert.equal(branchBWriteoff.status, 201);
   const branchBBatchAfterExcursion = sqlite.prepare(
     'SELECT status FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ?'
   ).get(branchBBatch.id, 'biz_pharm_a', 'branch_b') as { status: string };
-  assert.equal(branchBBatchAfterExcursion.status, 'QUARANTINED');
+  assert.equal(branchBBatchAfterExcursion.status, 'ACTIVE');
+  assert.equal((branchBWriteoff.json.writeoff as { qty: number }).qty, 1);
   const mainBatchAfterBranchBExcursion = sqlite.prepare(
     'SELECT status FROM pharmacy_batches WHERE id = ? AND business_id = ? AND branch_id = ?'
   ).get(batCtrl.id, 'biz_pharm_a', 'main') as { status: string };
@@ -477,6 +488,18 @@ test('Pharmacy E2E: empty interaction table + CSV import, FEFO enforcement, R2 p
   }, { idemKey: 'pharmacy-branch-b-otc-batch' });
   assert.equal(branchBOtcBatch.status, 201);
   const branchBOtcBatchId = (branchBOtcBatch.json.batch as { id: string }).id;
+  const branchBPreview = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/dispense/preview?branch_id=branch_b', {
+    patient_id: 'patient_branch_b',
+    items: [{ medicine_id: medOtc.id, qty: 1 }],
+  });
+  assert.equal(branchBPreview.status, 200);
+  const previewAllocations = branchBPreview.json.allocations as Array<{ slices: Array<{ batch_id: string }> }>;
+  assert.equal(previewAllocations[0].slices[0].batch_id, branchBOtcBatchId);
+  const foreignPatientPreview = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/dispense/preview?branch_id=main', {
+    patient_id: 'patient_branch_b',
+    items: [{ medicine_id: medOtc.id, qty: 1 }],
+  });
+  assert.equal(foreignPatientPreview.status, 404);
   const branchBDispense = await apiCall(env, 'tok_pharm_a', 'POST', '/api/v2/pharmacy/dispense?branch_id=branch_b', {
     patient_id: 'patient_branch_b',
     payment_method: 'cash',
