@@ -293,7 +293,20 @@ test('Events ERP route source keeps resource checks ahead of replay and branch-f
   ];
   for (const route of expected) {
     assert.ok(policies.includes(`"${route}"`), `missing gateway policy: ${route}`);
+    const policyLine = policies.split('\\n').find((line) => line.includes(`"${route}"`));
+    assert.ok(policyLine?.includes('"branchScope":"none"'), `branch scope must be resolved by the resource handler: ${route}`);
     assert.ok(source.includes(route.slice(route.indexOf('/api/v2/'))), `missing handler: ${route}`);
+    if (route.startsWith('POST ')) {
+      const routePath = route.slice(route.indexOf('/api/v2/'));
+      const start = source.indexOf(`router.post('${routePath}'`);
+      const next = source.indexOf('\\n    router.', start + 20);
+      const handler = source.slice(start, next < 0 ? source.length : next);
+      const resourceCheck = handler.indexOf('assertEventsResourceBranch');
+      const replayCheck = handler.indexOf('checkIdempotencyReplay');
+      assert.ok(resourceCheck >= 0 && replayCheck > resourceCheck, `resource validation must precede replay: ${route}`);
+      assert.ok(handler.includes('scopeEventsIdempotencyKey(branchId,'), `idempotency must be branch and operation scoped: ${route}`);
+      assert.match(handler, /requirePermission\\(ctx, [^;]+, branchId\\)/, `branch permission must be enforced in handler: ${route}`);
+    }
   }
   assert.ok(policies.includes('"GET /api/v2/events-erp/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"none"}'));
   assert.equal(source.split('scopeEventsIdempotencyKey(branchId,').length - 1, 18);
