@@ -498,10 +498,75 @@ html[data-maze-theme="dark"] .border-slate-300 {
   border-color: var(--maze-border) !important;
 }
 
+html[data-maze-theme="dark"] .bg-gray-50,
+html[data-maze-theme="dark"] .bg-gray-100 {
+  background-color: var(--maze-surface-muted) !important;
+}
+
+html[data-maze-theme="dark"] .bg-gray-200,
+html[data-maze-theme="dark"] .bg-gray-300 {
+  background-color: #374151 !important;
+}
+
+html[data-maze-theme="dark"] .text-gray-900,
+html[data-maze-theme="dark"] .text-gray-800,
+html[data-maze-theme="dark"] .text-gray-700 {
+  color: var(--maze-text) !important;
+}
+
+html[data-maze-theme="dark"] .text-gray-600,
+html[data-maze-theme="dark"] .text-gray-500 {
+  color: var(--maze-text-muted) !important;
+}
+
+html[data-maze-theme="dark"] .border-gray-100,
+html[data-maze-theme="dark"] .border-gray-200,
+html[data-maze-theme="dark"] .border-gray-300 {
+  border-color: var(--maze-border) !important;
+}
+
 html[data-maze-theme="dark"] input,
 html[data-maze-theme="dark"] select,
 html[data-maze-theme="dark"] textarea {
   color: var(--maze-text);
   background-color: var(--maze-surface-muted);
   border-color: var(--maze-border);
+}
+
+/* Consistent pointer/focus tooltips for compact icon-only actions. */
+.maze-tooltip-trigger {
+  position: relative;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .maze-tooltip-trigger[data-maze-tooltip]::after {
+    content: attr(data-maze-tooltip);
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 8px);
+    z-index: 120;
+    max-width: min(240px, 90vw);
+    padding: 6px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    background: #111827;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+    white-space: normal;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translate(-50%, 3px);
+    transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+  }
+
+  .maze-tooltip-trigger[data-maze-tooltip]:hover::after,
+  .maze-tooltip-trigger[data-maze-tooltip]:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+  }
 }
