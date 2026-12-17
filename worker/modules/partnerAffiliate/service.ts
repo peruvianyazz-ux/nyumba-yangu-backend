@@ -1552,10 +1552,11 @@ export async function reversePartnerConversionRecord(opts: {
     throw new GuardError(400, 'NOTHING_TO_REVERSE', 'Remaining commission to reverse is 0.');
   }
 
+  const reversalKeySuffix = (await sha256HexString(opts.idempotencyKey)).slice(0, 16);
   const journalData =
     existing.accrual_journal_id
       ? buildPartnerReversalJournalData({
-          journalId: `j_prev_${existing.id}_${opts.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 16)}`,
+          journalId: `j_prev_${existing.id}_${reversalKeySuffix}`,
           businessId,
           branchId,
           legalEntityId: opts.legalEntityId,
