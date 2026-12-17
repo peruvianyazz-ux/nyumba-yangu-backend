@@ -948,18 +948,11 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/cpe/:id/assign', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust');
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
-        const scopedIdem = `isp_cpe_assign_${ctx.params.id}:${idemKey}`;
-
-        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
-        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
-
-        await ensureIspCoaAndPolicySeeds(ctx.env.DB, businessId);
-
         const subscriberId = cleanText(body.subscriber_id, 80);
         if (!subscriberId) {
           throw new GuardError(400, 'MISSING_SUBSCRIBER', 'subscriber_id is required.');
@@ -967,19 +960,29 @@ export const ispModule: WorkerModule = {
 
         const [cpe, sub] = await Promise.all([
           ctx.env.DB.prepare(
-            `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? LIMIT 1`
+            `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1`
           )
             .bind(businessId, ctx.params.id)
             .first<IspCpeRecord>(),
           ctx.env.DB.prepare(
-            `SELECT id, account_no, full_name FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
+            `SELECT id, branch_id, account_no, full_name FROM isp_subscribers WHERE business_id = ? AND id = ? LIMIT 1`
           )
             .bind(businessId, subscriberId)
-            .first<{ id: string; account_no: string; full_name: string }>(),
+            .first<{ id: string; branch_id: string; account_no: string; full_name: string }>(),
         ]);
 
         if (!cpe) throw new GuardError(404, 'CPE_NOT_FOUND', 'CPE serial item not found.');
         if (!sub) throw new GuardError(404, 'SUBSCRIBER_NOT_FOUND', 'Subscriber not found.');
+        const cpeBranchId = resolveBranchId(auth, cpe.branch_id);
+        const subscriberBranchId = resolveBranchId(auth, sub.branch_id);
+        if (cpeBranchId !== branchId || subscriberBranchId !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'CPE and subscriber must belong to the selected branch.');
+        }
+        const scopedIdem = scopeIspIdempotencyKey(`cpe-assign:${cpe.id}`, branchId, idemKey);
+        const replay = await checkIdempotencyReplay(ctx.env.DB, businessId, scopedIdem);
+        if (replay) return jsonResponse({ ...replay, idempotent_replay: true }, 200);
+
+        await ensureIspCoaAndPolicySeeds(ctx.env.DB, businessId);
         if (cpe.status !== 'IN_STOCK') {
           throw new GuardError(
             409,
@@ -1052,7 +1055,7 @@ export const ispModule: WorkerModule = {
         const updated = await ctx.env.DB.prepare(
           `SELECT * FROM isp_cpe_inventory WHERE business_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, cpe.id)
+          .bind(businessId, cpe.id, branchId)
           .first<IspCpeRecord>();
 
         const respBody = { ok: true, cpe: updated, journal_id: journalId };
