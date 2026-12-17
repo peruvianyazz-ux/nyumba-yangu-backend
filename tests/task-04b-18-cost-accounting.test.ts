@@ -38,6 +38,9 @@ function seedCostAccounting(sqlite: DatabaseSync, businessId: string) {
     sqlite.prepare(`INSERT INTO abc_activity_pools (id, business_id, branch_id, code, name, driver_name, period_ym, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Hours', '2026-12', 'seed', ?, ?)`).run(`pool_${branchId}`, businessId, branchId, `POOL-${branchId}`, `Pool ${branchId}`, now, now);
     sqlite.prepare(`INSERT INTO standard_cost_cards (id, business_id, branch_id, sku_id, sku_name, effective_from, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '2026-12-01', 'seed', ?, ?)`).run(`card_${branchId}`, businessId, branchId, `sku_${branchId}`, `SKU ${branchId}`, now, now);
   }
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO abc_allocations (id, business_id, branch_id, pool_id, target_type, target_id, target_name, period_ym, idempotency_key, created_by, created_at) VALUES ('alloc_branch_b', ?, 'branch_b', 'pool_branch_b', 'JOB', 'job_branch_b', 'Job branch_b', '2026-12', 'seed-alloc-b', 'seed', ?)`).run(businessId, now);
+  sqlite.prepare(`INSERT INTO standard_cost_variances (id, business_id, branch_id, card_id, sku_id, period_ym, idempotency_key, created_by, created_at) VALUES ('var_branch_b', ?, 'branch_b', 'card_branch_b', 'sku_branch_b', '2026-12', 'seed-var-b', 'seed', ?)`).run(businessId, now);
 }
 
 async function call(env: TestEnv, token: string, method: 'GET' | 'POST', path: string, body?: Record<string, unknown>, staffId?: string) {
@@ -186,10 +189,12 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
     const abc = await call(env, token, 'GET', '/api/v2/cost-accounting/abc?period_ym=2026-12', undefined, staffId);
     assert.equal(abc.status, 200);
     assert.deepEqual((abc.data.pools as Array<{ id: string }>).map((x) => x.id), ['pool_branch_a']);
+    assert.deepEqual(abc.data.allocations, []);
 
     const standard = await call(env, token, 'GET', '/api/v2/cost-accounting/standard-costs?period_ym=2026-12', undefined, staffId);
     assert.equal(standard.status, 200);
     assert.deepEqual((standard.data.cards as Array<{ id: string }>).map((x) => x.id), ['card_branch_a']);
+    assert.deepEqual(standard.data.variances, []);
 
     const meta = await call(env, token, 'GET', '/api/v2/cost-accounting/meta', undefined, staffId);
     assert.equal(meta.status, 403);
