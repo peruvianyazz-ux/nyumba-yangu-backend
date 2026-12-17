@@ -189,8 +189,10 @@ test('Cost Accounting denies cross-branch parent resources and filters branch-ow
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_jobs WHERE business_id = ?').get(businessId) as { n: number }).n, 2);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_job_entries WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM cost_centre_allocations WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM abc_allocations WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM standard_cost_variances WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM abc_allocations WHERE business_id = ?').get(businessId) as { n: number }).n, 1);
+    assert.equal((sqlite.prepare('SELECT branch_id FROM abc_allocations WHERE business_id = ?').get(businessId) as { branch_id: string }).branch_id, 'branch_b');
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM standard_cost_variances WHERE business_id = ?').get(businessId) as { n: number }).n, 1);
+    assert.equal((sqlite.prepare('SELECT branch_id FROM standard_cost_variances WHERE business_id = ?').get(businessId) as { branch_id: string }).branch_id, 'branch_b');
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM journal_entries WHERE business_id = ?').get(businessId) as { n: number }).n, 0);
 
     const jobs = await call(env, token, 'GET', '/api/v2/cost-accounting/jobs', undefined, staffId);
