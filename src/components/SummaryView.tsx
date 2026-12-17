@@ -23,7 +23,6 @@ import {
 import type { HouseholdData, MarketPriceEntry, SponsoredAd, VendorListing } from '../shared/types.ts';
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
-import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 
 interface SummaryViewProps {
   data: HouseholdData;
@@ -74,48 +73,17 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Spend Analytics & Statements Hero */}
-      <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[172px] flex items-center">
-        <img
-          src={CONSUMER_GALLERY_BANNERS.boutiqueBags}
-          alt="Household spending summary and A4 statement overview"
-          className="absolute inset-0 w-full h-full object-cover object-center"
-          referrerPolicy="no-referrer"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45"
-        />
-        <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="max-w-xl">
-            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
-              Spend Analytics &amp; Statements
-            </p>
-            <h2 className="mt-1 text-xl sm:text-2xl font-bold text-white tracking-tight">
-              Monthly Spend: {formatMoney(summary.month_spent)}
-            </h2>
-            <p className="mt-1 text-xs sm:text-sm text-white/85 tabular-nums">
-              All-time {formatMoney(summary.total_spent)} · {summary.purchases} purchases ·{' '}
-              {summary.subscriptions_paid_count} paid renewals
-            </p>
+      {/* Compact spend summary and export actions */}
+      <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-3 sm:p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#64748B]">Spend Analytics &amp; Statements</p>
+            <h2 className="mt-1 text-base sm:text-lg font-semibold text-[#111827] tracking-tight">Monthly Spend: {formatMoney(summary.month_spent)}</h2>
+            <p className="mt-1 text-xs text-[#64748B] tabular-nums">All-time {formatMoney(summary.total_spent)} · {summary.purchases} purchases · {summary.subscriptions_paid_count} paid renewals</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleExportPdf}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-xs font-bold min-h-[42px] shadow-md transition-colors whitespace-nowrap"
-            >
-              <FileDown className="w-4 h-4" />
-              Download A4 PDF
-            </button>
-            <button
-              type="button"
-              onClick={handlePrintPdf}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-900 text-xs font-bold min-h-[42px] shadow-sm transition-colors whitespace-nowrap"
-            >
-              <Printer className="w-4 h-4 text-[#1F5FCF]" />
-              Print / Android PDF
-            </button>
+            <button type="button" onClick={handleExportPdf} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-xs font-semibold min-h-[38px] whitespace-nowrap"><FileDown className="w-4 h-4" />Download A4 PDF</button>
+            <button type="button" onClick={handlePrintPdf} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#334155] text-xs font-semibold min-h-[38px] whitespace-nowrap"><Printer className="w-4 h-4 text-[#1F5FCF]" />Print / Android PDF</button>
           </div>
         </div>
       </div>

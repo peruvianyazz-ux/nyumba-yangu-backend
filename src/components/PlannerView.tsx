@@ -59,7 +59,6 @@ import { EventsSection } from './EventsSection.tsx';
 import { HouseholdProjectPlansWorkspace } from './planner/HouseholdProjectPlansWorkspace.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
 import { ProductPhotoField, ProductThumbnail, resolveProductThumbnailUrl } from './ProductThumbnail.tsx';
-import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 
 type PlannerTab = 'projects' | 'all' | 'items' | 'trips' | 'suggestions' | 'plans' | 'events';
 type ShareChoice = 'private' | 'username' | 'anonymous';
@@ -770,64 +769,24 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const showEventsTab = tab === 'events';
   return (
     <div className="space-y-4">
-      {/* Shopping Trips & Errands Hero */}
-      <div className="relative rounded-3xl overflow-hidden shadow-md min-h-[188px] flex items-center">
-        <img
-          src={CONSUMER_GALLERY_BANNERS.luxuryShoppingBags}
-          alt="Shopping trips, errands and planned household purchases"
-          className="absolute inset-0 w-full h-full object-cover object-center"
-          referrerPolicy="no-referrer"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/95 via-[#152B56]/86 to-[#1E3A8A]/45"
-        />
-        <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col gap-4">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      {/* Compact shopping and planning controls */}
+      <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-3 sm:p-4">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
-                Shopping Lists &amp; Errand Trips
-              </p>
-              <h2 className="mt-1 text-xl sm:text-2xl font-bold text-white tracking-tight">
-                Plan Store Visits &amp; Checklist Budgets
-              </h2>
-              <p className="mt-1 text-xs sm:text-sm text-white/85 tabular-nums">
-                {visibleItems.length} list items · {data.trips.length} shopping trips · {(data.plans || []).length} personal plans · {events.length} events
-              </p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#64748B]">Shopping Lists &amp; Errand Trips</p>
+              <h2 className="mt-1 text-base sm:text-lg font-semibold text-[#111827] tracking-tight">Plan Store Visits &amp; Checklist Budgets</h2>
+              <p className="mt-1 text-xs text-[#64748B] tabular-nums">{visibleItems.length} list items · {data.trips.length} shopping trips · {(data.plans || []).length} personal plans · {events.length} events</p>
             </div>
             {!readOnly && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold min-h-[42px] shadow-md transition-colors whitespace-nowrap"
-                >
-                  <ScanBarcode className="w-3.5 h-3.5" />
-                  Scan Barcode
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPlanForm({ open: true, title: '', date: todayIsoDate(), notes: '' })
-                  }
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-white/95 hover:bg-white text-slate-900 text-xs font-bold min-h-[42px] shadow-sm transition-colors whitespace-nowrap"
-                >
-                  <CalendarCheck2 className="w-3.5 h-3.5 text-[#1F5FCF]" />
-                  New Plan / Note
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openTripModal()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-xs font-bold min-h-[42px] shadow-md transition-colors whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  New Trip
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => setScannerOpen(true)} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold min-h-[38px] transition-colors whitespace-nowrap"><ScanBarcode className="w-3.5 h-3.5" />Scan Barcode</button>
+                <button type="button" onClick={() => setPlanForm({ open: true, title: '', date: todayIsoDate(), notes: '' })} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white text-[#334155] text-xs font-semibold min-h-[38px] hover:bg-[#F8FAFC] whitespace-nowrap"><CalendarCheck2 className="w-3.5 h-3.5 text-[#1F5FCF]" />New Plan / Note</button>
+                <button type="button" onClick={() => openTripModal()} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#1F5FCF] hover:bg-[#194EB0] text-white text-xs font-semibold min-h-[38px] transition-colors whitespace-nowrap"><Plus className="w-3.5 h-3.5" />New Trip</button>
               </div>
             )}
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#E2E8F0]">
             {(
               [
                 { id: 'projects' as const, label: 'Project Plans' },
@@ -839,29 +798,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 { id: 'events' as const, label: 'Events' },
               ] as const
             ).map((btn) => (
-              <button
-                key={btn.id}
-                type="button"
-                onClick={() => setTab(btn.id)}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold min-h-[40px] border transition-all backdrop-blur-md ${
-                  tab === btn.id
-                    ? 'bg-[#1F5FCF] border-[#60A5FA]/60 text-white shadow-[0_4px_14px_rgba(31,95,207,0.45)]'
-                    : 'bg-white/15 border-white/25 text-white hover:bg-white/25'
-                }`}
-              >
+              <button key={btn.id} type="button" onClick={() => setTab(btn.id)} className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] text-xs font-semibold min-h-[36px] border transition-colors ${
+                tab === btn.id ? 'bg-[#1F5FCF] border-[#1F5FCF] text-white shadow-sm' : 'bg-white border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC]'
+              }`}>
                 {btn.id === 'projects' && <FolderKanban className="w-3.5 h-3.5" />}
                 {btn.id === 'events' && <CalendarDays className="w-3.5 h-3.5" />}
                 {btn.label}
-                {btn.id === 'suggestions' && overdueSubs.length > 0 && (
-                  <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-300 text-amber-950 text-[10px] font-bold">
-                    {overdueSubs.length}
-                  </span>
-                )}
-                {btn.id === 'events' && events.length > 0 && (
-                  <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-300 text-amber-950 text-[10px] font-bold">
-                    {events.length}
-                  </span>
-                )}
+                {btn.id === 'suggestions' && overdueSubs.length > 0 && <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">{overdueSubs.length}</span>}
+                {btn.id === 'events' && events.length > 0 && <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">{events.length}</span>}
               </button>
             ))}
           </div>
