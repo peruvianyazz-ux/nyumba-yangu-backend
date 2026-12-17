@@ -330,13 +330,13 @@ test('Hardware idempotency is branch-scoped and global policy writes require con
       branch_id: 'main', project_name: 'Main project',
       lines: [{ item_name: 'Panel', sku_id: 'SKU-MAIN-ONLY', qty: 1 }],
       idempotency_key: 'boq-replay-parent-check',
-    }, 'staff_hw_replay');
-    assert.equal(validBoq.status, 201);
+    });
+    assert.equal(validBoq.status, 201, JSON.stringify(validBoq.data));
     const foreignReplay = await call(env, 'token_hw_replay', 'POST', '/api/v2/hardware/boqs', {
       branch_id: 'main', project_name: 'Main project',
       lines: [{ item_name: 'Panel', sku_id: 'SKU-B-ONLY', qty: 1 }],
       idempotency_key: 'boq-replay-parent-check',
-    }, 'staff_hw_replay');
+    });
     assert.ok(foreignReplay.status === 403 || foreignReplay.status === 404, `BOQ replay with foreign SKU: ${foreignReplay.status}`);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_boqs WHERE business_id = ?').get('biz_hw_replay') as {n:number}).n, 1);
 
