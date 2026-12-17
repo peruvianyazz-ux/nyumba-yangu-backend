@@ -367,17 +367,6 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   assert.equal(canonicalSynonymsRead.status, 200);
   assert.ok((canonicalSynonymsRead.json.synonyms as Array<Record<string, unknown>>).some((synonym) => synonym.source_term === 'mchele'));
 
-  // Branch-limited owner sees only the assigned branch's moderation queue items.
-  const branchQueueRead = await callApi(env, {
-    method: 'GET',
-    path: '/api/v2/canonical-catalog/moderation-queue?status=ALL',
-    token: 'tok_seller_1',
-  });
-  assert.equal(branchQueueRead.status, 200);
-  const branchQueue = branchQueueRead.json.queue as Array<Record<string, unknown>>;
-  assert.ok(branchQueue.some((item) => item.id === 'queue_seller_branch_b'));
-  assert.ok(!branchQueue.some((item) => item.id === 'queue_seller_main'));
-
   // Verify the newly approved alias resolves automatically now
   const resolvedByApprovedAlias = await callApi(env, {
     method: 'GET',
@@ -545,6 +534,16 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
                'owner', 'branch', 'branch_b', 1, 'biz_seller_1', ?, ?)`
   ).run(nowIso, nowIso);
 
+  // Branch-limited owner sees only the assigned branch's moderation queue items.
+  const branchQueueRead = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/moderation-queue?status=ALL',
+    token: 'tok_seller_1',
+  });
+  assert.equal(branchQueueRead.status, 200);
+  const branchQueue = branchQueueRead.json.queue as Array<Record<string, unknown>>;
+  assert.ok(branchQueue.some((item) => item.id === 'queue_seller_branch_b'));
+  assert.ok(!branchQueue.some((item) => item.id === 'queue_seller_main'));
 
   const branchMappingRes = await callApi(env, {
     method: 'POST',
