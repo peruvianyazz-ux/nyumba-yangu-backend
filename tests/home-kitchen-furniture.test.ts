@@ -723,6 +723,9 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   }, 'idem_hlkf_branch_b_furniture');
   assert.equal(branchBFurniture.status, 201);
   const branchBFurnitureId = (branchBFurniture.data.furniture_order as { id: string }).id;
+  const branchBFurnitureLinks = sqlite.prepare(
+    'SELECT production_order_id, project_id FROM furniture_custom_orders WHERE business_id = ? AND id = ? AND branch_id = ?'
+  ).get('biz_hlkf_a', branchBFurnitureId, 'branch_b') as { production_order_id: string; project_id: string };
   const foreignFurnitureStage = await apiCall(env, tokenA, 'POST',
     '/api/v2/home-kitchen-furniture/furniture-orders/' + branchBFurnitureId + '/stage?branch_id=main',
     { to_stage: 'TIMBER_CUTTING', materials_used: [] },
@@ -766,16 +769,34 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   const branchBBootstrap = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/bootstrap?branch_id=branch_b');
   assert.equal(branchBBootstrap.status, 200);
   assert.ok((branchBBootstrap.data.rolls as Array<{ id: string }>).some((x) => x.id === branchBRoll.id));
+  assert.ok((branchBBootstrap.data.cut_logs as Array<{ roll_id: string }>).some((x) => x.roll_id === branchBRoll.id));
+  assert.ok((branchBBootstrap.data.linen_orders as Array<{ id: string }>).some((x) => x.id === branchBLinenOrderId));
+  assert.ok((branchBBootstrap.data.bedding_sets as Array<{ set_code: string }>).some((x) => x.set_code === 'BED-BR-01'));
   assert.ok((branchBBootstrap.data.kitchen_sets as Array<{ id: string }>).some((x) => x.id === branchBKitchenSetId));
+  assert.ok((branchBBootstrap.data.breakage_logs as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId));
   assert.ok((branchBBootstrap.data.furniture_orders as Array<{ id: string }>).some((x) => x.id === branchBFurnitureId));
+  assert.ok((branchBBootstrap.data.production_orders as Array<{ id: string }>).some((x) => x.id === branchBFurnitureLinks.production_order_id));
+  assert.ok((branchBBootstrap.data.projects as Array<{ id: string }>).some((x) => x.id === branchBFurnitureLinks.project_id));
+  assert.ok((branchBBootstrap.data.production_variances as Array<{ production_order_id: string }>).some((x) => x.production_order_id === branchBFurnitureLinks.production_order_id));
   assert.ok((branchBBootstrap.data.policies as Array<{ id: string }>).some((x) => x.id === 'hlkf_policy_branch_b'));
   assert.ok((branchBBootstrap.data.kitchen_set_components as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId));
+  const branchBSku = (branchBBootstrap.data.skus as Array<{ id: string; total_stock_qty: number }>).find((x) => x.id === 'biz_hlkf_a_sku_mvule');
+  assert.equal(branchBSku?.total_stock_qty, 19);
   const mainBranchBootstrap = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/bootstrap?branch_id=main');
   assert.equal((mainBranchBootstrap.data.rolls as Array<{ id: string }>).some((x) => x.id === branchBRoll.id), false);
+  assert.equal((mainBranchBootstrap.data.cut_logs as Array<{ roll_id: string }>).some((x) => x.roll_id === branchBRoll.id), false);
+  assert.equal((mainBranchBootstrap.data.linen_orders as Array<{ id: string }>).some((x) => x.id === branchBLinenOrderId), false);
+  assert.equal((mainBranchBootstrap.data.bedding_sets as Array<{ set_code: string }>).some((x) => x.set_code === 'BED-BR-01'), false);
   assert.equal((mainBranchBootstrap.data.kitchen_sets as Array<{ id: string }>).some((x) => x.id === branchBKitchenSetId), false);
+  assert.equal((mainBranchBootstrap.data.breakage_logs as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId), false);
   assert.equal((mainBranchBootstrap.data.furniture_orders as Array<{ id: string }>).some((x) => x.id === branchBFurnitureId), false);
+  assert.equal((mainBranchBootstrap.data.production_orders as Array<{ id: string }>).some((x) => x.id === branchBFurnitureLinks.production_order_id), false);
+  assert.equal((mainBranchBootstrap.data.projects as Array<{ id: string }>).some((x) => x.id === branchBFurnitureLinks.project_id), false);
+  assert.equal((mainBranchBootstrap.data.production_variances as Array<{ production_order_id: string }>).some((x) => x.production_order_id === branchBFurnitureLinks.production_order_id), false);
   assert.equal((mainBranchBootstrap.data.policies as Array<{ id: string }>).some((x) => x.id === 'hlkf_policy_branch_b'), false);
   assert.equal((mainBranchBootstrap.data.kitchen_set_components as Array<{ set_id: string }>).some((x) => x.set_id === branchBKitchenSetId), false);
+  const mainBranchSku = (mainBranchBootstrap.data.skus as Array<{ id: string; total_stock_qty: number }>).find((x) => x.id === 'biz_hlkf_a_sku_mvule');
+  assert.equal(mainBranchSku?.total_stock_qty, 30);
 
   const branchBReport = await apiCall(env, tokenA, 'GET', '/api/v2/home-kitchen-furniture/reports?branch_id=branch_b');
   assert.equal(branchBReport.status, 200);
