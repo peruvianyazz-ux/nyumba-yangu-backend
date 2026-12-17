@@ -345,7 +345,7 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
 
   const canonicalItemsRead = await callApi(env, {
     method: 'GET',
-    path: '/api/v2/canonical-catalog/items?q=Kirinyaga',
+    path: '/api/v2/canonical-catalog/items?q=Pishori',
     token: 'tok_seller_1',
   });
   assert.equal(canonicalItemsRead.status, 200);
