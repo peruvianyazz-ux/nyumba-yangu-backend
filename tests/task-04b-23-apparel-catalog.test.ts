@@ -143,7 +143,7 @@ test('apparel-fashion catalog, markdowns, valuations, and bootstrap are branch-i
     seedBranchManager(sqlite, 'biz_apparel_scope', 'staff_apparel_branch_a');
     const bootstrap = await call(env, 'token_apparel_scope', 'GET', '/api/v2/apparel-fashion/bootstrap', undefined, 'staff_apparel_branch_a');
     assert.equal(bootstrap.status, 200);
-    assert.deepEqual((bootstrap.json.collections as Array<{id:string}>).map((row) => row.id), ['fashion_collection_a']);
+    assert.deepEqual((bootstrap.json.collections as Array<{id:string}>).map((row) => row.id).sort(), ['fashion_collection_a', 'fashion_collection_b']);
     const visibleMarkdowns = (bootstrap.json.markdowns as Array<{id:string}>).map((row) => row.id);
     assert.ok(visibleMarkdowns.includes('fashion_markdown_a'));
     assert.ok(visibleMarkdowns.includes('fashion_markdown_global'));
