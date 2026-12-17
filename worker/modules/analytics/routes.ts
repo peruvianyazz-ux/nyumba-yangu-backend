@@ -484,6 +484,7 @@ export const analyticsModule: WorkerModule = {
       const principal = await resolveAnalyticsPrincipal(request, env, {
         requiredScope: 'analytics:read',
         requestedBusinessId: url.searchParams.get('business_id'),
+        requestedBranchId: url.searchParams.get('branch_id'),
       });
       const res = await env.DB.prepare(
         `SELECT * FROM model_registry
