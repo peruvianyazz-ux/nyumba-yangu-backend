@@ -2552,6 +2552,12 @@ export const ispModule: WorkerModule = {
         }
 
         const planFilterId = cleanText(body.plan_id, 80);
+        if (planFilterId) {
+          const plan = await ctx.env.DB.prepare(
+            'SELECT id FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, branchId, planFilterId).first<{ id: string }>();
+          if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found in this branch.');
+        }
         const computed = computeOutageCustomerCredits({
           outage_minutes: durationMinutes,
           threshold_mins: policy.outage_credit_threshold_mins,
