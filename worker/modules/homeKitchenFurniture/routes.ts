@@ -647,13 +647,17 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     // 3. Effective-dated policy rules upsert / verify
     router.post('/api/v2/home-kitchen-furniture/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
+      const requestedBranch = cleanText(body.branch_id, 48);
+      const branchScope =
+        requestedBranch === '*' || requestedBranch === '__consolidated__'
+          ? resolveConsolidatedOrBranchScope(ctx, requestedBranch, { allowStar: true })
+          : resolveBranchId(ctx, requestedBranch);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
+      requirePermission(ctx, 'branches.manage', branchScope === '__consolidated__' ? undefined : branchScope);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
+      const scopedIdem = scopeHlkfIdempotencyKey('policy', branchId, idempotencyKey);
 
       const ruleKey = String(body.rule_key || '').trim().toUpperCase() as HlkfPolicyRuleKey;
       if (!VALID_POLICY_KEYS.has(ruleKey)) {
@@ -666,6 +670,16 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const verStatus = body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const nowIso = new Date().toISOString();
       const id = cleanText(body.id, 64) || nextId('hlkfpol');
+      if (body.id) {
+        const existingRule = await env.DB.prepare(
+          'SELECT id, branch_id FROM hlkf_policy_rules WHERE business_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, id).first<{ id: string; branch_id: string }>();
+        if (existingRule && existingRule.branch_id !== branchId) {
+          throw new GuardError(404, 'POLICY_NOT_FOUND', 'Policy rule not found in this branch.');
+        }
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
 
       const result = {
         ok: true,
@@ -713,7 +727,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             nowIso,
             nowIso
           ),
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'hlkf_policy_rules', id, result, nowIso),
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'hlkf_policy_rules', id, result, nowIso),
       ]);
       return jsonResponse(result, 201);
     });
