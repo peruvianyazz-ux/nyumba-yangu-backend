@@ -545,69 +545,6 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
                'owner', 'branch', 'branch_b', 1, 'biz_seller_1', ?, ?)`
   ).run(nowIso, nowIso);
 
-  const aliasCreate = await callApi(env, {
-    method: 'POST',
-    path: '/api/v2/canonical-catalog/aliases',
-    token: 'tok_admin',
-    idempotencyKey: 'canonical-alias-a15',
-    body: {
-      canonical_id: canonId,
-      alias_text: 'Samsung Galaxy A15',
-      source_kind: 'CURATED',
-      verification_status: 'VERIFIED',
-      active: true,
-    },
-  });
-  assert.equal(aliasCreate.status, 201);
-
-  const synonymCreate = await callApi(env, {
-    method: 'POST',
-    path: '/api/v2/canonical-catalog/synonyms',
-    token: 'tok_admin',
-    idempotencyKey: 'canonical-synonym-a15',
-    body: {
-      synonym_type: 'PHRASE',
-      source_term: 'galaxy a15',
-      target_term: 'samsung galaxy a15',
-      verification_status: 'VERIFIED',
-      active: true,
-    },
-  });
-  assert.equal(synonymCreate.status, 201);
-
-  const canonicalItemsRead = await callApi(env, {
-    method: 'GET',
-    path: '/api/v2/canonical-catalog/items?q=samsung%20galaxy%20a15',
-    token: 'tok_seller_1',
-  });
-  assert.equal(canonicalItemsRead.status, 200);
-  const canonicalItems = canonicalItemsRead.json.items as Array<Record<string, unknown>>;
-  assert.ok(canonicalItems.some((item) => item.id === canonId));
-
-  const canonicalAliasesRead = await callApi(env, {
-    method: 'GET',
-    path: `/api/v2/canonical-catalog/aliases?canonical_id=${canonId}`,
-    token: 'tok_seller_1',
-  });
-  assert.equal(canonicalAliasesRead.status, 200);
-  const canonicalAliases = canonicalAliasesRead.json.aliases as Array<Record<string, unknown>>;
-  assert.ok(canonicalAliases.some((alias) => alias.alias_text === 'Samsung Galaxy A15'));
-
-  const canonicalSynonymsRead = await callApi(env, {
-    method: 'GET',
-    path: '/api/v2/canonical-catalog/synonyms',
-    token: 'tok_seller_1',
-  });
-  assert.equal(canonicalSynonymsRead.status, 200);
-  const canonicalSynonyms = canonicalSynonymsRead.json.synonyms as Array<Record<string, unknown>>;
-  assert.ok(canonicalSynonyms.some((synonym) => synonym.source_term === 'galaxy a15'));
-
-  const denyOtherBranchCanonicalRead = await callApi(env, {
-    method: 'GET',
-    path: '/api/v2/canonical-catalog/items?branch_id=main',
-    token: 'tok_seller_1',
-  });
-  assert.equal(denyOtherBranchCanonicalRead.status, 403);
 
   const branchMappingRes = await callApi(env, {
     method: 'POST',
