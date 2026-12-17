@@ -1234,7 +1234,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
 
   return (
     <div className="space-y-4">
-      {/* Vertical Hero Strip */}
+      {/* Vertical Workspace Summary */}
       <section className="bento-glass p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-1">
