@@ -1117,7 +1117,7 @@ export const warrantyModule: WorkerModule = {
                    supplier_id = COALESCE(?, supplier_id), supplier_name = COALESCE(?, supplier_name),
                    unit_cost_minor = CASE WHEN ? > 0 THEN ? ELSE unit_cost_minor END,
                    notes = COALESCE(?, notes), updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               branchId,
               skuId,
@@ -1134,6 +1134,7 @@ export const warrantyModule: WorkerModule = {
               notes,
               nowIso,
               businessId,
+              branchId,
               serialUnitId
             )
           );
@@ -1200,7 +1201,7 @@ export const warrantyModule: WorkerModule = {
                    customer_id = ?, customer_name = ?, customer_phone = ?,
                    imei_1 = COALESCE(?, imei_1), imei_2 = COALESCE(?, imei_2),
                    warranty_months = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(
               saleId,
               receiptNo,
@@ -1213,6 +1214,7 @@ export const warrantyModule: WorkerModule = {
               warrantyMonths,
               nowIso,
               businessId,
+              branchId,
               serialUnitId
             )
           );
