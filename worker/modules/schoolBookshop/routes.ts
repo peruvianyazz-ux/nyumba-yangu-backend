@@ -546,7 +546,7 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'settings.manage');
+      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
@@ -642,7 +642,7 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/isbn/import', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       requireBookshopConsolidatedScope(ctx);
@@ -835,7 +835,7 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/isbn/entry', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       requireBookshopConsolidatedScope(ctx);
@@ -967,7 +967,7 @@ export const schoolBookshopModule: WorkerModule = {
       }
       const entry = mapIsbnRow(existing);
       const branchId = resolveBranchId(ctx, entry.branch_id);
-      const idemKey = scopeBookshopIdempotencyKey('isbn-obsolescence', branchId, rawIdemKey);
+      const idemKey = scopeBookshopIdempotencyKey('isbn-obsolescence', '__consolidated__', rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
       if (entry.is_consignment) {
@@ -1058,7 +1058,7 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/courses', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
@@ -1233,7 +1233,7 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/stationery', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
@@ -1350,7 +1350,7 @@ export const schoolBookshopModule: WorkerModule = {
 
     router.post('/api/v2/school-bookshop/stationery/:id/adjust', async ({ request, env, params }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdemKey = requireIdempotencyKey(request, body);
@@ -1388,7 +1388,7 @@ export const schoolBookshopModule: WorkerModule = {
     // -------------------------------------------------------------------------
     router.post('/api/v2/school-bookshop/consignment/batches', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.manage');
+      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
