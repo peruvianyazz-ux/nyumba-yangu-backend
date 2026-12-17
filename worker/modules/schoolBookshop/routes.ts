@@ -50,6 +50,7 @@ import {
   readJsonBody,
   requireIdempotencyKey,
   resolveBranchId,
+  resolveConsolidatedOrBranchScope,
   resolveBusinessId,
   resolveLegalEntityId,
   rethrowDomainError,
@@ -63,6 +64,12 @@ function genCode(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, '');
   return `${prefix}-${stamp}-${rand}`;
+}
+
+function scopeBookshopIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  const op = cleanText(operation, 80).toLowerCase().replace(/[^a-z0-9:_-]/g, '_');
+  const branch = cleanText(branchId, 48).toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  return `bookshop:${op}:${branch}:${rawKey}`;
 }
 
 function handleDomainError(err: unknown): never {
@@ -128,6 +135,17 @@ async function ensureBookshopPolicySeeds(
   businessId: string,
   actorUid: string
 ): Promise<BookshopPolicyRuleRecord[]> {
+  const nowIso = new Date().toISOString();
+  const defaults: Array<[string, BookshopPolicyRuleKey, number, string, string]> = [
+    [`${businessId}_sch_stat_vat`, 'STATIONERY_TAX_RATE_BPS', 1600, 'bps', 'Default Kenya VAT rate on stationery/supplies (1600 bps) - verify KRA regime before filing (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_text_vat`, 'TEXTBOOK_TAX_RATE_BPS', 0, 'bps', 'Textbook VAT treatment requires KRA confirmation (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_con_fee`, 'CONSIGNMENT_DEFAULT_FEE_BPS', 1000, 'bps', 'Default publisher consignment fee 10% (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_min_dep`, 'SCHOOL_ORDER_MIN_DEPOSIT_BPS', 3000, 'bps', 'Minimum school order deposit 30% (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_term1_peak`, 'TERM_1_PEAK_START_MMDD', 101, 'MMDD', 'Term 1 peak starts Jan 1; verify school calendar (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_term2_peak`, 'TERM_2_PEAK_START_MMDD', 501, 'MMDD', 'Term 2 peak starts May 1; verify school calendar (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_term3_peak`, 'TERM_3_PEAK_START_MMDD', 901, 'MMDD', 'Term 3 peak starts Sep 1; verify school calendar (NEEDS_VERIFICATION).'],
+    [`${businessId}_sch_obsol_bps`, 'OBSOLESCENCE_WRITEDOWN_BPS', 5000, 'bps', 'Default obsolescence write-down 50% (NEEDS_VERIFICATION).'],
+  ];
   const existing = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
@@ -135,92 +153,36 @@ async function ensureBookshopPolicySeeds(
        FROM bookshop_policy_rules
        WHERE business_id = ?
        ORDER BY effective_from DESC
-       LIMIT 80`
+       LIMIT 120`
     )
     .bind(businessId)
     .all<BookshopPolicyRuleRecord>()
     .catch(() => ({ results: [] as BookshopPolicyRuleRecord[] }));
-
-  if ((existing.results || []).length > 0) {
-    return existing.results || [];
-  }
-
-  const nowIso = new Date().toISOString();
-  const defaults: Array<[string, BookshopPolicyRuleKey, number, string, string]> = [
-    [`${businessId}_sch_stat_vat`, 'STATIONERY_TAX_RATE_BPS', 1600, 'bps', 'Default Kenya VAT rate on stationery/supplies (1600 bps) - verify KRA regime before filing (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_book_vat`, 'TEXTBOOK_TAX_RATE_BPS', 0, 'bps', 'Default tax rate on printed textbooks (0 bps) - verify KRA VAT Act schedule (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_cons_fee`, 'CONSIGNMENT_DEFAULT_FEE_BPS', 2000, 'bps', 'Default consignment commission margin in bps (2000 = 20%) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_ord_dep`, 'SCHOOL_ORDER_MIN_DEPOSIT_BPS', 4000, 'bps', 'Recommended minimum school bulk order deposit (4000 = 40%) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_t1_mmdd`, 'TERM_1_PEAK_START_MMDD', 1215, 'mmdd', 'Term 1 back-to-school stock surge marker (Dec 15) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_t2_mmdd`, 'TERM_2_PEAK_START_MMDD', 415, 'mmdd', 'Term 2 opening peak marker (Apr 15) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_t3_mmdd`, 'TERM_3_PEAK_START_MMDD', 815, 'mmdd', 'Term 3 opening peak marker (Aug 15) (NEEDS_VERIFICATION).'],
-    [`${businessId}_sch_obs_bps`, 'OBSOLESCENCE_WRITEDOWN_BPS', 10000, 'bps', 'Default obsolescence write-down proportion in bps (10000 = 100%) (NEEDS_VERIFICATION).'],
-  ];
-
-  await runBatches(
-    db,
-    defaults.map(([id, key, val, unit, notes]) =>
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO bookshop_policy_rules (
-            id, business_id, branch_id, rule_key, value_int, unit, effective_from,
-            verification_status, notes, created_by, created_at, updated_at
-          ) VALUES (?, ?, 'main', ?, ?, ?, '1970-01-01', 'NEEDS_VERIFICATION', ?, ?, ?, ?)`
-        )
-        .bind(id, businessId, key, val, unit, notes, actorUid, nowIso, nowIso)
-    )
-  ).catch(() => undefined);
-
-  const reseeded = await db
+  const mainKeys = new Set((existing.results || []).filter((row) => row.branch_id === 'main').map((row) => row.rule_key));
+  const seedStatements = defaults
+    .filter(([, ruleKey]) => !mainKeys.has(ruleKey))
+    .map(([id, ruleKey, valueInt, unit, notes]) =>
+      db.prepare(
+        `INSERT OR IGNORE INTO bookshop_policy_rules (
+          id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+          verification_status, notes, created_by, created_at, updated_at
+        ) VALUES (?, ?, 'main', ?, ?, ?, ?, 'NEEDS_VERIFICATION', ?, ?, ?, ?)`
+      ).bind(id, businessId, ruleKey, valueInt, unit, '2026-01-01', notes, actorUid, nowIso, nowIso)
+    );
+  if (seedStatements.length) await runBatches(db, seedStatements);
+  const refreshed = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, unit, effective_from,
               effective_to, verification_status, notes, created_by, created_at, updated_at
        FROM bookshop_policy_rules
        WHERE business_id = ?
        ORDER BY effective_from DESC
-       LIMIT 80`
+       LIMIT 120`
     )
     .bind(businessId)
     .all<BookshopPolicyRuleRecord>()
     .catch(() => ({ results: [] as BookshopPolicyRuleRecord[] }));
-
-  return reseeded.results || [];
-}
-
-function mapIsbnRow(row: Record<string, unknown>): IsbnCatalogueRecord {
-  return {
-    id: String(row.id),
-    business_id: String(row.business_id),
-    branch_id: String(row.branch_id || 'main'),
-    isbn_13: String(row.isbn_13),
-    isbn_10: row.isbn_10 ? String(row.isbn_10) : null,
-    sku_id: row.sku_id ? String(row.sku_id) : null,
-    title: String(row.title),
-    publisher: String(row.publisher),
-    author: String(row.author),
-    edition: String(row.edition),
-    publication_year: row.publication_year !== null && row.publication_year !== undefined ? Number(row.publication_year) : null,
-    academic_level: normalizeAcademicLevel(row.academic_level),
-    cbc_grade: String(row.cbc_grade || 'All Grades'),
-    subject: String(row.subject || 'General'),
-    curriculum: String(row.curriculum || 'CBC'),
-    unit_cost_minor: Number(row.unit_cost_minor || 0),
-    sell_price_minor: Number(row.sell_price_minor || 0),
-    stock_qty: Number(row.stock_qty || 0),
-    reorder_level: Number(row.reorder_level || 5),
-    is_consignment: Number(row.is_consignment || 0) === 1,
-    term_demand_marker: normalizeTermMarker(row.term_demand_marker),
-    term_demand_multiplier_bps: Number(row.term_demand_multiplier_bps || 10000),
-    obsolescence_status: normalizeObsolescenceStatus(row.obsolescence_status),
-    superseded_by_isbn: row.superseded_by_isbn ? String(row.superseded_by_isbn) : null,
-    obsolescence_reason: row.obsolescence_reason ? String(row.obsolescence_reason) : null,
-    obsolete_since_date: row.obsolete_since_date ? String(row.obsolete_since_date) : null,
-    import_batch_id: row.import_batch_id ? String(row.import_batch_id) : null,
-    source_origin: String(row.source_origin || 'IMPORT_FILE') === 'MANUAL' ? 'MANUAL' : 'IMPORT_FILE',
-    created_by: row.created_by ? String(row.created_by) : null,
-    created_at: String(row.created_at),
-    updated_at: String(row.updated_at),
-  };
+  return refreshed.results || [];
 }
 
 async function loadBookshopState(db: Env['DB'], businessId: string, actorUid: string) {
