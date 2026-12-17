@@ -1741,8 +1741,8 @@ export const ispModule: WorkerModule = {
         if (planId) {
           const plan = await ctx.env.DB.prepare(
             'SELECT id FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1'
-          ).bind(businessId, branchId, planId).first<{ id: string }>();
-          if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found in this branch.');
+          ).bind(businessId, planId).first<{ id: string }>();
+          if (!plan) throw new GuardError(404, 'PLAN_NOT_FOUND', 'Selected ISP plan not found.');
         }
 
         const today = todayIsoDate();
