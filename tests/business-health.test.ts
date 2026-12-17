@@ -643,6 +643,12 @@ test('health-index snapshots and challenges isolate branch reads, parent links a
       INSERT INTO branches (business_id, id, legal_entity_id, code, name, county, is_default, active, created_at, updated_at)
       VALUES (?, 'branch_b', ?, 'BR-B', 'Branch B', 'Nairobi', 0, 1, ?, ?)
     `).run('biz_health_branch', 'le_biz_health_branch', now, now);
+    const healthVendorProfile = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+      .get('biz_health_branch') as { vendor_profile: string };
+    const healthProfile = JSON.parse(healthVendorProfile.vendor_profile) as Record<string, unknown>;
+    healthProfile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(healthProfile), 'biz_health_branch');
 
     const mainRule = await apiReq(env, 'POST', '/api/v2/health-index/rules', 'tok_health_branch', {
       branch_id: 'main', rule_key: 'TARGET_GROSS_MARGIN_BPS', value_int: 3000, effective_from: '2026-12-01',
