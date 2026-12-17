@@ -1291,9 +1291,9 @@ export const partnerAffiliateModule: WorkerModule = {
       if (replay) return jsonResponse(replay, 200);
 
       const recon = await env.DB.prepare(
-        'SELECT * FROM partner_reconciliations WHERE id = ? AND business_id = ? LIMIT 1'
+        'SELECT * FROM partner_reconciliations WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
       )
-        .bind(params.id, businessId)
+        .bind(params.id, businessId, branchId)
         .first<PartnerReconciliationRecord>();
       if (!recon) {
         throw new GuardError(404, 'RECONCILIATION_NOT_FOUND', 'Partner reconciliation not found.');
@@ -1303,6 +1303,7 @@ export const partnerAffiliateModule: WorkerModule = {
       }
 
       const partner = await getPartnerByIdScoped(env.DB, businessId, recon.partner_id);
+      assertPartnerBranch(partner, branchId);
       const channel = (cleanText(body.settlement_channel, 16) || partner.settlement_channel || 'mpesa') as PartnerSettlementChannel;
       if (!VALID_CHANNELS.has(channel)) {
         throw new GuardError(400, 'INVALID_CHANNEL', 'settlement_channel must be cash, mpesa, or bank.');
@@ -1346,7 +1347,7 @@ export const partnerAffiliateModule: WorkerModule = {
                settlement_reference = ?,
                receipt_journal_id = ?,
                updated_at = ?
-           WHERE id = ? AND business_id = ?`
+           WHERE id = ? AND business_id = ? AND branch_id = ?`
         ).bind(
           amountMinor,
           channel,
@@ -1354,7 +1355,8 @@ export const partnerAffiliateModule: WorkerModule = {
           journalData ? journalData.postingInput.id : null,
           nowIso,
           recon.id,
-          businessId
+          businessId,
+          branchId
         ),
         env.DB.prepare(
           `UPDATE partner_conversions
@@ -1363,7 +1365,7 @@ export const partnerAffiliateModule: WorkerModule = {
                reconciliation_id = ?,
                settled_at = ?,
                updated_at = ?
-           WHERE business_id = ? AND partner_id = ?
+           WHERE business_id = ? AND partner_id = ? AND branch_id = ?
              AND id IN (
                SELECT conversion_id FROM partner_reconciliation_lines
                WHERE reconciliation_id = ? AND conversion_id IS NOT NULL
@@ -1377,6 +1379,7 @@ export const partnerAffiliateModule: WorkerModule = {
           nowIso,
           businessId,
           partner.id,
+          branchId,
           recon.id
         ),
       ];
