@@ -790,3 +790,59 @@ test('04B-2: accounting schedules, provisions and equity writes stay tenant-boun
     ], table);
   }
 });
+
+
+test('04B-2: daily, monthly and annual closes are recorded only for the authenticated business', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const daily = await apiJson(env, token, '/api/v2/accounting/close/daily', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `daily-${businessId}` },
+      body: {
+        close_date: '2026-12-16',
+        branch_id: 'main',
+        force_override: true,
+        notes: `Daily close ${businessId}`,
+      },
+    });
+    assert.equal(daily.status, 201, JSON.stringify(daily.data));
+    assert.equal(daily.data.business_id, businessId);
+
+    const monthly = await apiJson(env, token, '/api/v2/accounting/close/monthly', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `monthly-${businessId}` },
+      body: {
+        period_ym: '2026-12',
+        target_status: 'LOCKED',
+        force_override: true,
+      },
+    });
+    assert.equal(monthly.status, 200, JSON.stringify(monthly.data));
+    assert.equal(monthly.data.business_id, businessId);
+
+    const annual = await apiJson(env, token, '/api/v2/accounting/close/annual', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `annual-${businessId}` },
+      body: { fiscal_year: 2026, force_override: true },
+    });
+    assert.equal(annual.status, 201, JSON.stringify(annual.data));
+    assert.equal(annual.data.business_id, businessId);
+  }
+
+  for (const table of ['daily_closes', 'annual_closes']) {
+    const rows = sqlite.prepare(`SELECT business_id, COUNT(*) AS c FROM ${table} GROUP BY business_id ORDER BY business_id`)
+      .all() as Array<{ business_id: string; c: number }>;
+    assert.deepEqual(rows.map((r) => ({ ...r })), [
+      { business_id: 'biz_a', c: 1 },
+      { business_id: 'biz_b', c: 1 },
+    ], table);
+  }
+  const periodRows = sqlite.prepare(
+    'SELECT business_id, status FROM accounting_periods WHERE period_ym = ? ORDER BY business_id'
+  ).all('2026-12') as Array<{ business_id: string; status: string }>;
+  assert.deepEqual(periodRows.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', status: 'LOCKED' },
+    { business_id: 'biz_b', status: 'LOCKED' },
+  ]);
+});
