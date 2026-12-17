@@ -739,6 +739,9 @@ export const equipmentRentalModule: WorkerModule = {
         throw new GuardError(409, 'EQUIPMENT_BRANCH_CONFLICT', 'Rental equipment cannot be reassigned between branches.');
       }
       requirePermission(ctx, 'inventory.adjust', branchId);
+      if (cleanText(body.fixed_asset_id, 64) || body.create_fixed_asset === true) {
+        requirePermission(ctx, 'ledger.post', branchId);
+      }
       const idempotencyKey = scopeRentalIdempotencyKey(
         `equipment:${reqId || 'create'}`,
         branchId,
@@ -1243,6 +1246,12 @@ export const equipmentRentalModule: WorkerModule = {
         throw new GuardError(409, 'EQUIPMENT_BRANCH_CONFLICT', 'Rental contract branch must match the equipment branch.');
       }
       requirePermission(ctx, 'sales.create', branchId);
+      const hasExplicitDeposit = body.deposit_held_minor !== undefined || body.deposit_required_minor !== undefined;
+      const requestedDeposit = Number(body.deposit_held_minor ?? body.deposit_required_minor ?? eq.deposit_minor ?? 0);
+      if (requestedDeposit > 0 || !hasExplicitDeposit) requirePermission(ctx, 'ledger.post', branchId);
+      if (Array.isArray(body.consumables) && body.consumables.length > 0) {
+        requirePermission(ctx, 'inventory.adjust', branchId);
+      }
       const idempotencyKey = scopeRentalIdempotencyKey(
         `contract-create:${equipmentId}`,
         branchId,
@@ -2145,6 +2154,7 @@ export const equipmentRentalModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
+      requirePermission(ctx, 'ledger.post', branchId);
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
@@ -2386,6 +2396,7 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      requirePermission(ctx, 'ledger.post', branchId);
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
@@ -2531,7 +2542,6 @@ export const equipmentRentalModule: WorkerModule = {
         settlement_method: settlementMethod,
         created_by: actorUid,
       });
-      if (settlement.journal) requirePermission(ctx, 'ledger.post', branchId);
 
       const statements: D1Statement[] = [];
       let settlementJournalId: string | null = null;
@@ -2827,6 +2837,7 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
+      if (contract.deposit_held_minor > 0) requirePermission(ctx, 'ledger.post', branchId);
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
@@ -2876,8 +2887,6 @@ export const equipmentRentalModule: WorkerModule = {
 
       const statements: D1Statement[] = [];
       let refundJournalId: string | null = null;
-
-      if (contract.deposit_held_minor > 0) requirePermission(ctx, 'ledger.post', branchId);
 
       if (contract.deposit_held_minor > 0) {
         const jId = makeJournalId('j_rnt_ref');
@@ -3094,6 +3103,12 @@ export const equipmentRentalModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
 
       const contractId = cleanText(body.contract_id, 64) ?? existingMaint?.contract_id ?? null;
+      const requestedMaintenanceStatus = String(body.status || existingMaint?.status || 'SCHEDULED').trim().toUpperCase();
+      const requestedMaintenanceCost = Math.max(0, Math.trunc(Number(body.parts_cost_minor ?? existingMaint?.parts_cost_minor ?? 0))) +
+        Math.max(0, Math.trunc(Number(body.labor_cost_minor ?? existingMaint?.labor_cost_minor ?? 0)));
+      if (requestedMaintenanceStatus === 'COMPLETED' && requestedMaintenanceCost > 0) {
+        requirePermission(ctx, 'ledger.post', branchId);
+      }
       if (contractId) {
         const contract = await env.DB.prepare(
           'SELECT id FROM rental_contracts WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id = ? LIMIT 1'
