@@ -2254,9 +2254,7 @@ export const warrantyModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       requirePermission(ctx, 'inventory.adjust', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const serialUnitId = cleanText(body.serial_unit_id, 64);
       const grade = String(body.condition_grade || 'GRADE_B').trim().toUpperCase() as RefurbConditionGrade;
@@ -2268,9 +2266,19 @@ export const warrantyModule: WorkerModule = {
         .prepare('SELECT * FROM item_serial_units WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, serialUnitId)
         .first<Record<string, unknown>>();
-      if (!serialRow) {
-        throw new GuardError(404, 'SERIAL_NOT_FOUND', `Serial unit ${serialUnitId} not found.`);
+      if (!serialRow || String(serialRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch.');
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, String(serialRow.sku_id || ''), branchId);
+      const repairOrderId = cleanText(body.repair_order_id, 64);
+      if (repairOrderId) {
+        const repairOrder = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', repairOrderId, branchId);
+        if (repairOrder.serial_unit_id && String(repairOrder.serial_unit_id) !== serialUnitId) {
+          throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Repair order does not belong to this serial unit.');
+        }
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -2353,7 +2361,7 @@ export const warrantyModule: WorkerModule = {
           String(serialRow.serial_no),
           String(serialRow.sku_id),
           String(serialRow.item_name || serialRow.sku_id),
-          cleanText(body.repair_order_id, 64),
+          repairOrderId,
           grade,
           gradingDate,
           cleanText(body.inspector_name, 80),
@@ -2374,7 +2382,7 @@ export const warrantyModule: WorkerModule = {
                unit_cost_minor = ?, resale_price_minor = ?, status = ?,
                sale_id = CASE WHEN ? = 'IN_STOCK' THEN NULL ELSE sale_id END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           grade,
           grade,
@@ -2385,6 +2393,7 @@ export const warrantyModule: WorkerModule = {
           nextSerialStatus,
           nowIso,
           businessId,
+          branchId,
           serialUnitId
         )
       );
