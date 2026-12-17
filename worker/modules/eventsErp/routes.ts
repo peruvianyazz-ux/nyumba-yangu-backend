@@ -3521,6 +3521,7 @@ export const eventsErpModule: WorkerModule = {
       const branchId = resolveEventsBranchId(ctx, authOrder.branch_id, body.branch_id);
       requirePermission(ctx, 'sales.void', branchId);
       await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_orders', orderId, branchId, 'Ticket order', new Set(), true);
+      const requestedTicketId = cleanText(body.ticket_id, 64);
       if (requestedTicketId) {
         await assertEventsResourceBranch(env.DB, businessId, 'event_qr_tickets', requestedTicketId, branchId, 'QR ticket', new Set(), true);
         const ticketLink = await env.DB.prepare(
@@ -3554,14 +3555,13 @@ export const eventsErpModule: WorkerModule = {
 
       if (!order) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Ticket order not found.');
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, order.event_id)
+        .bind(businessId, branchId, order.event_id)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
       const availableTickets = orderTicketsRes.results || [];
-      const requestedTicketId = cleanText(body.ticket_id, 64);
       let targetTickets: EventQrTicketRecord[] = [];
       if (requestedTicketId) {
         const match = availableTickets.find((t) => t.id === requestedTicketId);
@@ -3691,8 +3691,8 @@ export const eventsErpModule: WorkerModule = {
           env.DB.prepare(
             `UPDATE event_qr_tickets
              SET status = 'REFUNDED', updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nowIso, businessId, tk.id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nowIso, businessId, branchId, tk.id)
         );
       }
 
