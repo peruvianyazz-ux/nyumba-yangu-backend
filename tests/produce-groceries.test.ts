@@ -528,3 +528,80 @@ test('Produce batch reads and linked batch actions remain isolated by branch', a
     sqlite.close();
   }
 });
+
+test('Food & Cafe bootstrap and linked recipe/table writes remain isolated by branch', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  try {
+    seedGroceriesTenant(sqlite, { uid: 'biz_branch_food', username: 'foodbranch', token: 'tok_branch_food' });
+    const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get('biz_branch_food') as { vendor_profile: string };
+    const profile = JSON.parse(user.vendor_profile) as Record<string, unknown>;
+    profile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(profile), 'biz_branch_food');
+    const now = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+      VALUES (?, 'branch_b', ?, 'B', 'Branch B', 0, 1, ?, ?)`)
+      .run('biz_branch_food', 'ent_biz_branch_food', now, now);
+
+    sqlite.prepare(`INSERT INTO food_recipes (
+      id, business_id, branch_id, bom_id, dish_sku_id, dish_code, dish_name,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('recipe_branch_b', ?, 'branch_b', 'bom_branch_b', 'dish_sku_b', 'DISH-B', 'Branch B Pilau',
+      'recipe-branch-b', ?, ?)`).run('biz_branch_food', now, now);
+    sqlite.prepare(`INSERT INTO food_modifiers (
+      id, business_id, branch_id, modifier_name, idempotency_key, created_at, updated_at
+    ) VALUES ('modifier_branch_b', ?, 'branch_b', 'Extra Kachumbari', 'modifier-branch-b', ?, ?)`)
+      .run('biz_branch_food', now, now);
+    sqlite.prepare(`INSERT INTO food_combos (
+      id, business_id, branch_id, combo_code, name, combo_sku_id, idempotency_key, created_at, updated_at
+    ) VALUES ('combo_branch_b', ?, 'branch_b', 'COMBO-B', 'Branch B Combo', 'combo_sku_b', 'combo-branch-b', ?, ?)`)
+      .run('biz_branch_food', now, now);
+    sqlite.prepare(`INSERT INTO food_combo_items (
+      id, business_id, combo_id, recipe_id, dish_name, created_at
+    ) VALUES ('combo_item_branch_b', ?, 'combo_branch_b', 'recipe_branch_b', 'Branch B Pilau', ?)`)
+      .run('biz_branch_food', now);
+    sqlite.prepare(`INSERT INTO food_tables (
+      id, business_id, branch_id, table_code, idempotency_key, created_at, updated_at
+    ) VALUES ('table_branch_b', ?, 'branch_b', 'B-01', 'table-branch-b', ?, ?)`)
+      .run('biz_branch_food', now, now);
+
+    const bootstrap = await apiCall(env, 'tok_branch_food', 'GET', '/api/v2/food/bootstrap?branch_id=main');
+    assert.equal(bootstrap.status, 200);
+    assert.deepEqual((bootstrap.data.recipes as Array<{ id: string }>).map((row) => row.id), []);
+    assert.deepEqual((bootstrap.data.modifiers as Array<{ id: string }>).map((row) => row.id), []);
+    assert.deepEqual((bootstrap.data.combos as Array<{ id: string }>).map((row) => row.id), []);
+    assert.deepEqual((bootstrap.data.tables as Array<{ id: string }>).map((row) => row.id), []);
+
+    const foreignModifier = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/modifiers', {
+      branch_id: 'main', recipe_id: 'recipe_branch_b', modifier_name: 'Extra Sauce',
+    }, 'food-foreign-modifier');
+    assert.equal(foreignModifier.status, 404);
+
+    const foreignCombo = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/combos', {
+      branch_id: 'main', name: 'Invalid Combo', items: [{ recipe_id: 'recipe_branch_b', qty: 1 }],
+    }, 'food-foreign-combo');
+    assert.equal(foreignCombo.status, 404);
+
+    const foreignReservation = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/reservations', {
+      branch_id: 'main', table_id: 'table_branch_b', guest_name: 'Cross Branch Guest',
+      reservation_date: '2026-12-17', slot_time: '18:00',
+    }, 'food-foreign-reservation');
+    assert.equal(foreignReservation.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM food_reservations WHERE business_id = ?')
+      .get('biz_branch_food') as { count: number }).count, 0);
+
+    const policy = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/policies', {
+      branch_id: 'branch_b', rule_key: 'SERVICE_CHARGE_BPS', value_int: 150,
+    }, 'food-policy-branch-b');
+    assert.equal(policy.status, 201);
+    assert.equal((policy.data.policy as { branch_id: string }).branch_id, 'branch_b');
+
+    const taxRule = await apiCall(env, 'tok_branch_food', 'POST', '/api/v2/food/tax-rules', {
+      branch_id: 'branch_b', tax_code: 'FOOD_TEST', label: 'Branch B test tax', rate_bps: 0,
+    }, 'food-tax-branch-b');
+    assert.equal(taxRule.status, 201);
+    assert.equal((taxRule.data.tax_rule as { branch_id: string }).branch_id, 'branch_b');
+  } finally {
+    sqlite.close();
+  }
+});
