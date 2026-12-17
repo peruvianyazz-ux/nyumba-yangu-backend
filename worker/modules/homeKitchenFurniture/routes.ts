@@ -592,6 +592,7 @@ async function loadSnapshotData(
     cut_logs: cutLogs,
     linen_orders: linenOrders,
     kitchen_sets: kitchenSets,
+    kitchen_set_components: kitchenCompsRes.results || [],
     breakage_logs: breakageLogs,
     furniture_orders: furnitureOrders,
     production_orders: prodOrders,
