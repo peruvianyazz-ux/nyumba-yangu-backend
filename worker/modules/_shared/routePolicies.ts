@@ -765,7 +765,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/cash-flow/snapshots": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "GET /api/v2/cash-flow/commitments": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/cash-flow/commitments": {"kind":"business","permission":"ledger.post","branchScope":"consolidated","allowStarBranch":true},
-  "POST /api/v2/cash-flow/commitments/:id/settle": {"kind":"business","permission":"ledger.post","branchScope":"none"},
+  "POST /api/v2/cash-flow/commitments/:id/settle": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "GET /api/v2/risk/rules": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/risk/rules": {"kind":"business","permission":"branches.manage","branchScope":"consolidated","allowStarBranch":true},
   "GET /api/v2/risk/inputs": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
