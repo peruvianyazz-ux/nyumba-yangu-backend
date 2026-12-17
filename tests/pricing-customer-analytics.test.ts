@@ -754,11 +754,13 @@ test('Worker pricing-analytics endpoints enforce tenancy, idempotent refresh, an
   sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
     .run(JSON.stringify(vendorProfile), 'biz_alpha');
 
-  seedTestStaff(sqlite, { businessId: 'biz_alpha', staffId: 'stf_pa_branch_manager', role: 'manager' });
   sqlite.prepare(
-    `UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_b'
-     WHERE business_id = 'biz_alpha' AND staff_id = 'stf_pa_branch_manager'`
-  ).run();
+    `INSERT INTO role_assignments (
+       id, business_id, subject_uid, subject_type, staff_id, role_id,
+       scope_type, scope_id, active, created_by, created_at, updated_at
+     ) VALUES ('ra_pa_branch_owner', 'biz_alpha', 'biz_alpha', 'user', NULL,
+               'owner', 'branch', 'branch_b', 1, 'biz_alpha', ?, ?)`
+  ).run(nowIso, nowIso);
 
   for (const [id, code, name] of [
     ['sku_branch_b1', 'BB1', 'Branch B Item One'],
@@ -810,7 +812,7 @@ test('Worker pricing-analytics endpoints enforce tenancy, idempotent refresh, an
                'idem_branch_b_decision', ?)`
   ).run(nowIso);
 
-  const branchHeaders = { ...alphaAuth, 'x-staff-id': 'stf_pa_branch_manager' };
+  const branchHeaders = alphaAuth;
   const branchRules = await apiReq(env, 'GET', '/api/v2/pricing-analytics/rules', branchHeaders);
   assert.equal(branchRules.status, 200);
   const visibleRules = branchRules.data.rules as Array<Record<string, unknown>>;
