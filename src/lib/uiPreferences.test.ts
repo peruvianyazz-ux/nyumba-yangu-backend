@@ -60,10 +60,12 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
     Object.defineProperty(fakeWindow, 'matchMedia', { configurable: true, value: undefined });
     assert.doesNotThrow(() => initializeMazeUiPreferences());
     assert.equal(root.dataset.mazeTheme, 'light');
+    assert.equal(root.dataset.theme, 'light');
 
     Object.defineProperty(fakeWindow, 'matchMedia', { configurable: true, value: () => systemQuery });
     initializeMazeUiPreferences();
     assert.equal(root.dataset.mazeTheme, 'light');
+    assert.equal(root.dataset.theme, 'light');
     assert.equal(root.lang, 'en');
     assert.equal(root.style.colorScheme, 'light');
 
@@ -73,6 +75,7 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
     assert.deepEqual(saved, { theme: 'dark', language: 'sw' });
     assert.equal(storage.getItem('maze_ui_preferences_v1'), JSON.stringify(saved));
     assert.equal(root.dataset.mazeTheme, 'dark');
+    assert.equal(root.dataset.theme, 'dark');
     assert.equal(root.lang, 'sw');
     assert.equal(notifications, 1);
 
@@ -89,14 +92,17 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
     } as StorageEvent);
     assert.deepEqual(readMazeUiPreferences(), { theme: 'light', language: 'en' });
     assert.equal(root.dataset.mazeTheme, 'light');
+    assert.equal(root.dataset.theme, 'light');
     assert.equal(notifications, 2);
 
     // Device theme changes apply only when the saved preference is "system".
     saveMazeUiPreferences({ theme: 'system' });
     assert.equal(root.dataset.mazeTheme, 'dark');
+    assert.equal(root.dataset.theme, 'dark');
     systemPrefersDark = false;
     mediaListeners.get('change')?.({ matches: false } as MediaQueryListEvent);
     assert.equal(root.dataset.mazeTheme, 'light');
+    assert.equal(root.dataset.theme, 'light');
 
     // Invalid stored values are safely normalized to supported preferences (light default).
     const invalidValue = JSON.stringify({ theme: 'neon', language: 'fr' });
@@ -112,6 +118,7 @@ test('UI preferences persist, follow system theme, and synchronize across tabs s
 
     saveMazeUiPreferences({ theme: 'system' });
     assert.equal(root.dataset.mazeTheme, 'light');
+    assert.equal(root.dataset.theme, 'light');
 
     unsubscribe();
   } finally {

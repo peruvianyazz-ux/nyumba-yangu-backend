@@ -4,7 +4,7 @@ import {
   searchMazeNavigationCommands,
   type MazeSearchPortal,
 } from '../lib/globalSearch.ts';
-import { useMazeUiPreferences } from '../lib/uiPreferences.ts';
+import { useLang, type I18nKey } from '../lib/i18n.ts';
 
 interface GlobalSearchPaletteProps {
   open: boolean;
@@ -13,40 +13,11 @@ interface GlobalSearchPaletteProps {
   onSelect: (target: string) => void;
 }
 
-const copy = {
-  en: {
-    title: 'Search Maze',
-    description: 'Find a section or action. Search matches names and common terms.',
-    placeholder: 'Search sections and actions…',
-    empty: 'No matching sections or actions.',
-    consumer: 'Household',
-    business: 'Business',
-    shared: 'Maze',
-    cross: 'Workspace',
-    footer: 'Use ↑ ↓ to move · Enter to open · Esc to close',
-    close: 'Close search',
-  },
-  sw: {
-    title: 'Tafuta Maze',
-    description: 'Tafuta sehemu au kitendo kwa jina au maneno yanayotumika mara nyingi.',
-    placeholder: 'Tafuta sehemu na vitendo…',
-    empty: 'Hakuna sehemu au kitendo kinacholingana.',
-    consumer: 'Nyumbani',
-    business: 'Biashara',
-    shared: 'Maze',
-    cross: 'Nafasi ya kazi',
-    footer: 'Tumia ↑ ↓ kuchagua · Enter kufungua · Esc kufunga',
-    close: 'Funga utafutaji',
-  },
-} as const;
-
-type SearchCopy = (typeof copy)[keyof typeof copy];
-
-function portalLabel(portal: MazeSearchPortal, labels: SearchCopy): string {
-  if (portal === 'consumer') return labels.consumer;
-  if (portal === 'business') return labels.business;
-  if (portal === 'cross-portal') return labels.cross;
-  return labels.shared;
+function portalLabel(portal: MazeSearchPortal, t: (key: I18nKey) => string): string {
+  if (portal === 'consumer') return t('search.portal.consumer');
+  if (portal === 'business') return t('search.portal.business');
+  if (portal === 'cross-portal') return t('search.portal.cross');
+  return t('search.portal.shared');
 }
 
 export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
@@ -60,8 +31,7 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
-  const [preferences] = useMazeUiPreferences();
-  const t = copy[preferences.language];
+  const { t } = useLang();
   const results = useMemo(
     () => searchMazeNavigationCommands(query, availablePortals),
     [query, availablePortals]
@@ -130,7 +100,7 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-start justify-center bg-[#0F172A]/35 px-3 pt-[12vh] sm:px-6"
+      className="fixed inset-0 z-[100] flex items-start justify-center bg-[#0F172A]/35 dark:bg-black/75 px-3 pt-[12vh] sm:px-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -141,27 +111,27 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="maze-global-search-title"
-        className="w-full max-w-[620px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+        className="w-full max-w-[620px] overflow-hidden rounded-xl border border-slate-200 dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-[#2C2C2E] px-4 py-3.5">
           <div className="min-w-0">
-            <h2 id="maze-global-search-title" className="text-sm font-bold text-slate-900">{t.title}</h2>
-            <p className="mt-1 text-xs text-slate-500">{t.description}</p>
+            <h2 id="maze-global-search-title" className="text-sm font-bold text-slate-900 dark:text-white">{t('search.title')}</h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-[#B4B4BA]">{t('search.description')}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label={t.close}
-            title={t.close}
-            className="maze-tooltip-trigger inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
-            data-maze-tooltip={t.close}
+            aria-label={t('search.close')}
+            title={t('search.close')}
+            className="maze-tooltip-trigger inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 dark:border-[#2C2C2E] text-slate-500 dark:text-[#B4B4BA] hover:bg-slate-50 dark:hover:bg-[#141414]"
+            data-maze-tooltip={t('search.close')}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="relative border-b border-slate-200">
-          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <div className="relative border-b border-slate-200 dark:border-[#2C2C2E]">
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-[#7A7A7E]" />
           <input
             ref={inputRef}
             type="text"
@@ -171,24 +141,24 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
               setActiveIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder={t.placeholder}
-            aria-label={t.placeholder}
+            placeholder={t('search.placeholder')}
+            aria-label={t('search.placeholder')}
             aria-controls="maze-global-search-results"
             aria-activedescendant={results[activeIndex] ? `maze-global-search-${results[activeIndex].id}` : undefined}
             autoComplete="off"
             spellCheck={false}
-            className="min-h-[54px] w-full border-0 bg-white py-3 pl-11 pr-4 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:ring-0"
+            className="min-h-[54px] w-full border-0 bg-white dark:bg-[#0A0A0A] py-3 pl-11 pr-4 text-base text-slate-900 dark:text-white outline-none placeholder:text-slate-400 dark:placeholder:text-[#7A7A7E] focus:ring-0"
           />
         </div>
 
         <div
           id="maze-global-search-results"
           role="listbox"
-          aria-label={t.title}
+          aria-label={t('search.title')}
           className="max-h-[min(52vh,440px)] overflow-y-auto overscroll-contain p-2"
         >
           {results.length === 0 ? (
-            <p className="px-3 py-8 text-center text-xs text-slate-500">{t.empty}</p>
+            <p className="px-3 py-8 text-center text-xs text-slate-500 dark:text-[#B4B4BA]">{t('search.empty')}</p>
           ) : (
             results.map((item, index) => (
               <button
@@ -200,14 +170,16 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => onSelect(item.target)}
                 className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
-                  index === activeIndex ? 'bg-slate-100' : 'bg-white hover:bg-slate-50'
+                  index === activeIndex
+                    ? 'bg-slate-100 dark:bg-[#1C1C1E]'
+                    : 'bg-white dark:bg-[#0A0A0A] hover:bg-slate-50 dark:hover:bg-[#141414]'
                 }`}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-semibold text-slate-900">{item.label}</span>
-                  <span className="mt-0.5 block truncate text-[11px] text-slate-500">{item.detail}</span>
+                  <span className="block truncate text-xs font-semibold text-slate-900 dark:text-white">{item.label}</span>
+                  <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-[#B4B4BA]">{item.detail}</span>
                 </span>
-                <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-[#7A7A7E]">
                   {portalLabel(item.portal, t)}
                 </span>
               </button>
@@ -215,8 +187,8 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
           )}
         </div>
 
-        <div className="border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-[10px] text-slate-500">
-          {t.footer}
+        <div className="border-t border-slate-200 dark:border-[#2C2C2E] bg-slate-50 dark:bg-[#141414] px-4 py-2.5 text-[10px] text-slate-500 dark:text-[#B4B4BA]">
+          {t('search.footer')}
         </div>
       </section>
     </div>

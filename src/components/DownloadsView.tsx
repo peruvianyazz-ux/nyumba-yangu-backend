@@ -130,13 +130,13 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
     `${githubAllUrl}/latest/download/Maze-Business-Setup.exe`;
 
   return (
-    <div className="min-h-screen warm-bento-canvas text-[#0F172A] px-4 py-6 sm:py-10">
+    <div className="min-h-screen warm-bento-canvas text-[#0F172A] dark:text-white px-4 py-6 sm:py-10">
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/80 backdrop-blur-md border border-white/90 text-xs font-semibold text-slate-700 hover:bg-white shadow-xs min-h-[40px]"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/80 dark:bg-[#0A0A0A] backdrop-blur-md border border-white/90 dark:border-[#2C2C2E] text-xs font-semibold text-slate-700 dark:text-white hover:bg-white dark:hover:bg-[#141414] shadow-xs min-h-[40px]"
           >
             <ArrowLeft className="w-4 h-4" />
             {isSignedIn ? 'Back to Workspace' : 'Back to Sign In'}
@@ -146,7 +146,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             href={resolveApiUrl('/Maze_User_Benefits_and_Features_Guide.pdf')}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/80 backdrop-blur-md border border-white/90 text-xs font-semibold text-[#1F5FCF] hover:bg-white shadow-xs min-h-[40px]"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/80 dark:bg-[#0A0A0A] backdrop-blur-md border border-white/90 dark:border-[#2C2C2E] text-xs font-semibold text-[#1F5FCF] dark:text-[#93C5FD] hover:bg-white dark:hover:bg-[#141414] shadow-xs min-h-[40px]"
           >
             <FileText className="w-4 h-4" />
             Features &amp; Benefits PDF
@@ -155,7 +155,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
 
         <div className="bento-glass p-6 sm:p-8 text-center space-y-5">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-blue-50 text-[#1F5FCF] text-xs font-semibold mb-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-blue-50 dark:bg-[#141414] text-[#1F5FCF] dark:text-[#93C5FD] text-xs font-semibold mb-3">
               <img
                 src="/icon.png"
                 alt="Maze®"
@@ -164,10 +164,10 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               />
               Official Release Portal · {releases?.latestTag || `v${policies.latest_android_version}`}
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
               Download Maze® &amp; Maze® Business
             </h1>
-            <p className="text-sm text-slate-600 mt-2 max-w-xl mx-auto">
+            <p className="text-sm text-slate-600 dark:text-[#B4B4BA] mt-2 max-w-xl mx-auto">
               Separate installable Android APKs (&lt;15 MB) and Windows desktop apps for{' '}
               <strong>Maze® (Household)</strong> and <strong>Maze® Business</strong> sharing one
               unified cloud ledger.
@@ -175,13 +175,13 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-            <div className="rounded-[8px] border border-[#C9DCF8] bg-white p-3.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#1F5FCF]">Maze® Household</p>
-              <p className="mt-1 text-sm font-semibold leading-snug text-[#111827]">Track groceries, bills &amp; Kenyan market prices</p>
+            <div className="rounded-[8px] border border-[#C9DCF8] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#1F5FCF] dark:text-[#93C5FD]">Maze® Household</p>
+              <p className="mt-1 text-sm font-semibold leading-snug text-[#111827] dark:text-white">Track groceries, bills &amp; Kenyan market prices</p>
             </div>
-            <div className="rounded-[8px] border border-[#BCE6C6] bg-white p-3.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#0F5132]">Maze® Business</p>
-              <p className="mt-1 text-sm font-semibold leading-snug text-[#111827]">Quick POS till, cashier PINs &amp; stock velocity</p>
+            <div className="rounded-[8px] border border-[#BCE6C6] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#0F5132] dark:text-[#86EFAC]">Maze® Business</p>
+              <p className="mt-1 text-sm font-semibold leading-snug text-[#111827] dark:text-white">Quick POS till, cashier PINs &amp; stock velocity</p>
             </div>
           </div>
 
@@ -218,13 +218,13 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   onClick={() => setPlatform(tab.id)}
                   className={`rounded-xl border-2 p-3 sm:p-4 text-center transition-colors flex flex-col items-center gap-1 ${
                     active
-                      ? 'border-[#1F5FCF] bg-blue-50/70 text-[#0F172A]'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                      ? 'border-[#1F5FCF] bg-blue-50/70 dark:border-white dark:bg-[#141414] text-[#0F172A] dark:text-white'
+                      : 'border-slate-200 dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] text-slate-600 dark:text-[#B4B4BA] hover:border-slate-300 dark:hover:border-[#3F3F46]'
                   }`}
                 >
-                  <span className={active ? 'text-[#1F5FCF]' : 'text-slate-500'}>{tab.icon}</span>
+                  <span className={active ? 'text-[#1F5FCF] dark:text-white' : 'text-slate-500 dark:text-[#B4B4BA]'}>{tab.icon}</span>
                   <span className="text-xs sm:text-sm font-bold">{tab.title}</span>
-                  <span className="text-[11px] text-slate-500">{tab.sub}</span>
+                  <span className="text-[11px] text-slate-500 dark:text-[#B4B4BA]">{tab.sub}</span>
                 </button>
               );
             })}
@@ -232,22 +232,22 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
         </div>
 
         {platform === 'android' && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <div className="bg-white dark:bg-[#0A0A0A] border border-slate-200 dark:border-[#2C2C2E] rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-900">Android Apps (.apk)</h2>
-              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Android Apps (.apk)</h2>
+              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-[#052E16] text-emerald-700 dark:text-[#86EFAC] text-xs font-semibold">
                 {loading
                   ? 'Checking latest...'
                   : `Latest: ${androidAsset?.tag || `v${policies.latest_android_version}`}`}
               </span>
             </div>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-slate-600 dark:text-[#B4B4BA]">
               Install <strong>Maze®</strong> for household tracking &amp; shopping, or{' '}
               <strong>Maze® Business</strong> with its own dedicated green app icon — side-by-side
               on the same phone and powered by the same live backend.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5">
+              <div className="rounded-xl border border-blue-200 dark:border-[#2C2C2E] bg-blue-50/50 dark:bg-[#141414] p-4 space-y-2.5">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/icon.png"
@@ -274,17 +274,17 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 </a>
               </div>
 
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2.5">
+              <div className="rounded-xl border border-emerald-200 dark:border-[#2C2C2E] bg-emerald-50/50 dark:bg-[#141414] p-4 space-y-2.5">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/business-icon.png"
                     alt="Maze Business"
-                    className="w-8 h-8 rounded-lg object-cover border border-emerald-200 bg-white"
+                    className="w-8 h-8 rounded-lg object-cover border border-emerald-200 dark:border-[#2C2C2E] bg-white dark:bg-black"
                     referrerPolicy="no-referrer"
                   />
                   <div>
-                    <p className="text-sm font-bold text-slate-900">Maze® Business</p>
-                    <p className="text-[11px] text-slate-600 font-mono">
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">Maze® Business</p>
+                    <p className="text-[11px] text-slate-600 dark:text-[#B4B4BA] font-mono">
                       {businessAndroidAsset?.name || 'maze-business.apk'}
                       {businessAndroidAsset?.size
                         ? ` · ${formatMegabytes(businessAndroidAsset.size)}`
@@ -308,13 +308,13 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 href={githubAllUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2C2C2E] text-xs font-semibold text-slate-700 dark:text-white hover:bg-slate-50 dark:hover:bg-[#141414] min-h-[40px]"
               >
                 All Versions on GitHub
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
-            <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+            <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-600 dark:text-[#B4B4BA] pt-2 border-t border-slate-100 dark:border-[#2C2C2E]">
               <li>
                 Tap <strong>Download</strong> on the Maze® Household or Maze® Business APK card
                 above.
@@ -332,30 +332,30 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
         )}
 
         {platform === 'windows' && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <div className="bg-white dark:bg-[#0A0A0A] border border-slate-200 dark:border-[#2C2C2E] rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-900">Windows 10 / 11 Desktop</h2>
-              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Windows 10 / 11 Desktop</h2>
+              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-[#052E16] text-emerald-700 dark:text-[#86EFAC] text-xs font-semibold">
                 {loading ? 'Checking latest...' : `Latest: ${winExe?.tag || `v${APP_VERSION}`}`}
               </span>
             </div>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-slate-600 dark:text-[#B4B4BA]">
               Dedicated Windows installers for <strong>Maze® Household</strong> (
               <code>Maze-Setup.exe</code>) and <strong>Maze® Business</strong> (
               <code>Maze-Business-Setup.exe</code>) with full offline sync.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5">
+              <div className="rounded-xl border border-blue-200 dark:border-[#2C2C2E] bg-blue-50/50 dark:bg-[#141414] p-4 space-y-2.5">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/icon.png"
                     alt="Maze Household"
-                    className="w-8 h-8 rounded-lg object-cover border border-blue-200 bg-white"
+                    className="w-8 h-8 rounded-lg object-cover border border-blue-200 dark:border-[#2C2C2E] bg-white dark:bg-black"
                     referrerPolicy="no-referrer"
                   />
                   <div>
-                    <p className="text-sm font-bold text-slate-900">Maze® (Household)</p>
-                    <p className="text-[11px] text-slate-600 font-mono">
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">Maze® (Household)</p>
+                    <p className="text-[11px] text-slate-600 dark:text-[#B4B4BA] font-mono">
                       {winExe?.name || 'Maze-Setup.exe'}
                       {winExe?.size ? ` · ${formatMegabytes(winExe.size)}` : ''}
                     </p>
@@ -372,17 +372,17 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 </a>
               </div>
 
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2.5">
+              <div className="rounded-xl border border-emerald-200 dark:border-[#2C2C2E] bg-emerald-50/50 dark:bg-[#141414] p-4 space-y-2.5">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/business-icon.png"
                     alt="Maze Business"
-                    className="w-8 h-8 rounded-lg object-cover border border-emerald-200 bg-white"
+                    className="w-8 h-8 rounded-lg object-cover border border-emerald-200 dark:border-[#2C2C2E] bg-white dark:bg-black"
                     referrerPolicy="no-referrer"
                   />
                   <div>
-                    <p className="text-sm font-bold text-slate-900">Maze® Business</p>
-                    <p className="text-[11px] text-slate-600 font-mono">
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">Maze® Business</p>
+                    <p className="text-[11px] text-slate-600 dark:text-[#B4B4BA] font-mono">
                       {businessWinExe?.name || 'Maze-Business-Setup.exe'}
                       {businessWinExe?.size ? ` · ${formatMegabytes(businessWinExe.size)}` : ''}
                     </p>
@@ -405,7 +405,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   href={winZip.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2C2C2E] text-xs font-semibold text-slate-700 dark:text-white hover:bg-slate-50 dark:hover:bg-[#141414] min-h-[40px]"
                 >
                   Portable ZIP ({winZip.name})
                 </a>
@@ -414,7 +414,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 href={githubAllUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2C2C2E] text-xs font-semibold text-slate-700 dark:text-white hover:bg-slate-50 dark:hover:bg-[#141414] min-h-[40px]"
               >
                 All Versions on GitHub
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -424,14 +424,14 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
         )}
 
         {platform === 'web' && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <div className="bg-white dark:bg-[#0A0A0A] border border-slate-200 dark:border-[#2C2C2E] rounded-2xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-900">Web App &amp; iPhone (iOS PWA)</h2>
-              <span className="px-2.5 py-1 rounded-xl bg-blue-50 text-[#1F5FCF] text-xs font-semibold">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Web App &amp; iPhone (iOS PWA)</h2>
+              <span className="px-2.5 py-1 rounded-xl bg-blue-50 dark:bg-[#141414] text-[#1F5FCF] dark:text-[#93C5FD] text-xs font-semibold">
                 Always Up to Date
               </span>
             </div>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-slate-600 dark:text-[#B4B4BA]">
               Use Maze® or Maze® Business immediately in your browser, or install onto your Home
               Screen for offline-first full-screen access.
             </p>
@@ -446,7 +446,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   Install Web App
                 </button>
               ) : isInstalled ? (
-                <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-50 dark:bg-[#052E16] text-emerald-700 dark:text-[#86EFAC] text-xs font-semibold">
                   <CheckCircle2 className="w-4 h-4" />
                   Maze® App is Installed
                 </span>
@@ -455,12 +455,12 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               <button
                 type="button"
                 onClick={onBack}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-slate-200 dark:border-[#2C2C2E] text-xs font-semibold text-slate-700 dark:text-white hover:bg-slate-50 dark:hover:bg-[#141414] min-h-[44px]"
               >
                 {isSignedIn ? 'Open Workspace' : 'Open Maze® Sign In'}
               </button>
             </div>
-            <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+            <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-600 dark:text-[#B4B4BA] pt-2 border-t border-slate-100 dark:border-[#2C2C2E]">
               {isIOS ? (
                 <>
                   <li>

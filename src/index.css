@@ -1,10 +1,25 @@
 @import "tailwindcss";
-@custom-variant dark (&:where([data-maze-theme="dark"], [data-maze-theme="dark"] *, .dark, .dark *));
+@custom-variant dark (&:where([data-maze-theme="dark"], [data-maze-theme="dark"] *, [data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border-subtle: var(--border-subtle);
+  --color-text-1: var(--text-1);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-accent: var(--accent);
+  --color-brand: var(--brand);
+  --color-red: var(--red);
+  --color-blue: var(--blue);
+  --color-yellow: var(--yellow);
+  --color-green: var(--green);
 }
 
 @layer base {
@@ -449,136 +464,239 @@ button .truncate,
 }
 
 
-/* Maze UI preference tokens — Light default + pure-black high-contrast Dark theme */
+/* Maze UI preference & design tokens — Light default + pure-black high-contrast Dark theme */
 :root {
   color-scheme: light;
-  --maze-canvas: #f8f8f8;
-  --maze-surface: #ffffff;
-  --maze-surface-muted: #f0f0f2;
-  --maze-text: #141414;
-  --maze-text-muted: #7a7a7e;
-  --maze-border: #e5e5e7;
+
+  /* Surface scale & borders */
+  --surface-0: #f8f8f8;
+  --surface-1: #ffffff;
+  --surface-2: #f0f0f2;
+  --surface-3: #e5e5e7;
+  --border-subtle: #e5e5e7;
+
+  /* Text scale */
+  --text-1: #141414;
+  --text-2: #4a4a4e;
+  --text-3: #7a7a7e;
+
+  /* Consumer accent (calm neutral black) & ERP brand accent */
+  --accent: #141414;
+  --brand: #0f5132;
+
+  /* Primary-colour set for thumbnails & semantic status (clear primaries, non-neon) */
+  --red: #be123c;
+  --red-surface: #ffe4e6;
+  --blue: #1d4ed8;
+  --blue-surface: #dbeafe;
+  --yellow: #b45309;
+  --yellow-surface: #fef3c7;
+  --green: #15803d;
+  --green-surface: #dcfce7;
+
+  /* Glass tokens */
+  --glass-bg: rgba(255, 255, 255, 0.84);
+  --glass-border: rgba(229, 229, 231, 0.92);
+  --glass-blur: 16px;
+  --glass-shadow: 0 1px 2px rgba(20, 20, 20, 0.04);
+
+  /* Legacy Maze token aliases */
+  --maze-canvas: var(--surface-0);
+  --maze-surface: var(--surface-1);
+  --maze-surface-muted: var(--surface-2);
+  --maze-surface-elevated: var(--surface-3);
+  --maze-text: var(--text-1);
+  --maze-text-muted: var(--text-3);
+  --maze-border: var(--border-subtle);
 }
 
-html[data-maze-theme="dark"] {
+html[data-maze-theme="dark"],
+html[data-theme="dark"],
+[data-theme="dark"] {
   color-scheme: dark;
-  --maze-canvas: #000000;
-  --maze-surface: #0a0a0a;
-  --maze-surface-muted: #141414;
-  --maze-surface-elevated: #1c1c1e;
-  --maze-text: #ffffff;
-  --maze-text-muted: #b4b4ba;
-  --maze-border: #2c2c2e;
+
+  /* Surface scale & borders (dark twins) */
+  --surface-0: #000000;
+  --surface-1: #0a0a0a;
+  --surface-2: #141414;
+  --surface-3: #1c1c1e;
+  --border-subtle: #2c2c2e;
+
+  /* Text scale (dark twins) */
+  --text-1: #ffffff;
+  --text-2: #d4d4d8;
+  --text-3: #b4b4ba;
+
+  /* Consumer accent & ERP brand accent (dark twins) */
+  --accent: #ffffff;
+  --brand: #2eab48;
+
+  /* Primary-colour set (dark twins) */
+  --red: #fda4af;
+  --red-surface: #4c0519;
+  --blue: #93c5fd;
+  --blue-surface: #172554;
+  --yellow: #fcd34d;
+  --yellow-surface: #451a03;
+  --green: #86efac;
+  --green-surface: #052e16;
+
+  /* Glass tokens (dark twins) */
+  --glass-bg: rgba(14, 14, 16, 0.84);
+  --glass-border: rgba(44, 44, 46, 0.92);
+  --glass-blur: 16px;
+  --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+
+  /* Legacy Maze token aliases */
+  --maze-canvas: var(--surface-0);
+  --maze-surface: var(--surface-1);
+  --maze-surface-muted: var(--surface-2);
+  --maze-surface-elevated: var(--surface-3);
+  --maze-text: var(--text-1);
+  --maze-text-muted: var(--text-3);
+  --maze-border: var(--border-subtle);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  :root {
+    --glass-bg: #ffffff;
+    --glass-blur: 0px;
+  }
+
+  html[data-maze-theme="dark"],
+  html[data-theme="dark"],
+  [data-theme="dark"] {
+    --glass-bg: #0a0a0a;
+    --glass-blur: 0px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-bg: #ffffff;
+    --glass-blur: 0px;
+  }
+
+  html[data-maze-theme="dark"],
+  html[data-theme="dark"],
+  [data-theme="dark"] {
+    --glass-bg: #0a0a0a;
+    --glass-blur: 0px;
+  }
 }
 
 html[data-maze-theme="dark"] body,
 html[data-maze-theme="dark"] #root,
-html[data-maze-theme="dark"] .warm-bento-canvas {
-  background-color: #000000 !important;
-  color: #ffffff !important;
+html[data-maze-theme="dark"] .warm-bento-canvas,
+html[data-theme="dark"] body,
+html[data-theme="dark"] #root,
+html[data-theme="dark"] .warm-bento-canvas {
+  background-color: var(--surface-0) !important;
+  color: var(--text-1) !important;
 }
 
-html[data-maze-theme="dark"] .bento-glass {
-  background-color: #0a0a0a !important;
-  border-color: #2c2c2e !important;
-  color: #ffffff !important;
+html[data-maze-theme="dark"] .bento-glass,
+html[data-theme="dark"] .bento-glass {
+  background-color: var(--surface-1) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-1) !important;
 }
 
-html[data-maze-theme="dark"] .bg-white,
-html[data-maze-theme="dark"] .bg-\[\#FFFFFF\],
-html[data-maze-theme="dark"] .bg-\[\#ffffff\] {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-white,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#FFFFFF\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#ffffff\] {
   background-color: var(--maze-surface) !important;
 }
 
-html[data-maze-theme="dark"] .bg-\[\#F8F8F8\],
-html[data-maze-theme="dark"] .bg-\[\#F6F7F5\],
-html[data-maze-theme="dark"] .bg-\[\#F7F7F4\],
-html[data-maze-theme="dark"] .bg-\[\#F5F7FA\],
-html[data-maze-theme="dark"] .bg-\[\#F8FAFC\],
-html[data-maze-theme="dark"] .bg-\[\#F0F0F2\],
-html[data-maze-theme="dark"] .bg-slate-50,
-html[data-maze-theme="dark"] .bg-slate-50\/60,
-html[data-maze-theme="dark"] .bg-slate-50\/70,
-html[data-maze-theme="dark"] .bg-slate-100 {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#F8F8F8\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#F6F7F5\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#F7F7F4\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#F5F7FA\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#F8FAFC\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#F0F0F2\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-50,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-50\/60,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-50\/70,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-100 {
   background-color: var(--maze-surface-muted) !important;
 }
 
-html[data-maze-theme="dark"] .bg-slate-900,
-html[data-maze-theme="dark"] .bg-slate-950,
-html[data-maze-theme="dark"] .bg-\[\#0F172A\],
-html[data-maze-theme="dark"] .bg-\[\#111827\] {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-900,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-950,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#0F172A\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-\[\#111827\] {
   background-color: #000000 !important;
 }
 
-html[data-maze-theme="dark"] .bg-slate-900\/50,
-html[data-maze-theme="dark"] .bg-slate-900\/60,
-html[data-maze-theme="dark"] .bg-slate-950\/60,
-html[data-maze-theme="dark"] .bg-slate-950\/70,
-html[data-maze-theme="dark"] .bg-slate-950\/72,
-html[data-maze-theme="dark"] .bg-slate-950\/90,
-html[data-maze-theme="dark"] .bg-slate-950\/95 {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-900\/50,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-900\/60,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-950\/60,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-950\/70,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-950\/72,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-950\/90,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-slate-950\/95 {
   background-color: rgba(0, 0, 0, 0.92) !important;
 }
 
-html[data-maze-theme="dark"] .text-slate-900,
-html[data-maze-theme="dark"] .text-slate-800,
-html[data-maze-theme="dark"] .text-slate-700,
-html[data-maze-theme="dark"] .text-\[\#0F172A\],
-html[data-maze-theme="dark"] .text-\[\#111827\],
-html[data-maze-theme="dark"] .text-\[\#141414\],
-html[data-maze-theme="dark"] .text-\[\#202321\],
-html[data-maze-theme="dark"] .text-\[\#334155\] {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-slate-900,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-slate-800,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-slate-700,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-\[\#0F172A\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-\[\#111827\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-\[\#141414\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-\[\#202321\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-\[\#334155\] {
   color: var(--maze-text) !important;
 }
 
-html[data-maze-theme="dark"] .text-slate-600,
-html[data-maze-theme="dark"] .text-slate-500,
-html[data-maze-theme="dark"] .text-slate-400,
-html[data-maze-theme="dark"] .text-\[\#475569\],
-html[data-maze-theme="dark"] .text-\[\#64748B\],
-html[data-maze-theme="dark"] .text-\[\#7A7A7E\] {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-slate-600,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-slate-500,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-slate-400,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-\[\#475569\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-\[\#64748B\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-\[\#7A7A7E\] {
   color: var(--maze-text-muted) !important;
 }
 
-html[data-maze-theme="dark"] .border-slate-100,
-html[data-maze-theme="dark"] .border-slate-200,
-html[data-maze-theme="dark"] .border-slate-300,
-html[data-maze-theme="dark"] .border-\[\#E2E8F0\],
-html[data-maze-theme="dark"] .border-\[\#E5E5E7\],
-html[data-maze-theme="dark"] .border-\[\#E5E7E3\] {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-slate-100,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-slate-200,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-slate-300,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-\[\#E2E8F0\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-\[\#E5E5E7\],
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-\[\#E5E7E3\] {
   border-color: var(--maze-border) !important;
 }
 
-html[data-maze-theme="dark"] .bg-gray-50,
-html[data-maze-theme="dark"] .bg-gray-100 {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-gray-50,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-gray-100 {
   background-color: var(--maze-surface-muted) !important;
 }
 
-html[data-maze-theme="dark"] .bg-gray-200,
-html[data-maze-theme="dark"] .bg-gray-300 {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-gray-200,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .bg-gray-300 {
   background-color: #262626 !important;
 }
 
-html[data-maze-theme="dark"] .text-gray-900,
-html[data-maze-theme="dark"] .text-gray-800,
-html[data-maze-theme="dark"] .text-gray-700 {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-gray-900,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-gray-800,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-gray-700 {
   color: var(--maze-text) !important;
 }
 
-html[data-maze-theme="dark"] .text-gray-600,
-html[data-maze-theme="dark"] .text-gray-500 {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-gray-600,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .text-gray-500 {
   color: var(--maze-text-muted) !important;
 }
 
-html[data-maze-theme="dark"] .border-gray-100,
-html[data-maze-theme="dark"] .border-gray-200,
-html[data-maze-theme="dark"] .border-gray-300 {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-gray-100,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-gray-200,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .border-gray-300 {
   border-color: var(--maze-border) !important;
 }
 
-html[data-maze-theme="dark"] input,
-html[data-maze-theme="dark"] select,
-html[data-maze-theme="dark"] textarea {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) input,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) select,
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) textarea {
   color: var(--maze-text);
   background-color: var(--maze-surface-muted);
   border-color: var(--maze-border);
@@ -622,7 +740,7 @@ html[data-maze-theme="dark"] textarea {
   }
 }
 
-html[data-maze-theme="dark"] .maze-ui-preferences-panel button[aria-pressed="true"] {
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) .maze-ui-preferences-panel button[aria-pressed="true"] {
   border-color: #ffffff !important;
   background-color: #ffffff !important;
   color: #000000 !important;

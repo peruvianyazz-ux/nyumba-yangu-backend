@@ -79,6 +79,7 @@ function applyPreferences(preferences: MazeUiPreferences): void {
       ? (mediaQuery?.matches ? 'dark' : 'light')
       : preferences.theme;
   document.documentElement.dataset.mazeTheme = resolvedTheme;
+  document.documentElement.dataset.theme = resolvedTheme;
   document.documentElement.lang = preferences.language;
   document.documentElement.style.colorScheme = resolvedTheme;
 }

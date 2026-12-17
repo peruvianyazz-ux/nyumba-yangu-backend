@@ -1158,13 +1158,13 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
               </details>
 
               {/* Danger Zone */}
-              <div className="p-4 rounded-xl border border-red-200 bg-red-50/40 space-y-3">
+              <div className="p-4 rounded-xl border border-red-200 dark:border-[#881337] bg-red-50/40 dark:bg-[#4C0519]/40 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h4 className="text-sm font-bold text-[#D92B2B]">
+                    <h4 className="text-sm font-bold text-[#D92B2B] dark:text-[#FDA4AF]">
                       Permanent Account &amp; Cloud Data Deletion
                     </h4>
-                    <p className="text-xs text-slate-600 mt-0.5">
+                    <p className="text-xs text-slate-600 dark:text-[#B4B4BA] mt-0.5">
                       Deletes your household &amp; vendor records, messages, and credentials
                       immediately.
                     </p>
@@ -1173,7 +1173,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowDeleteConfirm(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-300 text-xs font-semibold text-[#D92B2B] hover:bg-red-50 min-h-[40px]"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-300 dark:border-[#881337] text-xs font-semibold text-[#D92B2B] dark:text-[#FDA4AF] hover:bg-red-50 dark:hover:bg-[#4C0519] min-h-[40px]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Delete Account
@@ -1192,7 +1192,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           ? 'Confirm your password to delete permanently'
                           : 'Type DELETE to confirm permanent deletion'
                       }
-                      className="flex-1 min-h-[42px] rounded-xl border border-red-300 bg-white px-3 py-2 text-sm"
+                      className="flex-1 min-h-[42px] rounded-xl border border-red-300 dark:border-[#881337] bg-white dark:bg-[#0A0A0A] px-3 py-2 text-sm text-[#141414] dark:text-white"
                     />
                     <button
                       type="submit"
@@ -1209,7 +1209,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowDeleteConfirm(false)}
-                      className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 min-h-[42px]"
+                      className="px-3 py-2 rounded-xl border border-slate-300 dark:border-[#2C2C2E] bg-white dark:bg-[#141414] text-xs font-semibold text-slate-700 dark:text-white min-h-[42px]"
                     >
                       Cancel
                     </button>
@@ -1221,9 +1221,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
           {tab === 'help' && (
             <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-xs text-slate-700">
-                  <p className="font-bold text-slate-900">
+              <div className="p-4 rounded-xl bg-blue-50 dark:bg-[#141414] border border-blue-200 dark:border-[#2C2C2E] flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-slate-700 dark:text-[#B4B4BA]">
+                  <p className="font-bold text-slate-900 dark:text-white">
                     Maze® App v{APP_VERSION} · Latest Release: v{policies.latest_android_version}
                   </p>
                   <p className="mt-0.5">
@@ -1246,7 +1246,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         'Maze_Complete_User_Handbook.pdf'
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-300 bg-white text-[#1F5FCF] text-xs font-semibold hover:bg-blue-50 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-300 dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] text-[#1F5FCF] dark:text-[#93C5FD] text-xs font-semibold hover:bg-blue-50 dark:hover:bg-[#1C1C1E] whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     Full Handbook PDF
@@ -1258,7 +1258,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                         onClose();
                         onOpenDownloads();
                       }}
-                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
+                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] dark:bg-white text-white dark:text-black text-xs font-semibold hover:bg-[#194EB0] dark:hover:opacity-90 whitespace-nowrap shrink-0"
                     >
                       Open Release Portal
                     </button>
@@ -1267,7 +1267,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                       href={resolveLiveDownloadUrl(policies.android_download_url)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] text-white text-xs font-semibold hover:bg-[#194EB0] whitespace-nowrap shrink-0"
+                      className="px-3.5 py-2 rounded-xl bg-[#1F5FCF] dark:bg-white text-white dark:text-black text-xs font-semibold hover:bg-[#194EB0] dark:hover:opacity-90 whitespace-nowrap shrink-0"
                     >
                       Open Release Portal
                     </a>

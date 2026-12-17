@@ -2,10 +2,11 @@
 
 > **Scope:** Authoritative UI, visual-language, token, layout, and component specification across the entire Maze® platform — **Consumer App ("Maze® — Nyumba Yangu")**, **Maze® Mall (`/marketplace`, `/store/:slug`)**, **Maze® Business (21 Verticals POS + ERP)**, **Personal Finance**, **Executive Admin Console**, **Auth / Onboarding**, **Dual-Mode Messenger & EnergyOrb**, and **Print / Thermal Receipts**.
 >
-> **Core Rule:** Maze intentionally uses **four coordinated visual idioms** tailored to user context rather than forcing one flat style everywhere. Always follow the exact surface rules below when creating or modifying components.
+> **Core Rule:** Maze intentionally separates the **Owner Storefront System** (consumer storefront & listings), **Actuarial Flat Merchant** (Business POS & ERP), and **Neutral Black Messenger & ThinkingOrbit** idioms tailored to user context. Always follow the exact surface rules below when creating or modifying components.
 >
- 
-> **Owner UI constraint:** No hero banners, splash headers, oversized promotional panels, or banner-style page introductions anywhere in Maze. Keep page entry points compact and functional. Preserve existing workflows, advertising data, and portal-specific navigation; do not turn sponsored placements into page headers.
+> **Owner UI constraint:** No hero banners, splash headers, oversized promotional panels, or banner-style page introductions anywhere in Maze. Keep page entry points compact and functional. Preserve existing workflows, advertising data, and portal-specific navigation; do not turn sponsored placements into page headers. Decisions about the welcome screen and planner header are pending (see UI-15 and UI-18).
+>
+> **Platform-Wide Visual Guardrails:** No purple or violet (and no fuchsia or indigo) anywhere in new or updated UI. No decorative gradients. No emojis as icons (use `1.5px`-stroke Lucide icons). No SVG illustrations as product thumbnails (AI-generated or uploaded photos only, seated on the surface color). No regional slang in visible text (English by default, Kiswahili when selected).
 
 ---
 
@@ -13,18 +14,16 @@
 
 Maze builds from a single React 19 + Tailwind CSS v4 codebase driven by `VITE_APP_FLAVOR` (`unified` | `consumer` | `business`) and runtime portal state (`consumer` | `vendor`).
 
-| Surface / Route | App Branding | Visual Idiom | Primary Accent | Page Canvas |
+| Surface / Route | App Branding | Visual Idiom | Primary & Surface Tokens (Light / Dark) | Page Canvas (Light / Dark) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Consumer Shell** (`Calendar`, `Purchases`, `Planner`, `Summary`, `Downloads`) | **Maze® — Nyumba Yangu** | **Compact Editorial Header + Bento** | `#1F5FCF` (Consumer Blue) / `#E03A26` (Nav underline) | `#F4F5F7` (`.warm-bento-canvas`) |
-| **Maze® Mall** (`/marketplace`, `/store/:slug`, `Prices -> Vendors`) | **Maze® Mall** | **Supermarket Red Retail Grid** | `#E03A26` (Hover `#C8321F`) | `#F4F5F7` / `#F6F6F4` |
-| **Community Price Directory** (`Prices` non-vendor subtabs) | **Maze® Prices** | **Warm Parchment Directory** | `#0F5132` (Forest Green) | `#FAF8F4` (`border-[#E6DFD3]`) |
+| **Consumer Storefront & Listings** (`Maze® Mall` `/marketplace`, `/store/:slug`, `Prices`, `Calendar`, `Purchases`, `Planner`, `Summary`, `Downloads`) | **Maze® — Nyumba Yangu** / **Maze® Mall** | **Owner Storefront System** (`20px` cards, no shadows, tabular `KSh` prices, `1.5px` stroke icons, photography on surface) | Primary & text `#141414` / `#FFFFFF`; Surface `#F0F0F2` / `#141414`; Muted `#7A7A7E` / `#B4B4BA` | `#F8F8F8` / `#000000` |
 | **Business Counter & Ledger** (`BusinessApp`, `ERP`, `Personal Finance`, `More`, `Admin`) | **Maze® Business** (or Vertical `appTitle`) | **Actuarial Flat Merchant** | `#0F5132` / `#2EAB48` / `vertical.theme.primaryHex` | `#F4F5F7` / `#F6F7F5` |
-| **Auth / Messenger / Orb** (`AuthScreen`, `SupportChatModal`, `EnergyOrb`) | Portal-adaptive | **Atmospheric Frosted / Obsidian Glass** | Emerald (`#25D366` / `#a3e635`) or Cobalt (`#2563EB` / `#38BDF8`) | Dark WebP overlay / `#090D16` / `#0B141A` |
+| **Auth / Messenger / Orb** (`AuthScreen`, `SupportChatModal`, `EnergyOrb`, `ThinkingOrbit`) | Portal-adaptive | **Neutral Black Messenger & Orbit** (no blue; received bubbles slightly lighter than sent) | Neutral black `#141414` / `#1C1C1E` (light `#FFFFFF` / `#F0F0F2`); `Business` keeps emerald accents where applicable | `#0A0A0A` / `#141414` (`#F8F8F8` light) |
 
 ### Dynamic HTML Theme & Manifest Tokens (`index.html` & `src/App.tsx`)
-- `<body class="bg-[#F6F7F5] text-[#0F172A]">` (overridden by `.warm-bento-canvas` `#F4F5F7` inside primary shells).
-- `<meta name="theme-color">`: `#0F5132` default in HTML; dynamically updated at runtime to `#2EAB48` in `vendor` (Business) portal and `#1F5FCF` in `consumer` portal.
-- Manifests: `/manifest.json` (`unified`), `/manifest-consumer.json` (`consumer`), `/manifest-business.json` (`business`).
+- `<body class="bg-[#F8F8F8] text-[#141414]">` (dark twin `#000000` canvas and `#FFFFFF` text via `html[data-maze-theme="dark"]`).
+- `<meta name="theme-color">`: `#141414` default in HTML; dynamically updated at runtime to `#2EAB48` in `vendor` (Business) portal and `#141414` in `consumer` portal.
+- Manifests: `/manifest.json` (`unified`), `/business-manifest.json` (`business`).
 
 ---
 
@@ -46,48 +45,40 @@ Defined via Google Fonts in `index.html` and mapped in `src/index.css` `@theme`:
 | `h3` | `font-size: clamp(0.875rem, 0.8rem + 0.35vw, 1.125rem)` | `1.35` |
 | `input, select, textarea` | `font-size: clamp(0.8125rem, 0.77rem + 0.2vw, 0.9375rem)` *(use `text-base` / `16px` on mobile modals/forms where iOS Safari auto-zoom prevention is critical)* | — |
 
-### Actuarial Number & Currency Rules
+### Actuarial Number, Currency & Icon Rules
 - **Mandatory `tabular-nums`:** Globally applied on `table`, `th`, `td` and via `.tabular-nums` (`font-variant-numeric: tabular-nums`) on **every** price, stock count, percentage, margin, KPI, invoice total, VAT/tax figure, and barcode/SKU code.
-- **Monospace Pairing (`font-mono tabular-nums`):** Required for currency figures (`KES 1,250`, `Ksh 82`), SKU/ISBN/Route codes (`SKU-001`), eTIMS CU invoice numbers, phone numbers, timestamps, and percentages.
-- **Currency Formatting:** Integer minor units in financial ledgers; display rounded/formatted Kenyan Shillings as `KES X,XXX` (merchant/storefront/ERP/receipts) or `Ksh X,XXX` (inline specs, deposits, compact chips). Show savings alongside strikethrough original prices (`line-through text-[#6B7280]`) on promotional items.
+- **Currency Formatting:** Display tabular Kenyan Shillings as `KSh X,XXX` (`tabular-nums`) across the consumer storefront (`PriceTag`, `ProductCard`, listings) and `KES X,XXX` / `KSh X,XXX` in merchant/ERP ledgers and thermal receipts. Show muted strikethrough original prices (`line-through text-[#7A7A7E]` / dark `#B4B4BA`) alongside promo pills (`#FFE4E6` on `#BE123C`).
+- **Icon Stroke Weight:** Storefront and consumer UI icons use crisp `1.5px` stroke Lucide icons (`strokeWidth={1.5}`) — never emojis as icons.
 
 ---
 
 ## 3. Color System & Semantic Tokens
 
-### Core Brand & Portal Accents
+### Owner Storefront System Tokens (Light & Dark Twins)
+| Token Role | Light Mode | Dark Twin | Usage |
+| :--- | :--- | :--- | :--- |
+| **Canvas** | `#F8F8F8` | `#000000` | Primary consumer storefront & listing page background (`--maze-canvas`). |
+| **Card / Container** | `#FFFFFF` | `#0A0A0A` | `20px` product cards (`shadow-none`), modals, sticky headers (`--maze-surface`). |
+| **Surface (Media / Chips)** | `#F0F0F2` | `#141414` *(elevated `#1C1C1E`)* | Product photography stage, category pills, search inputs, secondary buttons (`--maze-surface-muted`). |
+| **Primary & Text Ink** | `#141414` | `#FFFFFF` | Primary actions, active chips, headings, prices, product titles (`--maze-text`). |
+| **Muted Text** | `#7A7A7E` | `#B4B4BA` | Store names, locations, strikethrough prices, secondary metadata (`--maze-text-muted`). |
+| **Hairline Border** | `#E5E5E7` | `#2C2C2E` | Subtle 1px dividers and card hairlines (`--maze-border`). |
+| **Promo Pill** | `#FFE4E6` bg on `#BE123C` text | `#4C0519` bg on `#FDA4AF` text | Discount / promotional tags (`-X%`, `Promo`). |
+| **In Stock Pill** | `#DCFCE7` bg on `#15803D` text | `#052E16` bg on `#86EFAC` text | Available stock status pill. |
+| **Few Left Pill** | `#FEF3C7` bg on `#B45309` text | `#451A03` bg on `#FCD34D` text | Low-stock urgency pill (`Few Left`). |
+
+### Business ERP & Shared Semantic Tokens
 | Token Role | Hex | Hover Hex | Usage |
 | :--- | :--- | :--- | :--- |
-| **Supermarket Red (Retail / Mall)** | `#E03A26` | `#C8321F` | Maze Mall Tier-2 bar, Consumer active nav underline (`h-[2px]`), mobile `Trip` tab pill, product card `+` quick-add buttons, PDF export button, flash deals banner (`from-[#E03A26] via-[#DC2626] to-[#B91C1C]`). |
-| **Merchant Forest Green** | `#0F5132` | `#0B3D26` | Default Shopping vertical primary, Business primary CTAs, Store Mini-Page header accents, Bag Checkout CTA, Personal Finance Excel export, Synced badge ink, HTML default `theme-color`. |
+| **Merchant Forest Green** | `#0F5132` | `#0B3D26` | Default Shopping vertical primary, Business primary CTAs, Bag Checkout CTA, Personal Finance Excel export, Synced badge ink. |
 | **Business Brand Emerald** | `#2EAB48` | `#248F3B` | Runtime vendor `theme-color`, Business Auth portal accent & segmented toggle, Business POS/intake primary green CTAs. |
-| **Consumer Blue** | `#1F5FCF` | `#194EB0` | Runtime consumer `theme-color`, Consumer Auth portal accent, Consumer View CTAs (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`). |
 | **Actuarial Retail Orange** | `#E85D04` | — | Merchant action count badges (`rounded-[4px] bg-[#E85D04] text-white`), retail attention accents. |
-| **Error / Destructive Red** | `#DC2626` / `#D92B2B` | — | Low/Out-of-stock alerts, failed sync badge, delete row buttons, discount `-X%` pills. |
+| **Error / Destructive Red** | `#DC2626` / `#D92B2B` | — | Low/Out-of-stock ERP alerts, failed sync badge, delete row buttons. |
 
-### Neutral Surfaces, Ink & Hairlines
-| Surface / Ink Role | Hex / Value | Usage |
-| :--- | :--- | :--- |
-| **Primary Canvas** | `#F4F5F7` | `.warm-bento-canvas`, body background in React shells. |
-| **Secondary Neutral Canvas** | `#F6F7F5` / `#F6F6F4` | `index.html` body default, booting splash (`#F6F6F4`), Merchant hover tint (`hover:bg-[#F6F6F4]`). |
-| **Warm Parchment Surface** | `#FAF8F4` (`border-[#E6DFD3]`) | Community non-vendor Price Directory cards and warm promo backgrounds. |
-| **Warm Ad Banner Surface** | `#FFFBF7` → `#FFF3EB` | `SponsoredAdBanner` `row_break` inline card gradient. |
-| **Pure White Card Surface** | `#FFFFFF` | `.bento-glass`, KPI strips, product cards, tables, Store Mini-Page body, sticky headers (`bg-white/95 backdrop-blur-md`). |
-| **Subtle Inset Surface** | `#F8FAFC` (`bg-slate-50`) | POS sticky receipt ticket panel, secondary inset wells, Admin console canvas (`bg-slate-50`). |
-| **Primary Ink** | `#0F172A` / `#111827` | Headings, primary prices, SKU names, table values (`#0F172A` on slate/bento, `#111827` on merchant flat/mall). |
-| **Secondary Ink** | `#475569` / `#6B7280` | Subtitles, vendor store names, helper descriptions, muted metadata. |
-| **Hairline Borders** | `#E2E8F0` / `#E5E7EB` | `.bento-glass` & header dividers (`#E2E8F0`), merchant flat & Mall cards (`#E5E7EB`). |
-
-### Status Chips, Sponsorships & Showcase Tiles
-- **Product Card Top-Left Badges (`rounded-full` in Mall / `rounded-[4px]` on strict Merchant tables):**
-  - `In Stock`: `bg-[#DCFCE7] text-[#15803D]`
-  - `Deal` / `X% Off`: `bg-[#FFEDD5] text-[#C2410C]`
-  - `Few Left` / `Out of Stock`: `bg-[#FEE2E2] text-[#B91C1C]`
-  - `Partner`: `bg-[#FEF3C7] text-[#92400E]`
-  - `Affiliate`: `bg-[#F1F5F9] text-[#334155]`
-- **Sponsored Integrity (`SponsoredSlotStrip`):** Amber-tinted container `border-[#FCD34D]/80 bg-[#FFFBEB]/75`, `Sponsored` tag in `#92400E`, discount badge `-X%` in `#DC2626`, plus mandatory transparency subtitle: *"Separate paid slot · Never alters cheapest-first order"*.
-- **Sponsored `row_break` Rotating Header Palettes (`SponsoredAdBanner`):** Cycles across 4 vertical/category headers: `#E03A26` (Retail Red), `#0284C7` (Sky Blue), `#15803D` (Market Green), `#7E22CE` (Boutique Purple).
-- **Consumer Showcase Category Tiles (`SHOWCASE_CATEGORY_TILES`):** Mint `#ECF9F0`, Sand `#FEF8EC`, Sky `#EEF4FC`, Cool Slate `#F2F5FA`.
+### Business Neutral Surfaces & Sponsorships
+- **Business Primary / Secondary Canvas:** `#F4F5F7` / `#F6F7F5` (`.warm-bento-canvas`), `#FFFFFF` ERP panels, `#F8FAFC` POS receipt well, `#0F172A` / `#111827` primary ERP ink, `#475569` / `#6B7280` secondary ERP ink, `#E2E8F0` / `#E5E7EB` hairline borders.
+- **Sponsored Integrity (`SponsoredSlotStrip`):** Amber-tinted container `border-[#FCD34D]/80 bg-[#FFFBEB]/75` (`dark` twin `#451A03` / `#FCD34D`), `Sponsored` tag in `#B45309` / `#92400E`, discount badge in `#FFE4E6` on `#BE123C`, plus mandatory transparency subtitle: *"Separate paid slot · Never alters cheapest-first order"*.
+- **Prohibited Colors:** Do **not** use purple, violet, fuchsia, or indigo, and do **not** use decorative gradients anywhere in consumer storefront, messaging, or new components.
 
 ---
 
@@ -131,16 +122,18 @@ Defined in `src/shared/businessVerticals.ts` (`BUSINESS_VERTICALS`). `BusinessAp
 - **`.maze-bento-grid-sm`:** `grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 0.75rem;`
 - **`.crisp-studio-img`:** `image-rendering: -webkit-optimize-contrast; image-rendering: high-quality;`
 
+- **Storefront `20px` Cards (No Shadows):** Consumer storefront `ProductCard` and `GlassPanel` containers use `rounded-[20px]` with `shadow-none` (flat surfaces separated by `#F0F0F2` / `#141414` contrast or `1px` `#E5E5E7` / `#2C2C2E` hairlines).
+
 ### Explicit Corner-Radius Hierarchy (Do Not Mix Across Contexts)
 | Radius | Applied Surfaces |
 | :--- | :--- |
 | **`rounded-[4px]`** | Merchant action count badges (`#E85D04`), quick-action inner icon boxes, dense SKU table pills. |
-| **`rounded-[6px]`** | `SyncBadge`, `.maze-action-pill` controls, quick-action tiles (`BusinessApp`), Mall Bag checkout CTA buttons. |
-| **`rounded-[8px]`** | Merchant flat workspace panels, KPI strip container, flat action buttons (`Quick POS`, `Purchases`, `Vendor Market`), Consumer `More` hub cards (`min-h-[92px]`), Claim/Message modals, Booting splash icon (`56x56`). |
-| **`rounded-[10px]` / `rounded-xl` (`12px`)** | `.bento-glass` cards (`10px`), Toast notifications (`rounded-[10px]`), Maze Mall product cards (`rounded-xl`), Mall flyer promo cards (`rounded-[12px]`), POS quick-tap & receipt panels (`rounded-xl`). |
-| **`rounded-2xl` (`16px`) / `rounded-3xl` (`24px`)** | Consumer compact feature panels (`rounded-[10px]`), Account & Help Modal (`rounded-3xl`), Auth Legal Modal (`rounded-3xl`). |
-| **`rounded-[24px]` / `rounded-[26px]` / `rounded-[28px]`** | `AuthScreen` frosted glass card (`24px` Business, `28px` Consumer); `SupportChatModal` dual-pane obsidian modal (`rounded-[26px]`). |
-| **`rounded-full`** | **Permitted only on:** Consumer Mall category filter chips, Product Card top-left stock/deal pills & quick-add `+` (`w-7 h-7 sm:w-8 sm:h-8`), Consumer mobile `Trip` pill (`bg-[#E03A26]`), `AuthScreen` top-right `Household`/`Business` toggle & primary Auth pill buttons, `EnergyOrb`, `.maze-ig-ring` avatars, Messenger chat bubbles. **Never** use `rounded-full` on Merchant Business rectangular workspace buttons. |
+| **`rounded-[6px]`** | `SyncBadge`, `.maze-action-pill` controls, quick-action tiles (`BusinessApp`). |
+| **`rounded-[8px]`** | Merchant flat workspace panels, KPI strip container, flat action buttons (`Quick POS`, `Purchases`, `Vendor Market`), Consumer `More` hub cards (`min-h-[92px]`), Claim/Message modals. |
+| **`rounded-[10px]` / `rounded-xl` (`12px`)** | `.bento-glass` cards (`10px`), Toast notifications (`rounded-[10px]`), POS quick-tap & receipt panels (`rounded-xl`). |
+| **`rounded-[20px]`** | **Owner Storefront System `ProductCard` and `GlassPanel` containers (no box shadows).** |
+| **`rounded-2xl` (`16px`) / `rounded-3xl` (`24px`)** | Account & Help Modal (`rounded-3xl`), Auth Legal Modal (`rounded-3xl`), `SupportChatModal` container. |
+| **`rounded-full`** | **Permitted only on:** Consumer storefront `CategoryStrip` chips, `ProductCard` top-left status pills (`Promo`, `In Stock`, `Few Left`), `ActionButton` / quick-add `+` controls, `SearchWidget` pill bar, `ThinkingOrbit` / `EnergyOrb`, `.maze-ig-ring` avatars, Messenger chat bubbles. **Never** use `rounded-full` on Merchant Business rectangular workspace buttons. |
 
 ---
 
@@ -159,10 +152,10 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
 
 ### Portal-Specific Navigation Chrome
 1. **Consumer App (`src/App.tsx`):**
-   - Sticky top bar: `h-14 bg-white border-b border-gray-200`. Active tab uses bottom `h-[2px] bg-[#E03A26]` underline.
-   - Mobile bottom / Trip action: `bg-[#E03A26] text-white rounded-full` `Trip` shortcut; `More` opens a clean 2-column `#FFFFFF` card hub (`border-[#E2E8F0] rounded-[8px] min-h-[92px]`).
+   - Sticky top bar on `#F8F8F8` / `#FFFFFF` (`dark`: `#000000` / `#0A0A0A`) with `#E5E5E7` (`dark`: `#2C2C2E`) hairline border. Active tab uses `#141414` (`dark`: `#FFFFFF`) ink and underline; `1.5px` stroke icons (`strokeWidth={1.5}`).
+   - Mobile bottom / Trip action uses `#141414` primary fill with `#FFFFFF` label (dark twin `#FFFFFF` fill with `#141414` label); `More` opens a clean 2-column `#FFFFFF` (`dark`: `#0A0A0A`) card hub (`rounded-[20px]`, no shadows).
 2. **Maze® Mall (`src/components/MarketplaceMallView.tsx`):**
-   - Two-tier sticky header: Clean top utility bar + **Supermarket Red (`#E03A26`) Tier-2 bar** housing unified search input, County/Town selector, and Bag trigger badge.
+   - Sticky storefront header on `#F8F8F8` / `#FFFFFF` (`dark`: `#000000` / `#0A0A0A`) housing `SearchWidget`, County/Town selector, and Bag trigger badge with `1.5px` stroke icons (`#141414` primary ink, `#7A7A7E` muted ink).
 3. **Maze® Business (`src/components/BusinessApp.tsx`):**
    - **Desktop (`lg+`):** Crisp white top bar (`bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]`) with store avatar/identity, horizontal nav tabs using active vertical `primaryHex` + `tintBgCss` / `tintBorderCss`, `SyncBadge`, Business Switcher/Portal toggle, and `More` drawer.
    - **Mobile (`< lg`):** Sticky compact header + **5-item Fixed Bottom Dock** (`lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200`, `.safe-bottom`). Each dock item is `min-h-[48px]`; the active tab displays a crisp top indicator bar colored with `vertical.theme.primaryHex`. `More` opens a 2-column vertical workspace hub.
@@ -175,23 +168,30 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
 
 ## 7. Core Component Specifications
 
-### A. Storefront & Mall Grid (`MarketplaceMallView.tsx`)
+### A. Consumer Storefront & Listing Grid (`MarketplaceMallView.tsx`, `MarketPricesView.tsx`)
 - **Responsive Product Grid:** `grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6`.
-- **10-Tile Department Grid (`MALL_AISLE_CATEGORIES`):** Pastels + solid department icon pill (`Groceries` `#FAF5EE`/`#0F5132`, `Pharmacy` `#ECFDF5`/`#15803D`, `Electronics` `#EFF6FF`/`#0284C7`, `Fashion` `#FFF3E6`/`#E85D04`, `Hardware` `#FEF3C7`/`#B45309`, `Food & Cafe` `#FFF1F2`/`#DC2626`, plus Solar/Services/Transport/Deals).
-- **2-Card Flyer Promo Pair + 3-Col Weekly Circulars:** Ocean Blue (`#0284C7 → #0369A1`) and Teal/Forest (`#0D9488 → #0F5132`) promo flyer cards (`rounded-[12px]`), plus 3-column Weekly Circular cards (`#FFF1F2`, `#FFF7ED`, `#ECFDF5`).
-- **Category Strip:** Single-row horizontal scroll (`no-scrollbar`, `rounded-full` chips, active `#E03A26 text-white`).
-- **Flash Deals Band:** `bg-gradient-to-r from-[#E03A26] via-[#DC2626] to-[#B91C1C]`.
-- **Product Card Anatomy:**
-  - Container: `rounded-xl border border-[#E5E7EB] bg-white overflow-hidden flex flex-col`.
-  - Media Stage: Compact `h-28 sm:h-32` studio container with optional `StoreAvatar` + verified badge, top-left `rounded-full` status pill, and bottom-right `w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#E03A26] text-white` quick-add `+` button (turns `bg-[#15803D]` check when added to Bag).
-  - Details: Bold `font-mono tabular-nums` price (`KES`), muted strikethrough `line-through` original price on promos, concise 2-line product title, single-line muted store/location subtitle, and short `"Message"` button (`rounded-[6px]`).
-- **Store Mini-Page (`/store/:slug`) & Bag Drawer:** Compact white/Forest Green (`#0F5132`) store identity header with `StoreAvatar` (no oversized cover-image header), copyable share link, QR modal (`QrSvgGraphic`), right slide-over Bag drawer with fulfillment/payment selectors (`M-Pesa`, `Cash`, `Pay on Delivery`), and Claim/Message modal (`rounded-[8px]`, `#0F5132` buttons).
+- **Category Strip (`CategoryStrip`):** Single-row horizontal scroll (`no-scrollbar`, `rounded-full` chips, inactive `#F0F0F2` / `#141414`, active `#141414` / `#FFFFFF`; dark twins `#141414` / `#FFFFFF` and `#FFFFFF` / `#141414`), `1.5px` stroke icons.
+- **Product Card (`ProductCard`) Anatomy:**
+  - Container: `rounded-[20px] bg-[#FFFFFF]` (`dark`: `#0A0A0A`) with **no shadows** (`shadow-none`) and subtle `#E5E5E7` (`dark`: `#2C2C2E`) hairline border when needed.
+  - Media Stage: Photography rendered directly on the `#F0F0F2` surface (`dark`: `#141414`) — AI-generated or uploaded photos only, never SVG product illustrations. Top-left status pill (`Promo` `#FFE4E6` on `#BE123C`, `In Stock` `#DCFCE7` on `#15803D`, `Few Left` `#FEF3C7` on `#B45309`, with dark twins) and quick-add `ActionButton` (`#141414` on `#FFFFFF`, `1.5px` stroke `+` / check).
+  - Details: `PriceTag` in tabular `KSh` (`tabular-nums`), muted strikethrough original price (`#7A7A7E` / `#B4B4BA`) on promos, concise 2-line product title (`#141414` / `#FFFFFF`), single-line muted store/location subtitle (`#7A7A7E` / `#B4B4BA`), and compact `"Message"` `ActionButton`.
+- **Store Mini-Page (`/store/:slug`) & Bag Drawer:** Compact `#FFFFFF` (`dark`: `#0A0A0A`) store identity header with `StoreAvatar` (no oversized cover-image header), copyable share link, QR modal (`QrSvgGraphic`), right slide-over `GlassPanel` Bag drawer with fulfillment/payment selectors (`M-Pesa`, `Cash`, `Pay on Delivery`), and `#141414` checkout `ActionButton`.
 
-### B. Sponsored Placements (`SponsoredAdBanner.tsx`, `SponsoredSlotStrip.tsx`)
-- **`row_break` Banner Cadence:** Injected every **18 product cards** in Mall/Vendor feeds. Warm card surface (`#FFFBF7 → #FFF3EB`), top header bar cycling 4 saturated accent headers (`#E03A26`, `#0284C7`, `#15803D`, `#7E22CE`).
-- **`SponsoredSlotStrip`:** Rendered separately from organic cheapest-first price lists in `border-[#FCD34D]/80 bg-[#FFFBEB]/75`, clearly tagged `Sponsored` (`#92400E`), `-X%` (`#DC2626`), and transparency notice so promoted items **never** tamper with organic price sorting.
+### B. New Storefront & Shared UI Components (Build Prompt Additions)
+The upcoming build prompts add seven dedicated reusable components aligned to the Owner Storefront System and Neutral Black palette:
+1. **`PriceTag`:** Renders tabular `KSh` pricing (`tabular-nums`), optional muted strikethrough compare-at price (`#7A7A7E` / `#B4B4BA`), and `#FFE4E6` on `#BE123C` (dark `#4C0519` on `#FDA4AF`) discount pill.
+2. **`ProductCard`:** `20px` radius (`rounded-[20px]`), shadowless (`shadow-none`) card pairing `#F0F0F2` (`dark`: `#141414`) photo stage, status pills (`Promo`, `In Stock`, `Few Left`), `PriceTag`, `1.5px` stroke icons, and quick action.
+3. **`CategoryStrip`:** Horizontal scrollable filter strip using `#F0F0F2` / `#141414` surface pills, `#141414` / `#FFFFFF` active state, and `1.5px` stroke Lucide icons (no emojis).
+4. **`ActionButton`:** Flat, shadowless button primitive (`#141414` primary fill with `#FFFFFF` label, `#F0F0F2` secondary surface with `#141414` label, plus dark twins; no decorative gradients) supporting `1.5px` stroke icons.
+5. **`SearchWidget`:** Compact search bar / command trigger on `#F0F0F2` surface (`dark`: `#141414`) with `#141414` (`dark`: `#FFFFFF`) text, `#7A7A7E` (`dark`: `#B4B4BA`) `1.5px` stroke search icon, and `Ctrl/Cmd+K` binding.
+6. **`ThinkingOrbit`:** Neutral monochrome concentric orbit activity indicator (`#141414` / `#7A7A7E` light, `#FFFFFF` / `#B4B4BA` dark) — no purple/violet and no decorative gradients.
+7. **`GlassPanel`:** Flat/translucent container (`20px` radius, `shadow-none`, `#FFFFFF` / `#F8F8F8` light or `#0A0A0A` / `#141414` dark, `1px` `#E5E5E7` / `#2C2C2E` hairline border) for drawers, modals, and floating panels.
 
-### C. Business Dashboard, POS & SKU Workspace (`BusinessApp.tsx`)
+### C. Sponsored Placements (`SponsoredAdBanner.tsx`, `SponsoredSlotStrip.tsx`)
+- **`row_break` Banner Cadence:** Injected every **18 product cards** in Mall/Vendor feeds on `#FFFFFF` / `#F0F0F2` (`dark`: `#0A0A0A` / `#141414`) flat card surfaces with `#141414` / `#0F5132` accents (no decorative gradients, no purple/violet).
+- **`SponsoredSlotStrip`:** Rendered separately from organic cheapest-first price lists in `border-[#FCD34D]/80 bg-[#FFFBEB]/75` (`dark`: `#451A03`), clearly tagged `Sponsored` (`#B45309` / `#92400E`), promo pill (`#FFE4E6` on `#BE123C`), and transparency notice so promoted items **never** tamper with organic price sorting.
+
+### D. Business Dashboard, POS & SKU Workspace (`BusinessApp.tsx`)
 - **Flat Workspace Header Card:** `bg-[#FFFFFF] border border-[#E5E7EB] rounded-[8px] px-4 py-3.5 sm:px-5 sm:py-4` with store name, County/Town, quick-switch buttons (`Quick POS`, `Purchases`, `Vendor Market`, `Inbox`) in `rounded-[8px]` (`vertical.theme.primaryHex` or `#0F5132` primary, `#FFFFFF` secondary).
 - **1px-Divided KPI Strip:** Single `#FFFFFF` container (`border border-[#E5E7EB] rounded-[8px]`) displaying 4 metrics (`Tracked SKUs`, `Low Stock Alerts`, `Reorder Capital`, `Stock Valuation`) separated by `divide-y sm:divide-y-0 sm:divide-x divide-[#E5E7EB]`—never 4 disconnected floating shadow cards.
 - **Bulk SKU Editor:** Desktop renders a dense multi-column `hidden md:block` `<table>` with `tabular-nums`, inline margin %, 30-day velocity, and subtle `bg-amber-50/50` highlight for low-stock rows. Mobile (`< md`) switches cleanly to stacked SKU cards.
@@ -200,26 +200,26 @@ Engineered to prevent right-edge clipping from `320px` to `1920px+`:
   - Right 5 columns (`xl:col-span-5`): Sticky `#F8FAFC` (`bg-slate-50`) receipt ticket with itemized qty controls, payment tender selector (`Cash`, `M-Pesa`, `Split`, `Credit`, `Card/Bank`), KRA eTIMS tax summary, and checkout CTA.
 - **Purchases 5-Subtab Workflow:** Dedicated operational tabs covering Restock/Receiving, Supplier Ledger/Credit, Shifts & Z-Reports, Expenses/Supplies, and Vertical-specific Intake (e.g., Fleet Dispatch, Ingredients, Events Ops).
 
-### D. Consumer Analytical Views (`CalendarView`, `PlannerView`, `PurchasesView`, `SummaryView`, `DownloadsView`, `PersonalFinanceConsole`)
-- **Consumer analytical views (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`):** compact functional section headings and restrained flat panels. No full-bleed hero photos, oversized promotional headers, or banner-style page introductions. Preserve the existing blue Consumer actions and `.bento-glass` data panels.
-- **`PersonalFinanceConsole.tsx`:** Clean clinical slate (`bg-white border border-slate-200 rounded-lg`), 5-column KPI strip, `#0F5132` Export Excel button, `#E03A26` Export PDF button, `tabular-nums` currency tables, and Monte Carlo budget overrun horizontal progress bars.
+### E. Consumer Analytical Views (`CalendarView`, `PlannerView`, `PurchasesView`, `SummaryView`, `DownloadsView`, `PersonalFinanceConsole`)
+- **Consumer analytical views (`Calendar`, `Planner`, `Purchases`, `Summary`, `Downloads`):** compact functional section headings and restrained flat panels on `#F8F8F8` / `#FFFFFF` (`dark`: `#000000` / `#0A0A0A`). No full-bleed hero photos, oversized promotional headers, or banner-style page introductions. Decisions about the welcome screen and planner header are pending (see UI-15 and UI-18).
+- **`PersonalFinanceConsole.tsx`:** Clean clinical slate (`bg-white border border-slate-200 rounded-lg`), 5-column KPI strip, `#0F5132` Export Excel button, `#141414` / `#BE123C` Export PDF button, `tabular-nums` currency tables, and Monte Carlo budget overrun horizontal progress bars.
 
-### E. Auth Screen (`AuthScreen.tsx`)
-- Full-bleed WebP scenic backdrop (`auth_bg_business.webp` for Vendor, `auth_bg_consumer.webp` for Consumer) overlaid with deep emerald (`#062114` / `#0d3622`) or midnight cobalt (`#08142b` / `#102a56`) radial + linear gradients.
+### F. Auth Screen (`AuthScreen.tsx`)
+- Full-bleed WebP scenic backdrop (`auth_bg_business.webp` for Vendor, `auth_bg_consumer.webp` for Consumer) with clean dark scrim overlay; decisions about the welcome screen layout are pending (see UI-15).
 - Top-right `Household` / `Business` pill switcher (only shown in `unified` flavor).
-- Centered frosted glass container: `background: rgba(255, 255, 255, 0.14–0.15)`, `backdrop-filter: blur(18–22px) saturate(155–160%)`, `rounded-[24px]` (Business) or `rounded-[28px]` (Consumer), `1px solid rgba(255,255,255,0.28)`.
-- Primary submit buttons: Vibrant lime-emerald gradient (`#a3e635 → #10b981`) in Business mode or sky-cobalt gradient (`#3b8ec5 → #2563eb → #1d4ed8`) in Consumer mode, paired with high-contrast white Google Sign-In button (`bg-white text-slate-900`).
-- Legal / Setup modal: `bg-slate-900/50 backdrop-blur-sm` overlay with `rounded-3xl` card.
+- Centered frosted `GlassPanel` container (`rounded-[20px]`–`rounded-[24px]`, `1px` hairline border, no decorative gradients), paired with high-contrast primary `ActionButton` (`#141414` in Consumer / `#0F5132` in Business) and Google Sign-In button (`bg-white text-[#141414]`).
+- Legal / Setup modal: dark scrim overlay with `rounded-[20px]` card.
 
-### F. Dual-Mode Support Chat & EnergyOrb (`SupportChatModal.tsx`, `EnergyOrb.tsx`)
-- **Shell:** Obsidian dark modal (`rounded-[26px]`, `max-w-5xl`), dual-pane layout (Left thread list `w-full md:w-[320px]`, Right active thread) with `.maze-chat-doodle` faint tiled SVG wallpaper (`96x96`).
-- **Mode Themes (`appMode`):**
-  - `consumer` (Midnight Indigo): Surfaces `#090D16` / `#0D1320`, sent bubbles `linear-gradient(135deg, #2563EB, #4F46E5)`, accent `#38BDF8`.
-  - `business` (WhatsApp Obsidian Emerald): Surfaces `#0B141A` / `#111B21`, sent bubbles `#005C4B`, accents `#25D366` / `#00A884`.
-- **Chat Visuals:** `.maze-ig-ring` (`linear-gradient(135deg, #25D366 0%, #0EA5E9 52%, #8B5CF6 100%)`, `padding: 2px`) around active avatars; double checkmarks (`#38BDF8` sky-blue when read, muted slate when delivered, `text-amber-300` clock when offline-queued).
-- **Support Assistant Header (`EnergyOrb.tsx`):** Animated 3D radial/particle `<canvas>` orb (`sm` `44px`, `md` `80px`, `lg` `144px`) paired with `.maze-orb-pulse` / `.maze-orb-spin` / `.maze-orb-counter` / `.maze-orb-drift`.
+### G. Dual-Mode Support Chat & Orb (`SupportChatModal.tsx`, `EnergyOrb.tsx`, `ThinkingOrbit`)
+- **Shell:** Dual-pane layout (`rounded-[20px]`, `max-w-5xl`, left thread list `w-full md:w-[320px]`, right active thread) with `.maze-chat-doodle` faint tiled pattern.
+- **Neutral Black Messaging Palette (No Blue):**
+  - Messaging uses the **neutral black palette (no blue)** across surfaces and bubbles (`#0A0A0A` / `#141414` dark canvas, `#F8F8F8` / `#FFFFFF` light canvas).
+  - **Sent vs. Received Bubbles:** Sent bubbles use neutral black (`#141414` in light mode, `#1C1C1E` in dark mode with crisp white text); **received bubbles are slightly lighter than sent** (`#F0F0F2` with `#141414` text in light mode; `#2C2C2E` with `#FFFFFF` text in dark mode) so conversation turns remain clearly distinguishable without blue or purple fills.
+  - Business mode retains optional emerald status indicators (`#25D366` / `#15803D`) without blue or purple accents.
+- **Chat Visuals:** Neutral monochrome or emerald avatar rings (no purple/violet gradient rings); read/delivered checkmarks (`#141414` / `#FFFFFF` or `#15803D`, muted `#7A7A7E` when delivered, `#B45309` clock when offline-queued).
+- **Orb & Activity Indicator (`EnergyOrb.tsx`, `ThinkingOrbit`):** Keeps the concentric orbital/particle activity idiom (`sm` `44px`, `md` `80px`, `lg` `144px`) in neutral monochrome (`#141414` / `#7A7A7E`, dark `#FFFFFF` / `#B4B4BA`) without purple/violet or decorative gradients.
 
-### G. `SyncBadge` 5 Semantic States (`SyncBadge.tsx`)
+### H. `SyncBadge` 5 Semantic States (`SyncBadge.tsx`)
 Compact header pill (`rounded-[6px] border text-[11px] font-semibold min-h-[36px]`), icon-only/count on mobile (`sm:hidden`), full status label on `sm+`:
 1. **Synced:** `bg-[#ECFDF5] border-[#A7F3D0] text-[#0F5132]` (`CheckCircle2`)
 2. **Offline:** `bg-[#FFF7ED] border-[#FED7AA] text-[#9A3412]` (`WifiOff`)
@@ -227,25 +227,20 @@ Compact header pill (`rounded-[6px] border text-[11px] font-semibold min-h-[36px
 4. **Failed:** `bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]` (`AlertCircle`)
 5. **Pending:** `bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]` (`Clock`)
 
-### H. Floating Toasts (`src/App.tsx`)
-Positioned cleanly above the mobile bottom dock (`bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 right-4 z-[90]`), `rounded-[10px]`, dark/green (`ok`) or red (`err`) high-contrast pill toast.
+### I. Floating Toasts (`src/App.tsx`)
+Positioned cleanly above the mobile bottom dock (`bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 right-4 z-[90]`), `rounded-[10px]`, `#141414` / `#15803D` (`ok`) or `#BE123C` / `#DC2626` (`err`) high-contrast pill toast.
 
 ---
 
 ## 8. Visual Assets, Media Compression, Print & Thermal Formats
 
-### A. Studio Product Fallback SVGs (`ProductThumbnail.tsx`)
-When a SKU lacks a custom photo or external URL, `ProductStudioImage` renders a zero-bandwidth, 4-layer `120x90` studio SVG illustration inside one of 5 category pastel backdrops (`getCategoryPastelPalette`):
-- **Sky (`#E0F2FE` / ring `#BAE6FD` / accent `#0284C7`):** Beverages, Soap/Household, Electronics, ISPs, Transport, Tiles.
-- **Mint (`#DCFCE7` / ring `#BBF7D0` / accent `#15803D`):** Fresh Produce, Greens, Pharmacy, Agro/Tea.
-- **Lavender (`#F3E8FF` / ring `#E9D5FF` / accent `#7E22CE`):** Fashion, Apparel, Shoes, Salons, Real Estate.
-- **Peach (`#FFEDD5` / ring `#FED7AA` / accent `#C2410C`):** Hot Food, Bakery, LPG/Gas, Meat, Hardware Tools.
-- **Cream (`#FEF3C7` / ring `#FDE68A` / accent `#B45309`):** Dry Pantry, Stationery, General Retail fallback.
+### A. Product Thumbnails (`ProductThumbnail.tsx`, `ProductCard`)
+- **AI-Generated or Uploaded Photos Only:** Do **not** use SVG illustrations as product thumbnails. Product cards render AI-generated or uploaded product photography seated directly on the `#F0F0F2` surface color (`#141414` dark twin) with a clean neutral icon/camera fallback (`1.5px` stroke) when no photo exists yet.
+- **External Media:** All rendered external product/banner images must include `referrerPolicy="no-referrer"` and clean fallback handling on `onError` without resorting to decorative SVG product illustrations.
 
 ### B. Store Icons & Photo Compression (`StoreIconPicker.tsx`, `lib/imageCompression.ts`)
-- **`StoreAvatar`:** Sizes `xs`, `sm`, `chat`, `md`, `lg`; selects from **33** `STORE_ICON_PRESETS` (`icon:*` Tailwind gradient tokens + Lucide glyph) or custom WebP logo.
+- **`StoreAvatar`:** Sizes `xs`, `sm`, `chat`, `md`, `lg`; uses crisp `1.5px` stroke Lucide icons on flat neutral/brand surfaces or custom WebP logo.
 - **Logo Budget:** Custom uploaded store logos are client-compressed to **WebP <= 8 KB** (`data:image/webp`) for zero-bloat D1/sync replication.
-- **External Media:** All rendered external product/banner images must include `referrerPolicy="no-referrer"` and fallback cleanly on `onError` to `ProductStudioImage`.
 
 ### C. Print & Thermal Receipts (`src/index.css`, `BusinessModals.tsx`)
 - **A4 Print Root (`#maze-print-root`):** Hidden on screen (`display: none`). Inside `@media print`: `@page { size: A4; margin: 12mm; }`, hides all `body > *:not(#maze-print-root)`, renders white `#ffffff` sheet. Used for Z-Reports, ERP Financial Statements, Invoices, and Personal Finance Reports.
@@ -259,5 +254,10 @@ When a SKU lacks a custom photo or external URL, `ProductStudioImage` renders a 
 2. **Safe Area Insets:** Use `.safe-top` (`env(safe-area-inset-top)`) and `.safe-bottom` (`calc(6px + env(safe-area-inset-bottom, 0px))`) for notched Android/iOS Capacitor viewports, plus `[id] { scroll-margin-top: 76px; }`.
 3. **Reduced Motion:** Global `@media (prefers-reduced-motion: reduce)` reduces all animations/transitions to `0.01ms`—never rely purely on motion for critical state communication.
 4. **Zero-Telemetry Cleanliness:** Do **not** inject fake live-status dots, AI sparkle icons (`Sparkles` / `Flame`) in section headings, verbose marketing eyebrow pills above merchant tables, or debug/latency counters in user-facing screens.
-5. **Copy Discipline:** Keep Kenyan retail copy direct and functional (`"Bulk SKU & Margin Editor"`, `"Quick POS"`, `"Message"`, `"Categories"`, `"Featured Offers"`).
+5. **Non-Negotiable Visual & Copy Guardrails:**
+   - **No purple or violet** (nor fuchsia or indigo), and **no decorative gradients** anywhere in storefront, messaging, or new components.
+   - **No emojis as icons** — use `1.5px`-stroke Lucide icons (`strokeWidth={1.5}`).
+   - **No SVG illustrations as product thumbnails** — AI-generated or uploaded photos only, on `#F0F0F2` (`#141414` dark twin).
+   - **No regional slang in visible text** — clean English by default, Kiswahili when selected. Keep retail copy direct and functional (`"Bulk SKU & Margin Editor"`, `"Quick POS"`, `"Message"`, `"Categories"`, `"Featured Offers"`).
+   - **No hero banners** — decisions about the welcome screen and planner header are pending (see UI-15 and UI-18).
 6. **POS Privacy Rule:** Customer-facing or cashier Quick-Tap POS tiles must never display wholesale `cost_price` or internal supplier margins.

@@ -1,0 +1,179 @@
+import { useCallback } from 'react';
+import {
+  readMazeUiPreferences,
+  saveMazeUiPreferences,
+  useMazeUiPreferences,
+  type MazeLanguagePreference,
+} from './uiPreferences.ts';
+
+export type Lang = MazeLanguagePreference;
+
+export const UI_VOCABULARY_EN = {
+  // Preferences panel
+  'preferences.title': 'Appearance & language',
+  'preferences.description': 'Choose how Maze looks and the language used by supported interface areas.',
+  'preferences.theme': 'Appearance',
+  'preferences.light': 'Light',
+  'preferences.dark': 'Dark',
+  'preferences.system': 'Use device setting',
+  'preferences.language': 'Language',
+  'preferences.english': 'English',
+  'preferences.swahili': 'Kiswahili',
+  'preferences.note': 'Language preference is saved now. More interface translations will be added progressively.',
+
+  // Global search palette
+  'search.title': 'Search Maze',
+  'search.description': 'Find a section or action. Search matches names and common terms.',
+  'search.placeholder': 'Search sections and actions…',
+  'search.empty': 'No matching sections or actions.',
+  'search.portal.consumer': 'Household',
+  'search.portal.business': 'Business',
+  'search.portal.shared': 'Maze',
+  'search.portal.cross': 'Workspace',
+  'search.footer': 'Use ↑ ↓ to move · Enter to open · Esc to close',
+  'search.close': 'Close search',
+
+  // UI-10 Navigation & consumer storefront vocabulary
+  'nav.calendar': 'Calendar',
+  'nav.purchases': 'Purchases',
+  'nav.planner': 'Planner',
+  'nav.finance': 'Finance',
+  'nav.summary': 'Summary',
+  'nav.prices': 'Prices',
+  'nav.mall': 'Mall',
+  'nav.more': 'More',
+
+  'store.searchPlaceholder': 'Search products, stores, or prices',
+  'store.categories': 'Categories',
+  'store.allCategories': 'All',
+  'store.featuredOffers': 'Featured Offers',
+  'store.addToBag': 'Add to bag',
+  'store.added': 'Added',
+  'store.bag': 'Bag',
+  'store.checkout': 'Checkout',
+  'store.message': 'Message',
+  'store.inStock': 'In Stock',
+  'store.fewLeft': 'Few Left',
+  'store.outOfStock': 'Out of Stock',
+  'store.promo': 'Promo',
+  'store.price': 'Price',
+  'store.store': 'Store',
+  'store.location': 'Location',
+
+  'action.save': 'Save',
+  'action.cancel': 'Cancel',
+  'action.close': 'Close',
+  'action.clear': 'Clear',
+  'action.loading': 'Loading',
+  'action.retry': 'Retry',
+} as const;
+
+export type I18nKey = keyof typeof UI_VOCABULARY_EN;
+
+export const UI_VOCABULARY_SW: Partial<Record<I18nKey, string>> = {
+  // Preferences panel
+  'preferences.title': 'Muonekano na lugha',
+  'preferences.description': 'Chagua muonekano wa Maze na lugha ya sehemu zinazotafsiriwa.',
+  'preferences.theme': 'Muonekano',
+  'preferences.light': 'Mwangaza',
+  'preferences.dark': 'Giza',
+  'preferences.system': 'Tumia mipangilio ya kifaa',
+  'preferences.language': 'Lugha',
+  'preferences.english': 'Kiingereza',
+  'preferences.swahili': 'Kiswahili',
+  'preferences.note': 'Chaguo la lugha limehifadhiwa. Tafsiri zaidi zitaongezwa hatua kwa hatua.',
+
+  // Global search palette
+  'search.title': 'Tafuta Maze',
+  'search.description': 'Tafuta sehemu au kitendo kwa jina au maneno yanayotumika mara nyingi.',
+  'search.placeholder': 'Tafuta sehemu na vitendo…',
+  'search.empty': 'Hakuna sehemu au kitendo kinacholingana.',
+  'search.portal.consumer': 'Nyumbani',
+  'search.portal.business': 'Biashara',
+  'search.portal.shared': 'Maze',
+  'search.portal.cross': 'Nafasi ya kazi',
+  'search.footer': 'Tumia ↑ ↓ kuchagua · Enter kufungua · Esc kufunga',
+  'search.close': 'Funga utafutaji',
+
+  // UI-10 Navigation & consumer storefront vocabulary
+  'nav.calendar': 'Kalenda',
+  'nav.purchases': 'Manunuzi',
+  'nav.planner': 'Mpangilio',
+  'nav.finance': 'Fedha',
+  'nav.summary': 'Muhtasari',
+  'nav.prices': 'Bei',
+  'nav.mall': 'Duka',
+  'nav.more': 'Zaidi',
+
+  'store.searchPlaceholder': 'Tafuta bidhaa, maduka, au bei',
+  'store.categories': 'Makundi',
+  'store.allCategories': 'Zote',
+  'store.featuredOffers': 'Ofa Maalum',
+  'store.addToBag': 'Ongeza kwenye kikapu',
+  'store.added': 'Imeongezwa',
+  'store.bag': 'Kikapu',
+  'store.checkout': 'Lipa',
+  'store.message': 'Ujumbe',
+  'store.inStock': 'Ipo',
+  'store.fewLeft': 'Zimebaki chache',
+  'store.outOfStock': 'Imeisha',
+  'store.promo': 'Ofa',
+  'store.price': 'Bei',
+  'store.store': 'Duka',
+  'store.location': 'Eneo',
+
+  'action.save': 'Hifadhi',
+  'action.cancel': 'Ghairi',
+  'action.close': 'Funga',
+  'action.clear': 'Futa',
+  'action.loading': 'Inapakia',
+  'action.retry': 'Jaribu tena',
+};
+
+export interface I18nDictionary<K extends string = I18nKey> {
+  en: Record<K, string>;
+  sw: Partial<Record<K, string>>;
+}
+
+export const DICTIONARY: I18nDictionary<I18nKey> = {
+  en: UI_VOCABULARY_EN,
+  sw: UI_VOCABULARY_SW,
+};
+
+export function translateFromDictionary<K extends string>(
+  dictionary: I18nDictionary<K>,
+  key: K,
+  lang: Lang
+): string {
+  if (lang === 'sw') {
+    const swValue = dictionary.sw[key];
+    if (typeof swValue === 'string' && swValue.length > 0) {
+      return swValue;
+    }
+  }
+  return dictionary.en[key];
+}
+
+export function t(key: I18nKey, lang: Lang = readMazeUiPreferences().language): string {
+  return translateFromDictionary(DICTIONARY, key, lang);
+}
+
+export function useLang(): {
+  lang: Lang;
+  setLang: (next: Lang) => void;
+  t: (key: I18nKey) => string;
+} {
+  const [preferences, savePreferences] = useMazeUiPreferences();
+  const lang = preferences.language;
+
+  const setLang = useCallback(
+    (next: Lang) => {
+      savePreferences({ language: next });
+    },
+    [savePreferences]
+  );
+
+  const translate = useCallback((key: I18nKey) => t(key, lang), [lang]);
+
+  return { lang, setLang, t: translate };
+}
