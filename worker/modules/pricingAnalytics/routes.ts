@@ -1625,6 +1625,67 @@ export const pricingAnalyticsModule: WorkerModule = {
       if (!targetId || !targetLabel) {
         throw new GuardError(400, 'INVALID_TARGET', 'target_id and target_label are required.');
       }
+      const prevObj =
+        body.previous_value && typeof body.previous_value === 'object' && !Array.isArray(body.previous_value)
+          ? (body.previous_value as Record<string, unknown>)
+          : {};
+      const appliedObj =
+        body.applied_value && typeof body.applied_value === 'object' && !Array.isArray(body.applied_value)
+          ? (body.applied_value as Record<string, unknown>)
+          : {};
+
+      let authorizedSkuRow: {
+        id: string;
+        sell_price_minor: number;
+        cost_price_minor: number;
+        branch_id: string;
+      } | null = null;
+      let bundleSkuIds: string[] = [];
+      let bundleSkuNames: string[] = [];
+      if (actionTaken === 'APPLIED' && suggestionType === 'PRICE_CHANGE') {
+        authorizedSkuRow = await env.DB.prepare(
+          `SELECT id, sell_price_minor, cost_price_minor, branch_id
+           FROM vendor_skus
+           WHERE business_id = ? AND id = ? AND branch_id = ? AND deleted_at IS NULL
+           LIMIT 1`
+        )
+          .bind(businessId, targetId, branchId)
+          .first<{
+            id: string;
+            sell_price_minor: number;
+            cost_price_minor: number;
+            branch_id: string;
+          }>();
+        if (!authorizedSkuRow) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${targetId}' not found in the selected branch.`);
+        }
+      }
+      if (actionTaken === 'APPLIED' && suggestionType === 'BUNDLE_CREATE') {
+        bundleSkuIds = Array.isArray(appliedObj.sku_ids)
+          ? appliedObj.sku_ids.map((value) => String(value || '').trim()).filter(Boolean)
+          : [];
+        if (bundleSkuIds.length < 2 || new Set(bundleSkuIds).size !== bundleSkuIds.length) {
+          throw new GuardError(400, 'INVALID_BUNDLE', 'Bundle requires at least 2 distinct SKUs.');
+        }
+        const skuPlaceholders = bundleSkuIds.map(() => '?').join(', ');
+        const linkedSkus = await env.DB.prepare(
+          `SELECT id, name FROM vendor_skus
+           WHERE business_id = ? AND branch_id = ? AND deleted_at IS NULL
+             AND id IN (${skuPlaceholders})`
+        )
+          .bind(businessId, branchId, ...bundleSkuIds)
+          .all<{ id: string; name: string }>();
+        if ((linkedSkus.results || []).length !== bundleSkuIds.length) {
+          throw new GuardError(
+            404,
+            'BUNDLE_SKU_NOT_FOUND',
+            'Every bundle SKU must belong to the selected business and branch.'
+          );
+        }
+        const nameById = new Map((linkedSkus.results || []).map((sku) => [sku.id, sku.name]));
+        bundleSkuNames = bundleSkuIds.map((skuId) => nameById.get(skuId) || skuId);
+      }
+
       const idemKey = await scopePricingIdempotencyKey(
         rawIdemKey,
         businessId,
@@ -1660,15 +1721,6 @@ export const pricingAnalyticsModule: WorkerModule = {
         );
       }
 
-      const prevObj =
-        body.previous_value && typeof body.previous_value === 'object' && !Array.isArray(body.previous_value)
-          ? (body.previous_value as Record<string, unknown>)
-          : {};
-      const appliedObj =
-        body.applied_value && typeof body.applied_value === 'object' && !Array.isArray(body.applied_value)
-          ? (body.applied_value as Record<string, unknown>)
-          : {};
-
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const decisionId = nextId('pdec');
@@ -1678,22 +1730,9 @@ export const pricingAnalyticsModule: WorkerModule = {
       let createdBundle: SkuBundleRecord | null = null;
 
       if (actionTaken === 'APPLIED' && suggestionType === 'PRICE_CHANGE') {
-        const skuRow = await env.DB.prepare(
-          `SELECT id, sell_price_minor, cost_price_minor, branch_id
-           FROM vendor_skus
-           WHERE business_id = ? AND id = ? AND branch_id = ? AND deleted_at IS NULL
-           LIMIT 1`
-        )
-          .bind(businessId, targetId, branchId)
-          .first<{
-            id: string;
-            sell_price_minor: number;
-            cost_price_minor: number;
-            branch_id: string;
-          }>();
-
+        const skuRow = authorizedSkuRow;
         if (!skuRow) {
-          throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${targetId}' not found for this business.`);
+          throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${targetId}' not found in the selected branch.`);
         }
 
         const newPriceMinor = Math.round(Number(appliedObj.sell_price_minor));
@@ -1726,29 +1765,8 @@ export const pricingAnalyticsModule: WorkerModule = {
       }
 
       if (actionTaken === 'APPLIED' && suggestionType === 'BUNDLE_CREATE') {
-        const rawSkuIds = Array.isArray(appliedObj.sku_ids)
-          ? appliedObj.sku_ids.map((s) => String(s || '').trim()).filter(Boolean)
-          : [];
-        if (rawSkuIds.length < 2 || new Set(rawSkuIds).size !== rawSkuIds.length) {
-          throw new GuardError(400, 'INVALID_BUNDLE', 'Bundle requires at least 2 distinct SKUs.');
-        }
-        const skuPlaceholders = rawSkuIds.map(() => '?').join(', ');
-        const linkedSkus = await env.DB.prepare(
-          `SELECT id, name FROM vendor_skus
-           WHERE business_id = ? AND branch_id = ? AND deleted_at IS NULL
-             AND id IN (${skuPlaceholders})`
-        )
-          .bind(businessId, branchId, ...rawSkuIds)
-          .all<{ id: string; name: string }>();
-        if ((linkedSkus.results || []).length !== rawSkuIds.length) {
-          throw new GuardError(
-            404,
-            'BUNDLE_SKU_NOT_FOUND',
-            'Every bundle SKU must belong to the selected business and branch.'
-          );
-        }
-        const linkedNames = new Map((linkedSkus.results || []).map((sku) => [sku.id, sku.name]));
-        const rawSkuNames = rawSkuIds.map((skuId) => linkedNames.get(skuId) || skuId);
+        const rawSkuIds = bundleSkuIds;
+        const rawSkuNames = bundleSkuNames;
 
         const bundlePriceMinor = Math.round(Number(appliedObj.bundle_price_minor));
         const regularTotalMinor = Math.round(Number(appliedObj.regular_total_minor || bundlePriceMinor));
