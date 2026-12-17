@@ -1035,7 +1035,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:recipes:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1321,10 +1321,16 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:modifiers:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
+      const recipeId = cleanText(body.recipe_id, 64);
+      if (recipeId) {
+        const recipe = await env.DB.prepare('SELECT id FROM food_recipes WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, recipeId).first<{ id: string }>();
+        if (!recipe) throw new GuardError(404, 'RECIPE_NOT_FOUND', 'Recipe not found in this branch.');
+      }
       const modName = cleanText(body.modifier_name, 100);
       if (!modName) throw new GuardError(400, 'INVALID_MODIFIER', 'modifier_name is required.');
 
@@ -1400,7 +1406,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:combos:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1411,9 +1417,9 @@ export const foodModule: WorkerModule = {
       }
 
       const recipesRes = await env.DB.prepare(
-        'SELECT * FROM food_recipes WHERE business_id = ? AND active = 1 LIMIT 150'
+        'SELECT * FROM food_recipes WHERE business_id = ? AND branch_id = ? AND active = 1 LIMIT 150'
       )
-        .bind(businessId)
+        .bind(businessId, branchId)
         .all<FoodRecipeRecord>();
       const recipeMap = new Map((recipesRes.results || []).map((r) => [r.id, r]));
 
@@ -1522,7 +1528,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:tables:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1586,7 +1592,7 @@ export const foodModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:food:reservations:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1599,12 +1605,13 @@ export const foodModule: WorkerModule = {
       let tableCode = cleanText(body.table_code, 24);
       if (tableId && !tableCode) {
         const tbl = await env.DB.prepare(
-          'SELECT table_code FROM food_tables WHERE business_id = ? AND id = ? LIMIT 1'
+          'SELECT table_code FROM food_tables WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
         )
-          .bind(businessId, tableId)
+          .bind(businessId, branchId, tableId)
           .first<{ table_code: string }>()
           .catch(() => null);
-        tableCode = tbl?.table_code || null;
+        if (!tbl) throw new GuardError(404, 'TABLE_NOT_FOUND', 'Table not found in this branch.');
+        tableCode = tbl.table_code;
       }
 
       const reservation: FoodReservationRecord = {
@@ -1659,8 +1666,8 @@ export const foodModule: WorkerModule = {
       if (tableId) {
         stmts.push(
           env.DB.prepare(
-            `UPDATE food_tables SET status = 'RESERVED', updated_at = ? WHERE business_id = ? AND id = ? AND status = 'AVAILABLE'`
-          ).bind(nowIso, businessId, tableId)
+            `UPDATE food_tables SET status = 'RESERVED', updated_at = ? WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'AVAILABLE'`
+          ).bind(nowIso, businessId, branchId, tableId)
         );
       }
 
