@@ -851,11 +851,12 @@ export const engineSwitchesModule: WorkerModule = {
   register(router) {
     router.get('/api/v2/engines/switches', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 16) || todayIsoDate();
-      const rows = await loadBusinessSwitches(env.DB, businessId);
+      const allRows = await loadBusinessSwitches(env.DB, businessId);
+      const rows = allRows.filter((row) => row.branch_id === '*' || row.branch_id === branchId);
       const keys: ReusableEngineKey[] = ['FULFILLMENT', 'BOM_PRODUCTION', 'PROJECTS'];
       const effective: Record<ReusableEngineKey, ResolvedEngineState> = {
         FULFILLMENT: resolveEffectiveEngineSwitch(rows, {
@@ -889,11 +890,11 @@ export const engineSwitchesModule: WorkerModule = {
 
     router.post('/api/v2/engines/switches', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      requirePermission(ctx, 'branches.manage', branchId);
+      const idempotencyKey = `${branchId}:engines:switches:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
