@@ -312,3 +312,13 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft.
 
 **Next: 04B-27 — Produce ERP (10 routes).**
+
+
+## IN PROGRESS 04B-27 — Produce ERP (10 routes)
+- Implemented branch-filtered Produce bootstrap collections and sourcing-batch reads; branch-specific policies now resolve through validated consolidated-or-branch scope, while grade configuration is consolidated-only.
+- Scoped Produce write idempotency keys by branch and operation. Wastage batch lookups, settlement batch lookups, and market-price SKU reads now include branch predicates.
+- Added regression coverage in `tests/produce-groceries.test.ts` for branch-filtered batch listing and denial of foreign-branch wastage/settlement references without writes.
+- Files changed: `worker/modules/produce/routes.ts`, `worker/modules/_shared/routePolicies.ts`, `tests/produce-groceries.test.ts`, `docs/maze/authz-routes.md`, `docs/maze/PROGRESS.md`.
+- Validation: **NOT RUN** on this latest head. GitHub Actions has not yet reported a run for the current commit; do not count this batch as verified.
+- Open: complete resource-before-replay checks for all Produce write paths, verify SKU ownership for variable-item/repricing/batch intake, extend regression coverage across all 10 routes, then run `npm run lint`, the Produce regression test and full CI.
+- Current verified inventory remains **682/891; 209 TODO**. No migrations, schema changes, production data changes, merge or deployment.
