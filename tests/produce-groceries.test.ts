@@ -903,6 +903,65 @@ test('School & Bookshop ERP enforces branch isolation and validates linked resou
       'Main Branch Exercise Books'
     );
 
+    sqlite.prepare(
+      `INSERT INTO bookshop_course_catalogues (
+        id, business_id, branch_id, catalogue_code, title, academic_level,
+        class_or_course_name, created_at, updated_at
+      ) VALUES ('course_main', ?, 'main', 'MAIN-COURSE', 'Main Course List',
+                'PRIMARY', 'Grade 1', ?, ?)`
+    ).run(businessId, nowIso, nowIso);
+    const foreignCourseId = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/courses',
+      {
+        id: 'course_main', branch_id: 'branch_b', catalogue_code: 'BRB-COURSE',
+        title: 'Attempted Main Course Rewrite', class_or_course_name: 'Grade 2',
+      }, 'bookshop-foreign-course-id'
+    );
+    assert.equal(foreignCourseId.status, 409);
+
+    const validCourse = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/courses',
+      {
+        id: 'course_branch_b', branch_id: 'branch_b', catalogue_code: 'BRB-COURSE',
+        title: 'Branch B Course List', class_or_course_name: 'Grade 3',
+        items: [{
+          item_kind: 'STATIONERY', stationery_item_id: 'stationery_branch_b',
+          item_label: 'Exercise books', qty_per_student: 2,
+        }],
+      }, 'bookshop-course-replay-key'
+    );
+    assert.equal(validCourse.status, 201);
+    const replayCourseWithForeignChild = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/courses',
+      {
+        id: 'course_branch_b', branch_id: 'branch_b', catalogue_code: 'BRB-COURSE',
+        title: 'Tampered Course Replay', class_or_course_name: 'Grade 3',
+        items: [{
+          item_kind: 'STATIONERY', stationery_item_id: 'stationery_main',
+          item_label: 'Foreign branch item', qty_per_student: 1,
+        }],
+      }, 'bookshop-course-replay-key'
+    );
+    assert.equal(replayCourseWithForeignChild.status, 404);
+
+    const foreignGlobalPolicyId = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/policies',
+      {
+        id: 'policy_main_scope', branch_id: 'branch_b',
+        rule_key: 'STATIONERY_TAX_RATE_BPS', value_int: 900,
+      }, 'bookshop-foreign-policy-id'
+    );
+    assert.equal(foreignGlobalPolicyId.status, 409);
+
+    for (const [path, body] of [
+      ['/api/v2/school-bookshop/isbn/import', {}],
+      ['/api/v2/school-bookshop/isbn/entry', { id: 'shared-isbn' }],
+      ['/api/v2/school-bookshop/isbn/shared-isbn/obsolescence-writedown', { amount_minor: 1 }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const denied = await apiCall(env, token, 'POST', path, body, `bookshop-global-denied-${path}`);
+      assert.equal(denied.status, 403);
+    }
+
     const validOrder = await apiCall(
       env, token, 'POST', '/api/v2/school-bookshop/school-orders',
       {
