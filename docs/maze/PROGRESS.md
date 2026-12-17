@@ -330,10 +330,18 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 - Resource-level inventory: **706/891 verified; 185 TODO remain**. Gateway authorization remains **908/908 protected routes**.
 - No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
 
-## IN PROGRESS 04B-29 — ISP & Fibre ERP (17 routes)
-- Route audit confirmed ISP plans are an intentionally shared business-wide catalogue (preserve visibility across branches), while subscriber, CPE, invoice, voucher, webhook, ticket, outage and utilisation records are branch-owned. It found cross-branch subscriber/invoice lookups, deferred schedule release/update paths without branch predicates, and outage-credit calculations that loaded subscribers and invoices across the whole business. Voucher/webhook/ticket direct-ID operations and several idempotency keys also lacked branch qualification.
-- Preserved the shared plan catalogue and tenant-bound plan references; branch-qualified billing, deferred revenue release, payments, voucher generation/status, webhook configuration/dispatch, ticket lifecycle, outage credits, utilisation and policy operations. Persisted branch/operation-scoped idempotency keys on ISP records and moved route permission checks to use the resolved branch.
-- Added cross-branch regression coverage in `tests/isp-fibre.test.ts` for branch-filtered operational bootstrap, preserved shared plan visibility, subscriber/CPE/billing/payment/voucher/webhook/ticket denials, deferred release isolation and outage-credit isolation.
-- Produce policy/grade scope tests and the complete CI pipeline passed in run #803. Newer ISP changes to persisted idempotency keys and shared plan references are awaiting full CI validation.
-- Open: review all linked resource checks and SQL placeholder/bind parity; run the new ISP branch test and full CI; only then update the resource-level matrix.
-- Current resource-level inventory remains **708/891 verified; 183 TODO**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
+## COMPLETED 04B-29 — ISP & Fibre ERP (17 routes)
+- Preserved ISP plans as a shared business-wide catalogue while tenant-binding all plan references. Branch-owned subscriber, CPE, invoice, voucher, webhook, ticket, outage and utilisation records are filtered and validated against the selected branch.
+- Branch-qualified billing, deferred revenue release, payments, voucher generation/status, webhook configuration/dispatch, ticket lifecycle, outage credits, utilisation and policy operations. Persisted branch/operation-scoped idempotency keys on ISP records; linked resource ownership is checked before replay or mutation.
+- Regression coverage in `tests/isp-fibre.test.ts` verifies shared plan visibility, branch-filtered bootstrap, branch-owned creation, foreign-branch subscriber/CPE/invoice/voucher/webhook/ticket rejection, deferred schedule isolation and outage-credit isolation.
+- Fixed an invoice-generation 500 caused by duplicated SQL bind arguments in seven inserts; all corrected statements now pass the complete test suite.
+- Full GitHub Actions run **#811** (`50005376437`) passed: frozen dependency install, environment isolation, secret scan, dependency audit, migration check, Firestore rules lint, TypeScript, JavaScript/TypeScript tests, Python analytics tests, production frontend build and Cloudflare Worker dry run.
+- Resource-level inventory: **725/891 verified; 166 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
+
+## IN PROGRESS 04B-30 — Pharmacy ERP (17 routes)
+- Route audit started for bootstrap, policies, medicines, batches/status/writeoff, patients, practitioners, licences, prescriptions, interaction CSV import, dispense preview/dispense, cold-chain/acknowledgement, recalls and recall notifications.
+- Review branch ownership for all pharmacy master/transaction records, linked medicine/batch/patient/prescription/recall IDs, nested prescription/dispense lines, inventory and accounting effects, R2 attachment handling, idempotency scope and role-sensitive dispensing.
+- Existing E2E coverage is in `tests/pharmacy.test.ts`; it exercises core medicine/batch/prescription/dispensing, FEFO, controlled register, cold-chain, recall, roles and tenant separation. Add branch-isolation and mutation-before-replay tests for branch-owned records.
+- Validation has not yet been run for Pharmacy. Do not change the resource-level matrix until branch-specific regression coverage and full CI pass.
+- Current resource-level inventory: **725/891 verified; 166 TODO remain**. Gateway authorization remains **908/908 protected routes**. No migrations/schema changes, production data changes, merge or deployment.
