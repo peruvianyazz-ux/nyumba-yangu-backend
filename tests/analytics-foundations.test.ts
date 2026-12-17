@@ -1034,6 +1034,21 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
     'Independent calendar operation'
   );
 
+  const mainRule = await apiReq(
+    env,
+    'POST',
+    '/api/v2/analytics/calendar-rules',
+    { ...ownerHeaders, 'Idempotency-Key': 'analytics-calendar-same-raw-key' },
+    {
+      event_type: 'school_term',
+      name: 'Main branch term',
+      effective_from: '2027-01-01',
+      effective_to: '2027-01-31',
+      branch_id: 'main',
+    }
+  );
+  assert.equal(mainRule.status, 201);
+
   // Narrow the owner session to branch B only after creating the consolidated key/rule.
   sqlite.prepare(
     `INSERT INTO role_assignments (
@@ -1138,21 +1153,6 @@ test('analytics resource routes enforce branch scope and branch-qualified idempo
   const visibleForecasts = branchForecasts.json.forecasts as Array<Record<string, unknown>>;
   assert.ok(visibleForecasts.length >= 1);
   assert.ok(visibleForecasts.every((row) => row.branch_id === 'branch_b'));
-
-  const mainRule = await apiReq(
-    env,
-    'POST',
-    '/api/v2/analytics/calendar-rules',
-    { ...ownerHeaders, 'Idempotency-Key': 'analytics-calendar-same-raw-key' },
-    {
-      event_type: 'school_term',
-      name: 'Main branch term',
-      effective_from: '2027-01-01',
-      effective_to: '2027-01-31',
-      branch_id: 'main',
-    }
-  );
-  assert.equal(mainRule.status, 201);
 
   const branchRule = await apiReq(
     env,
