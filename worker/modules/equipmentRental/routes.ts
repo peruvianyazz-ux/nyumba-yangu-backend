@@ -1215,48 +1215,55 @@ export const equipmentRentalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const equipmentId = cleanText(body.equipment_id, 64);
       const customerName = cleanText(body.customer_name, 140);
       if (!equipmentId || !customerName) {
         throw new GuardError(400, 'MISSING_FIELDS', 'equipment_id and customer_name are required.');
       }
 
+      const eq = await env.DB
+        .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, equipmentId)
+        .first<RentalEquipmentRecord>();
+      if (!eq) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
+      }
+      const branchId = resolveBranchId(ctx, eq.branch_id);
+      if (body.branch_id && String(body.branch_id) !== branchId) {
+        resolveBranchId(ctx, String(body.branch_id));
+        throw new GuardError(409, 'EQUIPMENT_BRANCH_CONFLICT', 'Rental contract branch must match the equipment branch.');
+      }
+      requirePermission(ctx, 'sales.create', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `contract-create:${equipmentId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
       await ensureRentalCoaAccounts(env.DB, businessId);
-      const [eq, existingContractsRes, maintRes, { policies, taxRules }] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, equipmentId)
-          .first<RentalEquipmentRecord>(),
+      const [existingContractsRes, maintRes, { policies, taxRules }] = await Promise.all([
         env.DB
           .prepare(
             `SELECT * FROM rental_contracts
-             WHERE business_id = ? AND equipment_id = ? AND status IN ('RESERVED', 'ACTIVE_OUT')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND status IN ('RESERVED', 'ACTIVE_OUT')
              LIMIT 100`
           )
-          .bind(businessId, equipmentId)
+          .bind(businessId, branchId, equipmentId)
           .all<RentalContractRecord>()
           .catch(() => ({ results: [] as RentalContractRecord[] })),
         env.DB
           .prepare(
             `SELECT * FROM rental_maintenance_logs
-             WHERE business_id = ? AND equipment_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS')
+             WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS')
              LIMIT 50`
           )
-          .bind(businessId, equipmentId)
+          .bind(businessId, branchId, equipmentId)
           .all<RentalMaintenanceLogRecord>()
           .catch(() => ({ results: [] as RentalMaintenanceLogRecord[] })),
-        loadPolicyAndTax(env.DB, businessId),
+        loadPolicyAndTax(env.DB, businessId, branchId, false),
       ]);
-
-      if (!eq) {
-        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
-      }
-      const branchId = resolveBranchId(ctx, body.branch_id || eq.branch_id);
-      requirePermission(ctx, 'sales.create', branchId);
 
       const nowIso = new Date().toISOString();
       const today = todayIsoDate();
@@ -1428,6 +1435,9 @@ export const equipmentRentalModule: WorkerModule = {
               tax_ty_cd: string | null;
             }>()
             .catch(() => null);
+          if (!skuRow) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', 'Selected consumable SKU was not found in this business.');
+          }
           if (skuRow) {
             if (!line.item_name) itemName = skuRow.name;
             if (!line.unit) unit = skuRow.unit;
