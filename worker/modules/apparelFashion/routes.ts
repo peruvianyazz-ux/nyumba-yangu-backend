@@ -44,6 +44,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -336,11 +337,15 @@ export const apparelFashionModule: WorkerModule = {
     // 1. Bootstrap full Apparel, Footwear, Fashion & Jewellery console state
     router.get('/api/v2/apparel-fashion/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = cleanText(url.searchParams.get('branch_id'), 48);
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'reports.view', branchId || undefined);
       const actorUid = effectiveActorUid(ctx);
-      await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
+      const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+      const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
+      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      if (!isBranchRestricted) await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
 
       const branchClause = branchId ? 'AND branch_id = ?' : '';
       const branchParams = branchId ? [businessId, branchId] : [businessId];
@@ -361,21 +366,21 @@ export const apparelFashionModule: WorkerModule = {
         branchesRes,
       ] = await Promise.all([
         env.DB.prepare(
-          `SELECT * FROM fashion_collections WHERE business_id = ? ORDER BY year DESC, created_at DESC LIMIT 120`
+          `SELECT * FROM fashion_collections WHERE business_id = ? ${branchClause} ORDER BY year DESC, created_at DESC LIMIT 120`
         )
-          .bind(businessId)
+          .bind(...branchParams)
           .all<FashionCollectionRecord>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT * FROM fashion_markdown_schedules WHERE business_id = ? ORDER BY effective_from DESC, created_at DESC LIMIT 120`
+          `SELECT * FROM fashion_markdown_schedules WHERE business_id = ? ${branchClause} ORDER BY effective_from DESC, created_at DESC LIMIT 120`
         )
-          .bind(businessId)
+          .bind(...branchParams)
           .all<FashionMarkdownScheduleRecord>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT * FROM fashion_jewellery_specs WHERE business_id = ? ORDER BY updated_at DESC LIMIT 200`
+          `SELECT * FROM fashion_jewellery_specs WHERE business_id = ? ${branchClause} ORDER BY updated_at DESC LIMIT 200`
         )
-          .bind(businessId)
+          .bind(...branchParams)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
@@ -397,50 +402,50 @@ export const apparelFashionModule: WorkerModule = {
           .all<FashionReservationRecord>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT * FROM fashion_item_valuations WHERE business_id = ? ORDER BY policy_expiry_date ASC, created_at DESC LIMIT 150`
+          `SELECT * FROM fashion_item_valuations WHERE business_id = ? ${branchClause} ORDER BY policy_expiry_date ASC, created_at DESC LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...branchParams)
           .all<FashionItemValuationRecord>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT * FROM fashion_stock_adjustments WHERE business_id = ? ORDER BY created_at DESC LIMIT 150`
+          `SELECT * FROM fashion_stock_adjustments WHERE business_id = ? ${branchClause} ORDER BY created_at DESC LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...branchParams)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT * FROM fashion_policy_rules WHERE business_id = ? ORDER BY effective_from DESC LIMIT 60`
+          `SELECT * FROM fashion_policy_rules WHERE business_id = ? AND (? = '__consolidated__' OR branch_id = '*' OR branch_id = ?) ORDER BY effective_from DESC LIMIT 60`
         )
-          .bind(businessId)
+          .bind(businessId, branchScope, branchScope)
           .all<FashionPolicyRuleRecord>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT * FROM item_variants WHERE business_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 250`
+          `SELECT * FROM item_variants WHERE business_id = ? AND active = 1 ${branchClause} ORDER BY updated_at DESC LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...branchParams)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT s.id, s.sku_code, s.name, s.category, s.unit, s.sell_price_minor, s.cost_price_minor,
-                  COALESCE((SELECT SUM(qty) FROM vendor_stock_levels l WHERE l.business_id = s.business_id AND l.sku_id = s.id AND l.deleted_at IS NULL), 0) AS total_stock_qty
+                  COALESCE((SELECT SUM(qty) FROM vendor_stock_levels l WHERE l.business_id = s.business_id AND l.sku_id = s.id AND l.deleted_at IS NULL AND (? = '__consolidated__' OR l.branch_id = ?)), 0) AS total_stock_qty
            FROM vendor_skus s
            WHERE s.business_id = ? AND s.deleted_at IS NULL
            ORDER BY s.updated_at DESC
            LIMIT 200`
         )
-          .bind(businessId)
+          .bind(businessId, branchScope, branchScope)
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT sku_id, qty, total_minor FROM vendor_sale_lines WHERE business_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 250`
+          `SELECT sku_id, qty, total_minor FROM vendor_sale_lines WHERE business_id = ? AND deleted_at IS NULL ${branchClause} ORDER BY updated_at DESC LIMIT 250`
         )
-          .bind(businessId)
+          .bind(...branchParams)
           .all<{ sku_id: string; qty: number; total_minor: number }>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
-          `SELECT id, code, name FROM branches WHERE business_id = ? AND active = 1 ORDER BY is_default DESC, name ASC LIMIT 40`
+          `SELECT id, code, name FROM branches WHERE business_id = ? AND active = 1 AND (? = '__consolidated__' OR id = ?) ORDER BY is_default DESC, name ASC LIMIT 40`
         )
-          .bind(businessId)
+          .bind(businessId, branchScope, branchScope)
           .all<{ id: string; code: string; name: string }>()
           .catch(() => ({ results: [] })),
       ]);
