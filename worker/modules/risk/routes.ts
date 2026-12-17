@@ -335,10 +335,8 @@ export const riskModule: WorkerModule = {
       await ensureRiskSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
 
-      const rules = await ensureDefaultRiskRulesSeeded(
-        env.DB,
-        businessId,
-        effectiveActorUid(ctx)
+      const rules = await loadRiskRulesForScope(
+        env.DB, businessId, effectiveActorUid(ctx), branchScope
       );
       const policyBranch = branchScope === '__consolidated__' ? 'main' : branchScope;
       const policy = resolveRiskPolicyBundle(rules, {
@@ -361,18 +359,13 @@ export const riskModule: WorkerModule = {
       await ensureRiskSchema(env.DB, env);
 
       const body = await readJsonBody(request);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
       const businessId = resolveBusinessId(ctx, body.business_id);
 
       const rawBranch = cleanText(body.branch_id, 48);
-      const branchId =
-        !rawBranch || rawBranch === '*' || rawBranch === '__consolidated__'
-          ? (resolveScopeBranch(ctx, rawBranch), '*')
-          : resolveBranchId(ctx, rawBranch);
+      const branchScope = resolveScopeBranch(ctx, rawBranch);
+      const branchId = branchScope === '__consolidated__' ? '*' : branchScope;
       requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay, 200);
 
       const ruleKey = String(body.rule_key || '').trim() as RiskRuleKey;
       if (!(ruleKey in RULE_UNIT_MAP)) {
@@ -381,6 +374,11 @@ export const riskModule: WorkerModule = {
 
       const valueInt = Math.max(0, Math.round(Number(body.value_int ?? 0)));
       const effectiveFrom = cleanText(body.effective_from, 10) || todayIsoDate();
+      const idempotencyKey = await scopeRiskIdempotencyKey(
+        rawIdempotencyKey, businessId, branchId, 'rules:upsert', `${ruleKey}:${effectiveFrom}`
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay, 200);
       const effectiveTo = cleanText(body.effective_to, 10);
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
@@ -419,7 +417,10 @@ export const riskModule: WorkerModule = {
       );
 
       await runBatches(env.DB, [stmt]);
-      const rules = await ensureDefaultRiskRulesSeeded(env.DB, businessId, actor);
+      const allRules = await ensureDefaultRiskRulesSeeded(env.DB, businessId, actor);
+      const rules = branchId === '*'
+        ? allRules
+        : allRules.filter((rule) => rule.branch_id === '*' || rule.branch_id === branchId);
       const policy = resolveRiskPolicyBundle(rules, {
         business_id: businessId,
         branch_id: branchId === '*' ? 'main' : branchId,
