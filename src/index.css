@@ -446,3 +446,62 @@ button .truncate,
 .sku-mobile-fields > * {
   min-width: 0;
 }
+
+
+/* Maze UI preference tokens — preserve existing component-specific styling. */
+:root {
+  color-scheme: light;
+  --maze-surface: #ffffff;
+  --maze-surface-muted: #f4f5f7;
+  --maze-text: #0f172a;
+  --maze-text-muted: #64748b;
+  --maze-border: #e2e8f0;
+}
+
+html[data-maze-theme="dark"] {
+  color-scheme: dark;
+  --maze-surface: #111827;
+  --maze-surface-muted: #1f2937;
+  --maze-text: #f8fafc;
+  --maze-text-muted: #cbd5e1;
+  --maze-border: #374151;
+}
+
+html[data-maze-theme="dark"] body,
+html[data-maze-theme="dark"] #root {
+  background-color: #0b1220;
+  color: var(--maze-text);
+}
+
+html[data-maze-theme="dark"] .bg-white {
+  background-color: var(--maze-surface) !important;
+}
+
+html[data-maze-theme="dark"] .bg-slate-50,
+html[data-maze-theme="dark"] .bg-slate-100 {
+  background-color: var(--maze-surface-muted) !important;
+}
+
+html[data-maze-theme="dark"] .text-slate-900,
+html[data-maze-theme="dark"] .text-slate-800,
+html[data-maze-theme="dark"] .text-slate-700 {
+  color: var(--maze-text) !important;
+}
+
+html[data-maze-theme="dark"] .text-slate-600,
+html[data-maze-theme="dark"] .text-slate-500 {
+  color: var(--maze-text-muted) !important;
+}
+
+html[data-maze-theme="dark"] .border-slate-200,
+html[data-maze-theme="dark"] .border-slate-300 {
+  border-color: var(--maze-border) !important;
+}
+
+html[data-maze-theme="dark"] input,
+html[data-maze-theme="dark"] select,
+html[data-maze-theme="dark"] textarea {
+  color: var(--maze-text);
+  background-color: var(--maze-surface-muted);
+  border-color: var(--maze-border);
+}
