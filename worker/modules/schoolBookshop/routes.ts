@@ -1320,7 +1320,9 @@ export const schoolBookshopModule: WorkerModule = {
               term_demand_multiplier_bps = excluded.term_demand_multiplier_bps,
               tax_category = excluded.tax_category,
               notes = excluded.notes,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at
+            WHERE bookshop_stationery_items.business_id = excluded.business_id
+              AND bookshop_stationery_items.branch_id = excluded.branch_id`
           )
           .bind(
             item.id,
