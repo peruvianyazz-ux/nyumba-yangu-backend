@@ -1,6 +1,53 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import workerApp from '../worker/index.ts';
+import { createSqliteD1Adapter } from './helpers/testDb.ts';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
+
+type TestEnv = Parameters<typeof workerApp.fetch>[1];
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+
+function setup() {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const env = { DB: createSqliteD1Adapter(sqlite), JWT_SECRET: hash('maze-task-04b-18-cost-accounting-test'), ENVIRONMENT: 'test', NODE_ENV: 'test' } as unknown as TestEnv;
+  return { sqlite, env };
+}
+
+function seedBusiness(sqlite: DatabaseSync, businessId: string, token: string) {
+  const now = new Date().toISOString(), nowSec = Math.floor(Date.now() / 1000);
+  const profile = JSON.stringify({ shop_name: businessId, county: 'Nairobi', town: 'Nairobi', business_type: 'retail_duka', branch_ids: ['branch_a', 'branch_b'] });
+  sqlite.prepare(`INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, created, created_ts) VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`).run(businessId, businessId, profile, `${businessId}@example.test`, now, nowSec);
+  sqlite.prepare(`INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, 'test', ?, ?)`).run(hash(token), `session_${businessId}`, businessId, nowSec + 3600, now, now);
+  sqlite.prepare(`INSERT INTO organisations (id, owner_uid, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(`org_${businessId}`, businessId, businessId, now, now);
+  sqlite.prepare(`INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)`).run(`entity_${businessId}`, `org_${businessId}`, businessId, businessId, now, now);
+  sqlite.prepare(`INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'retail_duka', ?, 'ACTIVE', ?, ?)`).run(businessId, businessId, `org_${businessId}`, `entity_${businessId}`, businessId, now, now);
+  for (const [i, branchId] of ['branch_a', 'branch_b'].entries()) sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(businessId, branchId, `entity_${businessId}`, branchId, branchId, i === 0 ? 1 : 0, now, now);
+  sqlite.prepare(`INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev) VALUES (?, ?, ?, 'tables', 1)`).run(businessId, JSON.stringify({ skus: [], sales: [], restocks: [], dispatches: [] }), now);
+}
+
+function seedCostAccounting(sqlite: DatabaseSync, businessId: string) {
+  const now = new Date().toISOString();
+  for (const branchId of ['branch_a', 'branch_b']) {
+    sqlite.prepare(`INSERT INTO cost_centres (id, business_id, legal_entity_id, branch_id, code, name, centre_type, overhead_account_code, active, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'COST', '5238', 1, 'seed', ?, ?)`).run(`cc_${branchId}`, businessId, `entity_${businessId}`, branchId, `CC-${branchId}`, `Centre ${branchId}`, now, now);
+    sqlite.prepare(`INSERT INTO cost_jobs (id, business_id, legal_entity_id, branch_id, job_code, name, start_date, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, '2026-12-01', 'seed', ?, ?)`).run(`job_${branchId}`, businessId, `entity_${businessId}`, branchId, `JOB-${branchId}`, `Job ${branchId}`, now, now);
+    sqlite.prepare(`INSERT INTO abc_activity_pools (id, business_id, branch_id, code, name, driver_name, period_ym, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Hours', '2026-12', 'seed', ?, ?)`).run(`pool_${branchId}`, businessId, branchId, `POOL-${branchId}`, `Pool ${branchId}`, now, now);
+    sqlite.prepare(`INSERT INTO standard_cost_cards (id, business_id, branch_id, sku_id, sku_name, effective_from, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '2026-12-01', 'seed', ?, ?)`).run(`card_${branchId}`, businessId, branchId, `sku_${branchId}`, `SKU ${branchId}`, now, now);
+  }
+}
+
+async function call(env: TestEnv, token: string, method: 'GET' | 'POST', path: string, body?: Record<string, unknown>, staffId?: string) {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'maze-web' };
+  if (staffId) Object.assign(headers, await signStaffHeaders(env, { ...headers, 'x-staff-id': staffId }));
+  const response = await workerApp.fetch(new Request(`https://maze-04b-18.test${path}`, { method, headers, body: method === 'POST' ? JSON.stringify(body || {}) : undefined }), env);
+  const raw = await response.text();
+  return { status: response.status, data: raw ? JSON.parse(raw) as Record<string, unknown> : {} };
+}
+
 
 const source = readFileSync('worker/modules/costAccounting/routes.ts', 'utf8');
 const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');
@@ -94,4 +141,47 @@ test('Cost Accounting branch-owned read endpoints do not return other branches d
   assert.match(source, /Profitability reporting requires business, entity, or organisation scope/);
   assert.match(source, /Cost accounting metadata requires business, entity, or organisation scope/);
   assert.match(jobs, /resolveConsolidatedOrBranchScope\(ctx, url\.searchParams\.get\('branch_id'\)\)/);
+});
+
+test('Cost Accounting denies cross-branch parent resources and filters branch-owned reads', async () => {
+  const { sqlite, env } = setup();
+  const businessId = 'biz_cost_18', token = 'token_cost_18', staffId = 'staff_cost_18';
+  try {
+    seedBusiness(sqlite, businessId, token);
+    seedTestStaff(sqlite, { businessId, staffId, role: 'manager' });
+    sqlite.prepare("UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_a' WHERE id = ? AND business_id = ?")
+      .run(`ra_${businessId}_${staffId}`, businessId);
+    seedCostAccounting(sqlite, businessId);
+
+    const denied = [
+      ['/api/v2/cost-accounting/jobs', { branch_id: 'branch_a', job_code: 'CROSS-CENTRE', name: 'Bad job', cost_centre_id: 'cc_branch_b', idempotency_key: 'cost-job-cross-centre' }],
+      ['/api/v2/cost-accounting/jobs/job_branch_b/entries', { branch_id: 'branch_a', entry_type: 'MATERIAL', amount_minor: 500, idempotency_key: 'cost-job-entry-foreign' }],
+      ['/api/v2/cost-accounting/cost-centres/allocate', { branch_id: 'branch_a', from_cost_centre_id: 'cc_branch_a', to_cost_centre_id: 'cc_branch_b', amount_minor: 500, idempotency_key: 'cost-centre-cross-allocation' }],
+      ['/api/v2/cost-accounting/abc/allocate', { branch_id: 'branch_a', pool_id: 'pool_branch_b', targets: [{ target_type: 'JOB', target_id: 'job_branch_a', driver_qty_milli: 1000 }], idempotency_key: 'abc-foreign-pool' }],
+      ['/api/v2/cost-accounting/standard-costs/variances', { branch_id: 'branch_a', card_id: 'card_branch_b', idempotency_key: 'variance-foreign-card' }],
+    ] as const;
+    for (const [path, body] of denied) {
+      const response = await call(env, token, 'POST', path, body, staffId);
+      assert.equal(response.status, 403, `${path}: ${response.status} ${JSON.stringify(response.data)}`);
+    }
+
+    const jobs = await call(env, token, 'GET', '/api/v2/cost-accounting/jobs', undefined, staffId);
+    assert.equal(jobs.status, 200);
+    assert.deepEqual((jobs.data.jobs as Array<{ id: string }>).map((x) => x.id), ['job_branch_a']);
+
+    const abc = await call(env, token, 'GET', '/api/v2/cost-accounting/abc?period_ym=2026-12', undefined, staffId);
+    assert.equal(abc.status, 200);
+    assert.deepEqual((abc.data.pools as Array<{ id: string }>).map((x) => x.id), ['pool_branch_a']);
+
+    const standard = await call(env, token, 'GET', '/api/v2/cost-accounting/standard-costs?period_ym=2026-12', undefined, staffId);
+    assert.equal(standard.status, 200);
+    assert.deepEqual((standard.data.cards as Array<{ id: string }>).map((x) => x.id), ['card_branch_a']);
+
+    const meta = await call(env, token, 'GET', '/api/v2/cost-accounting/meta', undefined, staffId);
+    assert.equal(meta.status, 403);
+    const profitability = await call(env, token, 'GET', '/api/v2/cost-accounting/profitability?period_ym=2026-12', undefined, staffId);
+    assert.equal(profitability.status, 403);
+  } finally {
+    sqlite.close();
+  }
 });
