@@ -812,3 +812,136 @@ test('Produce policy IDs and grade configuration enforce branch versus consolida
     sqlite.close();
   }
 });
+
+
+test('School & Bookshop ERP enforces branch isolation and validates linked resources before replay', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  try {
+    const businessId = 'biz_bookshop_scope';
+    const token = 'tok_bookshop_scope';
+    seedGroceriesTenant(sqlite, { uid: businessId, username: 'bookshopscope', token });
+
+    const nowIso = new Date().toISOString();
+    const profileRow = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?')
+      .get(businessId) as { vendor_profile: string };
+    const profile = JSON.parse(profileRow.vendor_profile) as Record<string, unknown>;
+    profile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(profile), businessId);
+    sqlite.prepare(
+      `INSERT INTO branches (
+        business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at
+      ) VALUES (?, 'branch_b', ?, 'BR-B', 'Branch B', 0, 1, ?, ?)`
+    ).run(businessId, `ent_${businessId}`, nowIso, nowIso);
+
+    sqlite.prepare(
+      `INSERT INTO role_assignments (
+        id, business_id, subject_uid, subject_type, staff_id, role_id,
+        scope_type, scope_id, active, created_by, created_at, updated_at
+      ) VALUES ('ra_bookshop_branch_b', ?, ?, 'user', NULL, 'owner',
+                'branch', 'branch_b', 1, ?, ?, ?)`
+    ).run(businessId, businessId, businessId, nowIso, nowIso);
+    sqlite.prepare(
+      `INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at)
+       VALUES ('owner', 'reports.view', ?), ('owner', 'branches.manage', ?),
+              ('owner', 'inventory.adjust', ?), ('owner', 'sales.create', ?),
+              ('owner', 'ledger.post', ?)`
+    ).run(nowIso, nowIso, nowIso, nowIso, nowIso);
+
+    sqlite.prepare(
+      `INSERT INTO bookshop_stationery_items (
+        id, business_id, branch_id, item_code, name, stock_qty, created_at, updated_at
+      ) VALUES
+        ('stationery_main', ?, 'main', 'MAIN-01', 'Main Branch Exercise Books', 40, ?, ?),
+        ('stationery_branch_b', ?, 'branch_b', 'BRB-01', 'Branch B Exercise Books', 25, ?, ?)`
+    ).run(businessId, nowIso, nowIso, businessId, nowIso, nowIso);
+
+    sqlite.prepare(
+      `INSERT INTO bookshop_policy_rules (
+        id, business_id, branch_id, rule_key, value_int, unit, effective_from,
+        verification_status, created_by, created_at, updated_at
+      ) VALUES
+        ('policy_main_scope', ?, 'main', 'STATIONERY_TAX_RATE_BPS', 1600, 'bps', '2025-01-01', 'VERIFIED', ?, ?, ?),
+        ('policy_branch_b_scope', ?, 'branch_b', 'STATIONERY_TAX_RATE_BPS', 800, 'bps', '2025-01-01', 'VERIFIED', ?, ?, ?)`
+    ).run(businessId, businessId, nowIso, nowIso, businessId, businessId, nowIso, nowIso);
+
+    const bootstrap = await apiCall(
+      env, token, 'GET', '/api/v2/school-bookshop/bootstrap'
+    );
+    assert.equal(bootstrap.status, 200);
+    const stationery = bootstrap.data.stationery_items as Array<{ id: string; branch_id: string }>;
+    assert.deepEqual(stationery.map((row) => row.id), ['stationery_branch_b']);
+    const policies = bootstrap.data.policies as Array<{ id: string; branch_id: string }>;
+    assert.ok(policies.some((row) => row.id === 'policy_branch_b_scope'));
+    // The main-branch default is intentionally inherited as a shared policy fallback.
+    assert.ok(policies.some((row) => row.id === 'policy_main_scope'));
+    assert.ok(!policies.some((row) => row.branch_id === 'branch_c'));
+
+    const foreignAdjust = await apiCall(
+      env, token, 'POST',
+      '/api/v2/school-bookshop/stationery/stationery_main/adjust',
+      { delta_qty: 5 }, 'bookshop-foreign-adjust'
+    );
+    assert.equal(foreignAdjust.status, 403);
+    assert.equal(
+      (sqlite.prepare('SELECT stock_qty FROM bookshop_stationery_items WHERE business_id = ? AND id = ?')
+        .get(businessId, 'stationery_main') as { stock_qty: number }).stock_qty,
+      40
+    );
+
+    const foreignIdUpsert = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/stationery',
+      {
+        id: 'stationery_main', branch_id: 'branch_b', item_code: 'BRB-02',
+        name: 'Attempted Main Branch Rewrite',
+      }, 'bookshop-foreign-id-upsert'
+    );
+    assert.equal(foreignIdUpsert.status, 409);
+    assert.equal(
+      (sqlite.prepare('SELECT name FROM bookshop_stationery_items WHERE business_id = ? AND id = ?')
+        .get(businessId, 'stationery_main') as { name: string }).name,
+      'Main Branch Exercise Books'
+    );
+
+    const validOrder = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/school-orders',
+      {
+        branch_id: 'branch_b',
+        school_name: 'Branch B Primary School',
+        lines: [{
+          item_kind: 'STATIONERY',
+          stationery_item_id: 'stationery_branch_b',
+          description: 'Exercise books',
+          qty_ordered: 10,
+          unit_price_minor: 100,
+          unit_cost_minor: 60,
+        }],
+      }, 'bookshop-shared-order-key'
+    );
+    assert.equal(validOrder.status, 201);
+
+    const replayWithForeignChild = await apiCall(
+      env, token, 'POST', '/api/v2/school-bookshop/school-orders',
+      {
+        branch_id: 'branch_b',
+        school_name: 'Tampered Replay',
+        lines: [{
+          item_kind: 'STATIONERY',
+          stationery_item_id: 'stationery_main',
+          description: 'Foreign branch item',
+          qty_ordered: 1,
+          unit_price_minor: 100,
+          unit_cost_minor: 60,
+        }],
+      }, 'bookshop-shared-order-key'
+    );
+    assert.equal(replayWithForeignChild.status, 404);
+    assert.equal(
+      (sqlite.prepare('SELECT COUNT(*) AS count FROM bookshop_school_orders WHERE business_id = ?')
+        .get(businessId) as { count: number }).count,
+      1
+    );
+  } finally {
+    sqlite.close();
+  }
+});
