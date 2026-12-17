@@ -423,6 +423,9 @@ export const costAccountingModule: WorkerModule = {
     router.post('/api/v2/cost-accounting/rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'ledger.post');
+      if (resolveConsolidatedOrBranchScope(ctx, null) !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Cost accounting rules require business, entity, or organisation scope.');
+      }
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
@@ -2284,6 +2287,9 @@ export const costAccountingModule: WorkerModule = {
     router.post('/api/v2/cost-accounting/transfer-pricing/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'ledger.post');
+      if (resolveConsolidatedOrBranchScope(ctx, null) !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Transfer pricing policies require business, entity, or organisation scope.');
+      }
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
