@@ -2385,7 +2385,6 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      requirePermission(ctx, 'ledger.post', branchId);
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
@@ -2531,6 +2530,14 @@ export const equipmentRentalModule: WorkerModule = {
         settlement_method: settlementMethod,
         created_by: actorUid,
       });
+      if (
+        settlement.deposit_applied_minor > 0 ||
+        settlement.deposit_refunded_minor > 0 ||
+        feeSplit.taxableMinor > 0 ||
+        feeSplit.taxMinor > 0
+      ) {
+        requirePermission(ctx, 'ledger.post', branchId);
+      }
 
       const statements: D1Statement[] = [];
       let settlementJournalId: string | null = null;
@@ -2826,7 +2833,6 @@ export const equipmentRentalModule: WorkerModule = {
       }
       const branchId = resolveBranchId(ctx, contract.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      requirePermission(ctx, 'ledger.post', branchId);
       const eq = await env.DB
         .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
         .bind(businessId, branchId, contract.equipment_id)
@@ -2876,6 +2882,8 @@ export const equipmentRentalModule: WorkerModule = {
 
       const statements: D1Statement[] = [];
       let refundJournalId: string | null = null;
+
+      if (contract.deposit_held_minor > 0) requirePermission(ctx, 'ledger.post', branchId);
 
       if (contract.deposit_held_minor > 0) {
         const jId = makeJournalId('j_rnt_ref');
