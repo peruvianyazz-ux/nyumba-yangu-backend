@@ -89,6 +89,7 @@ test('Cost Accounting direct-resource writes validate parent branch before idemp
 
   const transfer = route('transfer-pricing/post');
   assertBefore(transfer, 'if (policyId && !policyRow)', 'checkIdempotencyReplay', 'transfer policy legal entity');
+  assertBefore(transfer, 'await assertCostAccountingSkuBranch', 'checkIdempotencyReplay', 'transfer source SKU');
 
   const variance = route('standard-costs/variances');
   assertBefore(variance, "'SELECT * FROM standard_cost_cards WHERE business_id = ? AND id = ? LIMIT 1'", "checkIdempotencyReplay", 'standard cost card lookup');
