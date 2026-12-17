@@ -122,10 +122,13 @@ export const workflowsModule: WorkerModule = {
       const actorUid = effectiveActorUid(ctx);
       const workflowId = cleanText(body.id, 64) || nextId('wf');
       const existingWorkflow = await env.DB.prepare(
-        'SELECT business_id FROM workflow_definitions WHERE id = ? LIMIT 1'
-      ).bind(workflowId).first<{ business_id: string }>();
+        'SELECT business_id, workflow_code FROM workflow_definitions WHERE id = ? LIMIT 1'
+      ).bind(workflowId).first<{ business_id: string; workflow_code: string }>();
       if (existingWorkflow && existingWorkflow.business_id !== businessId) {
         throw new GuardError(409, 'WORKFLOW_ID_CONFLICT', 'Workflow ID already belongs to another business.');
+      }
+      if (existingWorkflow && existingWorkflow.workflow_code !== workflowCode) {
+        throw new GuardError(409, 'WORKFLOW_IDENTITY_CONFLICT', 'Workflow ID is already assigned to a different workflow code.');
       }
       const workflowCodeConflict = await env.DB.prepare(
         'SELECT id FROM workflow_definitions WHERE business_id = ? AND workflow_code = ? AND effective_from = ? LIMIT 1'
