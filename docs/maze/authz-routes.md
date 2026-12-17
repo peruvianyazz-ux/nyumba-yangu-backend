@@ -11,7 +11,7 @@ Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source i
 
 - Registered policy entries: **923** (public 15, session 32, business 859, platform_admin 17)
 - Gateway-level coverage: **908 of 908** protected routes
-- Resource-level coverage: **850 of 891** business/session routes verified; **41** still TODO
+- Resource-level coverage: **852 of 891** business/session routes verified; **39** still TODO
 
 | Route | Policy kind | Permission | Declared scope | Gateway test | Resource-level test |
 |---|---|---|---|---|---|
@@ -768,8 +768,8 @@ Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source i
 | `GET /api/v2/risk/scenarios` | business | reports.view | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/risk-engine.test.ts` — branch-scoped rules, inputs, snapshots, scenarios, and ECL provisioning |
 | `POST /api/v2/risk/scenarios` | business | reports.view | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/risk-engine.test.ts` — branch-scoped rules, inputs, snapshots, scenarios, and ECL provisioning |
 | `POST /api/v2/risk/ecl-provision` | business | ledger.post | branch | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/risk-engine.test.ts` — branch-scoped rules, inputs, snapshots, scenarios, and ECL provisioning |
-| `GET /api/v2/simulation-lab/rules` | business | reports.view | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
-| `POST /api/v2/simulation-lab/rules` | business | branches.manage | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | TODO — handler SQL, direct IDs, nested rows, exports |
+| `GET /api/v2/simulation-lab/rules` | business | reports.view | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/simulation-lab.test.ts` — branch-specific rule reads/writes and isolated persisted values |
+| `POST /api/v2/simulation-lab/rules` | business | branches.manage | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/simulation-lab.test.ts` — branch-specific rule reads/writes and isolated persisted values |
 | `GET /api/v2/simulation-lab/inputs` | business | reports.view | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/simulation-lab.test.ts` — tenant-scoped inputs/twin/scenarios and direct-ID delete controls |
 | `POST /api/v2/simulation-lab/twin` | business | reports.view | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/simulation-lab.test.ts` — tenant-scoped inputs/twin/scenarios and direct-ID delete controls |
 | `GET /api/v2/simulation-lab/scenarios` | business | reports.view | consolidated | `tests/wp04b-route-matrix.test.ts` — same-tenant allow; cross-tenant deny (query, body, `*`); cross-branch deny; unsigned staff headers 401 | `tests/simulation-lab.test.ts` — tenant-scoped inputs/twin/scenarios and direct-ID delete controls |
