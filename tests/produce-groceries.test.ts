@@ -436,3 +436,54 @@ test('produce groceries worker flow: variable items, sourcing, repricing, GL 510
   assert.equal(mktRow.price, 125);
   assert.equal(mktRow.entry_type, 'market_comparison');
 });
+
+
+test('Produce batch reads and linked batch actions remain isolated by branch', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  try {
+    seedGroceriesTenant(sqlite, { uid: 'biz_branch_produce', username: 'producebranch', token: 'tok_branch_produce' });
+    const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get('biz_branch_produce') as { vendor_profile: string };
+    const profile = JSON.parse(user.vendor_profile) as Record<string, unknown>;
+    profile.branch_ids = ['main', 'branch_b'];
+    sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
+      .run(JSON.stringify(profile), 'biz_branch_produce');
+    const now = new Date().toISOString();
+    sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+      VALUES (?, 'branch_b', ?, 'B', 'Branch B', 0, 1, ?, ?)`)
+      .run('biz_branch_produce', 'ent_biz_branch_produce', now, now);
+
+    const insertBatch = sqlite.prepare(`INSERT INTO produce_sourcing_batches (
+      id, business_id, branch_id, batch_no, sku_id, item_name, farmer_or_farm_name,
+      origin_county, harvest_date, intake_date, expiry_date, idempotency_key, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 'sku_tomato', 'Tomatoes', 'Growers Co-op', 'Kiambu',
+      '2026-12-15', '2026-12-16', '2026-12-21', ?, ?, ?)`);
+    insertBatch.run('batch_main', 'biz_branch_produce', 'main', 'MAIN-001', 'batch-main-key', now, now);
+    insertBatch.run('batch_branch_b', 'biz_branch_produce', 'branch_b', 'B-001', 'batch-branch-b-key', now, now);
+
+    const main = await apiCall(env, 'tok_branch_produce', 'GET', '/api/v2/produce/batches?branch_id=main');
+    assert.equal(main.status, 200);
+    assert.deepEqual((main.data.batches as Array<{ id: string }>).map((row) => row.id), ['batch_main']);
+
+    const branchB = await apiCall(env, 'tok_branch_produce', 'GET', '/api/v2/produce/batches?branch_id=branch_b');
+    assert.equal(branchB.status, 200);
+    assert.deepEqual((branchB.data.batches as Array<{ id: string }>).map((row) => row.id), ['batch_branch_b']);
+
+    const foreignWastage = await apiCall(env, 'tok_branch_produce', 'POST', '/api/v2/produce/wastage', {
+      branch_id: 'main', batch_id: 'batch_branch_b', reason_code: 'SPOILAGE',
+      wastage_date: '2026-12-17', weight_grams: 10,
+    }, 'foreign-branch-wastage');
+    assert.equal(foreignWastage.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM produce_wastage_events WHERE business_id = ?')
+      .get('biz_branch_produce') as { count: number }).count, 0);
+
+    const foreignSettlement = await apiCall(env, 'tok_branch_produce', 'POST', '/api/v2/produce/settlements', {
+      branch_id: 'main', farmer_or_farm_name: 'Growers Co-op', settlement_date: '2026-12-17',
+      payment_method: 'mpesa', allocations: [{ batch_id: 'batch_branch_b', amount_minor: 100 }],
+    }, 'foreign-branch-settlement');
+    assert.equal(foreignSettlement.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM produce_supplier_settlements WHERE business_id = ?')
+      .get('biz_branch_produce') as { count: number }).count, 0);
+  } finally {
+    sqlite.close();
+  }
+});
