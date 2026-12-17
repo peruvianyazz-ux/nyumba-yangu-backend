@@ -1580,7 +1580,7 @@ export const agrovetModule: WorkerModule = {
                SET outstanding_credit_minor = outstanding_credit_minor + ?,
                    expected_harvest_date = COALESCE(expected_harvest_date, ?),
                    updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
             ).bind(calc.total_minor, calc.expected_harvest_date, nowIso, businessId, branchId, farmer.id)
           );
         }
@@ -2339,7 +2339,7 @@ export const agrovetModule: WorkerModule = {
           ctx.env.DB.prepare(
             `UPDATE agrovet_farmers
              SET outstanding_credit_minor = MAX(0, outstanding_credit_minor - ?), updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
           ).bind(amountMinor, nowIso, businessId, branchId, credit.farmer_id),
           ...journalStatements,
           buildIdempotencyStatement(
