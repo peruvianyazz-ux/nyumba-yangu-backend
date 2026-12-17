@@ -129,12 +129,12 @@ function resolveAnalyticsBranchScope(
   if (requested) return resolveConsolidatedOrBranchScope(ctx, requested);
 
   if (isAnalyticsBranchRestricted(ctx)) {
-    const branchIds = Array.from(
+    const branchIds: string[] = Array.from(
       new Set(
         ctx.assignments
           .filter((assignment) => assignment.active && assignment.scope_type === 'branch')
-          .map((assignment) => assignment.scope_id)
-          .filter((branchId): branchId is string => typeof branchId === 'string' && branchId.length > 0)
+          .map((assignment) => typeof assignment.scope_id === 'string' ? assignment.scope_id : '')
+          .filter((branchId) => branchId.length > 0)
       )
     );
     if (branchIds.length === 1) return resolveConsolidatedOrBranchScope(ctx, branchIds[0]);
