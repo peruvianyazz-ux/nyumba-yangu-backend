@@ -7,7 +7,7 @@ const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8')
 
 function route(path: string): string {
   const marker = `router.`;
-  const routeStart = source.indexOf(`'/api/v2/cost-accounting/${path}'`);
+  const routeStart = source.lastIndexOf(`'/api/v2/cost-accounting/${path}'`);
   assert.notEqual(routeStart, -1, `missing route ${path}`);
   const start = source.lastIndexOf(marker, routeStart);
   const next = source.indexOf('\n    router.', routeStart);
