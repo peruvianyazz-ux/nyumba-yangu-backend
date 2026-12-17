@@ -530,10 +530,7 @@ export const apparelFashionModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'inventory.adjust', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const idempotencyKey = scopeFashionIdempotencyKey('collections', branchId, requireIdempotencyKey(request, body));
 
         const name = cleanText(body.name, 100);
         const seasonName = cleanText(body.season_name, 60) || 'All-Season';
@@ -547,7 +544,20 @@ export const apparelFashionModule: WorkerModule = {
         const status = VALID_COLLECTION_STATUS.has(body.status as FashionCollectionStatus)
           ? (body.status as FashionCollectionStatus)
           : 'ACTIVE';
-        const id = cleanText(body.id, 80) || nextId('fcol');
+        const existingByCode = await env.DB.prepare(
+          'SELECT id, branch_id FROM fashion_collections WHERE business_id = ? AND collection_code = ? LIMIT 1'
+        ).bind(businessId, code).first<{ id: string; branch_id: string }>();
+        if (existingByCode && existingByCode.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Collection code is already used by another branch.');
+        }
+        const requestedId = cleanText(body.id, 80);
+        if (existingByCode && requestedId && requestedId !== existingByCode.id) {
+          throw new GuardError(409, 'COLLECTION_ID_CONFLICT', 'Collection code already belongs to another collection ID.');
+        }
+        const id = requestedId || existingByCode?.id || nextId('fcol');
+        await assertFashionResourceBranch(env.DB, 'fashion_collections', businessId, id, branchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
         const nowIso = new Date().toISOString();
 
         const collection: FashionCollectionRecord = {
