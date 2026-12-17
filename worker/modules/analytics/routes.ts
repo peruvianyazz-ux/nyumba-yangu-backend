@@ -296,9 +296,18 @@ export const analyticsModule: WorkerModule = {
   name: 'analytics',
   register(router) {
     // 1. Cheap bounded read of incremental aggregate tables (never scans raw receipts)
-    async function scopeAnalyticsIdempotencyKey(rawKey: string, branchId: string | null): Promise<string> {
-    return sha256Hex(`${branchId ?? "__consolidated__"}:${rawKey}`);
-  }
+    async function scopeAnalyticsIdempotencyKey(
+      rawKey: string,
+      idempotencyBusinessId: string,
+      resourceBusinessId: string,
+      branchId: string | null,
+      operation: string,
+      resourceId = ''
+    ): Promise<string> {
+      return sha256Hex(
+        `${idempotencyBusinessId}:${resourceBusinessId}:${branchId ?? '__consolidated__'}:${operation}:${resourceId}:${rawKey}`
+      );
+    }
 
   router.get('/api/v2/analytics/aggregates', async ({ request, env, url }) => {
       const principal = await resolveAnalyticsPrincipal(request, env, {
@@ -359,16 +368,27 @@ export const analyticsModule: WorkerModule = {
         : env.DB.prepare(cashSql).bind(principal.businessId, fromDate, toDate, limit);
 
       const stockQuery = includeStock
-        ? env.DB.prepare(
-            `SELECT sl.sku_id, k.name AS sku_name, k.category, sl.branch_id,
-                    sl.qty AS qty_on_hand, sl.reorder_level
-             FROM vendor_stock_levels sl
-             LEFT JOIN vendor_skus k ON k.business_id = sl.business_id AND k.id = sl.sku_id
-             WHERE sl.business_id = ? AND sl.deleted_at IS NULL
-             ORDER BY sl.updated_at DESC
-             LIMIT 300`
+        ? (branchId
+            ? env.DB.prepare(
+                `SELECT sl.sku_id, k.name AS sku_name, k.category, sl.branch_id,
+                        sl.qty AS qty_on_hand, sl.reorder_level
+                 FROM vendor_stock_levels sl
+                 LEFT JOIN vendor_skus k ON k.business_id = sl.business_id AND k.id = sl.sku_id
+                 WHERE sl.business_id = ? AND sl.branch_id = ? AND sl.deleted_at IS NULL
+                 ORDER BY sl.updated_at DESC
+                 LIMIT 300`
+              )
+                .bind(principal.businessId, branchId)
+            : env.DB.prepare(
+                `SELECT sl.sku_id, k.name AS sku_name, k.category, sl.branch_id,
+                        sl.qty AS qty_on_hand, sl.reorder_level
+                 FROM vendor_stock_levels sl
+                 LEFT JOIN vendor_skus k ON k.business_id = sl.business_id AND k.id = sl.sku_id
+                 WHERE sl.business_id = ? AND sl.deleted_at IS NULL
+                 ORDER BY sl.updated_at DESC
+                 LIMIT 300`
+              ).bind(principal.businessId)
           )
-            .bind(principal.businessId)
             .all<SkuStockSnapshot>()
             .catch(() => ({ results: [] as SkuStockSnapshot[] }))
         : Promise.resolve({ results: [] as SkuStockSnapshot[] });
@@ -491,7 +511,7 @@ export const analyticsModule: WorkerModule = {
       });
       const defaultBranchId = principal.branchId || cleanText(body.branch_id, 48) || 'main';
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, defaultBranchId);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, principal.businessId, principal.businessId, defaultBranchId, 'ingest');
       const replay = await checkIdempotencyReplay(
         env.DB,
         principal.businessId,
@@ -594,7 +614,8 @@ export const analyticsModule: WorkerModule = {
       }
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, businessId, businessId, null, 'refresh');
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -708,7 +729,7 @@ export const analyticsModule: WorkerModule = {
       const branchId =
         targetBusinessId === '*' || branchScope === '__consolidated__' ? null : branchScope;
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, branchId);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, ctx.business_id, targetBusinessId, branchId, 'api-key:create');
       const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -813,7 +834,7 @@ export const analyticsModule: WorkerModule = {
         throw new GuardError(404, 'API_KEY_NOT_FOUND', 'Analytics API key not found in the active branch scope.');
       }
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, existing.branch_id);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, ctx.business_id, existing.business_id, existing.branch_id, 'api-key:revoke', keyId);
       const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -930,7 +951,7 @@ export const analyticsModule: WorkerModule = {
       const branchId =
         requestedBranchId === '*' || branchScope === '__consolidated__' ? '*' : branchScope;
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
-      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, branchId);
+      const idempotencyKey = await scopeAnalyticsIdempotencyKey(rawIdempotencyKey, ctx.business_id, businessId, branchId, 'calendar-rule:create');
       const replay = await checkIdempotencyReplay(env.DB, ctx.business_id, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
