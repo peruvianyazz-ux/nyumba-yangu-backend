@@ -2053,7 +2053,8 @@ export const foodModule: WorkerModule = {
               settleNow ? null : orderId,
               nowIso,
               businessId,
-              tableId
+               branchId,
+               tableId
             )
           );
         }
@@ -2352,7 +2353,8 @@ export const foodModule: WorkerModule = {
             fullySettled ? 'DEDUCTED' : order.deduction_status,
             nowIso,
             businessId,
-            orderId
+             branchId,
+             orderId
           )
         );
 
@@ -2362,7 +2364,7 @@ export const foodModule: WorkerModule = {
               `UPDATE food_tables
                SET status = 'AVAILABLE', current_order_id = NULL, updated_at = ?
                WHERE business_id = ? AND branch_id = ? AND id = ?`
-            ).bind(nowIso, businessId, order.table_id)
+            ).bind(nowIso, businessId, branchId, order.table_id)
           );
         }
 
