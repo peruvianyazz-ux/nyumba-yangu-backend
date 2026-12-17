@@ -314,11 +314,11 @@ WP00-WP02 complete. WP03 implemented. H1-H4 committed; H5-H7 open. WP04 partial.
 **Next: 04B-27 — Produce ERP (10 routes).**
 
 
-## IN PROGRESS 04B-27 — Produce ERP (10 routes)
-- Implemented branch-filtered Produce bootstrap collections and sourcing-batch reads; branch-specific policies now resolve through validated consolidated-or-branch scope, while grade configuration is consolidated-only.
-- Scoped Produce write idempotency keys by branch and operation. Wastage batch lookups, settlement batch lookups, and market-price SKU reads now include branch predicates.
-- Added regression coverage in `tests/produce-groceries.test.ts` for branch-filtered bootstrap/batch reads and foreign-branch SKU, batch intake, repricing, wastage, settlement and market-price denial without writes (8 of 10 route families covered; policies/grades still need dedicated scope tests).
-- Files changed: `worker/modules/produce/routes.ts`, `worker/modules/_shared/routePolicies.ts`, `tests/produce-groceries.test.ts`, `docs/maze/authz-routes.md`, `docs/maze/PROGRESS.md`.
-- Validation: **NOT RUN** on this latest head. GitHub Actions has not yet reported a run for the current commit; do not count this batch as verified.
-- Open: add dedicated tests for consolidated policy/grade scope, complete review of resource-before-replay behavior, then run `npm run lint`, `npx tsx --test tests/produce-groceries.test.ts` and full CI.
-- Current verified inventory remains **682/891; 209 TODO**. No migrations, schema changes, production data changes, merge or deployment.
+## COMPLETED 04B-27 — Produce ERP (8 of 10 routes resource-verified)
+- Implemented branch-filtered Produce bootstrap collections and sourcing-batch reads; branch-specific policies resolve through validated consolidated-or-branch scope, while grade configuration is consolidated-only.
+- Scoped Produce write idempotency keys by branch and operation. Wastage batch lookups, settlement batch lookups, and market-price SKU reads include branch predicates; foreign-branch parent/SKU ownership is checked before idempotency replay or writes.
+- Regression coverage in `tests/produce-groceries.test.ts` verifies branch-filtered bootstrap/batch reads and foreign-branch SKU, batch intake, repricing, wastage, settlement and market-price denial without writes. Eight route families now have resource-level evidence. Policy and grade configuration remain TODO pending dedicated consolidated-scope tests.
+- Validation: GitHub Actions run **#764** (`49998937817`) passed on head `e262b21181dc5fc48d38ed6d2f781ed9617fcb26`: dependency install, security scan, dependency audit, migration check, Firestore rules lint, TypeScript, JavaScript/TypeScript tests, Python analytics tests, production frontend build and Cloudflare Worker dry run.
+- Resource-level inventory: **690/891 verified; 201 TODO remain**. Gateway authorization remains **908/908 protected routes**.
+- Next: **04B-28 — Food ERP (16 routes)**. First finish the remaining Produce policy/grade scope tests, then secure and test Food routes in a separate batch.
+- No migrations/schema changes, production data changes, merge or deployment. PR #21 remains open as a draft; `main` is untouched.
