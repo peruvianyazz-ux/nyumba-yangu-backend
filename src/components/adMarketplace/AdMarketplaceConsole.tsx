@@ -75,7 +75,6 @@ const CAMPAIGN_TYPE_OPTIONS: ReadonlyArray<{
   { value: 'vendor_profile', label: 'Vendor Profile Spotlight', defaultSlot: 'featured_store_row' },
   { value: 'featured_store', label: 'Featured Store', defaultSlot: 'featured_store_row' },
   { value: 'featured_event', label: 'Featured Event', defaultSlot: 'featured_event_slot' },
-  { value: 'banner', label: 'Mall Sponsored Graphic', defaultSlot: 'hero_banner' },
   { value: 'geo_promotion', label: 'Geographic Radius Promo', defaultSlot: 'geo_spotlight' },
   { value: 'discount_campaign', label: 'Discount / Voucher Campaign', defaultSlot: 'sponsored_product_slot' },
 ];
@@ -83,7 +82,6 @@ const CAMPAIGN_TYPE_OPTIONS: ReadonlyArray<{
 const PLACEMENT_SLOTS: ReadonlyArray<{ value: AdPlacementSlot; label: string }> = [
   { value: 'sponsored_product_slot', label: 'Sponsored Product Slot' },
   { value: 'featured_store_row', label: 'Featured Store Row' },
-  { value: 'hero_banner', label: 'Mall Sponsored Graphic' },
   { value: 'featured_event_slot', label: 'Featured Event Slot' },
   { value: 'geo_spotlight', label: 'Geographic Local Spotlight' },
 ];
@@ -477,7 +475,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               Advertising &amp; Promotion Marketplace
             </h3>
             <p className="text-xs text-[#64748B] mt-0.5">
-              Sponsored products, services, stores, banners, geo promos, discount codes &amp; paid consumer events — strictly separated from organic cheapest-first sorting.
+              Sponsored products, services, stores, geo promos, discount codes &amp; paid consumer events. Placements stay compact and separate from organic cheapest-first sorting; page banners are not offered.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -505,6 +503,10 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
             )}
           </div>
         </div>
+
+        <p className="text-[11px] text-[#64748B] -mt-2">
+          Supported placements appear as compact product, store or event promotions. Maze does not offer page-banner advertising.
+        </p>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
