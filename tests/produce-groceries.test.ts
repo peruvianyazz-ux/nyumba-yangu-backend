@@ -763,20 +763,10 @@ test('Produce policy IDs and grade configuration enforce branch versus consolida
     }, 'produce-policy-branch-b');
     assert.equal(branchPolicy.status, 200);
 
-    const staffHeaders = await signStaffHeaders(env, {
-      Authorization: 'Bearer tok_produce_scope',
-      'x-staff-id': 'stf_produce_branch',
-      'Content-Type': 'application/json',
-      'Idempotency-Key': 'produce-policy-cross-branch-id',
-    });
-    const staffPolicyResponse = await workerApp.fetch(new Request('https://maze.local/api/v2/produce/policies', {
-      method: 'POST',
-      headers: staffHeaders,
-      body: JSON.stringify({
-        id: 'policy_branch_b', branch_id: 'main', rule_key: 'DEFAULT_SHELF_LIFE_DAYS', value_int: 999,
-      }),
-    }), env);
-    assert.equal(staffPolicyResponse.status, 404);
+    const foreignPolicyId = await apiCall(env, 'tok_produce_scope', 'POST', '/api/v2/produce/policies', {
+      id: 'policy_branch_b', branch_id: 'main', rule_key: 'DEFAULT_SHELF_LIFE_DAYS', value_int: 999,
+    }, 'produce-policy-cross-branch-id');
+    assert.equal(foreignPolicyId.status, 404);
     const storedPolicy = sqlite.prepare('SELECT branch_id, value_int FROM produce_policy_rules WHERE business_id = ? AND id = ?')
       .get('biz_produce_scope', 'policy_branch_b') as { branch_id: string; value_int: number };
     assert.equal(storedPolicy.branch_id, 'branch_b');
