@@ -808,7 +808,8 @@ test('J: deployment readiness fails closed on unknown targets, unprovisioned sta
 test('H5: toolchain versions, pinned wrangler/capacitor, and local lockfile hygiene', () => {
   const root = process.cwd();
   assert.equal(fs.existsSync(path.join(root, '.node-version')), false);
-  assert.equal(fs.existsSync(path.join(root, 'bun.lock')), false);
+  // Bun is the repository package manager; CI installs from this committed frozen lockfile.
+  assert.equal(fs.existsSync(path.join(root, 'bun.lock')), true);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
     packageManager?: string;
@@ -817,6 +818,7 @@ test('H5: toolchain versions, pinned wrangler/capacitor, and local lockfile hygi
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
+  assert.equal(pkg.packageManager, 'bun@1.4.5');
   assert.equal(pkg.engines?.node, '>=22.0.0');
   assert.equal(pkg.devDependencies?.wrangler, '4.173.1');
   assert.equal(pkg.dependencies?.firebase, '^13.5.0');
