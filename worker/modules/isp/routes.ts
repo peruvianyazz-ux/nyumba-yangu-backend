@@ -262,20 +262,60 @@ async function ensureIspCoaAndPolicySeeds(db: Env['DB'], businessId: string): Pr
   await runBatches(db, stmts);
 }
 
-async function loadIspPolicyRules(db: Env['DB'], businessId: string): Promise<IspPolicyRuleRecord[]> {
+async function loadIspPolicyRules(
+  db: Env['DB'],
+  businessId: string,
+  branchId = 'main'
+): Promise<IspPolicyRuleRecord[]> {
   const res = await db
     .prepare(
       `SELECT id, business_id, branch_id, rule_key, value_int, text_value, effective_from,
               effective_to, verification_status, active, notes, updated_by, created_at, updated_at
        FROM isp_policy_rules
-       WHERE business_id IN (?, '*')
+       WHERE business_id IN (?, '*') AND branch_id IN (?, 'main', '*')
        ORDER BY effective_from DESC
        LIMIT 100`
     )
-    .bind(businessId)
+    .bind(businessId, branchId)
     .all<IspPolicyRuleRecord>()
     .catch(() => ({ results: [] as IspPolicyRuleRecord[] }));
   return res.results || [];
+}
+
+function scopeIspIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
+  return `isp:${operation}:${branchId}:${rawKey}`;
+}
+
+async function assertIspResourceBranch(
+  db: Env['DB'],
+  table:
+    | 'isp_plans'
+    | 'isp_subscribers'
+    | 'isp_cpe_inventory'
+    | 'isp_cpe_movements'
+    | 'isp_invoices'
+    | 'isp_deferred_schedules'
+    | 'isp_deferred_schedule_lines'
+    | 'isp_payments'
+    | 'isp_hotspot_vouchers'
+    | 'isp_hotspot_webhook_deliveries'
+    | 'isp_service_tickets'
+    | 'isp_outages'
+    | 'isp_outage_credits'
+    | 'isp_network_utilisation_logs'
+    | 'isp_policy_rules',
+  businessId: string,
+  resourceId: string,
+  branchId: string
+): Promise<void> {
+  if (!resourceId) return;
+  const row = await db
+    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
+    .bind(businessId, resourceId)
+    .first<{ branch_id: string }>();
+  if (row && row.branch_id !== branchId) {
+    throw new GuardError(403, 'FORBIDDEN', 'ISP resource is outside the selected branch.');
+  }
 }
 
 export const ispModule: WorkerModule = {
