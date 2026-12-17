@@ -2531,6 +2531,24 @@ export const foodModule: WorkerModule = {
         updated_at: nowIso,
       };
 
+      await Promise.all(rawItems.map(async (raw) => {
+        const item = raw as Record<string, unknown>;
+        const recipeId = cleanText(item.recipe_id, 64);
+        const comboId = cleanText(item.combo_id, 64);
+        if (recipeId) {
+          const recipe = await env.DB.prepare(
+            'SELECT id FROM food_recipes WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, branchId, recipeId).first<{ id: string }>();
+          if (!recipe) throw new GuardError(404, 'RECIPE_NOT_FOUND', 'Recipe not found in this branch.');
+        }
+        if (comboId) {
+          const combo = await env.DB.prepare(
+            'SELECT id FROM food_combos WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, branchId, comboId).first<{ id: string }>();
+          if (!combo) throw new GuardError(404, 'COMBO_NOT_FOUND', 'Combo not found in this branch.');
+        }
+      }));
+
       const itemRecords: FoodDailyMenuItemRecord[] = rawItems.map((raw) => {
         const obj = raw as Record<string, unknown>;
         return {
