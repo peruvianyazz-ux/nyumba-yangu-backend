@@ -412,9 +412,9 @@ export const salonModule: WorkerModule = {
     // 1. Bootstrap Salon & Professional Services workspace
     router.get('/api/v2/salon/bootstrap', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
       const actorUid = effectiveActorUid(ctx);
 
@@ -545,10 +545,10 @@ export const salonModule: WorkerModule = {
     // 2. Save effective-dated policy rule
     router.post('/api/v2/salon/policies', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
       const idempotencyKey = scopeSalonIdempotencyKey('policies', branchId, requireIdempotencyKey(request, body));
       const id = cleanText(body.id, 64) || nextId('spr');
       await assertSalonResourceBranch(env.DB, 'salon_policy_rules', businessId, id, branchId);
@@ -626,10 +626,10 @@ export const salonModule: WorkerModule = {
     // 3. Save effective-dated tax rule
     router.post('/api/v2/salon/tax-rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
       const idempotencyKey = scopeSalonIdempotencyKey('tax-rules', branchId, requireIdempotencyKey(request, body));
       const taxRuleId = cleanText(body.id, 64) || nextId('str');
       await assertSalonResourceBranch(env.DB, 'salon_tax_rules', businessId, taxRuleId, branchId);
@@ -715,10 +715,10 @@ export const salonModule: WorkerModule = {
     // 4. Create or update salon service + consumables
     router.post('/api/v2/salon/services', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const serviceId = cleanText(body.id, 64) || nextId('ssrv');
       const idempotencyKey = scopeSalonIdempotencyKey('services', branchId, requireIdempotencyKey(request, body));
       await assertSalonResourceBranch(env.DB, 'salon_services', businessId, serviceId, branchId);
@@ -882,10 +882,10 @@ export const salonModule: WorkerModule = {
     // 5. Save staff member
     router.post('/api/v2/salon/staff', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId);
       const staffId = cleanText(body.id, 64) || nextId('sstf');
       const idempotencyKey = scopeSalonIdempotencyKey('staff', branchId, requireIdempotencyKey(request, body));
       await assertSalonResourceBranch(env.DB, 'salon_staff', businessId, staffId, branchId);
@@ -955,10 +955,10 @@ export const salonModule: WorkerModule = {
     // 6. Save chair / station
     router.post('/api/v2/salon/stations', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId);
       const stationId = cleanText(body.id, 64) || nextId('sstn');
       const idempotencyKey = scopeSalonIdempotencyKey('stations', branchId, requireIdempotencyKey(request, body));
       await assertSalonResourceBranch(env.DB, 'salon_stations', businessId, stationId, branchId);
@@ -1023,10 +1023,10 @@ export const salonModule: WorkerModule = {
     // 7. Save staff calendar schedule
     router.post('/api/v2/salon/schedules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const idempotencyKey = scopeSalonIdempotencyKey('schedules', branchId, requireIdempotencyKey(request, body));
 
       const staffId = cleanText(body.staff_id, 64);
@@ -1126,10 +1126,10 @@ export const salonModule: WorkerModule = {
     // 8. Save effective-dated commission rule per staff & service
     router.post('/api/v2/salon/commission-rules', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'branches.manage');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveSalonWriteBranch(ctx, body.branch_id);
+      requirePermission(ctx, 'branches.manage', branchId === '*' ? undefined : branchId);
       const ruleId = cleanText(body.id, 64) || nextId('scmr');
       const idempotencyKey = scopeSalonIdempotencyKey('commission-rules', branchId, requireIdempotencyKey(request, body));
       await assertSalonResourceBranch(env.DB, 'salon_commission_rules', businessId, ruleId, branchId);
@@ -1224,10 +1224,10 @@ export const salonModule: WorkerModule = {
     // 9. Create package or membership template
     router.post('/api/v2/salon/packages', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'inventory.adjust');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
       const packageId = cleanText(body.id, 64) || nextId('spkg');
       const idempotencyKey = scopeSalonIdempotencyKey('packages', branchId, requireIdempotencyKey(request, body));
       await assertSalonResourceBranch(env.DB, 'salon_packages', businessId, packageId, branchId);
@@ -1330,10 +1330,10 @@ export const salonModule: WorkerModule = {
     // 10. Sell package / membership to customer (posts Deferred Revenue + VAT journal)
     router.post('/api/v2/salon/customer-packages', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       const idempotencyKey = scopeSalonIdempotencyKey('customer-packages', branchId, requireIdempotencyKey(request, body));
 
@@ -1482,9 +1482,9 @@ export const salonModule: WorkerModule = {
     // 11. Customer service & package history
     router.get('/api/v2/salon/customers/history', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
       const customerPhone = cleanText(url.searchParams.get('customer_phone'), 32);
       const customerId = cleanText(url.searchParams.get('customer_id'), 64);
       if (!customerPhone && !customerId) {
@@ -1556,10 +1556,10 @@ export const salonModule: WorkerModule = {
     // 12. Book appointment (with optional booking deposit)
     router.post('/api/v2/salon/appointments', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       const warehouseId = cleanText(body.warehouse_id, 64) || 'default';
       const idempotencyKey = scopeSalonIdempotencyKey('appointments-create', branchId, requireIdempotencyKey(request, body));
@@ -1936,7 +1936,6 @@ export const salonModule: WorkerModule = {
     // 13. Reschedule appointment
     router.post('/api/v2/salon/appointments/reschedule', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
@@ -1953,6 +1952,7 @@ export const salonModule: WorkerModule = {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
       const branchId = resolveBranchId(ctx, appt.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const idempotencyKey = scopeSalonIdempotencyKey('appointments-reschedule', branchId, rawIdempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -2052,7 +2052,6 @@ export const salonModule: WorkerModule = {
     // 14. Collect deposit on an existing appointment (Dr Cash/M-Pesa/Bank / Cr 2300)
     router.post('/api/v2/salon/appointments/deposit', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
@@ -2072,6 +2071,7 @@ export const salonModule: WorkerModule = {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
       const branchId = resolveBranchId(ctx, appt.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const idempotencyKey = scopeSalonIdempotencyKey('appointments-deposit', branchId, rawIdempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -2178,7 +2178,6 @@ export const salonModule: WorkerModule = {
     // 15. Update appointment status (CONFIRMED, IN_PROGRESS, CANCELLED, NO_SHOW)
     router.post('/api/v2/salon/appointments/status', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
@@ -2201,6 +2200,7 @@ export const salonModule: WorkerModule = {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
       const branchId = resolveBranchId(ctx, appt.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const idempotencyKey = scopeSalonIdempotencyKey('appointments-status', branchId, rawIdempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -2306,7 +2306,6 @@ export const salonModule: WorkerModule = {
     //     posts balanced revenue/VAT/COGS/commission journals, and queues rebooking reminder job.
     router.post('/api/v2/salon/appointments/complete', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
@@ -2324,6 +2323,7 @@ export const salonModule: WorkerModule = {
         throw new GuardError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found.');
       }
       const branchId = resolveBranchId(ctx, appt.branch_id);
+      requirePermission(ctx, 'sales.create', branchId);
       const idempotencyKey = scopeSalonIdempotencyKey('appointments-complete', branchId, rawIdempotencyKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -2882,9 +2882,9 @@ export const salonModule: WorkerModule = {
     // 17. Profitability & Chair/Station Utilisation Analytics
     router.get('/api/v2/salon/analytics', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const asOfDate = cleanIsoDate(url.searchParams.get('as_of_date'), todayIsoDate());
 
       const [pricingCtx, apptsRes, apptServicesRes, stationsRes, schedulesRes] = await Promise.all([
