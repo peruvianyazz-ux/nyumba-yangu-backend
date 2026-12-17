@@ -2036,20 +2036,11 @@ export const costAccountingModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_CARD_ID', 'card_id is required.');
       }
 
-      const [cardRow, rulesRes] = await Promise.all([
-        env.DB.prepare('SELECT * FROM standard_cost_cards WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, cardId)
-          .first<Record<string, unknown>>(),
-        env.DB.prepare(
-          `SELECT * FROM cost_accounting_rules
-           WHERE business_id = ? AND rule_code = 'STANDARD_COST_VARIANCE_ALERT_BPS'
-           ORDER BY effective_from DESC
-           LIMIT 20`
-        )
-          .bind(businessId)
-          .all<Record<string, unknown>>()
-          .catch(() => ({ results: [] })),
-      ]);
+      const cardRow = await env.DB.prepare(
+        'SELECT * FROM standard_cost_cards WHERE business_id = ? AND id = ? LIMIT 1'
+      )
+        .bind(businessId, cardId)
+        .first<Record<string, unknown>>();
 
       if (!cardRow) {
         throw new GuardError(404, 'CARD_NOT_FOUND', `Standard cost card ${cardId} not found.`);
@@ -2058,6 +2049,17 @@ export const costAccountingModule: WorkerModule = {
       const branchId = assertBranchBelongsToBusiness(ctx, body.branch_id || cardRow.branch_id);
       assertResourceBranch(branchId, cardRow.branch_id, 'Standard cost card');
       requirePermission(ctx, 'ledger.post', branchId);
+      const branchEntityId = ctx.branch_legal_entity_map[branchId] || ctx.legal_entity_id;
+      const rulesRes = await env.DB.prepare(
+        `SELECT * FROM cost_accounting_rules
+         WHERE business_id = ? AND rule_code = 'STANDARD_COST_VARIANCE_ALERT_BPS'
+           AND (legal_entity_id IS NULL OR legal_entity_id = ?)
+         ORDER BY effective_from DESC
+         LIMIT 20`
+      )
+        .bind(businessId, branchEntityId)
+        .all<Record<string, unknown>>()
+        .catch(() => ({ results: [] }));
       const jobId = cleanText(body.job_id, 64);
       if (jobId) {
         const jobRow = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND id = ? LIMIT 1')
