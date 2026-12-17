@@ -2156,12 +2156,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('furniture-order', branchId, idempotencyKey);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
-
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
-      const policies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
+      const policies = allPolicies.filter((rule) => rule.branch_id === branchId || rule.branch_id === 'main' || rule.branch_id === '*');
 
       const customerName = cleanText(body.customer_name, 120);
       const pieceName = cleanText(body.piece_name, 140);
@@ -2214,6 +2212,24 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const orderId = nextId('furn');
       const orderNo = cleanText(body.order_no, 48) || genCode('FRN');
+      if (body.order_no) {
+        const existingOrder = await env.DB.prepare(
+          'SELECT id, branch_id FROM furniture_custom_orders WHERE business_id = ? AND order_no = ? LIMIT 1'
+        ).bind(businessId, orderNo).first<{ id: string; branch_id: string }>();
+        if (existingOrder) {
+          throw new GuardError(409, 'FURNITURE_ORDER_EXISTS', existingOrder.branch_id === branchId
+            ? 'Furniture order number already exists in this branch.'
+            : 'Furniture order number is already in use by another branch.');
+        }
+      }
+      if (bomId) {
+        const existingBom = await env.DB.prepare(
+          'SELECT id FROM bill_of_materials WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'
+        ).bind(businessId, bomId, branchId).first<{ id: string }>();
+        if (!existingBom) throw new GuardError(404, 'BOM_NOT_FOUND', 'Bill of materials not found in this branch.');
+      }
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const finishedSkuId = cleanText(body.finished_sku_id, 64) || `sku_${orderId}`;
       const nowIso = new Date().toISOString();
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
