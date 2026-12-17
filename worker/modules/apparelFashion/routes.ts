@@ -163,6 +163,31 @@ async function assertFashionResourceBranch(
   }
 }
 
+async function assertFashionDocumentReference(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  documentId: unknown,
+  r2Key: unknown
+): Promise<void> {
+  const id = cleanText(documentId, 80);
+  const key = cleanText(r2Key, 200);
+  if (id) {
+    const row = await db.prepare(
+      'SELECT branch_id FROM documents WHERE business_id = ? AND id = ? LIMIT 1'
+    ).bind(businessId, id).first<{ branch_id: string }>();
+    if (!row) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Certificate document not found in this business.');
+    if (row.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Certificate document is outside the selected branch.');
+  }
+  if (key) {
+    const row = await db.prepare(
+      'SELECT branch_id FROM documents WHERE business_id = ? AND r2_key = ? LIMIT 1'
+    ).bind(businessId, key).first<{ branch_id: string }>();
+    if (!row) throw new GuardError(404, 'DOCUMENT_NOT_FOUND', 'Storage key is not registered to a business document.');
+    if (row.branch_id !== branchId) throw new GuardError(403, 'FORBIDDEN', 'Storage key is outside the selected branch.');
+  }
+}
+
 async function ensureApparelCoaAccounts(db: Env['DB'], businessId: string): Promise<void> {
   const coa = await ensureBusinessCoa(db, businessId);
   const existing = new Set(coa.map((c) => c.account_code));
@@ -1173,6 +1198,7 @@ export const apparelFashionModule: WorkerModule = {
         }
         const specId = requestedSpecId || existingSpec?.id || nextId('fspec');
         await assertFashionResourceBranch(env.DB, 'fashion_jewellery_specs', businessId, specId, branchId);
+        await assertFashionDocumentReference(env.DB, businessId, branchId, body.certificate_doc_id, body.certificate_r2_key);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
 
@@ -1310,6 +1336,7 @@ export const apparelFashionModule: WorkerModule = {
             .bind(businessId, branchId, variantId).first<{ id: string }>();
           if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Valuation variant not found in this branch.');
         }
+        await assertFashionDocumentReference(env.DB, businessId, branchId, body.valuation_doc_id, body.r2_key);
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
 
