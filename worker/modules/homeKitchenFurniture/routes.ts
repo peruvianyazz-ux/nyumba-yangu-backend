@@ -746,6 +746,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('roll-create', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const itemName = cleanText(body.item_name, 140);
       const fabricType = cleanText(body.fabric_type, 80) || 'Cotton / Polyester';
       const initialLengthCm = Math.round(Number(body.initial_length_cm || 0));
@@ -766,8 +768,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           ? 'Roll code already exists in this branch.'
           : 'Roll code is already in use by another branch.');
       }
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
 
@@ -1915,6 +1915,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('kitchen-breakage', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const setId = cleanText(body.set_id, 64);
       if (setId) {
         const setRow = await env.DB.prepare(
@@ -1933,8 +1935,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             : 'Breakage log number is already in use by another branch.');
         }
       }
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
 
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
@@ -2165,6 +2165,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
       const scopedIdem = scopeHlkfIdempotencyKey('furniture-order', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       await ensureHlkfCoaAccounts(env.DB, businessId);
       const actor = effectiveActorUid(ctx);
       const allPolicies = await ensureHlkfPolicySeeds(env.DB, businessId, actor);
@@ -2237,8 +2239,6 @@ export const homeKitchenFurnitureModule: WorkerModule = {
         ).bind(businessId, bomId, branchId).first<{ id: string }>();
         if (!existingBom) throw new GuardError(404, 'BOM_NOT_FOUND', 'Bill of materials not found in this branch.');
       }
-      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
-      if (replay) return jsonResponse(replay);
       const finishedSkuId = cleanText(body.finished_sku_id, 64) || `sku_${orderId}`;
       const nowIso = new Date().toISOString();
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
