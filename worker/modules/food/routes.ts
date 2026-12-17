@@ -276,12 +276,12 @@ async function loadFoodPricingContext(
 ) {
   const [policiesRes, taxRulesRes] = await Promise.all([
     db
-      .prepare('SELECT * FROM food_policy_rules WHERE business_id = ? ORDER BY effective_from DESC LIMIT 50')
-      .bind(businessId)
+      .prepare('SELECT * FROM food_policy_rules WHERE business_id = ? AND (branch_id = ? OR branch_id = \'*\') ORDER BY effective_from DESC LIMIT 50')
+      .bind(businessId, branchId)
       .all<FoodPolicyRuleRecord>(),
     db
-      .prepare('SELECT * FROM food_tax_rules WHERE business_id = ? ORDER BY effective_from DESC LIMIT 40')
-      .bind(businessId)
+      .prepare('SELECT * FROM food_tax_rules WHERE business_id = ? AND (branch_id = ? OR branch_id = \'*\') ORDER BY effective_from DESC LIMIT 40')
+      .bind(businessId, branchId)
       .all<FoodTaxRuleRecord>(),
   ]);
 
