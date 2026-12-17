@@ -2048,9 +2048,9 @@ export const eventsErpModule: WorkerModule = {
 
       const eventId = params.id;
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
@@ -2377,9 +2377,9 @@ export const eventsErpModule: WorkerModule = {
       const existingId = cleanText(body.id, 64);
       const existing = existingId
         ? await env.DB.prepare(
-            'SELECT * FROM event_guests WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT * FROM event_guests WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
           )
-            .bind(businessId, existingId)
+            .bind(businessId, branchId, existingId)
             .first<EventGuestRecord>()
             .catch(() => null)
         : null;
@@ -2510,9 +2510,9 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
@@ -2873,9 +2873,9 @@ export const eventsErpModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_VENDOR', 'event_id and vendor_name are required.');
       }
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
@@ -3252,8 +3252,8 @@ export const eventsErpModule: WorkerModule = {
 
       const actorUid = effectiveActorUid(ctx);
       const [evt, policyTax] = await Promise.all([
-        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, eventId)
+        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, eventId)
           .first<ErpEventRecord>(),
         loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
@@ -3609,9 +3609,9 @@ export const eventsErpModule: WorkerModule = {
       const actorUid = effectiveActorUid(ctx);
       const [order, orderTicketsRes, policyTax] = await Promise.all([
         env.DB.prepare(
-          'SELECT * FROM event_ticket_orders WHERE business_id = ? AND id = ? LIMIT 1'
+          'SELECT * FROM event_ticket_orders WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
         )
-          .bind(businessId, orderId)
+          .bind(businessId, branchId, orderId)
           .first<EventTicketOrderRecord>(),
         env.DB.prepare(
           `SELECT * FROM event_qr_tickets
@@ -3902,9 +3902,9 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
 
