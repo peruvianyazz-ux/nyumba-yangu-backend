@@ -613,15 +613,9 @@ export const franchiseModule: WorkerModule = {
 
     router.post('/api/v2/franchise/invoices/generate', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'purchases.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
-
-      await ensureFranchiseCoaAndSeed(env.DB, businessId, effectiveActorUid(ctx));
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
 
       const franchiseeId = cleanText(body.franchisee_id, 64);
       if (!franchiseeId) {
@@ -635,12 +629,26 @@ export const franchiseModule: WorkerModule = {
       if (!franchisee) {
         throw new GuardError(404, 'FRANCHISEE_NOT_FOUND', 'Franchisee not found.');
       }
+      const branchId = resolveBranchId(ctx, franchisee.branch_id);
+      if (body.branch_id !== undefined && body.branch_id !== null && String(body.branch_id).trim()) {
+        const requestedBranchId = resolveBranchId(ctx, body.branch_id);
+        if (requestedBranchId !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Invoice branch must match the franchisee branch.');
+        }
+      }
+      requirePermission(ctx, 'purchases.create', branchId);
+      const idempotencyKey = `${branchId}:franchise:invoice-generate:${franchisee.id}:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const network = await env.DB.prepare(
         'SELECT * FROM franchise_networks WHERE business_id = ? AND id = ? LIMIT 1'
       )
         .bind(businessId, franchisee.network_id)
         .first<FranchiseNetworkRecord>();
+      if (!network) {
+        throw new GuardError(404, 'NETWORK_NOT_FOUND', 'Franchisee network not found.');
+      }
 
       const invoiceDate = cleanText(body.invoice_date, 10) || todayIsoDate();
       const periodYm = cleanText(body.period_ym, 7) || invoiceDate.slice(0, 7);
@@ -694,7 +702,6 @@ export const franchiseModule: WorkerModule = {
       const invoiceNo =
         cleanText(body.invoice_no, 48) ||
         `FRN-${periodYm.replace('-', '')}-${invoiceId.slice(-5).toUpperCase()}`;
-      const branchId = franchisee.branch_id || resolveBranchId(ctx, body.branch_id);
       const legalEntityId = resolveLegalEntityId(ctx, branchId);
       const submitForApproval = body.submit_for_approval === true;
 
