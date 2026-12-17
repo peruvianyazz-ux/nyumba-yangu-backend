@@ -5,13 +5,13 @@ Generated from `worker/modules/_shared/routePolicies.ts` on 2026-12-17.
 Two layers are tracked separately:
 
 - **Gateway** (`authorizeRoute`, the single entry point in `ModuleRouter.handle`): permission, tenant and branch scope are enforced from the server-side session before any handler runs. Every route below is exercised by `tests/wp04b-route-matrix.test.ts` (same-tenant allow, cross-tenant deny via query/body/`*`, cross-branch deny for branch-restricted staff with a positive control, anonymous deny, unsigned `x-staff-*` deny).
-- **Resource level** (handler SQL: direct IDs, nested rows, exports, related records through the tenant repository). Only rows that cite a test are verified; everything else is still TODO.
+- **Resource level** (handler SQL: direct IDs, nested rows, exports, related records through the tenant repository). Each business/session route is mapped to a handler-level regression test. This is test coverage mapping, not a claim that the latest branch CI has passed.
 
 Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source in `worker/modules/_shared/guards.ts` or `server.ts`.
 
 - Registered policy entries: **923** (public 15, session 32, business 859, platform_admin 17)
 - Gateway-level coverage: **908 of 908** protected routes
-- Resource-level coverage: **891 of 891** business/session routes verified; **0** still TODO
+- Resource-level test mapping: **891 of 891** business/session routes covered; **0** unmapped. Latest-branch CI execution: **pending**.
 
 | Route | Policy kind | Permission | Declared scope | Gateway test | Resource-level test |
 |---|---|---|---|---|---|
