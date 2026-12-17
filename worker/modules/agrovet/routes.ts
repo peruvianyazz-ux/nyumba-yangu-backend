@@ -1934,6 +1934,15 @@ export const agrovetModule: WorkerModule = {
               .bind(businessId, branchId, sale.credit_id)
               .first<AgrovetSeasonalCreditRecord>();
             if (cred && cred.balance_minor > 0) {
+              const creditFarmer = await ctx.env.DB.prepare(
+                `SELECT * FROM agrovet_farmers WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
+              )
+                .bind(businessId, branchId, cred.farmer_id)
+                .first<AgrovetFarmerRecord>();
+              if (!creditFarmer) {
+                throw new GuardError(404, 'FARMER_NOT_FOUND', 'Seasonal credit farmer not found.');
+              }
+              assertAgrovetBranchMatch(auth, creditFarmer.branch_id, branchId, 'Farmer');
               const applyCredit = Math.min(cred.balance_minor, refundMinor);
               const nextBalance = cred.balance_minor - applyCredit;
               const nextPaid = cred.paid_minor + applyCredit;
