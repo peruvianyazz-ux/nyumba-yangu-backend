@@ -40,7 +40,7 @@ export const UiPreferencesPanel: React.FC = () => {
   ];
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3" aria-labelledby="maze-ui-preferences-title">
+    <section className="maze-ui-preferences-panel rounded-xl border border-slate-200 bg-white p-4 space-y-3" aria-labelledby="maze-ui-preferences-title">
       <div>
         <h3 id="maze-ui-preferences-title" className="text-sm font-bold text-slate-900">{t.title}</h3>
         <p className="mt-1 text-xs text-slate-500">{t.description}</p>
