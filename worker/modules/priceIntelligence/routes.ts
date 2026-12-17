@@ -721,9 +721,9 @@ export const priceIntelligenceModule: WorkerModule = {
       if (listingId) {
         const [networkListing, legacyListing] = await Promise.all([
           env.DB.prepare(
-            `SELECT business_id, branch_id, canonical_id FROM commerce_network_listings
-             WHERE id = ? AND business_id = ? LIMIT 1`
-          ).bind(listingId, businessId).first<{ business_id: string; branch_id: string; canonical_id: string }>(),
+            `SELECT vendor_uid, branch_id, canonical_id FROM commerce_network_listings
+             WHERE id = ? AND vendor_uid = ? LIMIT 1`
+          ).bind(listingId, businessId).first<{ vendor_uid: string; branch_id: string; canonical_id: string }>(),
           env.DB.prepare(
             `SELECT id FROM vendor_listings WHERE id = ? AND vendor_uid = ? LIMIT 1`
           ).bind(listingId, businessId).first<{ id: string }>(),
@@ -831,7 +831,7 @@ export const priceIntelligenceModule: WorkerModule = {
                  reported_available_qty = COALESCE(?, reported_available_qty),
                  last_price_verified_at = ?,
                  updated_at = ?
-             WHERE id = ? AND business_id = ? AND branch_id = ?`
+             WHERE id = ? AND vendor_uid = ? AND branch_id = ?`
           ).bind(priceMinor, promoPriceMinor, reportedQty, observedAt, nowIso, listingId, businessId, branchId)
         );
         stmts.push(
