@@ -3586,7 +3586,7 @@ export const eventsErpModule: WorkerModule = {
       const orderId = cleanText(body.order_id, 64);
       if (!orderId) throw new GuardError(400, 'INVALID_REFUND', 'order_id is required.');
       const authOrder = await env.DB.prepare(
-        'SELECT * FROM event_ticket_orders WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_ticket_orders WHERE business_id = ? AND id = ? LIMIT 1'
       ).bind(businessId, orderId).first<EventTicketOrderRecord>();
       if (!authOrder) throw new GuardError(404, 'ORDER_NOT_FOUND', 'Ticket order not found.');
       const branchId = resolveEventsBranchId(ctx, authOrder.branch_id, body.branch_id);
