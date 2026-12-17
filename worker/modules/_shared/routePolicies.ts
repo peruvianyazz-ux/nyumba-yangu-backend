@@ -649,7 +649,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/real-estate/units": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/real-estate/tenants": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/real-estate/leases": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
-  "POST /api/v2/real-estate/leases/:id/terminate": {"kind":"business","permission":"ledger.post","branchScope":"none"},
+  "POST /api/v2/real-estate/leases/:id/terminate": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/real-estate/deposits": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/real-estate/jobs/rent-invoicing": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "POST /api/v2/real-estate/invoices": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
