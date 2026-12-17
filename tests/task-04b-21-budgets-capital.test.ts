@@ -110,6 +110,12 @@ test('budgets and capital projects enforce branch visibility and linked-resource
     assert.equal(createProjectB.status, 200);
 
     seedBranchManager(sqlite, 'biz_budget_scope', 'staff_budget_branch_a');
+    assert.equal((await call(env, 'token_budget_scope', 'GET', '/api/v2/budgets/meta', undefined, 'staff_budget_branch_a')).status, 403);
+    assert.equal((await call(env, 'token_budget_scope', 'POST', '/api/v2/budgets/rules', {
+      rule_code: 'BRANCH_CANNOT_WRITE_GLOBAL_RULE',
+      idempotency_key: 'branch-global-rule',
+    }, 'staff_budget_branch_a')).status, 403);
+
     const budgets = await call(env, 'token_budget_scope', 'GET', '/api/v2/budgets', undefined, 'staff_budget_branch_a');
     assert.equal(budgets.status, 200);
     const visibleBudgets = (budgets.json.budgets as Array<{ id: string }>).map((row) => row.id);
