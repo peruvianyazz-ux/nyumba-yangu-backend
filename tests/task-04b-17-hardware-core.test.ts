@@ -571,6 +571,10 @@ test('Hardware core routes keep branch-scoped policies, queries, and idempotency
   assert.match(source, /branch_id IN \(\?, '\*', 'main'\)/);
   assert.match(source, /assertHardwareResourceBranch/);
   assert.match(source, /assertHardwareProjectBranch/);
+  assert.ok(source.includes("if (quotation?.project_id) await assertHardwareProjectBranch"));
+  assert.ok(source.includes("if (quotation?.contractor_id) await assertHardwareResourceBranch"));
+  assert.ok(source.includes("if (invoice?.project_id) await assertHardwareProjectBranch"));
+  assert.ok(source.includes("if (invoice?.quotation_id) await assertHardwareResourceBranch"));
   assert.match(source, /scopedHardwareIdempotencyKey\(branchId, requestKey, 'quotation-reserve'\)/);
   assert.match(source, /scopedHardwareIdempotencyKey\(branchId, requestKey, 'invoice-record-payment'\)/);
 });
