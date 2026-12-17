@@ -2944,10 +2944,6 @@ export const equipmentRentalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const equipmentId = cleanText(body.equipment_id, 64);
       if (!equipmentId) {
         throw new GuardError(400, 'MISSING_EQUIPMENT', 'equipment_id is required.');
@@ -2960,7 +2956,22 @@ export const equipmentRentalModule: WorkerModule = {
       if (!eq) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Equipment unit not found.');
       }
-      requirePermission(ctx, 'inventory.manage', eq.branch_id);
+      const branchId = resolveBranchId(ctx, eq.branch_id);
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const contractId = cleanText(body.contract_id, 64);
+      if (contractId) {
+        const contract = await env.DB.prepare(
+          'SELECT id FROM rental_contracts WHERE business_id = ? AND branch_id = ? AND equipment_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, equipmentId, contractId).first<{ id: string }>();
+        if (!contract) throw new GuardError(404, 'CONTRACT_NOT_FOUND', 'Linked rental contract not found in this branch.');
+      }
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `meter-log:${equipmentId}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const readingVal = Math.max(0, Number(body.reading_value ?? eq.current_meter_reading));
       const deltaVal = Math.max(0, Number((readingVal - eq.current_meter_reading).toFixed(2)));
@@ -2974,7 +2985,7 @@ export const equipmentRentalModule: WorkerModule = {
         business_id: businessId,
         branch_id: eq.branch_id,
         equipment_id: eq.id,
-        contract_id: cleanText(body.contract_id, 64),
+        contract_id: contractId,
         reading_value: readingVal,
         delta_value: deltaVal,
         source: 'MANUAL',
@@ -3008,8 +3019,8 @@ export const equipmentRentalModule: WorkerModule = {
         env.DB.prepare(
           `UPDATE rental_equipment
            SET current_meter_reading = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(Math.max(eq.current_meter_reading, readingVal), nowIso, businessId, eq.id),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(Math.max(eq.current_meter_reading, readingVal), nowIso, businessId, branchId, eq.id),
         buildIdempotencyStatement(
           env.DB,
           businessId,
