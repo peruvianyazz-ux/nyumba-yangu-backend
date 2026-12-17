@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
+import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 import workerApp from '../worker/index.ts';
 
 function sha256Hex(value: string): string {
@@ -158,7 +159,8 @@ async function apiCall(
   method: 'GET' | 'POST',
   pathname: string,
   body?: unknown,
-  idemKey?: string | null
+  idemKey?: string | null,
+  staff?: { staffId: string; staffRole: string }
 ) {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
@@ -168,6 +170,11 @@ async function apiCall(
     if (idemKey !== null) {
       headers['Idempotency-Key'] = idemKey || `idem_${crypto.randomUUID()}`;
     }
+  }
+  if (staff) {
+    headers['x-staff-id'] = staff.staffId;
+    headers['x-staff-role'] = staff.staffRole;
+    await signStaffHeaders(env, headers);
   }
   const res = await workerApp.fetch(
     new Request(`https://maze.local${pathname}`, {
