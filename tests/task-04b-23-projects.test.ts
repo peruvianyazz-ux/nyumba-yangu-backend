@@ -168,3 +168,23 @@ test('project child mutations authorize the parent before idempotency replay', a
     sqlite.close();
   }
 });
+
+test('project direct IDs cannot cross tenant boundaries', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedBusiness(sqlite, 'biz_projects_owner', 'token_projects_owner');
+    seedBusiness(sqlite, 'biz_projects_foreign', 'token_projects_foreign');
+    seedProject(sqlite, 'biz_projects_foreign', 'project_foreign', 'branch_a');
+    seedBranchManager(sqlite, 'biz_projects_owner', 'staff_projects_owner');
+
+    const read = await call(env, 'token_projects_owner', 'GET', '/api/v2/projects/project_foreign/profitability', undefined, 'staff_projects_owner');
+    assert.equal(read.status, 404);
+    const write = await call(env, 'token_projects_owner', 'POST', '/api/v2/projects/project_foreign/milestones', {
+      title: 'Cross-tenant attempt', idempotency_key: 'foreign-project-write',
+    }, 'staff_projects_owner');
+    assert.equal(write.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM project_milestones WHERE business_id = ? AND title = ?').get('biz_projects_foreign', 'Cross-tenant attempt') as {n:number}).n, 0);
+  } finally {
+    sqlite.close();
+  }
+});
