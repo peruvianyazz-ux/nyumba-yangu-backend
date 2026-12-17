@@ -38,7 +38,6 @@ function seedCostAccounting(sqlite: DatabaseSync, businessId: string) {
     sqlite.prepare(`INSERT INTO abc_activity_pools (id, business_id, branch_id, code, name, driver_name, period_ym, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Hours', '2026-12', 'seed', ?, ?)`).run(`pool_${branchId}`, businessId, branchId, `POOL-${branchId}`, `Pool ${branchId}`, now, now);
     sqlite.prepare(`INSERT INTO standard_cost_cards (id, business_id, branch_id, sku_id, sku_name, effective_from, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '2026-12-01', 'seed', ?, ?)`).run(`card_${branchId}`, businessId, branchId, `sku_${branchId}`, `SKU ${branchId}`, now, now);
   }
-  const now = new Date().toISOString();
   sqlite.prepare(`INSERT INTO abc_allocations (id, business_id, branch_id, pool_id, target_type, target_id, target_name, period_ym, idempotency_key, created_by, created_at) VALUES ('alloc_branch_b', ?, 'branch_b', 'pool_branch_b', 'JOB', 'job_branch_b', 'Job branch_b', '2026-12', 'seed-alloc-b', 'seed', ?)`).run(businessId, now);
   sqlite.prepare(`INSERT INTO standard_cost_variances (id, business_id, branch_id, card_id, sku_id, period_ym, idempotency_key, created_by, created_at) VALUES ('var_branch_b', ?, 'branch_b', 'card_branch_b', 'sku_branch_b', '2026-12', 'seed-var-b', 'seed', ?)`).run(businessId, now);
 }
