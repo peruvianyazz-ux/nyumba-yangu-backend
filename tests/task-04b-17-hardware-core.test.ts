@@ -428,7 +428,7 @@ test('remaining Hardware routes reject foreign-branch BOQ, quotation, delivery, 
     ];
     for (const action of denied) {
       const response = await call(env, 'token_hw_commercial', 'POST', action.path, action.body, 'staff_hw_commercial');
-      assert.ok(response.status === 403 || response.status === 404, `${action.path}: ${response.status}`);
+      assert.ok(response.status === 403 || response.status === 404, `${action.path} ${JSON.stringify(action.body)}: ${response.status} ${JSON.stringify(response.data)}`);
     }
     const businessId = 'biz_hw_commercial';
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM hw_boqs WHERE business_id = ?').get(businessId) as {n:number}).n, 1);
@@ -577,7 +577,7 @@ test('Hardware core routes keep branch-scoped policies, queries, and idempotency
   assert.match(source, /INNER JOIN hw_quotations q ON q\.business_id = l\.business_id AND q\.id = l\.quotation_id WHERE l\.business_id = \? AND q\.branch_id = \?/);
   assert.match(source, /WHERE business_id = \? AND branch_id = \? AND contractor_id = \? AND status IN \('OPEN', 'PARTIAL'\)/);
   assert.match(source, /WHERE business_id = \? AND branch_id = \? AND id = \?/);
-  assert.match(source, /checkHardwareBranchReplay\(env\.DB, businessId, requestKey, 'hw_stock_pieces', branchId, 'stock-piece-create'\)/);
+  assert.ok(source.includes("checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_stock_pieces', branchId, 'stock-piece-create')"));
   assert.match(source, /resolveConsolidatedOrBranchScope\(ctx, null\)/);
   assert.match(source, /parentPieceId/);
   assert.match(source, /reservedProjectId/);
