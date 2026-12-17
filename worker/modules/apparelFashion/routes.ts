@@ -423,9 +423,9 @@ export const apparelFashionModule: WorkerModule = {
         branchesRes,
       ] = await Promise.all([
         env.DB.prepare(
-          `SELECT * FROM fashion_collections WHERE business_id = ? ${branchClause} ORDER BY year DESC, created_at DESC LIMIT 120`
+          `SELECT * FROM fashion_collections WHERE business_id = ? ORDER BY year DESC, created_at DESC LIMIT 120`
         )
-          .bind(...branchParams)
+          .bind(businessId)
           .all<FashionCollectionRecord>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
@@ -688,15 +688,11 @@ export const apparelFashionModule: WorkerModule = {
         const style = cleanText(body.style, 60);
         const season = cleanText(body.season, 60);
         const collectionId = cleanText(body.collection_id, 80);
-        const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
-          .bind(businessId, skuId)
-          .first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this business.');
         if (collectionId) {
           const collection = await env.DB.prepare(
-            'SELECT id FROM fashion_collections WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
-          ).bind(businessId, branchId, collectionId).first<{ id: string }>();
-          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Collection not found in this branch.');
+            'SELECT id FROM fashion_collections WHERE business_id = ? AND id = ? LIMIT 1'
+          ).bind(businessId, collectionId).first<{ id: string }>();
+          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Collection not found in this business.');
         }
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
@@ -894,9 +890,9 @@ export const apparelFashionModule: WorkerModule = {
 
         await assertFashionResourceBranch(env.DB, 'fashion_markdown_schedules', businessId, schedule.id, branchId);
         if (schedule.collection_id) {
-          const collection = await env.DB.prepare('SELECT id FROM fashion_collections WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, branchId, schedule.collection_id).first<{ id: string }>();
-          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Markdown collection not found in this branch.');
+          const collection = await env.DB.prepare('SELECT id FROM fashion_collections WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, schedule.collection_id).first<{ id: string }>();
+          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Markdown collection not found in this business.');
         }
         if (schedule.variant_id) {
           const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
@@ -1182,9 +1178,6 @@ export const apparelFashionModule: WorkerModule = {
         }
 
         const variantId = cleanText(body.variant_id, 80) || '__ALL__';
-        const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
-          .bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Jewellery SKU not found in this business.');
         if (variantId !== '__ALL__') {
           const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
             .bind(businessId, branchId, variantId).first<{ id: string }>();
@@ -1332,9 +1325,6 @@ export const apparelFashionModule: WorkerModule = {
         const valuationId = cleanText(body.id, 80) || nextId('fval');
         await assertFashionResourceBranch(env.DB, 'fashion_item_valuations', businessId, valuationId, branchId);
         const variantId = cleanText(body.variant_id, 80);
-        const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
-          .bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Valuation SKU not found in this business.');
         if (variantId) {
           const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
             .bind(businessId, branchId, variantId).first<{ id: string }>();
@@ -1487,15 +1477,12 @@ export const apparelFashionModule: WorkerModule = {
         await assertFashionResourceBranch(env.DB, 'fashion_custom_orders', businessId, id, branchId);
         const skuId = cleanText(body.sku_id, 80);
         if (skuId) {
-          const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
-            .bind(businessId, skuId).first<{ id: string }>();
-          if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Custom order SKU not found in this business.');
-        }
+          }
         const collectionId = cleanText(body.collection_id, 80);
         if (collectionId) {
-          const collection = await env.DB.prepare('SELECT id FROM fashion_collections WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, branchId, collectionId).first<{ id: string }>();
-          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Custom order collection not found in this branch.');
+          const collection = await env.DB.prepare('SELECT id FROM fashion_collections WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, collectionId).first<{ id: string }>();
+          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Custom order collection not found in this business.');
         }
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
@@ -1778,10 +1765,7 @@ export const apparelFashionModule: WorkerModule = {
         await assertFashionResourceBranch(env.DB, 'fashion_repair_orders', businessId, id, branchId);
         const skuId = cleanText(body.sku_id, 80);
         if (skuId) {
-          const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
-            .bind(businessId, skuId).first<{ id: string }>();
-          if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Repair SKU not found in this business.');
-        }
+          }
         const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
         if (replay) return jsonResponse(replay);
         const existingRepairId = await env.DB.prepare('SELECT id FROM fashion_repair_orders WHERE business_id = ? AND id = ? LIMIT 1')
@@ -2027,9 +2011,6 @@ export const apparelFashionModule: WorkerModule = {
         const defaultExpiry = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
         const expiresAt = cleanIsoDate(body.expires_at, defaultExpiry);
         const variantId = cleanText(body.variant_id, 80);
-        const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
-          .bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Reservation SKU not found in this business.');
         if (variantId) {
           const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id = ? LIMIT 1')
             .bind(businessId, branchId, skuId, variantId).first<{ id: string }>();
@@ -2241,9 +2222,6 @@ export const apparelFashionModule: WorkerModule = {
           );
         }
 
-        const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
-          .bind(businessId, skuId).first<{ id: string }>();
-        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Adjustment SKU not found in this business.');
         const variantId = cleanText(body.variant_id, 80);
         if (variantId) {
           const variant = await env.DB.prepare('SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id = ? LIMIT 1')
