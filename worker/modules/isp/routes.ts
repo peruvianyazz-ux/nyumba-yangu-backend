@@ -712,7 +712,7 @@ export const ispModule: WorkerModule = {
         }
 
         const plan = await ctx.env.DB.prepare(
-          `SELECT id, connection_type FROM isp_plans WHERE business_id = ? AND id = ? LIMIT 1`
+          `SELECT id, connection_type FROM isp_plans WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
         )
           .bind(businessId, branchId, planId)
           .first<{ id: string; connection_type: IspConnectionType }>();
@@ -1221,10 +1221,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/billing/generate', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'ledger.post', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('billing-generate', branchId, idemKey);
 
@@ -1454,10 +1454,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/deferred/release', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'ledger.post', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('deferred-release', branchId, idemKey);
 
@@ -1489,7 +1489,7 @@ export const ispModule: WorkerModule = {
           : await ctx.env.DB.prepare(
               `SELECT l.*, s.subscriber_id, s.deferred_account_code, s.revenue_account_code
                FROM isp_deferred_schedule_lines l
-               JOIN isp_deferred_schedules s ON s.id = l.schedule_id AND s.business_id = l.business_id
+               JOIN isp_deferred_schedules s ON s.id = l.schedule_id AND s.business_id = l.business_id AND s.branch_id = l.branch_id
                WHERE l.business_id = ? AND l.branch_id = ? AND l.status = 'PENDING' AND l.release_date <= ?
                ORDER BY l.release_date ASC, l.line_seq ASC
                LIMIT 50`
@@ -1596,10 +1596,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/payments', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'ledger.post', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('payment', branchId, idemKey);
 
@@ -1719,10 +1719,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/vouchers/generate', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('voucher-batch', branchId, idemKey);
 
@@ -1986,10 +1986,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/vouchers/:id/status', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey(`voucher-status:${ctx.params.id}`, branchId, idemKey);
 
@@ -2052,10 +2052,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/webhooks/config', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'branches.manage', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('webhook-config', branchId, idemKey);
 
@@ -2148,10 +2148,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/webhooks/dispatch', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('webhook-dispatch', branchId, idemKey);
 
@@ -2298,10 +2298,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/tickets', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'inventory.adjust', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'inventory.adjust', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('ticket', branchId, idemKey);
 
@@ -2372,7 +2372,7 @@ export const ispModule: WorkerModule = {
           ]);
 
           const updated = await ctx.env.DB.prepare(
-            `SELECT * FROM isp_service_tickets WHERE business_id = ? AND id = ? LIMIT 1`
+            `SELECT * FROM isp_service_tickets WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1`
           )
             .bind(businessId, branchId, existing.id)
             .first<IspServiceTicketRecord>();
@@ -2491,10 +2491,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/outages', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'ledger.post', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'ledger.post', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('outage', branchId, idemKey);
 
@@ -2722,10 +2722,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/utilisation', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'reports.view', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'reports.view', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('utilisation', branchId, idemKey);
 
@@ -2805,10 +2805,10 @@ export const ispModule: WorkerModule = {
     router.post('/api/v2/isp/policies', async (ctx) => {
       try {
         const auth = await requireBusiness(ctx.request, ctx.env);
-        requirePermission(auth, 'branches.manage', branchId);
         const body = await readJsonBody(ctx.request);
         const businessId = resolveBusinessId(auth, body.business_id);
         const branchId = resolveBranchId(auth, body.branch_id);
+        requirePermission(auth, 'branches.manage', branchId);
         const idemKey = requireIdempotencyKey(ctx.request, body);
         const scopedIdem = scopeIspIdempotencyKey('policy', branchId, idemKey);
 
