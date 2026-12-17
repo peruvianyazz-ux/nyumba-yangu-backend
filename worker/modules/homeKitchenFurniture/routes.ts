@@ -3140,22 +3140,24 @@ export const homeKitchenFurnitureModule: WorkerModule = {
     });
 
     // 14. Schedule Delivery & Installation
-    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/schedule-delivery', async ({ request, env, params }) => {
+    router.post('/api/v2/home-kitchen-furniture/furniture-orders/:id/schedule-delivery', async ({ request, env, params, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'sales.create');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
       const raw = await env.DB
         .prepare('SELECT * FROM furniture_custom_orders WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<Record<string, unknown>>();
       if (!raw) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found.');
-
       const order = mapFurnitureOrderRow(raw);
+      const requestedBranch = cleanText(body.branch_id, 48) || url.searchParams.get('branch_id') || order.branch_id;
+      const branchId = resolveBranchId(ctx, requestedBranch);
+      if (order.branch_id !== branchId) throw new GuardError(404, 'FURNITURE_ORDER_NOT_FOUND', 'Furniture order not found in this branch.');
+      const scopedIdem = scopeHlkfIdempotencyKey(`furniture-schedule:${params.id}`, branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
+      if (replay) return jsonResponse(replay);
       const scheduledDate = cleanText(body.scheduled_delivery_date, 16) || todayIsoDate();
       const timeSlot = cleanText(body.delivery_time_slot, 48) || '09:00 - 12:00';
       const deliveryAddress = cleanText(body.delivery_address, 200) || order.delivery_address || 'Customer Site';
@@ -3197,7 +3199,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  balance_due_minor = ?,
                  delivery_notes = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             scheduledDate,
@@ -3212,7 +3214,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             cleanText(body.delivery_notes, 240),
             nowIso,
             businessId,
-            order.id
+            order.id,
+            branchId
           ),
         env.DB
           .prepare(
@@ -3232,10 +3235,10 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             crewName,
             `Delivery & installation scheduled for ${scheduledDate} (${timeSlot}) at ${deliveryAddress}`,
             actor,
-            `${idempotencyKey}:deliv`,
+            `${scopedIdem}:deliv`,
             nowIso
           ),
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'furniture_custom_orders', order.id, result, nowIso),
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'furniture_custom_orders', order.id, result, nowIso),
       ]);
       return jsonResponse(result);
     });
