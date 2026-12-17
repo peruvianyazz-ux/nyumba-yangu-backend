@@ -744,7 +744,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('roll-create', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const itemName = cleanText(body.item_name, 140);
@@ -820,11 +821,11 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             roll.status,
             roll.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           ),
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_fabric_rolls', roll.id, result, nowIso),
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_fabric_rolls', roll.id, result, nowIso),
       ]);
       return jsonResponse(result, 201);
     });
@@ -1088,7 +1089,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('bedding-set', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const name = cleanText(body.name, 140);
@@ -1175,11 +1177,11 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             beddingSet.active ? 1 : 0,
             beddingSet.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           ),
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_bedding_sets', beddingSet.id, result, nowIso),
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_bedding_sets', beddingSet.id, result, nowIso),
       ]);
       return jsonResponse(result, 201);
     });
@@ -1192,7 +1194,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('linen-custom-order', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       await ensureHlkfCoaAccounts(env.DB, businessId);
@@ -1339,7 +1342,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:lco_dep`
+            `${scopedIdem}:lco_dep`
           );
           order.deposit_journal_id = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -1396,7 +1399,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             order.completion_journal_id,
             order.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           )
@@ -1404,7 +1407,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const result = { ok: true, order };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'linen_custom_orders', order.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'linen_custom_orders', order.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
@@ -1580,7 +1583,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('kitchen-set', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       const name = cleanText(body.name, 140);
@@ -1697,7 +1701,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             kitchenSet.assembled_stock_qty,
             kitchenSet.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           ),
@@ -1734,7 +1738,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
 
       const result = { ok: true, kitchen_set: kitchenSet };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'kitchen_set_definitions', setId, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'kitchen_set_definitions', setId, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
@@ -1856,7 +1860,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('kitchen-breakage', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       await ensureHlkfCoaAccounts(env.DB, businessId);
@@ -1998,7 +2003,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
           env.DB,
           businessId,
           jInput,
-          `${idempotencyKey}:kbrk`
+          `${scopedIdem}:kbrk`
         );
         journalId = jRes.journal_id;
         stmts.push(...jRes.statements);
@@ -2061,14 +2066,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             log.reported_by,
             log.journal_id,
             log.notes,
-            idempotencyKey,
+            scopedIdem,
             nowIso
           )
       );
 
       const result = { ok: true, breakage_log: log };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'kitchen_breakage_logs', log.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'kitchen_breakage_logs', log.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
@@ -2086,7 +2091,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      const scopedIdem = scopeHlkfIdempotencyKey('furniture-order', branchId, idempotencyKey);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdem);
       if (replay) return jsonResponse(replay);
 
       await ensureHlkfCoaAccounts(env.DB, businessId);
@@ -2248,7 +2254,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
               asOf,
               `Auto-created BOM for furniture order ${orderNo}`,
               actor,
-              `${idempotencyKey}:bom`,
+              `${scopedIdem}:bom`,
               nowIso,
               nowIso
             )
@@ -2354,7 +2360,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             stdCostTotalMinor,
             `Furniture job costing for ${orderNo}`,
             actor,
-            `${idempotencyKey}:proj`,
+            `${scopedIdem}:proj`,
             nowIso,
             nowIso
           )
@@ -2394,7 +2400,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             stdOhTotal,
             `Custom furniture manufacturing ${orderNo}`,
             actor,
-            `${idempotencyKey}:prod_ord`,
+            `${scopedIdem}:prod_ord`,
             nowIso,
             nowIso
           )
@@ -2507,7 +2513,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             env.DB,
             businessId,
             jInput,
-            `${idempotencyKey}:furn_dep`
+            `${scopedIdem}:furn_dep`
           );
           furnOrder.deposit_journal_id = jRes.journal_id;
           stmts.push(...jRes.statements);
@@ -2574,7 +2580,7 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             furnOrder.deposit_journal_id,
             furnOrder.notes,
             actor,
-            idempotencyKey,
+            scopedIdem,
             nowIso,
             nowIso
           ),
@@ -2597,14 +2603,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
             `Order opened (${furnOrder.primary_material} / ${furnOrder.finish_option})`,
             furnOrder.deposit_journal_id,
             actor,
-            `${idempotencyKey}:stg0`,
+            `${scopedIdem}:stg0`,
             nowIso
           )
       );
 
       const result = { ok: true, furniture_order: furnOrder };
       stmts.push(
-        buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'furniture_custom_orders', furnOrder.id, result, nowIso)
+        buildIdempotencyStatement(env.DB, businessId, scopedIdem, 'furniture_custom_orders', furnOrder.id, result, nowIso)
       );
       await runBatches(env.DB, stmts);
       return jsonResponse(result, 201);
