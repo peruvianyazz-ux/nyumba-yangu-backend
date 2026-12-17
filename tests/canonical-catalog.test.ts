@@ -807,6 +807,44 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   });
   assert.equal(foreignAlertUpdate.status, 404);
 
+  const observedAt = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO canonical_price_history (
+       id, canonical_id, business_id, branch_id, listing_id, listing_type,
+       shop_name, county, town, currency, price_minor, promo_price_minor,
+       effective_price_minor, availability_status, reported_available_qty,
+       is_sponsored, source_kind, observed_at, idempotency_key, created_by, created_at
+     ) VALUES ('alert_eval_price', ?, 'biz_seller_1', 'main', NULL, 'direct_vendor',
+               'Mwea Alert Store', 'Nairobi', 'Westlands', 'KES', 18000, NULL,
+               18000, 'IN_STOCK', 12, 0, 'LISTING_UPDATE', ?, 'alert-eval-price-key',
+               'biz_seller_1', ?)`
+  ).run(canonId, observedAt, observedAt);
+
+  const partnerEvaluation = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/alerts/evaluate',
+    token: 'tok_partner_1',
+    body: { canonical_id: canonId, owner_uid: 'biz_seller_1' },
+  });
+  assert.equal(partnerEvaluation.status, 200);
+  const partnerEvalJson = partnerEvaluation.json;
+  const partnerTriggers = partnerEvalJson.triggers as Array<Record<string, unknown>>;
+  assert.ok(partnerTriggers.some((trigger) => trigger.alert_id === partnerAlert.id));
+  assert.ok(!partnerTriggers.some((trigger) => trigger.alert_id === sellerAlert.id));
+
+  const sellerEvaluation = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/price-intelligence/alerts/evaluate',
+    token: 'tok_seller_1',
+    body: { canonical_id: canonId, owner_uid: 'biz_partner_1' },
+  });
+  assert.equal(sellerEvaluation.status, 200);
+  const sellerEvalJson = sellerEvaluation.json;
+  const sellerTriggers = sellerEvalJson.triggers as Array<Record<string, unknown>>;
+  assert.ok(sellerTriggers.some((trigger) => trigger.alert_id === sellerAlert.id));
+  assert.ok(!sellerTriggers.some((trigger) => trigger.alert_id === partnerAlert.id));
+  const sellerDeliveryId = String(sellerTriggers[0].delivery_id);
+
   const ownAlertUpdate = await callApi(env, {
     method: 'PATCH',
     path: `/api/v2/price-intelligence/alerts/${String(sellerAlert.id)}`,
@@ -816,38 +854,28 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   });
   assert.equal(ownAlertUpdate.status, 200);
 
-  sqlite.prepare(
-    `INSERT INTO price_alert_deliveries (
-       id, alert_id, business_id, branch_id, owner_uid, canonical_id,
-       shop_name, triggered_price_minor, freshness_score_bps, freshness_tier,
-       channel, delivery_status, message, idempotency_key, created_at
-     ) VALUES ('delivery_seller_private', ?, '__consumer__', 'main', 'biz_seller_1', ?,
-               'Mwea Store', 20000, 10000, 'LIVE', 'in_app', 'DELIVERED',
-               'Private price alert', 'delivery-private-key', ?)`
-  ).run(String(sellerAlert.id), canonId, new Date().toISOString());
-
   const foreignDeliveryRead = await callApi(env, {
     method: 'POST',
-    path: '/api/v2/price-intelligence/alerts/deliveries/delivery_seller_private/read',
+    path: `/api/v2/price-intelligence/alerts/deliveries/${sellerDeliveryId}/read`,
     token: 'tok_partner_1',
     body: {},
   });
   assert.equal(foreignDeliveryRead.status, 200);
   const unreadAfterForeignRead = sqlite.prepare(
     'SELECT read_at FROM price_alert_deliveries WHERE id = ?'
-  ).get('delivery_seller_private') as { read_at: string | null };
+  ).get(sellerDeliveryId) as { read_at: string | null };
   assert.equal(unreadAfterForeignRead.read_at, null);
 
   const ownDeliveryRead = await callApi(env, {
     method: 'POST',
-    path: '/api/v2/price-intelligence/alerts/deliveries/delivery_seller_private/read',
+    path: `/api/v2/price-intelligence/alerts/deliveries/${sellerDeliveryId}/read`,
     token: 'tok_seller_1',
     body: {},
   });
   assert.equal(ownDeliveryRead.status, 200);
   const readAfterOwnerRead = sqlite.prepare(
     'SELECT read_at FROM price_alert_deliveries WHERE id = ?'
-  ).get('delivery_seller_private') as { read_at: string | null };
+  ).get(sellerDeliveryId) as { read_at: string | null };
   assert.ok(readAfterOwnerRead.read_at);
 
 });
