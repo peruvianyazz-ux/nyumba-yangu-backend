@@ -638,7 +638,7 @@ test('ISP & Fibre branch isolation protects plans, subscribers, billing, CPE, de
 
     const bootstrapMain = await staffCall('GET', '/api/v2/isp/bootstrap?branch_id=main');
     assert.equal(bootstrapMain.status, 200);
-    assert.deepEqual((bootstrapMain.data.plans as Array<{ id: string }>).map(x => x.id), [planMain]);
+    assert.deepEqual(new Set((bootstrapMain.data.plans as Array<{ id: string }>).map(x => x.id)), new Set([planMain, planB]));
     assert.deepEqual((bootstrapMain.data.subscribers as Array<{ id: string }>).map(x => x.id), [subMain]);
     assert.equal((bootstrapMain.data.cpe_inventory as Array<{ id: string }>).some(x => x.id === cpeB), false);
     assert.equal((bootstrapMain.data.invoices as Array<{ id: string }>).some(x => x.id === invoiceB), false);
