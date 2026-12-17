@@ -136,11 +136,11 @@ test('apparel custom orders, repairs, reservations, and stock adjustments enforc
 
     const adjustmentA = await call(env, 'token_apparel_ops', 'POST', '/api/v2/apparel-fashion/stock-adjustments', {
       id: 'ops_adjustment_a', branch_id: 'branch_a', sku_id: 'sku_a', variant_id: variantA,
-      qty_delta: 1, unit_value_minor: 3000000, reason_code: 'PHYSICAL_COUNT', idempotency_key: 'same-adjustment-key',
+      qty_delta: 1, unit_value_minor: 3000000, reason_code: 'AUDIT_COUNT', idempotency_key: 'same-adjustment-key',
     });
     const adjustmentB = await call(env, 'token_apparel_ops', 'POST', '/api/v2/apparel-fashion/stock-adjustments', {
       id: 'ops_adjustment_b', branch_id: 'branch_b', sku_id: 'sku_b', variant_id: variantB,
-      qty_delta: 1, unit_value_minor: 3000000, reason_code: 'PHYSICAL_COUNT', idempotency_key: 'same-adjustment-key',
+      qty_delta: 1, unit_value_minor: 3000000, reason_code: 'AUDIT_COUNT', idempotency_key: 'same-adjustment-key',
     });
     assert.equal(adjustmentA.status, 201);
     assert.equal(adjustmentB.status, 201);
