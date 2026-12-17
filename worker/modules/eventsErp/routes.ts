@@ -2047,18 +2047,18 @@ export const eventsErpModule: WorkerModule = {
         env.DB.prepare(
           `SELECT id, schedule_id
            FROM event_ticket_orders
-           WHERE business_id = ? AND event_id = ? AND deferred_status = 'DEFERRED' AND schedule_id IS NOT NULL
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND deferred_status = 'DEFERRED' AND schedule_id IS NOT NULL
            LIMIT 200`
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<{ id: string; schedule_id: string }>(),
         env.DB.prepare(
           `SELECT id, schedule_id
            FROM event_sponsors
-           WHERE business_id = ? AND event_id = ? AND schedule_id IS NOT NULL AND payment_status != 'CANCELLED'
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND schedule_id IS NOT NULL AND payment_status != 'CANCELLED'
            LIMIT 50`
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .all<{ id: string; schedule_id: string }>(),
       ]);
 
@@ -2095,8 +2095,8 @@ export const eventsErpModule: WorkerModule = {
                      release_journal_id = ?,
                      revenue_recognized_at = ?,
                      updated_at = ?
-                 WHERE business_id = ? AND id = ?`
-              ).bind(item.journal_id || null, nowIso, nowIso, businessId, row.id)
+                 WHERE business_id = ? AND branch_id = ? AND id = ?`
+              ).bind(item.journal_id || null, nowIso, nowIso, businessId, branchId, row.id)
             );
           }
         }
@@ -2129,8 +2129,8 @@ export const eventsErpModule: WorkerModule = {
                recognized_at = COALESCE(recognized_at, ?),
                status = CASE WHEN status IN ('DRAFT','PUBLISHED','ON_SALE','CHECKIN_OPEN') THEN 'COMPLETED' ELSE status END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(nowIso, nowIso, businessId, eventId)
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(nowIso, nowIso, businessId, branchId, eventId)
       );
 
       const result = {
@@ -2718,7 +2718,7 @@ export const eventsErpModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
 
       const sp = await env.DB.prepare(
-        'SELECT * FROM event_sponsors WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_sponsors WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
         .bind(businessId, params.id)
         .first<EventSponsorRecord>();
@@ -2727,7 +2727,7 @@ export const eventsErpModule: WorkerModule = {
       const evt = await env.DB.prepare(
         'SELECT id, title FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, sp.event_id)
+        .bind(businessId, branchId, sp.event_id)
         .first<{ id: string; title: string }>();
 
       const addCollectedMinor = Math.max(0, Math.trunc(Number(body.amount_minor || 0)));
@@ -2783,7 +2783,7 @@ export const eventsErpModule: WorkerModule = {
                deliverables_completed_pct = ?,
                receipt_journal_id = COALESCE(?, receipt_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextCollected,
           nextStatus,
@@ -2791,6 +2791,7 @@ export const eventsErpModule: WorkerModule = {
           rcptJournalId,
           nowIso,
           businessId,
+          branchId,
           sp.id
         )
       );
@@ -3060,7 +3061,7 @@ export const eventsErpModule: WorkerModule = {
                delivery_status = ?,
                payment_journal_id = COALESCE(?, payment_journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nextPaid,
           nextStatus,
@@ -3068,6 +3069,7 @@ export const eventsErpModule: WorkerModule = {
           payJournalId,
           nowIso,
           businessId,
+          branchId,
           vnd.id
         )
       );
@@ -3423,7 +3425,7 @@ export const eventsErpModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
 
       const exp = await env.DB.prepare(
-        'SELECT * FROM event_expenses WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_expenses WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
         .bind(businessId, params.id)
         .first<EventExpenseRecord>();
@@ -3438,7 +3440,7 @@ export const eventsErpModule: WorkerModule = {
       const evt = await env.DB.prepare(
         'SELECT id, title, branch_id FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, exp.event_id)
+        .bind(businessId, branchId, exp.event_id)
         .first<{ id: string; title: string; branch_id: string }>();
 
       const settleMethod = parsePaymentMethod(body.payment_method, 'mpesa');
@@ -3487,7 +3489,7 @@ export const eventsErpModule: WorkerModule = {
                settlement_method = ?,
                payment_reference = COALESCE(?, payment_reference),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           nowIso,
           settlementJournalId,
@@ -3495,6 +3497,7 @@ export const eventsErpModule: WorkerModule = {
           paymentRef,
           nowIso,
           businessId,
+          branchId,
           exp.id
         )
       );
@@ -4014,9 +4017,9 @@ export const eventsErpModule: WorkerModule = {
 
       if (consumerEventId) {
         const ce = await env.DB.prepare(
-          'SELECT id, is_featured, mpesa_receipt FROM events WHERE id = ? LIMIT 1'
+          'SELECT id, is_featured, mpesa_receipt FROM events WHERE id = ? AND owner_uid = ? LIMIT 1'
         )
-          .bind(consumerEventId)
+          .bind(consumerEventId, ctx.uid)
           .first<{ id: string; is_featured: number; mpesa_receipt: string | null }>()
           .catch(() => null);
         if (ce?.is_featured) {
@@ -4069,7 +4072,7 @@ export const eventsErpModule: WorkerModule = {
                boost_status = ?,
                journal_id = COALESCE(?, journal_id),
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         ).bind(
           consumerEventId,
           boostFeeMinor,
@@ -4080,6 +4083,7 @@ export const eventsErpModule: WorkerModule = {
           journalId,
           nowIso,
           businessId,
+          branchId,
           cmp.id
         )
       );
@@ -4092,8 +4096,8 @@ export const eventsErpModule: WorkerModule = {
                  consumer_published = 1,
                  consumer_featured = CASE WHEN ? = 'FEATURED' THEN 1 ELSE consumer_featured END,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(consumerEventId, boostStatus, nowIso, businessId, cmp.event_id)
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(consumerEventId, boostStatus, nowIso, businessId, branchId, cmp.event_id)
         );
       }
 
