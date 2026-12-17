@@ -13,6 +13,7 @@ const DEFAULT_PREFERENCES: MazeUiPreferences = { theme: 'system', language: 'en'
 const listeners = new Set<() => void>();
 let cachedPreferences: MazeUiPreferences | null = null;
 let mediaQuery: MediaQueryList | null = null;
+let storageListenerAttached = false;
 
 function isTheme(value: unknown): value is MazeThemePreference {
   return value === 'light' || value === 'dark' || value === 'system';
@@ -20,6 +21,15 @@ function isTheme(value: unknown): value is MazeThemePreference {
 
 function isLanguage(value: unknown): value is MazeLanguagePreference {
   return value === 'en' || value === 'sw';
+}
+
+function getSystemThemeQuery(): MediaQueryList | null {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return null;
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)');
+  } catch {
+    return null;
+  }
 }
 
 export function readMazeUiPreferences(): MazeUiPreferences {
@@ -60,9 +70,28 @@ function notify(): void {
   listeners.forEach((listener) => listener());
 }
 
+function handleStorageChange(event: StorageEvent): void {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  cachedPreferences = null;
+  const preferences = readMazeUiPreferences();
+  applyPreferences(preferences);
+  notify();
+}
+
+function attachStorageListener(): void {
+  if (storageListenerAttached || typeof window === 'undefined') return;
+  try {
+    window.addEventListener('storage', handleStorageChange);
+    storageListenerAttached = true;
+  } catch {
+    // Cross-tab sync is optional when the host blocks event registration.
+  }
+}
+
 export function initializeMazeUiPreferences(): void {
   if (typeof window === 'undefined') return;
-  mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  mediaQuery = getSystemThemeQuery();
+  attachStorageListener();
   applyPreferences(readMazeUiPreferences());
 }
 
@@ -98,17 +127,19 @@ export function useMazeUiPreferences(): [
     const refresh = () => setPreferences(readMazeUiPreferences());
     const unsubscribe = subscribeMazeUiPreferences(refresh);
     if (typeof window !== 'undefined') {
-      mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+      mediaQuery = getSystemThemeQuery();
+      attachStorageListener();
+      const activeMediaQuery = mediaQuery;
       const onSystemThemeChange = () => {
         if (readMazeUiPreferences().theme === 'system') {
           applyPreferences(readMazeUiPreferences());
         }
       };
-      mediaQuery.addEventListener?.('change', onSystemThemeChange);
+      activeMediaQuery?.addEventListener?.('change', onSystemThemeChange);
       applyPreferences(readMazeUiPreferences());
       return () => {
         unsubscribe();
-        mediaQuery?.removeEventListener?.('change', onSystemThemeChange);
+        activeMediaQuery?.removeEventListener?.('change', onSystemThemeChange);
       };
     }
     return unsubscribe;
