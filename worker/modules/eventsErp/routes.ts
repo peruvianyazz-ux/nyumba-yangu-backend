@@ -1410,9 +1410,9 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const evt = await env.DB.prepare(
-        'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, eventId)
+        .bind(businessId, branchId, eventId)
         .first<ErpEventRecord>();
       if (!evt) {
         throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
@@ -2720,12 +2720,12 @@ export const eventsErpModule: WorkerModule = {
       const sp = await env.DB.prepare(
         'SELECT * FROM event_sponsors WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, params.id)
+        .bind(businessId, branchId, params.id)
         .first<EventSponsorRecord>();
       if (!sp) throw new GuardError(404, 'SPONSOR_NOT_FOUND', 'Sponsor not found.');
 
       const evt = await env.DB.prepare(
-        'SELECT id, title FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT id, title FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
         .bind(businessId, branchId, sp.event_id)
         .first<{ id: string; title: string }>();
@@ -3005,9 +3005,9 @@ export const eventsErpModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
 
       const vnd = await env.DB.prepare(
-        'SELECT * FROM event_vendors WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_vendors WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, params.id)
+        .bind(businessId, branchId, params.id)
         .first<EventVendorRecord>();
       if (!vnd) throw new GuardError(404, 'VENDOR_NOT_FOUND', 'Vendor not found.');
 
@@ -3427,7 +3427,7 @@ export const eventsErpModule: WorkerModule = {
       const exp = await env.DB.prepare(
         'SELECT * FROM event_expenses WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, params.id)
+        .bind(businessId, branchId, params.id)
         .first<EventExpenseRecord>();
       if (!exp) throw new GuardError(404, 'EXPENSE_NOT_FOUND', 'Event expense not found.');
       if (exp.status === 'VOID') {
@@ -3438,7 +3438,7 @@ export const eventsErpModule: WorkerModule = {
       }
 
       const evt = await env.DB.prepare(
-        'SELECT id, title, branch_id FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT id, title, branch_id FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
         .bind(businessId, branchId, exp.event_id)
         .first<{ id: string; title: string; branch_id: string }>();
@@ -3994,9 +3994,9 @@ export const eventsErpModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
 
       const cmp = await env.DB.prepare(
-        'SELECT * FROM event_promo_campaigns WHERE business_id = ? AND id = ? LIMIT 1'
+        'SELECT * FROM event_promo_campaigns WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
       )
-        .bind(businessId, params.id)
+        .bind(businessId, branchId, params.id)
         .first<EventPromoCampaignRecord>();
       if (!cmp) throw new GuardError(404, 'CAMPAIGN_NOT_FOUND', 'Promotion campaign not found.');
 
