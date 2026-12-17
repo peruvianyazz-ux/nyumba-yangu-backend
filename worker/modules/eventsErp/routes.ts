@@ -1400,6 +1400,15 @@ export const eventsErpModule: WorkerModule = {
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'ticket-categories', requireIdempotencyKey(request, body));
       await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_categories', cleanText(body.id, 64), branchId, 'Ticket category', new Set(), true);
+      const existingCategoryId = cleanText(body.id, 64);
+      if (existingCategoryId) {
+        const existingCategoryLink = await env.DB.prepare(
+          'SELECT event_id FROM event_ticket_categories WHERE business_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, existingCategoryId).first<{ event_id: string }>();
+        if (existingCategoryLink && existingCategoryLink.event_id !== cleanText(body.event_id, 64)) {
+          throw new GuardError(403, 'FORBIDDEN', 'Ticket category cannot be moved to another event.');
+        }
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -1583,7 +1592,18 @@ export const eventsErpModule: WorkerModule = {
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'orders', requireIdempotencyKey(request, body));
       await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_categories', cleanText(body.category_id, 64), branchId, 'Ticket category', new Set(), true);
+      const categoryLink = await env.DB.prepare(
+        'SELECT id FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+      ).bind(businessId, branchId, cleanText(body.event_id, 64), cleanText(body.category_id, 64)).first<{ id: string }>();
+      if (!categoryLink) throw new GuardError(404, 'CATEGORY_NOT_FOUND', 'Ticket category does not belong to this event.');
       await assertEventsResourceBranch(env.DB, businessId, 'event_promo_campaigns', cleanText(body.promo_campaign_id, 64), branchId, 'Promotion campaign', new Set(), true);
+      const promoCampaignId = cleanText(body.promo_campaign_id, 64);
+      if (promoCampaignId) {
+        const campaignLink = await env.DB.prepare(
+          'SELECT id FROM event_promo_campaigns WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), promoCampaignId).first<{ id: string }>();
+        if (!campaignLink) throw new GuardError(404, 'CAMPAIGN_NOT_FOUND', 'Promotion campaign does not belong to this event.');
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -2332,6 +2352,13 @@ export const eventsErpModule: WorkerModule = {
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'guests', requireIdempotencyKey(request, body));
       await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       await assertEventsResourceBranch(env.DB, businessId, 'event_qr_tickets', cleanText(body.ticket_id, 64), branchId, 'QR ticket', new Set(), true);
+      const requestedTicketId = cleanText(body.ticket_id, 64);
+      if (requestedTicketId) {
+        const ticketLink = await env.DB.prepare(
+          'SELECT id FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), requestedTicketId).first<{ id: string }>();
+        if (!ticketLink) throw new GuardError(404, 'TICKET_NOT_FOUND', 'QR ticket does not belong to this event.');
+      }
       await assertEventsResourceBranch(env.DB, businessId, 'event_guests', cleanText(body.id, 64), branchId, 'Guest', new Set(), true);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
@@ -2466,6 +2493,13 @@ export const eventsErpModule: WorkerModule = {
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'sponsors', requireIdempotencyKey(request, body));
       await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       await assertEventsResourceBranch(env.DB, businessId, 'event_promo_campaigns', cleanText(body.promo_campaign_id, 64), branchId, 'Promotion campaign', new Set(), true);
+      const promoCampaignId = cleanText(body.promo_campaign_id, 64);
+      if (promoCampaignId) {
+        const campaignLink = await env.DB.prepare(
+          'SELECT id FROM event_promo_campaigns WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), promoCampaignId).first<{ id: string }>();
+        if (!campaignLink) throw new GuardError(404, 'CAMPAIGN_NOT_FOUND', 'Promotion campaign does not belong to this event.');
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -3186,7 +3220,21 @@ export const eventsErpModule: WorkerModule = {
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'expenses', requireIdempotencyKey(request, body));
       await assertEventsResourceBranch(env.DB, businessId, 'erp_events', cleanText(body.event_id, 64), branchId, 'Event', new Set(), true);
       await assertEventsResourceBranch(env.DB, businessId, 'event_budget_lines', cleanText(body.budget_line_id, 64), branchId, 'Budget line', new Set(), true);
+      const budgetLineId = cleanText(body.budget_line_id, 64);
+      if (budgetLineId) {
+        const budgetLink = await env.DB.prepare(
+          'SELECT id FROM event_budget_lines WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), budgetLineId).first<{ id: string }>();
+        if (!budgetLink) throw new GuardError(404, 'BUDGET_LINE_NOT_FOUND', 'Budget line does not belong to this event.');
+      }
       await assertEventsResourceBranch(env.DB, businessId, 'event_vendors', cleanText(body.vendor_id, 64), branchId, 'Vendor', new Set(), true);
+      const expenseVendorId = cleanText(body.vendor_id, 64);
+      if (expenseVendorId) {
+        const vendorLink = await env.DB.prepare(
+          'SELECT id FROM event_vendors WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, cleanText(body.event_id, 64), expenseVendorId).first<{ id: string }>();
+        if (!vendorLink) throw new GuardError(404, 'VENDOR_NOT_FOUND', 'Vendor does not belong to this event.');
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
