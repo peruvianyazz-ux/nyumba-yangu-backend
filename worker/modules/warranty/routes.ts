@@ -1341,9 +1341,7 @@ export const warrantyModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
+      const idempotencyKey = warrantyIdempotencyKey(branchId, requireIdempotencyKey(request, body));
 
       const actorUid = effectiveActorUid(ctx);
       const nowIso = new Date().toISOString();
@@ -1351,6 +1349,9 @@ export const warrantyModule: WorkerModule = {
 
       if (typeof body.warranty_id === 'string' && body.warranty_id.trim() && body.status) {
         const wId = body.warranty_id.trim();
+        await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', wId, branchId);
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
         const nextStatus = String(body.status).trim().toUpperCase() as WarrantyStatus;
         if (!['ACTIVE', 'EXPIRED', 'CLAIMED', 'REPLACED', 'VOIDED'].includes(nextStatus)) {
           throw new GuardError(400, 'INVALID_STATUS', `Invalid warranty status '${nextStatus}'.`);
@@ -1358,8 +1359,8 @@ export const warrantyModule: WorkerModule = {
         await runBatches(env.DB, [
           env.DB.prepare(
             `UPDATE warranty_registrations SET status = ?, updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nextStatus, nowIso, businessId, wId),
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nextStatus, nowIso, businessId, branchId, wId),
           buildIdempotencyStatement(
             env.DB,
             businessId,
@@ -1387,9 +1388,12 @@ export const warrantyModule: WorkerModule = {
             .first<Record<string, unknown>>()
         : null;
 
-      if (!serialRow) {
-        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found for warranty registration.');
+      if (!serialRow || String(serialRow.branch_id || 'main') !== branchId) {
+        throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial unit not found in this branch for warranty registration.');
       }
+      await assertWarrantySkuBranchIfExists(env.DB, businessId, String(serialRow.sku_id || ''), branchId);
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
 
       await ensureWarrantyDefaultsSeeded(env.DB, businessId, actorUid);
       const rules = await fetchWarrantyRules(env.DB, businessId, branchId);
