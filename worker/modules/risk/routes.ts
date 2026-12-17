@@ -475,7 +475,7 @@ export const riskModule: WorkerModule = {
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
       const actor = effectiveActorUid(ctx);
 
-      const rules = await ensureDefaultRiskRulesSeeded(env.DB, businessId, actor);
+      const rules = await loadRiskRulesForScope(env.DB, businessId, actor, branchScope);
       const policy = resolveRiskPolicyBundle(rules, {
         business_id: businessId,
         branch_id: singleBranch || 'main',
@@ -506,12 +506,17 @@ export const riskModule: WorkerModule = {
           .first<{ presentation_currency: string }>()
           .catch(() => null),
 
-        env.DB.prepare(
-          `SELECT id, code, name, is_default FROM branches
-           WHERE business_id = ? AND active = 1
-           ORDER BY is_default DESC, name ASC LIMIT 50`
+        (singleBranch
+          ? env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND id = ? AND active = 1 LIMIT 1`
+            ).bind(businessId, singleBranch)
+          : env.DB.prepare(
+              `SELECT id, code, name, is_default FROM branches
+               WHERE business_id = ? AND active = 1
+               ORDER BY is_default DESC, name ASC LIMIT 50`
+            ).bind(businessId)
         )
-          .bind(businessId)
           .all<{ id: string; code: string; name: string; is_default: number }>()
           .catch(() => ({ results: [] })),
 
