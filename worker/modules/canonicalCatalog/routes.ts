@@ -1094,11 +1094,9 @@ export const canonicalCatalogModule: WorkerModule = {
     // 6. Seller / Partner Identifier Mapping (preserves seller original_description; auto-routes unmatched to moderation queue)
     router.get('/api/v2/canonical-catalog/seller-mappings', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = url.searchParams.get('branch_id')
-        ? resolveBranchId(ctx, url.searchParams.get('branch_id'))
-        : null;
+      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchId);
       const limit = Math.min(120, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '60', 10) || 60));
 
       const res = branchId
@@ -1777,11 +1775,9 @@ export const canonicalCatalogModule: WorkerModule = {
     // 8. Commerce Network Listings (Three listing types: direct_vendor, partner, affiliate)
     router.get('/api/v2/canonical-catalog/listings', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'sales.read');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = url.searchParams.get('branch_id')
-        ? resolveBranchId(ctx, url.searchParams.get('branch_id'))
-        : null;
+      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'sales.read', branchId);
       const limit = Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '60', 10) || 60));
 
       const res = branchId
