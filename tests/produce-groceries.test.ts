@@ -633,6 +633,12 @@ test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions rejec
       VALUES (?, 'branch_b', ?, 'B', 'Branch B', 0, 1, ?, ?)`)
       .run('biz_food_actions', 'ent_biz_food_actions', now, now);
 
+    sqlite.prepare(`INSERT INTO food_recipes (
+      id, business_id, branch_id, bom_id, dish_sku_id, dish_code, dish_name,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('recipe_branch_b', ?, 'branch_b', 'bom_branch_b', 'dish_sku_b', 'DISH-B', 'Branch B Pilau',
+      'recipe-branch-b', ?, ?)`).run('biz_food_actions', now, now);
+
     sqlite.prepare(`INSERT INTO food_orders (
       id, business_id, branch_id, order_no, order_date, idempotency_key, created_at, updated_at
     ) VALUES ('order_branch_b', ?, 'branch_b', 'ORD-B-001', '2026-12-17', 'order-b', ?, ?)`)
