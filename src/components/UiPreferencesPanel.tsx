@@ -90,5 +90,5 @@ export const UiPreferencesPanel: React.FC = () => {
         <p className="text-[11px] leading-relaxed text-slate-500">{t.note}</p>
       </div>
     </details>
-  );  );
+  );
 };
