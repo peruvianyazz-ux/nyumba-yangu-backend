@@ -2026,7 +2026,7 @@ export const salonModule: WorkerModule = {
                  staff_id = ?, staff_name = ?, station_id = ?, station_code = ?,
                  rescheduled_from_date = ?, rescheduled_from_time = ?,
                  reschedule_count = reschedule_count + 1, updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             newDate,
@@ -2040,7 +2040,8 @@ export const salonModule: WorkerModule = {
             appt.start_time,
             nowIso,
             businessId,
-            appt.id
+            appt.id,
+            branchId
           ),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'salon_appointments', appt.id, result, nowIso),
       ]);
@@ -2164,9 +2165,9 @@ export const salonModule: WorkerModule = {
                  status = CASE WHEN status = 'BOOKED' THEN 'CONFIRMED' ELSE status END,
                  deposit_journal_id = COALESCE(deposit_journal_id, ?),
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(newDepositPaid, newBalanceDue, newDepositPaid, journalId, nowIso, businessId, appt.id),
+          .bind(newDepositPaid, newBalanceDue, newDepositPaid, journalId, nowIso, businessId, appt.id, branchId),
         buildIdempotencyStatement(env.DB, businessId, idempotencyKey, 'salon_appointment_deposits', deposit.id, result, nowIso)
       );
 
@@ -2282,9 +2283,9 @@ export const salonModule: WorkerModule = {
                  no_show_at = CASE WHEN ? = 'NO_SHOW' THEN ? ELSE no_show_at END,
                  no_show_journal_id = COALESCE(?, no_show_journal_id),
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
-          .bind(nextStatus, nextStatus, nowIso, noShowJournalId, nowIso, businessId, appt.id)
+          .bind(nextStatus, nextStatus, nowIso, noShowJournalId, nowIso, businessId, appt.id, branchId)
       );
 
       const result = {
@@ -2428,9 +2429,9 @@ export const salonModule: WorkerModule = {
             .prepare(
               `UPDATE salon_customer_packages
                SET remaining_sessions = ?, balance_minor = ?, status = ?, updated_at = ?
-               WHERE business_id = ? AND id = ?`
+               WHERE business_id = ? AND id = ? AND branch_id = ?`
             )
-            .bind(newRemainingSessions, newBalanceMinor, newPkgStatus, nowIso, businessId, custPkg.id),
+            .bind(newRemainingSessions, newBalanceMinor, newPkgStatus, nowIso, businessId, custPkg.id, branchId),
           env.DB
             .prepare(
               `INSERT INTO salon_package_redemptions (
@@ -2829,7 +2830,7 @@ export const salonModule: WorkerModule = {
                  rebook_reminder_job_id = ?,
                  completed_at = ?,
                  updated_at = ?
-             WHERE business_id = ? AND id = ?`
+             WHERE business_id = ? AND id = ? AND branch_id = ?`
           )
           .bind(
             totals.discount_minor,
@@ -2847,7 +2848,8 @@ export const salonModule: WorkerModule = {
             nowIso,
             nowIso,
             businessId,
-            appt.id
+            appt.id,
+            branchId
           )
       );
 
