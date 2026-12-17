@@ -1025,6 +1025,7 @@ export async function syncPartnerImagesToR2(opts: {
       .all<{
         id: string;
         canonical_id: string | null;
+        canonical_media_id: string | null;
         external_item_id: string;
         image_source_url: string | null;
       }>();
