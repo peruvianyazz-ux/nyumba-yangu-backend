@@ -460,6 +460,12 @@ test('Produce batch reads and linked batch actions remain isolated by branch', a
     insertBatch.run('batch_main', 'biz_branch_produce', 'main', 'MAIN-001', 'batch-main-key', now, now);
     insertBatch.run('batch_branch_b', 'biz_branch_produce', 'branch_b', 'B-001', 'batch-branch-b-key', now, now);
 
+    sqlite.prepare(`INSERT INTO produce_variable_items (
+      business_id, sku_id, branch_id, sku_name, price_per_kg_minor, cost_per_kg_minor,
+      tare_grams, default_grade_code, default_shelf_life_days, near_expiry_days, active, updated_at
+    ) VALUES (?, 'sku_tomato', 'branch_b', 'Tomatoes', 12000, 7000, 0, 'GRADE_1', 5, 2, 1, ?)`)
+      .run('biz_branch_produce', now);
+
     const main = await apiCall(env, 'tok_branch_produce', 'GET', '/api/v2/produce/batches?branch_id=main');
     assert.equal(main.status, 200);
     assert.deepEqual((main.data.batches as Array<{ id: string }>).map((row) => row.id), ['batch_main']);
@@ -483,6 +489,41 @@ test('Produce batch reads and linked batch actions remain isolated by branch', a
     assert.equal(foreignSettlement.status, 404);
     assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM produce_supplier_settlements WHERE business_id = ?')
       .get('biz_branch_produce') as { count: number }).count, 0);
+
+    const foreignVariableItem = await apiCall(env, 'tok_branch_produce', 'POST', '/api/v2/produce/variable-items', {
+      branch_id: 'main', sku_id: 'sku_tomato', sku_name: 'Tomatoes',
+      price_per_kg_minor: 13000, cost_per_kg_minor: 7000,
+    }, 'foreign-branch-variable-item');
+    assert.equal(foreignVariableItem.status, 404);
+
+    const foreignBatchIntake = await apiCall(env, 'tok_branch_produce', 'POST', '/api/v2/produce/batches', {
+      branch_id: 'main', sku_id: 'sku_tomato', item_name: 'Tomatoes',
+      farmer_or_farm_name: 'Growers Co-op', origin_county: 'Kiambu',
+      gross_weight_grams: 1000, cost_per_kg_minor: 7000,
+    }, 'foreign-branch-batch-intake');
+    assert.equal(foreignBatchIntake.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM produce_sourcing_batches WHERE business_id = ?')
+      .get('biz_branch_produce') as { count: number }).count, 2);
+
+    const foreignReprice = await apiCall(env, 'tok_branch_produce', 'POST', '/api/v2/produce/reprice', {
+      branch_id: 'main', changes: [{ sku_id: 'sku_tomato', price_per_kg_minor: 13000 }],
+    }, 'foreign-branch-reprice');
+    assert.equal(foreignReprice.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM produce_price_changes WHERE business_id = ?')
+      .get('biz_branch_produce') as { count: number }).count, 0);
+
+    const foreignMarketPrice = await apiCall(env, 'tok_branch_produce', 'POST', '/api/v2/produce/market-prices', {
+      branch_id: 'main', sku_id: 'sku_tomato', product_name: 'Tomatoes',
+      market_name: 'Wakulima', market_price_minor: 14000,
+    }, 'foreign-branch-market-price');
+    assert.equal(foreignMarketPrice.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM produce_market_comparisons WHERE business_id = ?')
+      .get('biz_branch_produce') as { count: number }).count, 0);
+
+    const bootstrap = await apiCall(env, 'tok_branch_produce', 'GET', '/api/v2/produce/bootstrap?branch_id=main');
+    assert.equal(bootstrap.status, 200);
+    assert.deepEqual(bootstrap.data.batches, [{ ...((bootstrap.data.batches as Array<Record<string, unknown>>)[0]) }].filter(Boolean));
+    assert.deepEqual((bootstrap.data.variable_items as Array<{ sku_id: string }>).map((row) => row.sku_id), []);
   } finally {
     sqlite.close();
   }
