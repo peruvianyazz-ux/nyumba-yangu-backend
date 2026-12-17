@@ -883,3 +883,55 @@ test('04B-2: inter-branch journals require authorization for both participating 
   assert.deepEqual(snapshot(sqlite, 'biz_a'), beforeA);
   assert.deepEqual(snapshot(sqlite, 'biz_b'), beforeB);
 });
+
+
+test('04B-2: prior-period adjustment journals are posted only to the authenticated business', async () => {
+  const { sqlite, env } = seedTwoTenants();
+
+  for (const [token, businessId] of [['tok_a', 'biz_a'], ['tok_b', 'biz_b']] as const) {
+    const coa = await apiJson(env, token, '/api/v2/accounting/coa');
+    assert.equal(coa.status, 200);
+
+    const adjustment = await apiJson(env, token, '/api/v2/accounting/close/prior-period-adjustments', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `ppa-${businessId}` },
+      body: {
+        target_period_ym: '2026-11',
+        adjustment_date: '2026-12-16',
+        adjustment_type: 'PRIOR_PERIOD_CORRECTION',
+        debit_account_code: '1010',
+        credit_account_code: '3010',
+        amount_minor: 2500,
+        description: `Correction ${businessId}`,
+      },
+    });
+    assert.equal(adjustment.status, 201, JSON.stringify(adjustment.data));
+    assert.equal(adjustment.data.business_id, businessId);
+  }
+
+  const rows = sqlite.prepare(
+    'SELECT business_id, description FROM prior_period_adjustments ORDER BY business_id'
+  ).all() as Array<{ business_id: string; description: string }>;
+  assert.deepEqual(rows.map((r) => ({ ...r })), [
+    { business_id: 'biz_a', description: 'Correction biz_a' },
+    { business_id: 'biz_b', description: 'Correction biz_b' },
+  ]);
+
+  const beforeB = snapshot(sqlite, 'biz_b');
+  const spoofed = await apiJson(env, 'tok_a', '/api/v2/accounting/close/prior-period-adjustments', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'ppa-cross-tenant-spoof' },
+    body: {
+      business_id: 'biz_b',
+      target_period_ym: '2026-11',
+      adjustment_date: '2026-12-16',
+      adjustment_type: 'PRIOR_PERIOD_CORRECTION',
+      debit_account_code: '1010',
+      credit_account_code: '3010',
+      amount_minor: 2500,
+      description: 'Foreign tenant correction',
+    },
+  });
+  assert.equal(spoofed.status, 403);
+  assert.deepEqual(snapshot(sqlite, 'biz_b'), beforeB);
+});
