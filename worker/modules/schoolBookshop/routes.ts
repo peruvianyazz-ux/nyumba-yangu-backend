@@ -39,6 +39,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
@@ -50,7 +51,6 @@ import {
   readJsonBody,
   requireIdempotencyKey,
   resolveBranchId,
-  resolveConsolidatedOrBranchScope,
   resolveBusinessId,
   resolveLegalEntityId,
   rethrowDomainError,
@@ -67,8 +67,8 @@ function genCode(prefix: string): string {
 }
 
 function scopeBookshopIdempotencyKey(operation: string, branchId: string, rawKey: string): string {
-  const op = cleanText(operation, 80).toLowerCase().replace(/[^a-z0-9:_-]/g, '_');
-  const branch = cleanText(branchId, 48).toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  const op = (cleanText(operation, 80) || 'operation').toLowerCase().replace(/[^a-z0-9:_-]/g, '_');
+  const branch = (cleanText(branchId, 48) || 'main').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
   return `bookshop:${op}:${branch}:${rawKey}`;
 }
 
@@ -83,6 +83,42 @@ const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set(['cash', 'mpesa', 'ba
 function parsePaymentMethod(val: unknown, fallback: BookshopPaymentMethod = 'mpesa'): BookshopPaymentMethod {
   const s = String(val || fallback).trim().toLowerCase();
   return VALID_PAYMENT_METHODS.has(s) ? (s as BookshopPaymentMethod) : fallback;
+}
+
+function mapIsbnRow(row: Record<string, unknown>): IsbnCatalogueRecord {
+  return {
+    id: String(row.id),
+    business_id: String(row.business_id),
+    branch_id: String(row.branch_id || 'main'),
+    isbn_13: String(row.isbn_13),
+    isbn_10: row.isbn_10 ? String(row.isbn_10) : null,
+    sku_id: row.sku_id ? String(row.sku_id) : null,
+    title: String(row.title),
+    publisher: String(row.publisher),
+    author: String(row.author),
+    edition: String(row.edition),
+    publication_year: row.publication_year !== null && row.publication_year !== undefined ? Number(row.publication_year) : null,
+    academic_level: normalizeAcademicLevel(row.academic_level),
+    cbc_grade: String(row.cbc_grade || 'All Grades'),
+    subject: String(row.subject || 'General'),
+    curriculum: String(row.curriculum || 'CBC'),
+    unit_cost_minor: Number(row.unit_cost_minor || 0),
+    sell_price_minor: Number(row.sell_price_minor || 0),
+    stock_qty: Number(row.stock_qty || 0),
+    reorder_level: Number(row.reorder_level || 5),
+    is_consignment: Number(row.is_consignment || 0) === 1,
+    term_demand_marker: normalizeTermMarker(row.term_demand_marker),
+    term_demand_multiplier_bps: Number(row.term_demand_multiplier_bps || 10000),
+    obsolescence_status: normalizeObsolescenceStatus(row.obsolescence_status),
+    superseded_by_isbn: row.superseded_by_isbn ? String(row.superseded_by_isbn) : null,
+    obsolescence_reason: row.obsolescence_reason ? String(row.obsolescence_reason) : null,
+    obsolete_since_date: row.obsolete_since_date ? String(row.obsolete_since_date) : null,
+    import_batch_id: row.import_batch_id ? String(row.import_batch_id) : null,
+    source_origin: String(row.source_origin || 'IMPORT_FILE') === 'MANUAL' ? 'MANUAL' : 'IMPORT_FILE',
+    created_by: row.created_by ? String(row.created_by) : null,
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
 }
 
 const VALID_POLICY_KEYS: ReadonlySet<BookshopPolicyRuleKey> = new Set([
@@ -422,9 +458,11 @@ export const schoolBookshopModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const scope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchFilter = scope === '__consolidated__' ? null : scope;
       const actorUid = effectiveActorUid(ctx);
       await ensureBookshopCoaAccounts(env.DB, businessId);
-      const state = await loadBookshopState(env.DB, businessId, actorUid);
+      const state = await loadBookshopState(env.DB, businessId, actorUid, branchFilter);
       return jsonResponse({ ok: true, business_id: businessId, ...state });
     });
 
