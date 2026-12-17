@@ -922,9 +922,7 @@ export const inventoryScienceModule: WorkerModule = {
       requirePermission(ctx, 'inventory.adjust', branchId);
       await ensureInventoryScienceSchema(env.DB, env);
 
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
+      const rawIdempotencyKey = requireIdempotencyKey(request, body);
 
       try {
         const warehouseId = cleanText(body.warehouse_id, 48) || 'default';
@@ -937,6 +935,29 @@ export const inventoryScienceModule: WorkerModule = {
         if (metrics.length > 250) {
           throw new GuardError(400, 'BATCH_TOO_LARGE', 'Maximum 250 SKU snapshots per request.');
         }
+        const requestedSkuIds = metrics.map((metric) =>
+          metric && typeof metric === 'object' ? cleanText(metric.sku_id, 80) : null
+        );
+        if (requestedSkuIds.some((skuId) => !skuId) || new Set(requestedSkuIds).size !== metrics.length) {
+          throw new GuardError(400, 'INVALID_METRICS', 'Each snapshot must reference one distinct valid sku_id.');
+        }
+        const skuIds = requestedSkuIds.filter((skuId): skuId is string => Boolean(skuId));
+        const placeholders = skuIds.map(() => '?').join(', ');
+        const skuRes = await env.DB.prepare(
+          `SELECT id, name FROM vendor_skus
+           WHERE business_id = ? AND deleted_at IS NULL AND id IN (${placeholders})`
+        )
+          .bind(businessId, ...skuIds)
+          .all<{ id: string; name: string }>();
+        if ((skuRes.results || []).length !== skuIds.length) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'Every snapshot SKU must belong to this business.');
+        }
+        const skuNameById = new Map((skuRes.results || []).map((sku) => [sku.id, sku.name]));
+        const idempotencyKey = await scopeInventoryScienceIdempotencyKey(
+          rawIdempotencyKey, businessId, branchId, 'snapshots:save', warehouseId
+        );
+        const prior = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (prior) return jsonResponse({ ...prior, deduplicated: true }, 200);
 
         const nowIso = new Date().toISOString();
         const actorUid = effectiveActorUid(ctx);
@@ -944,8 +965,13 @@ export const inventoryScienceModule: WorkerModule = {
 
         for (const m of metrics) {
           const skuId = cleanText(m.sku_id, 80);
-          const skuName = cleanText(m.sku_name, 160);
-          if (!skuId || !skuName) continue;
+          if (!skuId) {
+            throw new GuardError(400, 'INVALID_METRICS', 'Each snapshot must include a valid sku_id.');
+          }
+          const skuName = skuNameById.get(skuId);
+          if (!skuName) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${skuId}' does not belong to this business.`);
+          }
           const snapId = `iss_${businessId.slice(0, 10)}_${branchId.slice(0, 8)}_${warehouseId.slice(0, 8)}_${skuId.slice(0, 24)}`;
           stmts.push(
             env.DB
