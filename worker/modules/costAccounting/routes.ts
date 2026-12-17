@@ -344,6 +344,10 @@ export const costAccountingModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const metaScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      if (metaScope !== '__consolidated__') {
+        throw new GuardError(403, 'CONSOLIDATED_SCOPE_REQUIRED', 'Cost accounting metadata requires business, entity, or organisation scope.');
+      }
 
       const [branchesRes, deptsRes, centresRes, rulesRes, policiesRes, coa] = await Promise.all([
         env.DB.prepare(
@@ -1377,6 +1381,9 @@ export const costAccountingModule: WorkerModule = {
         ctx.branch_legal_entity_map[branchId] ||
         ctx.legal_entity_id;
 
+      const existingJob = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND job_code = ? LIMIT 1')
+        .bind(businessId, jobCode.toUpperCase()).first<{ branch_id: string }>();
+      if (existingJob) assertResourceBranch(branchId, existingJob.branch_id, 'Existing cost job');
       const costCentreId = cleanText(body.cost_centre_id, 64);
       if (costCentreId) {
         const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1650,6 +1657,9 @@ export const costAccountingModule: WorkerModule = {
       const overheadAcct = cleanText(body.overhead_account_code, 16) || '5238';
       const nowIso = new Date().toISOString();
 
+      const existingPool = await env.DB.prepare('SELECT branch_id FROM abc_activity_pools WHERE business_id = ? AND code = ? AND period_ym = ? LIMIT 1')
+        .bind(businessId, code.toUpperCase(), periodYm).first<{ branch_id: string }>();
+      if (existingPool) assertResourceBranch(branchId, existingPool.branch_id, 'Existing ABC pool');
       const poolCostCentreId = cleanText(body.cost_centre_id, 64);
       if (poolCostCentreId) {
         const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1742,6 +1752,13 @@ export const costAccountingModule: WorkerModule = {
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
+      const poolCostCentreId = cleanText(poolRow.cost_centre_id, 64);
+      if (poolCostCentreId) {
+        const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, poolCostCentreId).first<{ branch_id: string }>();
+        if (!costCentre) throw new GuardError(404, 'COST_CENTRE_NOT_FOUND', 'ABC pool cost centre not found.');
+        assertResourceBranch(branchId, costCentre.branch_id, 'ABC pool cost centre');
+      }
       const rawTargets = Array.isArray(body.targets) ? body.targets : [];
       if (rawTargets.length === 0 || rawTargets.length > 50) {
         throw new GuardError(400, 'INVALID_TARGETS', 'Provide 1 to 50 allocation targets.');
@@ -1758,6 +1775,20 @@ export const costAccountingModule: WorkerModule = {
           driver_qty_milli: Math.max(0, toInt(rec.driver_qty_milli)),
         };
       });
+
+      for (const target of targets) {
+        if (target.target_type === 'JOB') {
+          const job = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, target.target_id).first<{ branch_id: string }>();
+          if (!job) throw new GuardError(404, 'JOB_NOT_FOUND', 'ABC allocation job target not found.');
+          assertResourceBranch(branchId, job.branch_id, 'ABC allocation job target');
+        } else if (target.target_type === 'DEPARTMENT') {
+          const department = await env.DB.prepare('SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, target.target_id).first<{ branch_id: string | null }>();
+          if (!department) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'ABC allocation department target not found.');
+          if (department.branch_id) assertResourceBranch(branchId, department.branch_id, 'ABC allocation department target');
+        }
+      }
 
       const poolCostMinor =
         body.pool_cost_minor !== undefined
@@ -1914,6 +1945,9 @@ export const costAccountingModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const effectiveFrom = cleanText(body.effective_from, 10) || nowIso.slice(0, 10);
 
+      const existingCard = await env.DB.prepare('SELECT branch_id FROM standard_cost_cards WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, cardId).first<{ branch_id: string }>();
+      if (existingCard) assertResourceBranch(branchId, existingCard.branch_id, 'Existing standard cost card');
       const cardCostCentreId = cleanText(body.cost_centre_id, 64);
       if (cardCostCentreId) {
         const costCentre = await env.DB.prepare('SELECT branch_id FROM cost_centres WHERE business_id = ? AND id = ? LIMIT 1')
