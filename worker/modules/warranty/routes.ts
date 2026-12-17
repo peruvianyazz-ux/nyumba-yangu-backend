@@ -787,21 +787,21 @@ async function applyPrompt13ProvisionUtilisation(opts: {
     ? await opts.db
         .prepare(
           `SELECT * FROM provisions
-           WHERE business_id = ? AND id = ? AND status = 'ACTIVE' AND remaining_minor > 0
+           WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'ACTIVE' AND remaining_minor > 0
            LIMIT 1`
         )
-        .bind(opts.businessId, opts.provisionId)
+        .bind(opts.businessId, opts.branchId, opts.provisionId)
         .first<ProvisionDbRow>()
         .catch(() => null)
     : await opts.db
         .prepare(
           `SELECT * FROM provisions
-           WHERE business_id = ? AND status = 'ACTIVE' AND remaining_minor > 0
+           WHERE business_id = ? AND branch_id = ? AND status = 'ACTIVE' AND remaining_minor > 0
              AND (LOWER(category) LIKE '%warranty%' OR LOWER(title) LIKE '%warranty%')
            ORDER BY effective_date ASC, updated_at ASC
            LIMIT 1`
         )
-        .bind(opts.businessId)
+        .bind(opts.businessId, opts.branchId)
         .first<ProvisionDbRow>()
         .catch(() => null);
 
@@ -874,9 +874,9 @@ async function applyPrompt13ProvisionUtilisation(opts: {
              remaining_minor = remaining_minor - ?,
              status = ?,
              updated_at = ?
-         WHERE business_id = ? AND id = ? AND remaining_minor >= ?`
+         WHERE business_id = ? AND branch_id = ? AND id = ? AND remaining_minor >= ?`
       )
-      .bind(utiliseMinor, utiliseMinor, nextStatus, opts.nowIso, opts.businessId, provRow.id, utiliseMinor),
+      .bind(utiliseMinor, utiliseMinor, nextStatus, opts.nowIso, opts.businessId, opts.branchId, provRow.id, utiliseMinor),
     opts.db
       .prepare(
         `INSERT INTO provision_movements (
@@ -3048,7 +3048,7 @@ export const warrantyModule: WorkerModule = {
                  status = ?,
                  updated_at = ?
              WHERE business_id = ? AND id = ? AND remaining_minor >= ?`
-          ).bind(releaseAmt, releaseAmt, nextStatus, nowIso, businessId, activeProv.id, releaseAmt),
+          ).bind(releaseAmt, releaseAmt, nextStatus, nowIso, businessId, branchId, activeProv.id, releaseAmt),
           env.DB.prepare(
             `INSERT INTO provision_movements (
               id, business_id, provision_id, movement_type, amount_minor,
