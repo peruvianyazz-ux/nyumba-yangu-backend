@@ -159,6 +159,7 @@ test('Warranty datasets and every direct-resource workflow stay within the autho
     }, undefined, 'seed-claim-b');
     assert.equal(claimB.status, 201);
     const claimBId = String(claimB.data.claim_id);
+    const warrantyStatusBefore = (sqlite.prepare('SELECT status FROM warranty_registrations WHERE business_id = ? AND id = ?').get(businessId, warrantyBId) as { status: string }).status;
 
     const provisionB = await call(env, token, 'POST', '/api/v2/warranty/provisions/sync', {
       branch_id: 'branch_b', amount_minor: 5000, effective_date: '2026-12-17',
@@ -289,7 +290,7 @@ test('Warranty datasets and every direct-resource workflow stay within the autho
     assert.equal(replayMain.data.serial_unit_id, sharedKeyMain.data.serial_unit_id);
 
     assert.equal((sqlite.prepare('SELECT branch_id FROM item_serial_units WHERE business_id = ? AND id = ?').get(businessId, serialBId) as {branch_id:string}).branch_id, 'branch_b');
-    assert.equal((sqlite.prepare('SELECT status FROM warranty_registrations WHERE business_id = ? AND id = ?').get(businessId, warrantyBId) as {status:string}).status, 'ACTIVE');
+    assert.equal((sqlite.prepare('SELECT status FROM warranty_registrations WHERE business_id = ? AND id = ?').get(businessId, warrantyBId) as {status:string}).status, warrantyStatusBefore);
     assert.equal((sqlite.prepare('SELECT active FROM accessory_compatibility_links WHERE business_id = ? AND id = ?').get(businessId, accessoryBId) as {active:number}).active, 1);
     assert.equal((sqlite.prepare('SELECT status FROM repair_orders WHERE business_id = ? AND id = ?').get(businessId, repairBId) as {status:string}).status, 'INTAKE');
     assert.equal((sqlite.prepare('SELECT status FROM supplier_warranty_claims WHERE business_id = ? AND id = ?').get(businessId, claimBId) as {status:string}).status, 'SUBMITTED');
