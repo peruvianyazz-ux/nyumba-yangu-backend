@@ -108,7 +108,7 @@ async function assertWarrantyResourceBranch(
 ): Promise<Record<string, unknown>> {
   const row = await loadWarrantyResource(db, businessId, table, id);
   const resourceBranch = String(row.branch_id || 'main');
-  if (resourceBranch !== branchId && resourceBranch !== '*') {
+  if (resourceBranch !== branchId) {
     throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Related warranty resource not found in this branch.');
   }
   return row;
