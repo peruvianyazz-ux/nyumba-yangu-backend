@@ -810,7 +810,7 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   const partnerAlertRes = await callApi(env, {
     method: 'POST',
     path: '/api/v2/price-intelligence/alerts',
-    token: 'tok_partner_1',
+    token: 'tok_partner_2',
     idempotencyKey: 'shared-alert-create-key',
     body: {
       canonical_id: canonId,
