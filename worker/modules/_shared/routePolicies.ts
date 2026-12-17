@@ -556,7 +556,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/warranty/rules": {"kind":"business","permission":"ledger.post","branchScope":"branch","allowStarBranch":true},
   "POST /api/v2/warranty/serials/capture": {"kind":"business","anyPermission":["sales.create","inventory.adjust"],"branchScope":"branch"},
   "POST /api/v2/warranty/registrations": {"kind":"business","permission":"sales.create","branchScope":"branch"},
-  "GET /api/v2/warranty/accessories": {"kind":"business","permission":"reports.view","branchScope":"none"},
+  "GET /api/v2/warranty/accessories": {"kind":"business","permission":"reports.view","branchScope":"branch"},
   "POST /api/v2/warranty/accessories": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/warranty/accessories/remove": {"kind":"business","permission":"inventory.adjust","branchScope":"none"},
   "POST /api/v2/warranty/repairs": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
