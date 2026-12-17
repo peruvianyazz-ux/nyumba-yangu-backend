@@ -847,6 +847,56 @@ test('Worker pricing-analytics endpoints enforce tenancy, idempotent refresh, an
     assert.equal(denied.status, 403, `branch B must not access another pricing scope through ${path}`);
   }
 
+  const globalRuleWrite = await apiReq(
+    env,
+    'POST',
+    '/api/v2/pricing-analytics/rules',
+    { ...branchHeaders, 'Idempotency-Key': 'branch-b-global-rule-denied' },
+    {
+      rule_key: 'TARGET_MIN_GROSS_MARGIN_BPS',
+      value_int: 7000,
+      branch_id: '*',
+    }
+  );
+  assert.equal(globalRuleWrite.status, 403);
+
+  const foreignSkuPriceChange = await apiReq(
+    env,
+    'POST',
+    '/api/v2/pricing-analytics/decisions',
+    { ...branchHeaders, 'Idempotency-Key': 'branch-b-foreign-sku-denied' },
+    {
+      suggestion_type: 'PRICE_CHANGE',
+      target_id: 'sku_tea',
+      target_label: 'Foreign branch SKU',
+      action_taken: 'APPLIED',
+      applied_value: { sell_price_minor: 24000 },
+      data_used: { metrics_summary: 'foreign SKU access attempt' },
+      confidence_level: 'HIGH',
+    }
+  );
+  assert.equal(foreignSkuPriceChange.status, 404);
+
+  const foreignBundleCreate = await apiReq(
+    env,
+    'POST',
+    '/api/v2/pricing-analytics/decisions',
+    { ...branchHeaders, 'Idempotency-Key': 'branch-b-foreign-bundle-denied' },
+    {
+      suggestion_type: 'BUNDLE_CREATE',
+      target_id: 'foreign_bundle',
+      target_label: 'Foreign branch bundle',
+      action_taken: 'APPLIED',
+      applied_value: {
+        sku_ids: ['sku_tea', 'sku_milk'],
+        bundle_price_minor: 25000,
+      },
+      data_used: { metrics_summary: 'foreign bundle SKU access attempt' },
+      confidence_level: 'HIGH',
+    }
+  );
+  assert.equal(foreignBundleCreate.status, 404);
+
   const branchRefresh = await apiReq(
     env,
     'POST',
