@@ -1051,8 +1051,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   useEffect(() => {
     if (!requestedSearchTab) return;
     if (isCashierLocked && requestedSearchTab.tab !== 'sales') return;
+    if (isReadOnlyFinanceRole && requestedSearchTab.tab !== 'erp' && requestedSearchTab.tab !== 'summary') {
+      return;
+    }
     selectTab(requestedSearchTab.tab);
-  }, [requestedSearchTab?.nonce, selectTab, isCashierLocked]);
+  }, [requestedSearchTab?.nonce, selectTab, isCashierLocked, isReadOnlyFinanceRole]);
 
 
   // POS Loyalty Customer Lookup & Quick Enrollment (available to Cashiers & Managers)
