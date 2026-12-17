@@ -116,6 +116,12 @@ test('franchise invoice operations authorize the stored franchisee branch before
     seedReplay(sqlite, 'biz_franchise_scope', 'branch_b:franchise:invoice:invoice_issue_b:issue:foreign-issue');
     seedReplay(sqlite, 'biz_franchise_scope', 'branch_b:franchise:invoice:invoice_pay_b:pay:foreign-pay');
 
+    const franchiseeCreate = await call(env, 'token_franchise_scope', 'POST', '/api/v2/franchise/franchisees', {
+      branch_id: 'branch_b', network_id: 'network_scope', franchisee_code: 'DENIED',
+      franchisee_name: 'Foreign branch franchisee', idempotency_key: 'foreign-franchisee-create',
+    }, 'staff_franchise_a');
+    assert.equal(franchiseeCreate.status, 403);
+
     const generate = await call(env, 'token_franchise_scope', 'POST', '/api/v2/franchise/invoices/generate', {
       franchisee_id: 'franchisee_b', reported_sales_minor: 10000, idempotency_key: 'foreign-generate',
     }, 'staff_franchise_a');
