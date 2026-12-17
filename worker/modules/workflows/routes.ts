@@ -118,6 +118,10 @@ export const workflowsModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_DATE', 'effective_to must be YYYY-MM-DD.');
       }
 
+      const idempotencyKey = `${branchId}:workflows:definitions:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
+
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
       const workflowId = cleanText(body.id, 64) || nextId('wf');
@@ -136,7 +140,6 @@ export const workflowsModule: WorkerModule = {
       if (workflowCodeConflict && workflowCodeConflict.id !== workflowId) {
         throw new GuardError(409, 'WORKFLOW_CODE_CONFLICT', 'Workflow code already exists for this business and effective date.');
       }
-      const idempotencyKey = `${branchId}:workflows:definitions:${clientIdempotencyKey}`;
       const verificationStatus =
         body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
       const active = body.active === false || body.active === 0 ? 0 : 1;
@@ -194,9 +197,6 @@ export const workflowsModule: WorkerModule = {
           throw new GuardError(409, 'WORKFLOW_STEP_ID_CONFLICT', 'Workflow step ID already belongs to another workflow or business.');
         }
       }
-
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
       const defRecord: WorkflowDefinitionRecord = {
         id: workflowId,
