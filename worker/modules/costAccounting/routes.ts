@@ -1859,24 +1859,25 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
 
       const [cardsRes, varsRes] = await Promise.all([
         env.DB.prepare(
           `SELECT * FROM standard_cost_cards
-           WHERE business_id = ?
+           WHERE business_id = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY sku_name ASC, effective_from DESC
            LIMIT 150`
         )
-          .bind(businessId)
+          .bind(...(branchScope === '__consolidated__' ? [businessId] : [businessId, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT * FROM standard_cost_variances
-           WHERE business_id = ? AND period_ym = ?
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND branch_id = ?'}
            ORDER BY created_at DESC
            LIMIT 150`
         )
-          .bind(businessId, periodYm)
+          .bind(...(branchScope === '__consolidated__' ? [businessId, periodYm] : [businessId, periodYm, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
       ]);
@@ -2209,6 +2210,7 @@ export const costAccountingModule: WorkerModule = {
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const periodYm = normalizePeriodYmCost(url.searchParams.get('period_ym'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
 
       const [policiesRes, transfersRes] = await Promise.all([
         env.DB.prepare(
@@ -2222,11 +2224,11 @@ export const costAccountingModule: WorkerModule = {
           .catch(() => ({ results: [] })),
         env.DB.prepare(
           `SELECT * FROM branch_transfer_pricings
-           WHERE business_id = ? AND period_ym = ?
+           WHERE business_id = ? AND period_ym = ?${branchScope === '__consolidated__' ? '' : ' AND (from_branch_id = ? OR to_branch_id = ?)'}
            ORDER BY entry_date DESC, created_at DESC
            LIMIT 150`
         )
-          .bind(businessId, periodYm)
+          .bind(...(branchScope === '__consolidated__' ? [businessId, periodYm] : [businessId, periodYm, branchScope, branchScope]))
           .all<Record<string, unknown>>()
           .catch(() => ({ results: [] })),
       ]);
