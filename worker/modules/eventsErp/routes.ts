@@ -1061,9 +1061,9 @@ export const eventsErpModule: WorkerModule = {
       const [existing, policyTax] = await Promise.all([
         existingId
           ? env.DB.prepare(
-              'SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1'
+              'SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
             )
-              .bind(businessId, existingId)
+              .bind(businessId, branchId, existingId)
               .first<ErpEventRecord>()
               .catch(() => null)
           : Promise.resolve(null),
@@ -1121,9 +1121,9 @@ export const eventsErpModule: WorkerModule = {
 
       const existingCatsAgg = existing
         ? await env.DB.prepare(
-            'SELECT COUNT(*) AS cnt FROM event_ticket_categories WHERE business_id = ? AND event_id = ?'
+            'SELECT COUNT(*) AS cnt FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND event_id = ?'
           )
-            .bind(businessId, eventId)
+            .bind(businessId, branchId, eventId)
             .first<{ cnt: number }>()
             .catch(() => ({ cnt: 0 }))
         : { cnt: 0 };
@@ -1403,8 +1403,8 @@ export const eventsErpModule: WorkerModule = {
       const existingCategoryId = cleanText(body.id, 64);
       if (existingCategoryId) {
         const existingCategoryLink = await env.DB.prepare(
-          'SELECT event_id FROM event_ticket_categories WHERE business_id = ? AND id = ? LIMIT 1'
-        ).bind(businessId, existingCategoryId).first<{ event_id: string }>();
+          'SELECT event_id FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
+        ).bind(businessId, branchId, existingCategoryId).first<{ event_id: string }>();
         if (existingCategoryLink && existingCategoryLink.event_id !== cleanText(body.event_id, 64)) {
           throw new GuardError(403, 'FORBIDDEN', 'Ticket category cannot be moved to another event.');
         }
@@ -1440,9 +1440,9 @@ export const eventsErpModule: WorkerModule = {
       const existingId = cleanText(body.id, 64);
       const existing = existingId
         ? await env.DB.prepare(
-            'SELECT * FROM event_ticket_categories WHERE business_id = ? AND id = ? LIMIT 1'
+            'SELECT * FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
           )
-            .bind(businessId, existingId)
+            .bind(businessId, branchId, existingId)
             .first<EventTicketCategoryRecord>()
             .catch(() => null)
         : null;
@@ -1558,9 +1558,9 @@ export const eventsErpModule: WorkerModule = {
         const catStats = await env.DB.prepare(
           `SELECT COALESCE(SUM(capacity), 0) AS total_cap
            FROM event_ticket_categories
-           WHERE business_id = ? AND event_id = ? AND active = 1`
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND active = 1`
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .first<{ total_cap: number }>()
           .catch(() => null);
         const totalCap = Math.max(0, Number(catStats?.total_cap || 0));
@@ -1569,9 +1569,9 @@ export const eventsErpModule: WorkerModule = {
            SET capacity = CASE WHEN ? > capacity OR capacity = 0 THEN ? ELSE capacity END,
                status = CASE WHEN status IN ('DRAFT', 'PUBLISHED') THEN 'ON_SALE' ELSE status END,
                updated_at = ?
-           WHERE business_id = ? AND id = ?`
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
         )
-          .bind(totalCap, totalCap, nowIso, businessId, eventId)
+          .bind(totalCap, totalCap, nowIso, businessId, branchId, eventId)
           .run()
           .catch(() => undefined);
       }
@@ -1621,13 +1621,13 @@ export const eventsErpModule: WorkerModule = {
 
       const actorUid = effectiveActorUid(ctx);
       const [evt, cat, policyTax] = await Promise.all([
-        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, eventId)
+        env.DB.prepare('SELECT * FROM erp_events WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, branchId, eventId)
           .first<ErpEventRecord>(),
         env.DB.prepare(
-          'SELECT * FROM event_ticket_categories WHERE business_id = ? AND event_id = ? AND id = ? LIMIT 1'
+          'SELECT * FROM event_ticket_categories WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1'
         )
-          .bind(businessId, eventId, categoryId)
+          .bind(businessId, branchId, eventId, categoryId)
           .first<EventTicketCategoryRecord>(),
         loadEventsPolicyAndTax(env.DB, businessId, actorUid, branchId),
       ]);
@@ -1650,9 +1650,9 @@ export const eventsErpModule: WorkerModule = {
         const soldAgg = await env.DB.prepare(
           `SELECT COALESCE(SUM(sold_count), 0) AS total_sold
            FROM event_ticket_categories
-           WHERE business_id = ? AND event_id = ?`
+           WHERE business_id = ? AND branch_id = ? AND event_id = ?`
         )
-          .bind(businessId, eventId)
+          .bind(businessId, branchId, eventId)
           .first<{ total_sold: number }>()
           .catch(() => ({ total_sold: 0 }));
         const totalSold = Number(soldAgg?.total_sold || 0);
@@ -1670,18 +1670,18 @@ export const eventsErpModule: WorkerModule = {
       if (promoCodeInput) {
         promoCampaign = await env.DB.prepare(
           `SELECT * FROM event_promo_campaigns
-           WHERE business_id = ? AND event_id = ? AND UPPER(promo_code) = ? AND status = 'ACTIVE'
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND UPPER(promo_code) = ? AND status = 'ACTIVE'
            LIMIT 1`
         )
-          .bind(businessId, eventId, promoCodeInput)
+          .bind(businessId, branchId, eventId, promoCodeInput)
           .first<EventPromoCampaignRecord>()
           .catch(() => null);
       } else if (cleanText(body.promo_campaign_id, 64)) {
         promoCampaign = await env.DB.prepare(
           `SELECT * FROM event_promo_campaigns
-           WHERE business_id = ? AND event_id = ? AND id = ? LIMIT 1`
+           WHERE business_id = ? AND branch_id = ? AND event_id = ? AND id = ? LIMIT 1`
         )
-          .bind(businessId, eventId, cleanText(body.promo_campaign_id, 64))
+          .bind(businessId, branchId, eventId, cleanText(body.promo_campaign_id, 64))
           .first<EventPromoCampaignRecord>()
           .catch(() => null);
       }
