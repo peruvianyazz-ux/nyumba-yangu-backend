@@ -83,6 +83,10 @@ test('Cost Accounting direct-resource writes validate parent branch before idemp
   const abcAllocate = route('abc/allocate');
   assertBefore(abcAllocate, "'SELECT * FROM abc_activity_pools WHERE business_id = ? AND id = ? LIMIT 1'", "checkIdempotencyReplay", 'ABC pool lookup');
   assertBefore(abcAllocate, "assertResourceBranch(branchId, poolRow.branch_id", "checkIdempotencyReplay", 'ABC pool branch');
+  assertBefore(abcAllocate, "assertResourceBranch(branchId, job.branch_id", "checkIdempotencyReplay", 'ABC allocation job target');
+
+  const transfer = route('transfer-pricing/post');
+  assertBefore(transfer, 'if (policyId && !policyRow)', 'checkIdempotencyReplay', 'transfer policy legal entity');
 
   const variance = route('standard-costs/variances');
   assertBefore(variance, "'SELECT * FROM standard_cost_cards WHERE business_id = ? AND id = ? LIMIT 1'", "checkIdempotencyReplay", 'standard cost card lookup');
