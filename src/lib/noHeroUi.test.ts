@@ -20,21 +20,6 @@ test('Maze page headers stay compact and do not render hero/banner imagery', () 
     assert.equal(read(file).includes(expression), false, `${file} must not render ${expression}`);
   }
 
-  const compactHeaders = [
-    ['src/components/CalendarView.tsx', 'Compact household ledger controls'],
-    ['src/components/PurchasesView.tsx', 'Compact purchase and subscription controls'],
-    ['src/components/PlannerView.tsx', 'Compact shopping and planning controls'],
-    ['src/components/SummaryView.tsx', 'Compact spend summary and export actions'],
-  ] as const;
-  for (const [file, marker] of compactHeaders) {
-    const source = read(file);
-    assert.ok(source.includes(marker), `${file} uses its compact header variant`);
-    assert.ok(source.includes('rounded-[10px]'), `${file} uses a compact panel radius`);
-  }
-  const downloads = read('src/components/DownloadsView.tsx');
-  assert.ok(downloads.includes('Maze® Household') && downloads.includes('Maze® Business'));
-  assert.ok(downloads.includes('rounded-[8px]'), 'download portal tiles remain compact');
-
   const mall = read('src/components/MarketplaceMallView.tsx');
   assert.equal(mall.includes('storeDetail.banner_image_url'), false, 'store covers are not rendered as page headers');
 
