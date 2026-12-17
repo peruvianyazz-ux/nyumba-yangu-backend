@@ -158,7 +158,7 @@ async function assertRealEstateResourceBranch(
 
 function scopeRealEstateIdempotencyKey(branchId: string, operation: string, key: string): string {
   const prefix = `real-estate:${branchId}:${operation}:`;
-  return prefix + key.slice(0, Math.max(1, 128 - prefix.length));
+  return prefix + key;
 }
 
 const VALID_PAY_METHODS = new Set<RealEstatePaymentMethod>(['mpesa', 'cash', 'bank']);
