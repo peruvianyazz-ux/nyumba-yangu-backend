@@ -40,12 +40,15 @@ export const UiPreferencesPanel: React.FC = () => {
   ];
 
   return (
-    <section className="maze-ui-preferences-panel rounded-xl border border-slate-200 bg-white p-4 space-y-3" aria-labelledby="maze-ui-preferences-title">
-      <div>
-        <h3 id="maze-ui-preferences-title" className="text-sm font-bold text-slate-900">{t.title}</h3>
-        <p className="mt-1 text-xs text-slate-500">{t.description}</p>
-      </div>
-
+    <details className="maze-ui-preferences-panel rounded-xl border border-slate-200 bg-white group">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-slate-900 [&::-webkit-details-marker]:hidden">
+        <span>{t.title}</span>
+        <span className="text-xs font-medium text-slate-500 group-open:hidden">{preferences.theme} · {preferences.language.toUpperCase()}</span>
+        <span className="hidden text-xs text-slate-500 group-open:inline">−</span>
+        <span className="text-xs text-slate-500 group-open:hidden">+</span>
+      </summary>
+      <div className="border-t border-slate-200 p-4 pt-3 space-y-3">
+        <p className="text-xs text-slate-500">{t.description}</p>
       <fieldset className="space-y-2">
         <legend className="text-xs font-semibold text-slate-700">{t.theme}</legend>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -83,7 +86,9 @@ export const UiPreferencesPanel: React.FC = () => {
           <option value="sw">{t.swahili}</option>
         </select>
       </div>
-      <p className="text-[11px] leading-relaxed text-slate-500">{t.note}</p>
-    </section>
-  );
+
+        <p className="text-[11px] leading-relaxed text-slate-500">{t.note}</p>
+      </div>
+    </details>
+  );  );
 };
