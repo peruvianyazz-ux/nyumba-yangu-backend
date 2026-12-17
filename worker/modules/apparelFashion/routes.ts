@@ -1445,10 +1445,7 @@ export const apparelFashionModule: WorkerModule = {
         const businessId = resolveBusinessId(ctx, body.business_id);
         const branchId = resolveBranchId(ctx, body.branch_id);
         requirePermission(ctx, 'sales.create', branchId);
-        const idempotencyKey = requireIdempotencyKey(request, body);
-
-        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-        if (replay) return jsonResponse(replay);
+        const idempotencyKey = scopeFashionIdempotencyKey('custom-orders', branchId, requireIdempotencyKey(request, body));
 
         const customerName = cleanText(body.customer_name, 100);
         const pieceType = cleanText(body.garment_or_piece_type, 100);
@@ -1485,8 +1482,33 @@ export const apparelFashionModule: WorkerModule = {
             ? JSON.stringify(body.measurements)
             : cleanText(body.measurements_json, 2000) || '{}';
 
-        const id = cleanText(body.id, 80) || nextId('fco');
+        const requestedId = cleanText(body.id, 80);
         const orderNo = cleanText(body.order_no, 36) || genDocNo('CUS');
+        const existingByOrderNo = await env.DB.prepare(
+          'SELECT id, branch_id FROM fashion_custom_orders WHERE business_id = ? AND order_no = ? LIMIT 1'
+        ).bind(businessId, orderNo).first<{ id: string; branch_id: string }>();
+        if (existingByOrderNo && existingByOrderNo.branch_id !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Custom order number belongs to another branch.');
+        }
+        if (existingByOrderNo && requestedId && requestedId !== existingByOrderNo.id) {
+          throw new GuardError(409, 'ORDER_NO_CONFLICT', 'Custom order number already exists in this branch.');
+        }
+        const id = requestedId || existingByOrderNo?.id || nextId('fco');
+        await assertFashionResourceBranch(env.DB, 'fashion_custom_orders', businessId, id, branchId);
+        const skuId = cleanText(body.sku_id, 80);
+        if (skuId) {
+          const sku = await env.DB.prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1')
+            .bind(businessId, skuId).first<{ id: string }>();
+          if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Custom order SKU not found in this business.');
+        }
+        const collectionId = cleanText(body.collection_id, 80);
+        if (collectionId) {
+          const collection = await env.DB.prepare('SELECT id FROM fashion_collections WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, branchId, collectionId).first<{ id: string }>();
+          if (!collection) throw new GuardError(404, 'COLLECTION_NOT_FOUND', 'Custom order collection not found in this branch.');
+        }
+        const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+        if (replay) return jsonResponse(replay);
         const nowIso = new Date().toISOString();
         const actorUid = effectiveActorUid(ctx);
         const legalEntityId = resolveLegalEntityId(ctx, branchId);
@@ -1499,8 +1521,8 @@ export const apparelFashionModule: WorkerModule = {
           customer_name: customerName,
           customer_phone: cleanText(body.customer_phone, 32),
           garment_or_piece_type: pieceType,
-          sku_id: cleanText(body.sku_id, 80),
-          collection_id: cleanText(body.collection_id, 80),
+          sku_id: skuId,
+          collection_id: collectionId,
           measurements_json: measurementsJson,
           design_specs: cleanText(body.design_specs, 300),
           fabric_or_metal_notes: cleanText(body.fabric_or_metal_notes, 200),
