@@ -174,17 +174,17 @@
 }
 
 .warm-bento-canvas {
-  background: #F4F5F7;
-  color: #0F172A;
+  background: #f7f7f4;
+  color: #202321;
 }
 
 .bento-glass {
-  background: #FFFFFF;
+  background: #ffffff;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border: 1px solid #E2E8F0;
+  border: 1px solid #e5e7e3;
   border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  box-shadow: 0 1px 2px rgba(32, 35, 33, 0.035);
 }
 
 .no-scrollbar {
@@ -452,24 +452,24 @@ button .truncate,
 :root {
   color-scheme: light;
   --maze-surface: #ffffff;
-  --maze-surface-muted: #f4f5f7;
-  --maze-text: #0f172a;
-  --maze-text-muted: #64748b;
-  --maze-border: #e2e8f0;
+  --maze-surface-muted: #f7f7f4;
+  --maze-text: #202321;
+  --maze-text-muted: #6b716d;
+  --maze-border: #e5e7e3;
 }
 
 html[data-maze-theme="dark"] {
   color-scheme: dark;
-  --maze-surface: #111827;
-  --maze-surface-muted: #1f2937;
-  --maze-text: #f8fafc;
-  --maze-text-muted: #cbd5e1;
-  --maze-border: #374151;
+  --maze-surface: #0a0a0a;
+  --maze-surface-muted: #141414;
+  --maze-text: #fafafa;
+  --maze-text-muted: #b8b8b8;
+  --maze-border: #303030;
 }
 
 html[data-maze-theme="dark"] body,
 html[data-maze-theme="dark"] #root {
-  background-color: #0b1220;
+  background-color: #000000;
   color: var(--maze-text);
 }
 
@@ -505,7 +505,7 @@ html[data-maze-theme="dark"] .bg-gray-100 {
 
 html[data-maze-theme="dark"] .bg-gray-200,
 html[data-maze-theme="dark"] .bg-gray-300 {
-  background-color: #374151 !important;
+  background-color: #292929 !important;
 }
 
 html[data-maze-theme="dark"] .text-gray-900,
@@ -549,7 +549,7 @@ html[data-maze-theme="dark"] textarea {
     padding: 6px 8px;
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 6px;
-    background: #111827;
+    background: #171717;
     color: #ffffff;
     font-size: 11px;
     font-weight: 600;
@@ -580,9 +580,9 @@ html[data-maze-theme="dark"] textarea {
 
 
 html[data-maze-theme="dark"] .maze-ui-preferences-panel button[aria-pressed="true"] {
-  border-color: #60a5fa !important;
-  background-color: #172b4d !important;
-  color: #bfdbfe !important;
+  border-color: #737373 !important;
+  background-color: #262626 !important;
+  color: #ffffff !important;
 }
 
 
