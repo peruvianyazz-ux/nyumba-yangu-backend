@@ -598,13 +598,16 @@ export const partnerAffiliateModule: WorkerModule = {
       const branchId = resolveBranchId(ctx, body.branch_id);
       requirePermission(ctx, 'inventory.adjust', branchId);
       const rawIdemKey = requireIdempotencyKey(request, body);
-      const idemKey = scopePartnerIdempotencyKey('feed:import', branchId, rawIdemKey);
       const partner = await getPartnerByIdScoped(env.DB, businessId, params.id);
       assertPartnerBranch(partner, branchId);
+      const format = (cleanText(body.format, 8)?.toUpperCase() || partner.feed_format) as PartnerFeedFormat;
+      if (!VALID_FEED_FORMATS.has(format)) {
+        throw new GuardError(400, 'INVALID_FEED_FORMAT', 'format must be CSV, JSON, XML, or NONE.');
+      }
+      const payloadText = typeof body.payload === 'string' ? body.payload : null;
+      const idemKey = scopePartnerIdempotencyKey(`feed:import:${partner.id}:${format}`, branchId, rawIdemKey);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay, 200);
-      const format = (cleanText(body.format, 8)?.toUpperCase() || partner.feed_format) as PartnerFeedFormat;
-      const payloadText = typeof body.payload === 'string' ? body.payload : null;
       const res = await ingestPartnerFeed({
         env,
         businessId,
