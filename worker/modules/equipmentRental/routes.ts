@@ -735,7 +735,6 @@ export const equipmentRentalModule: WorkerModule = {
             .prepare('SELECT * FROM rental_equipment WHERE id = ? LIMIT 1')
             .bind(reqId)
             .first<RentalEquipmentRecord>()
-            .catch(() => null)
         : null;
       if (existing && existing.business_id !== businessId) {
         throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
@@ -3066,7 +3065,6 @@ export const equipmentRentalModule: WorkerModule = {
             .prepare('SELECT * FROM rental_maintenance_logs WHERE id = ? LIMIT 1')
             .bind(existingId)
             .first<RentalMaintenanceLogRecord>()
-            .catch(() => null)
         : null;
       if (existingMaint && existingMaint.business_id !== businessId) {
         throw new GuardError(404, 'MAINTENANCE_NOT_FOUND', 'Maintenance record not found.');
