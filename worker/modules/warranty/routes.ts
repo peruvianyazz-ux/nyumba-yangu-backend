@@ -1845,8 +1845,8 @@ export const warrantyModule: WorkerModule = {
         stmts.push(
           env.DB.prepare(
             `UPDATE item_serial_units SET status = 'MAINTENANCE', updated_at = ?
-             WHERE business_id = ? AND id = ?`
-          ).bind(nowIso, businessId, String(serialRow.id))
+             WHERE business_id = ? AND branch_id = ? AND id = ?`
+          ).bind(nowIso, businessId, branchId, String(serialRow.id))
         );
       }
 
@@ -1854,8 +1854,8 @@ export const warrantyModule: WorkerModule = {
         stmts.push(
           env.DB.prepare(
             `UPDATE warranty_registrations SET status = 'CLAIMED', updated_at = ?
-             WHERE business_id = ? AND id = ? AND status = 'ACTIVE'`
-          ).bind(nowIso, businessId, String(warrantyRow.id))
+             WHERE business_id = ? AND branch_id = ? AND id = ? AND status = 'ACTIVE'`
+          ).bind(nowIso, businessId, branchId, String(warrantyRow.id))
         );
       }
 
@@ -2600,8 +2600,8 @@ export const warrantyModule: WorkerModule = {
         ),
         env.DB.prepare(
           `UPDATE item_serial_units SET status = ?, updated_at = ?
-           WHERE business_id = ? AND id = ?`
-        ).bind(disposition, nowIso, businessId, origId),
+           WHERE business_id = ? AND branch_id = ? AND id = ?`
+        ).bind(disposition, nowIso, businessId, branchId, origId),
         env.DB.prepare(
           `UPDATE item_serial_units
            SET status = 'SOLD',
