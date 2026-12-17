@@ -192,16 +192,6 @@ async function ensureRentalPolicySeeds(
      WHERE business_id = ? AND branch_id IN ('main', '*')
      ORDER BY effective_from DESC
      LIMIT 60`;
-  const existing = await db
-    .prepare(selectSql)
-    .bind(businessId)
-    .all<RentalPolicyRuleRecord>()
-    .catch(() => ({ results: [] as RentalPolicyRuleRecord[] }));
-
-  if ((existing.results || []).length > 0) {
-    return existing.results || [];
-  }
-
   const nowIso = new Date().toISOString();
   const defaults: Array<[string, RentalPolicyRuleKey, number, string | null, string]> = [
     [`rpol_tax_${businessId}`, 'DEFAULT_RENTAL_TAX_TY_CD', 0, 'B', 'Default VAT code for tool/equipment hire (verify tax status)'],
