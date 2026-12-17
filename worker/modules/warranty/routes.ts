@@ -1675,6 +1675,9 @@ export const warrantyModule: WorkerModule = {
       if (warrantyId && (!warrantyRow || String(warrantyRow.branch_id || 'main') !== branchId)) {
         throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration not found in this branch.');
       }
+      if (warrantyRow?.serial_unit_id) {
+        await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(warrantyRow.serial_unit_id), branchId);
+      }
       if (serialRow && warrantyRow && String(warrantyRow.serial_unit_id) !== String(serialRow.id)) {
         throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the selected serial unit.');
       }
@@ -1905,6 +1908,13 @@ export const warrantyModule: WorkerModule = {
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
       if (existing.serial_unit_id) {
         await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(existing.serial_unit_id), branchId);
+      }
+      if (existing.warranty_registration_id) {
+        const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', String(existing.warranty_registration_id), branchId);
+        if (existing.serial_unit_id && String(warranty.serial_unit_id) !== String(existing.serial_unit_id)) {
+          throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Repair warranty does not belong to its serial unit.');
+        }
+        if (warranty.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(warranty.serial_unit_id), branchId);
       }
       const existingProvisionId = cleanText(existing.provision_id, 64) || cleanText(body.provision_id, 64);
       if (existingProvisionId) await assertWarrantyResourceBranch(env.DB, businessId, 'provisions', existingProvisionId, branchId);
@@ -2703,12 +2713,14 @@ export const warrantyModule: WorkerModule = {
       }
       if (warrantyId) {
         const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', warrantyId, branchId);
+        if (warranty.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(warranty.serial_unit_id), branchId);
         if (serialUnitId && String(warranty.serial_unit_id) !== serialUnitId) {
           throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the selected serial unit.');
         }
       }
       if (repairOrderId) {
         const repair = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', repairOrderId, branchId);
+        if (repair.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(repair.serial_unit_id), branchId);
         if (serialUnitId && repair.serial_unit_id && String(repair.serial_unit_id) !== serialUnitId) {
           throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Repair order does not belong to the selected serial unit.');
         }
@@ -2836,8 +2848,20 @@ export const warrantyModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post', branchId);
       const idempotencyKey = warrantyIdempotencyKey(branchId, requestKey);
       if (claim.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(claim.serial_unit_id), branchId);
-      if (claim.warranty_registration_id) await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', String(claim.warranty_registration_id), branchId);
-      if (claim.repair_order_id) await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', String(claim.repair_order_id), branchId);
+      if (claim.warranty_registration_id) {
+        const warranty = await assertWarrantyResourceBranch(env.DB, businessId, 'warranty_registrations', String(claim.warranty_registration_id), branchId);
+        if (warranty.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(warranty.serial_unit_id), branchId);
+        if (claim.serial_unit_id && String(warranty.serial_unit_id) !== String(claim.serial_unit_id)) {
+          throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Claim warranty does not belong to its serial unit.');
+        }
+      }
+      if (claim.repair_order_id) {
+        const repair = await assertWarrantyResourceBranch(env.DB, businessId, 'repair_orders', String(claim.repair_order_id), branchId);
+        if (repair.serial_unit_id) await assertWarrantyResourceBranch(env.DB, businessId, 'item_serial_units', String(repair.serial_unit_id), branchId);
+        if (claim.serial_unit_id && repair.serial_unit_id && String(repair.serial_unit_id) !== String(claim.serial_unit_id)) {
+          throw new GuardError(404, 'REPAIR_ORDER_NOT_FOUND', 'Claim repair order does not belong to its serial unit.');
+        }
+      }
       if (claim.supplier_id) await assertWarrantySupplierBranchIfExists(env.DB, businessId, String(claim.supplier_id), branchId);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse({ ok: true, deduplicated: true, ...replay });
