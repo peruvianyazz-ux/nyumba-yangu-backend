@@ -723,15 +723,6 @@ export const equipmentRentalModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'inventory.manage', branchId);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
-      await ensureRentalCoaAccounts(env.DB, businessId);
-      const { policies } = await loadPolicyAndTax(env.DB, businessId);
-
       const reqId = cleanText(body.id, 64);
       const name = cleanText(body.name, 140);
       const serialNo = cleanText(body.serial_no, 80);
@@ -741,11 +732,34 @@ export const equipmentRentalModule: WorkerModule = {
 
       const existing = reqId
         ? await env.DB
-            .prepare('SELECT * FROM rental_equipment WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, reqId)
+            .prepare('SELECT * FROM rental_equipment WHERE id = ? LIMIT 1')
+            .bind(reqId)
             .first<RentalEquipmentRecord>()
             .catch(() => null)
         : null;
+      if (existing && existing.business_id !== businessId) {
+        throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
+      }
+      const branchId = resolveBranchId(ctx, body.branch_id || existing?.branch_id);
+      if (existing && existing.branch_id !== branchId) {
+        try {
+          resolveBranchId(ctx, existing.branch_id);
+        } catch {
+          throw new GuardError(404, 'EQUIPMENT_NOT_FOUND', 'Rental equipment unit not found.');
+        }
+        throw new GuardError(409, 'EQUIPMENT_BRANCH_CONFLICT', 'Rental equipment cannot be reassigned between branches.');
+      }
+      requirePermission(ctx, 'inventory.adjust', branchId);
+      const idempotencyKey = scopeRentalIdempotencyKey(
+        `equipment:${reqId || 'create'}`,
+        branchId,
+        requireIdempotencyKey(request, body)
+      );
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+
+      await ensureRentalCoaAccounts(env.DB, businessId);
+      const { policies } = await loadPolicyAndTax(env.DB, businessId, branchId, false);
 
       const dupSerial = await env.DB
         .prepare(
@@ -760,6 +774,17 @@ export const equipmentRentalModule: WorkerModule = {
           'DUPLICATE_SERIAL',
           `Serial number '${serialNo}' is already registered on another equipment unit.`
         );
+      }
+
+      const requestedEquipmentCode = cleanText(body.equipment_code, 48)?.toUpperCase();
+      const codeToCheck = requestedEquipmentCode || existing?.equipment_code;
+      if (codeToCheck) {
+        const codeOwner = await env.DB.prepare(
+          'SELECT id FROM rental_equipment WHERE business_id = ? AND equipment_code = ? LIMIT 1'
+        ).bind(businessId, codeToCheck).first<{ id: string }>();
+        if (codeOwner && codeOwner.id !== existing?.id) {
+          throw new GuardError(409, 'DUPLICATE_EQUIPMENT_CODE', 'Equipment code is already registered in this business.');
+        }
       }
 
       const nowIso = new Date().toISOString();
@@ -814,6 +839,28 @@ export const equipmentRentalModule: WorkerModule = {
       );
       let fixedAssetId = cleanText(body.fixed_asset_id, 64) ?? existing?.fixed_asset_id ?? null;
       const skuId = cleanText(body.sku_id, 64) ?? existing?.sku_id ?? null;
+      if (fixedAssetId) {
+        const linkedAsset = await env.DB.prepare(
+          'SELECT business_id, branch_id FROM fixed_assets WHERE id = ? LIMIT 1'
+        ).bind(fixedAssetId).first<{ business_id: string; branch_id: string }>();
+        if (!linkedAsset || linkedAsset.business_id !== businessId) {
+          throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Linked Fixed Asset was not found in this business.');
+        }
+        if (linkedAsset.branch_id !== branchId) {
+          try {
+            resolveBranchId(ctx, linkedAsset.branch_id);
+          } catch {
+            throw new GuardError(404, 'FIXED_ASSET_NOT_FOUND', 'Linked Fixed Asset was not found in this branch.');
+          }
+          throw new GuardError(409, 'FIXED_ASSET_BRANCH_CONFLICT', 'Rental equipment and its Fixed Asset must belong to the same branch.');
+        }
+      }
+      if (skuId) {
+        const sku = await env.DB.prepare(
+          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
+        ).bind(businessId, skuId).first<{ id: string }>();
+        if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', 'Selected consumable SKU was not found in this business.');
+      }
       const rawStatus = String(body.status || existing?.status || 'AVAILABLE')
         .trim()
         .toUpperCase() as RentalEquipmentStatus;
@@ -929,7 +976,6 @@ export const equipmentRentalModule: WorkerModule = {
             sku_id, status, condition_grade, notes, idempotency_key, created_by, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
-            branch_id = excluded.branch_id,
             equipment_code = excluded.equipment_code,
             serial_no = excluded.serial_no,
             name = excluded.name,
