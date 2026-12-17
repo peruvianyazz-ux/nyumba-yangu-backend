@@ -886,10 +886,10 @@ export const inventoryScienceModule: WorkerModule = {
     // 3. Read & Persist Client-Computed Inventory Science Snapshots
     router.get('/api/v2/inventory-science/snapshots', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
-      requirePermission(ctx, 'reports.view');
       await ensureInventoryScienceSchema(env.DB, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      requirePermission(ctx, 'reports.view', branchId);
       const warehouseId = cleanText(url.searchParams.get('warehouse_id'), 48) || 'default';
 
       try {
