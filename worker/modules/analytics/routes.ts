@@ -111,6 +111,38 @@ interface AnalyticsApiKeyDbRow {
   created_at: string;
 }
 
+function isAnalyticsBranchRestricted(ctx: BusinessContext): boolean {
+  const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
+  return (
+    ctx.role === 'cashier' ||
+    (activeAssignments.length > 0 && !activeAssignments.some((assignment) => assignment.scope_type !== 'branch'))
+  );
+}
+
+function resolveAnalyticsBranchScope(
+  ctx: BusinessContext,
+  requestedBranchId?: string | null
+): string {
+  const requested = typeof requestedBranchId === 'string' && requestedBranchId.trim()
+    ? requestedBranchId.trim()
+    : undefined;
+  if (requested) return resolveConsolidatedOrBranchScope(ctx, requested);
+
+  if (isAnalyticsBranchRestricted(ctx)) {
+    const branchIds = Array.from(
+      new Set(
+        ctx.assignments
+          .filter((assignment) => assignment.active && assignment.scope_type === 'branch')
+          .map((assignment) => assignment.scope_id)
+          .filter((branchId): branchId is string => typeof branchId === 'string' && branchId.length > 0)
+      )
+    );
+    if (branchIds.length === 1) return resolveConsolidatedOrBranchScope(ctx, branchIds[0]);
+  }
+
+  return resolveConsolidatedOrBranchScope(ctx, undefined);
+}
+
 interface ResolvedAnalyticsPrincipal {
   kind: 'api_key' | 'session';
   businessId: string;
@@ -246,16 +278,8 @@ async function resolveAnalyticsPrincipal(
     }
   }
   const businessId = resolveBusinessId(ctx, opts.requestedBusinessId);
-  const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
-  const branchRestricted =
-    ctx.role === 'cashier' ||
-    (activeAssignments.length > 0 && !activeAssignments.some((assignment) => assignment.scope_type !== 'branch'));
-  const branchScope = resolveConsolidatedOrBranchScope(
-    ctx,
-    typeof opts.requestedBranchId === 'string' && opts.requestedBranchId.trim()
-      ? opts.requestedBranchId.trim()
-      : undefined
-  );
+  const branchRestricted = isAnalyticsBranchRestricted(ctx);
+  const branchScope = resolveAnalyticsBranchScope(ctx, opts.requestedBranchId);
   const reqBranch = branchScope === '__consolidated__' ? null : branchScope;
 
   return {
@@ -606,7 +630,7 @@ export const analyticsModule: WorkerModule = {
       if (ctx.role === 'auditor' || ctx.role === 'cashier') {
         throw new GuardError(403, 'FORBIDDEN', 'Read-only or cashier roles cannot run aggregate refresh.');
       }
-      const analyticsScope = resolveConsolidatedOrBranchScope(ctx, undefined);
+      const analyticsScope = resolveAnalyticsBranchScope(ctx, undefined);
       if (analyticsScope !== '__consolidated__' && !ctx.is_platform_admin) {
         throw new GuardError(
           403,
@@ -667,7 +691,7 @@ export const analyticsModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = ctx.is_platform_admin
         ? '__consolidated__'
-        : resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id') || undefined);
+        : resolveAnalyticsBranchScope(ctx, url.searchParams.get('branch_id') || undefined);
 
       const res = includePlatform
         ? await env.DB.prepare(
@@ -727,9 +751,9 @@ export const analyticsModule: WorkerModule = {
 
       const requestedBranchId = cleanText(body.branch_id, 48);
       const branchScope =
-        targetBusinessId === '*'
+        ctx.is_platform_admin || targetBusinessId === '*'
           ? '__consolidated__'
-          : resolveConsolidatedOrBranchScope(ctx, requestedBranchId || undefined);
+          : resolveAnalyticsBranchScope(ctx, requestedBranchId || undefined);
       const branchId =
         targetBusinessId === '*' || branchScope === '__consolidated__' ? null : branchScope;
       const rawIdempotencyKey = requireIdempotencyKey(request, body);
