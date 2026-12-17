@@ -74,6 +74,11 @@ export async function processPartnerImageSyncJob(
   const itemIds = Array.isArray(payload.item_ids)
     ? payload.item_ids.slice(0, 5).map((v) => String(v))
     : undefined;
+  const branchMeta = await env.DB.prepare(
+    'SELECT is_default FROM branches WHERE business_id = ? AND id = ? LIMIT 1'
+  )
+    .bind(job.business_id, jobBranchId)
+    .first<{ is_default: number }>();
 
   const res = await syncPartnerImagesToR2({
     env,
@@ -82,7 +87,7 @@ export async function processPartnerImageSyncJob(
     partnerId,
     itemIds,
     maxImages: 5,
-    allowCanonicalMediaWrite: true,
+    allowCanonicalMediaWrite: Number(branchMeta?.is_default ?? 0) === 1,
     actorUid: 'job:partner_image_sync',
     nowIso,
   });
