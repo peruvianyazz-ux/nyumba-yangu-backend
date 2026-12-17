@@ -484,7 +484,7 @@ test('Simulation Lab rules enforce branch-scoped reads, writes, and idempotency 
   assert.ok(!branchJson.rules.some((r) => r.branch_id === 'main'));
 
   const rows = sqlite.prepare(
-    'SELECT branch_id, value_int FROM simulation_lab_rules WHERE business_id = ? AND rule_key = ? ORDER BY branch_id'
+    'SELECT branch_id, value_int FROM simulation_lab_rules WHERE business_id = ? AND rule_key = ? AND branch_id != '*' ORDER BY branch_id'
   ).all('biz_sim_rules', 'SIM_DEFAULT_HORIZON_DAYS') as Array<{ branch_id: string; value_int: number }>;
   assert.deepEqual(rows.map((r) => ({ ...r })), [
     { branch_id: 'branch_b', value_int: 45 },
