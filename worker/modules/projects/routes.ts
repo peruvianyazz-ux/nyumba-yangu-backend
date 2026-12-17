@@ -41,6 +41,7 @@ import {
   jsonResponse,
   requireBusiness,
   requirePermission,
+  resolveConsolidatedOrBranchScope,
 } from '../_shared/guards.ts';
 import { appendAuditEventD1 } from '../governance/enforce.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -59,8 +60,12 @@ export const projectsModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
-      const rules = await loadOperationsRules(env.DB, businessId, 'PROJECTS');
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? resolveBranchId(ctx, undefined) : branchScope;
+      const allRules = await loadOperationsRules(env.DB, businessId, 'PROJECTS');
+      const rules = allRules.filter((rule) =>
+        branchScope === '__consolidated__' || !rule.branch_id || rule.branch_id === branchScope
+      );
       const asOf = todayIsoDate();
       return jsonResponse({
         ok: true,
@@ -98,7 +103,7 @@ export const projectsModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:projects:rules:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -167,26 +172,23 @@ export const projectsModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const branchId = resolveBranchId(ctx, url.searchParams.get('branch_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? resolveBranchId(ctx, undefined) : branchScope;
       const status = cleanText(url.searchParams.get('status'), 32);
-
-      const projRes = status
-        ? await env.DB
-            .prepare(
-              `SELECT * FROM projects
-               WHERE business_id = ? AND status = ?
-               ORDER BY updated_at DESC LIMIT 80`
-            )
-            .bind(businessId, status)
-            .all<ProjectRecord>()
-        : await env.DB
-            .prepare(
-              `SELECT * FROM projects
-               WHERE business_id = ?
-               ORDER BY updated_at DESC LIMIT 80`
-            )
-            .bind(businessId)
-            .all<ProjectRecord>();
+      const projectClauses = ['business_id = ?'];
+      const projectBinds: unknown[] = [businessId];
+      if (branchScope !== '__consolidated__') {
+        projectClauses.push('branch_id = ?');
+        projectBinds.push(branchScope);
+      }
+      if (status) {
+        projectClauses.push('status = ?');
+        projectBinds.push(status);
+      }
+      const projRes = await env.DB
+        .prepare(`SELECT * FROM projects WHERE ${projectClauses.join(' AND ')} ORDER BY updated_at DESC LIMIT 80`)
+        .bind(...projectBinds)
+        .all<ProjectRecord>();
 
       const projects = projRes.results || [];
       const rules = await loadOperationsRules(env.DB, businessId, 'PROJECTS');
@@ -196,18 +198,20 @@ export const projectsModule: WorkerModule = {
       );
 
       if (projects.length > 0) {
+        const projectIds = projects.map((project) => project.id);
+        const placeholders = projectIds.map(() => '?').join(', ');
         const [bgtRes, msRes, costRes] = await Promise.all([
           env.DB
-            .prepare('SELECT * FROM project_budget_lines WHERE business_id = ? LIMIT 400')
-            .bind(businessId)
+            .prepare(`SELECT * FROM project_budget_lines WHERE business_id = ? AND project_id IN (${placeholders}) LIMIT 400`)
+            .bind(businessId, ...projectIds)
             .all<ProjectBudgetLineRecord>(),
           env.DB
-            .prepare('SELECT * FROM project_milestones WHERE business_id = ? ORDER BY seq_no ASC LIMIT 400')
-            .bind(businessId)
+            .prepare(`SELECT * FROM project_milestones WHERE business_id = ? AND project_id IN (${placeholders}) ORDER BY seq_no ASC LIMIT 400`)
+            .bind(businessId, ...projectIds)
             .all<ProjectMilestoneRecord>(),
           env.DB
-            .prepare('SELECT * FROM project_cost_entries WHERE business_id = ? ORDER BY entry_date DESC LIMIT 400')
-            .bind(businessId)
+            .prepare(`SELECT * FROM project_cost_entries WHERE business_id = ? AND project_id IN (${placeholders}) ORDER BY entry_date DESC LIMIT 400`)
+            .bind(businessId, ...projectIds)
             .all<ProjectCostEntryRecord>(),
         ]);
         const bgtMap = new Map<string, ProjectBudgetLineRecord[]>();
@@ -253,18 +257,19 @@ export const projectsModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
-      const [project, msRes, rules] = await Promise.all([
-        env.DB
-          .prepare('SELECT * FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, params.id)
-          .first<ProjectRecord>(),
+      const project = await env.DB
+        .prepare('SELECT * FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
+        .bind(businessId, params.id)
+        .first<ProjectRecord>();
+      if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
+      resolveBranchId(ctx, project.branch_id);
+      const [msRes, rules] = await Promise.all([
         env.DB
           .prepare('SELECT * FROM project_milestones WHERE business_id = ? AND project_id = ? ORDER BY seq_no ASC LIMIT 100')
           .bind(businessId, params.id)
           .all<ProjectMilestoneRecord>(),
         loadOperationsRules(env.DB, businessId, 'PROJECTS'),
       ]);
-      if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
       const alertBps = readRuleBps(
         getEffectiveRule(rules, businessId, project.branch_id, 'PROJECTS', 'PROJECT_BUDGET_ALERT_BPS', todayIsoDate()),
         9000
@@ -287,7 +292,7 @@ export const projectsModule: WorkerModule = {
       const startDate = cleanText(body.start_date, 16) || todayIsoDate();
       await assertEngineEnabled(env.DB, businessId, branchId, 'PROJECTS', startDate);
 
-      const idempotencyKey = requireIdempotencyKey(request, body);
+      const idempotencyKey = `${branchId}:projects:create:${requireIdempotencyKey(request, body)}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
       if (replay) return jsonResponse(replay);
 
@@ -496,15 +501,16 @@ export const projectsModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
       const project = await env.DB
         .prepare('SELECT * FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<ProjectRecord>();
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
+      resolveBranchId(ctx, project.branch_id);
+      const idempotencyKey = `${project.branch_id}:projects:${project.id}:milestones:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       await assertEngineEnabled(env.DB, businessId, project.branch_id, 'PROJECTS', todayIsoDate());
 
       const title = cleanText(body.title, 140);
@@ -559,10 +565,7 @@ export const projectsModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
       const [project, milestone] = await Promise.all([
         env.DB
           .prepare('SELECT * FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
@@ -575,6 +578,10 @@ export const projectsModule: WorkerModule = {
       ]);
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
       if (!milestone) throw new GuardError(404, 'MILESTONE_NOT_FOUND', 'Milestone not found.');
+      resolveBranchId(ctx, project.branch_id);
+      const idempotencyKey = `${project.branch_id}:projects:${project.id}:milestone:${milestone.id}:bill:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
       if (milestone.status === 'BILLED') {
         throw new GuardError(409, 'ALREADY_BILLED', 'Milestone is already billed.');
       }
@@ -702,15 +709,24 @@ export const projectsModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
       const project = await env.DB
         .prepare('SELECT * FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<ProjectRecord>();
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
+      resolveBranchId(ctx, project.branch_id);
+      const idempotencyKey = `${project.branch_id}:projects:${project.id}:costs:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
+      const milestoneId = cleanText(body.milestone_id, 64);
+      if (milestoneId) {
+        const milestone = await env.DB
+          .prepare('SELECT id FROM project_milestones WHERE business_id = ? AND project_id = ? AND id = ? LIMIT 1')
+          .bind(businessId, project.id, milestoneId)
+          .first<{ id: string }>();
+        if (!milestone) throw new GuardError(404, 'MILESTONE_NOT_FOUND', 'Milestone not found.');
+      }
       if (project.status === 'CLOSED' || project.status === 'CANCELLED') {
         throw new GuardError(409, 'INVALID_PROJECT_STATUS', `Cannot post costs to ${project.status} project.`);
       }
@@ -951,15 +967,16 @@ export const projectsModule: WorkerModule = {
       requirePermission(ctx, 'ledger.post');
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const idempotencyKey = requireIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) return jsonResponse(replay);
-
+      const clientIdempotencyKey = requireIdempotencyKey(request, body);
       const project = await env.DB
         .prepare('SELECT * FROM projects WHERE business_id = ? AND id = ? LIMIT 1')
         .bind(businessId, params.id)
         .first<ProjectRecord>();
       if (!project) throw new GuardError(404, 'PROJECT_NOT_FOUND', 'Project not found.');
+      resolveBranchId(ctx, project.branch_id);
+      const idempotencyKey = `${project.branch_id}:projects:${project.id}:recognize-cogs:${clientIdempotencyKey}`;
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) return jsonResponse(replay);
 
       const entryDate = cleanText(body.entry_date, 16) || todayIsoDate();
       await assertEngineEnabled(env.DB, businessId, project.branch_id, 'PROJECTS', entryDate);
