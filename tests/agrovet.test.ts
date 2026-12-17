@@ -644,10 +644,14 @@ test('Agrovet resource authorization isolates branch-owned records, references, 
 
     const farmerMainRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/farmers', {
       branch_id: 'main', full_name: 'Main Branch Farmer', phone: '0700000001',
+      national_id_or_ref: 'AG-MAIN-01', ward_location: 'Main Ward', farm_size_acres_x100: 100,
+      primary_crops: 'Maize', preferred_season: 'LONG_RAINS_MAM',
       credit_limit_minor: 1_000_000, expected_harvest_date: harvestDate,
     }, 'agro-branch-farmer-shared');
     const farmerBRes = await apiCall(env, token, 'POST', '/api/v2/agrovet/farmers', {
       branch_id: 'branch_b', full_name: 'Branch B Farmer', phone: '0700000002',
+      national_id_or_ref: 'AG-B-01', ward_location: 'Branch B Ward', farm_size_acres_x100: 100,
+      primary_crops: 'Maize', preferred_season: 'LONG_RAINS_MAM',
       credit_limit_minor: 1_000_000, expected_harvest_date: harvestDate,
     }, 'agro-branch-farmer-shared');
     assert.equal(farmerMainRes.status, 201);
