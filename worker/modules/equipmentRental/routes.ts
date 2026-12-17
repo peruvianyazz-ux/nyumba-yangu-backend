@@ -189,7 +189,7 @@ async function ensureRentalPolicySeeds(
             effective_from, effective_to, verification_status, active, notes,
             updated_by, created_at, updated_at
      FROM rental_policy_rules
-     WHERE business_id = ?
+     WHERE business_id = ? AND branch_id IN ('main', '*')
      ORDER BY effective_from DESC
      LIMIT 60`;
   const existing = await db
