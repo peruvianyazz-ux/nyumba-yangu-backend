@@ -217,12 +217,12 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
     .run(JSON.stringify(profile), 'biz_hlkf_a');
   const branchNow = new Date().toISOString();
   sqlite.prepare(`INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
-    VALUES (?, 'branch_b', ?, 'B', 'Branch B Home & Kitchen', 0, 1, ?, ?)\`)
+    VALUES (?, 'branch_b', ?, 'B', 'Branch B Home & Kitchen', 0, 1, ?, ?)`)
     .run('biz_hlkf_a', 'ent_biz_hlkf_a', branchNow, branchNow);
   for (const skuId of ['biz_hlkf_a_sku_pot24', 'biz_hlkf_a_sku_lid24', 'biz_hlkf_a_sku_mvule']) {
     sqlite.prepare(`INSERT INTO vendor_stock_levels (
       business_id, sku_id, branch_id, warehouse_id, qty, initial_qty, updated_at
-    ) VALUES (?, ?, 'branch_b', 'default', 20, 20, ?)\`)
+    ) VALUES (?, ?, 'branch_b', 'default', 20, 20, ?)`)
       .run('biz_hlkf_a', skuId, branchNow);
   }
 
