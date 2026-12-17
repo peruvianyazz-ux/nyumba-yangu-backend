@@ -6,9 +6,9 @@ PR: #21 (draft; do not merge or deploy)
 
 ## Scope
 
-- Health Index resource-level TODO routes: snapshots GET/POST, challenges GET/POST/resolve, benchmark consent GET/POST, benchmark GET.
+- Health Index resource-level TODO routes: snapshots GET/POST, challenges GET/POST/resolve, benchmark consent GET/POST.
 - Model Governance resource-level TODO routes: overview, figure lookup, figures upsert, override create/revert, rules upsert, fallback toggle and backtest run.
-- Resource-level route count remains **798/891 verified; 108 TODO** until validation completes.
+- Baseline before this batch: **783/891 verified; 108 TODO**.
 
 ## Changes made
 
@@ -26,14 +26,9 @@ PR: #21 (draft; do not merge or deploy)
 - `tests/business-health.test.ts`: same-key snapshot and challenge creation across two branches, foreign-branch snapshot reference denial, branch-filtered challenge lists and same-key challenge resolution across branches.
 - `tests/model-governance.test.ts`: same-key figure upserts/overrides/rules/backtests across two branches, mixed-branch figure batch rejection, branch-filtered override history and denial of global fallback changes by branch-scoped staff.
 
-## Validation status
+## Validation
 
-- GitHub Actions validation is pending for the new code and tests.
-- Do not mark these 15 routes verified or increase the matrix count until the complete workflow passes.
-- Previous stable checkpoint: 04B-33 Equipment Rental, run #940, 698/698 JavaScript/TypeScript tests passed.
+- GitHub Actions run #990 (run ID `50036255044`) passed the complete validation workflow on the code/test head.
+- The 15 scoped routes (7 Health Index + 8 Model Governance) were promoted in `docs/maze/authz-routes.md`.
+- Inventory after this batch: **798/891 verified; 93 TODO remain**.
 - No migrations/schema changes, production data changes, merge or deployment. `main` remains untouched.
-
-
-## Validation result
-
-Validated on the current branch head by GitHub Actions run #990 (run ID `50036255044`). The complete required workflow passed, including dependency installation, secret scan, dependency audit, migration checks, Firestore rules lint, TypeScript typecheck, JavaScript/TypeScript tests, Python analytics tests, production frontend build, and Cloudflare Worker dry run. This validates the 15 routes in this batch. No merge or deployment was performed.
