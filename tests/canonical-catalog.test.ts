@@ -343,6 +343,41 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   assert.equal(approveRes.json.status, 'APPROVED_LINKED');
   assert.equal(approveRes.json.preserved_original_description, 'Kirinyaga Golden Pishori Long Grain Select');
 
+  const canonicalItemsRead = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/items?q=Kirinyaga',
+    token: 'tok_seller_1',
+  });
+  assert.equal(canonicalItemsRead.status, 200);
+  assert.ok((canonicalItemsRead.json.items as Array<Record<string, unknown>>).some((item) => item.id === canonId));
+
+  const canonicalAliasesRead = await callApi(env, {
+    method: 'GET',
+    path: `/api/v2/canonical-catalog/aliases?canonical_id=${encodeURIComponent(canonId)}`,
+    token: 'tok_seller_1',
+  });
+  assert.equal(canonicalAliasesRead.status, 200);
+  assert.ok((canonicalAliasesRead.json.aliases as Array<Record<string, unknown>>).some((alias) => alias.canonical_id === canonId));
+
+  const canonicalSynonymsRead = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/synonyms',
+    token: 'tok_seller_1',
+  });
+  assert.equal(canonicalSynonymsRead.status, 200);
+  assert.ok((canonicalSynonymsRead.json.synonyms as Array<Record<string, unknown>>).some((synonym) => synonym.source_term === 'mchele'));
+
+  // Branch-limited owner sees only the assigned branch's moderation queue items.
+  const branchQueueRead = await callApi(env, {
+    method: 'GET',
+    path: '/api/v2/canonical-catalog/moderation-queue?status=ALL',
+    token: 'tok_seller_1',
+  });
+  assert.equal(branchQueueRead.status, 200);
+  const branchQueue = branchQueueRead.json.queue as Array<Record<string, unknown>>;
+  assert.ok(branchQueue.some((item) => item.id === 'queue_seller_branch_b'));
+  assert.ok(!branchQueue.some((item) => item.id === 'queue_seller_main'));
+
   // Verify the newly approved alias resolves automatically now
   const resolvedByApprovedAlias = await callApi(env, {
     method: 'GET',
@@ -491,6 +526,17 @@ test('Canonical Product Catalogue network: schema, aliases/synonyms, seller mapp
   sellerProfile.branch_ids = ['main', 'branch_b'];
   sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?')
     .run(JSON.stringify(sellerProfile), 'biz_seller_1');
+  const nowBranchQueue = new Date().toISOString();
+  sqlite.prepare(
+    `INSERT INTO canonical_moderation_queue (
+       id, business_id, branch_id, listing_type, seller_identifier_type,
+       seller_identifier, original_description, status, created_at, updated_at
+     ) VALUES
+       ('queue_seller_main', 'biz_seller_1', 'main', 'direct_vendor', 'SKU_CODE',
+        'MAIN-QUEUE-ITEM', 'Main branch queue item', 'PENDING', ?, ?),
+       ('queue_seller_branch_b', 'biz_seller_1', 'branch_b', 'direct_vendor', 'SKU_CODE',
+        'BRANCH-B-QUEUE-ITEM', 'Branch B queue item', 'PENDING', ?, ?)`
+  ).run(nowBranchQueue, nowBranchQueue, nowBranchQueue, nowBranchQueue);
   sqlite.prepare(
     `INSERT INTO role_assignments (
        id, business_id, subject_uid, subject_type, staff_id, role_id,
