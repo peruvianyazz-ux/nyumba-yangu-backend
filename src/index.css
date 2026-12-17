@@ -574,46 +574,7 @@ html[data-maze-theme="dark"] textarea {
 
 /* Owner UI constraint: consumer page entry points remain compact and functional.
    Remove full-bleed hero photography while retaining the section's controls/content. */
-@supports selector(div:has(> img)) {
-  #root :is(div, section).relative.overflow-hidden.rounded-3xl:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]),
-  #root :is(div, section).relative.rounded-3xl.overflow-hidden:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]),
-  #root :is(div, section).relative.rounded-3xl.overflow-hidden:has(> img[alt="Shopping trips, errands and planned household purchases"]),
-  #root :is(div, section).relative.rounded-3xl.overflow-hidden:has(> img[alt="Household spending summary and A4 statement overview"]),
-  #root :is(div, section).relative.overflow-hidden.rounded-2xl:has(> img[alt="Fresh grocery aisles and organized household shelves"]),
-  #root :is(div, section).relative.rounded-2xl.overflow-hidden:has(> img[alt="Maze Household Pantry & Budget workspace"]),
-  #root :is(div, section).relative.rounded-2xl.overflow-hidden:has(> img[alt="Maze Business POS and Inventory workspace"]) {
-    min-height: 0 !important;
-    border-radius: 10px !important;
-    box-shadow: none !important;
-    background: #111827 !important;
-    padding: 1rem !important;
-  }
 
-  #root :is(div, section).relative:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]) > img,
-  #root :is(div, section).relative:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]) > img,
-  #root :is(div, section).relative:has(> img[alt="Shopping trips, errands and planned household purchases"]) > img,
-  #root :is(div, section).relative:has(> img[alt="Household spending summary and A4 statement overview"]) > img,
-  #root :is(div, section).relative:has(> img[alt="Fresh grocery aisles and organized household shelves"]) > img,
-  #root :is(div, section).relative:has(> img[alt="Maze Household Pantry & Budget workspace"]) > img,
-  #root :is(div, section).relative:has(> img[alt="Maze Business POS and Inventory workspace"]) > img {
-    display: none !important;
-  }
-
-  #root :is(div, section).relative:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]) > .absolute,
-  #root :is(div, section).relative:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]) > .absolute,
-  #root :is(div, section).relative:has(> img[alt="Shopping trips, errands and planned household purchases"]) > .absolute,
-  #root :is(div, section).relative:has(> img[alt="Household spending summary and A4 statement overview"]) > .absolute,
-  #root :is(div, section).relative:has(> img[alt="Fresh grocery aisles and organized household shelves"]) > .absolute,
-  #root :is(div, section).relative:has(> img[alt="Maze Household Pantry & Budget workspace"]) > .absolute,
-  #root :is(div, section).relative:has(> img[alt="Maze Business POS and Inventory workspace"]) > .absolute {
-    display: none !important;
-  }
-
-  /* Public shop pages use their shop identity, not a large cover-image header. */
-  #root div[class~="rounded-[8px]"][class~="overflow-hidden"]:has(> div[class~="h-44"] > img[alt]) > div[class~="h-44"] {
-    display: none !important;
-  }
-}
 
 
 
@@ -624,33 +585,4 @@ html[data-maze-theme="dark"] .maze-ui-preferences-panel button[aria-pressed="tru
   color: #bfdbfe !important;
 }
 
-@supports selector(div:has(> img)) {
-  #root :is(div, section).relative:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]) :is(h1, h2, h3),
-  #root :is(div, section).relative:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]) :is(h1, h2, h3),
-  #root :is(div, section).relative:has(> img[alt="Shopping trips, errands and planned household purchases"]) :is(h1, h2, h3),
-  #root :is(div, section).relative:has(> img[alt="Household spending summary and A4 statement overview"]) :is(h1, h2, h3),
-  #root :is(div, section).relative:has(> img[alt="Fresh grocery aisles and organized household shelves"]) :is(h1, h2, h3),
-  #root :is(div, section).relative:has(> img[alt="Maze Household Pantry & Budget workspace"]) :is(h1, h2, h3),
-  #root :is(div, section).relative:has(> img[alt="Maze Business POS and Inventory workspace"]) :is(h1, h2, h3) {
-    font-size: clamp(1rem, 0.94rem + 0.3vw, 1.25rem) !important;
-    line-height: 1.3 !important;
-  }
 
-  #root :is(div, section).relative:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]) [class~="text-3xl"],
-  #root :is(div, section).relative:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]) [class~="text-3xl"],
-  #root :is(div, section).relative:has(> img[alt="Shopping trips, errands and planned household purchases"]) [class~="text-3xl"],
-  #root :is(div, section).relative:has(> img[alt="Household spending summary and A4 statement overview"]) [class~="text-3xl"],
-  #root :is(div, section).relative:has(> img[alt="Fresh grocery aisles and organized household shelves"]) [class~="text-3xl"],
-  #root :is(div, section).relative:has(> img[alt="Maze Household Pantry & Budget workspace"]) [class~="text-3xl"],
-  #root :is(div, section).relative:has(> img[alt="Maze Business POS and Inventory workspace"]) [class~="text-3xl"],
-  #root :is(div, section).relative:has(> img[alt="Organized East African home pantry with fresh produce and kitchen staples"]) [class~="text-4xl"],
-  #root :is(div, section).relative:has(> img[alt="Supermarket trolley with groceries, eggs, and household essentials"]) [class~="text-4xl"],
-  #root :is(div, section).relative:has(> img[alt="Shopping trips, errands and planned household purchases"]) [class~="text-4xl"],
-  #root :is(div, section).relative:has(> img[alt="Household spending summary and A4 statement overview"]) [class~="text-4xl"],
-  #root :is(div, section).relative:has(> img[alt="Fresh grocery aisles and organized household shelves"]) [class~="text-4xl"],
-  #root :is(div, section).relative:has(> img[alt="Maze Household Pantry & Budget workspace"]) [class~="text-4xl"],
-  #root :is(div, section).relative:has(> img[alt="Maze Business POS and Inventory workspace"]) [class~="text-4xl"] {
-    font-size: 1.2rem !important;
-    line-height: 1.3 !important;
-  }
-}

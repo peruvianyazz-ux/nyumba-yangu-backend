@@ -4,52 +4,38 @@ import path from 'node:path';
 import test from 'node:test';
 
 const root = process.cwd();
+const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('consumer page photography is kept out of hero/banner presentation', () => {
-  const css = fs.readFileSync(path.join(root, 'src/index.css'), 'utf8');
-  const placements = [
-    ['src/components/CalendarView.tsx', 'Organized East African home pantry with fresh produce and kitchen staples'],
-    ['src/components/CalendarView.tsx', 'Fresh grocery aisles and organized household shelves'],
-    ['src/components/PurchasesView.tsx', 'Supermarket trolley with groceries, eggs, and household essentials'],
-    ['src/components/PlannerView.tsx', 'Shopping trips, errands and planned household purchases'],
-    ['src/components/SummaryView.tsx', 'Household spending summary and A4 statement overview'],
-    ['src/components/DownloadsView.tsx', 'Maze Household Pantry & Budget workspace'],
-    ['src/components/DownloadsView.tsx', 'Maze Business POS and Inventory workspace'],
+test('Maze page headers stay compact and do not render hero/banner imagery', () => {
+  const sourceChecks = [
+    ['src/components/CalendarView.tsx', 'VISUAL_BANNERS.homePantry'],
+    ['src/components/CalendarView.tsx', 'CONSUMER_GALLERY_BANNERS.freshGroceryAisles'],
+    ['src/components/PurchasesView.tsx', 'CONSUMER_GALLERY_BANNERS.cartAisle'],
+    ['src/components/PlannerView.tsx', 'CONSUMER_GALLERY_BANNERS.luxuryShoppingBags'],
+    ['src/components/SummaryView.tsx', 'CONSUMER_GALLERY_BANNERS.boutiqueBags'],
+    ['src/components/DownloadsView.tsx', 'VISUAL_BANNERS.'],
   ] as const;
 
-  for (const [file, alt] of placements) {
-    const component = fs.readFileSync(path.join(root, file), 'utf8');
-    assert.ok(component.includes(`alt="${alt}"`), `${file} still identifies the expected image`);
-    assert.ok(css.includes(`[alt="${alt}"]`), `${alt} has an explicit compact-panel treatment`);
+  for (const [file, expression] of sourceChecks) {
+    assert.equal(read(file).includes(expression), false, `${file} must not render ${expression}`);
   }
 
-  const erp = fs.readFileSync(
-    path.join(root, 'src/components/BusinessErpPanel.tsx'),
-    'utf8'
-  );
-  assert.match(erp, /Compact storefront identity/);
-  assert.match(erp, /Existing cover-image data is preserved/);
-  assert.doesNotMatch(erp, /alt="Storefront banner preview"/);
+  const mall = read('src/components/MarketplaceMallView.tsx');
+  assert.equal(mall.includes('storeDetail.banner_image_url'), false, 'store covers are not rendered as page headers');
 
-  const mall = fs.readFileSync(
-    path.join(root, 'src/components/MarketplaceMallView.tsx'),
-    'utf8'
-  );
-  assert.match(mall, /storeDetail\.banner_image_url/);
-  assert.ok(css.includes('> div[class~="h-44"]'), 'shop cover image is not rendered as a page header');
+  const businessErp = read('src/components/BusinessErpPanel.tsx');
+  assert.equal(businessErp.includes('handleUploadStoreBanner'), false, 'store cover uploads are not offered');
+  assert.equal(businessErp.includes('banner_image_url:'), false, 'other storefront settings must not overwrite legacy cover data');
+  assert.match(businessErp, /Existing cover-image data is preserved/);
 
-  const adConsole = fs.readFileSync(
-    path.join(root, 'src/components/adMarketplace/AdMarketplaceConsole.tsx'),
-    'utf8'
-  );
-  assert.doesNotMatch(adConsole, /value: 'banner'|value: 'hero_banner'/);
-  assert.match(adConsole, /page banners are not offered/);
-
-  const sponsoredSlot = fs.readFileSync(
-    path.join(root, 'src/components/adMarketplace/SponsoredSlotStrip.tsx'),
-    'utf8'
-  );
+  const sponsoredSlot = read('src/components/adMarketplace/SponsoredSlotStrip.tsx');
   assert.match(sponsoredSlot, /slot === 'hero_banner' \|\| items\.length === 0/);
-  const design = fs.readFileSync(path.join(root, 'DESIGN.md'), 'utf8');
+  const adConsole = read('src/components/adMarketplace/AdMarketplaceConsole.tsx');
+  assert.doesNotMatch(adConsole, /value: 'banner'|value: 'hero_banner'/);
+
+  const css = read('src/index.css');
+  assert.doesNotMatch(css, /@supports selector\(div:has\(> img\)\)/);
+
+  const design = read('DESIGN.md');
   assert.match(design, /No hero banners/);
 });
