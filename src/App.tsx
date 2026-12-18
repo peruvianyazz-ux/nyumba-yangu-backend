@@ -1417,6 +1417,7 @@ export default function App() {
       >
         <MarketplaceMallView
           exploreContent={marketPricesContent}
+          onOpenChats={() => { closeMarketplaceMall(); setChatOpen(true); }}
           initialStoreSlug={mallRoute.storeSlug}
           defaultShopperName={session?.username || ''}
           defaultShopperPhone={session?.phone_number || ''}
