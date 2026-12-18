@@ -1095,10 +1095,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
       <FloatingNav
         ariaLabel="Storefront navigation"
-        barClassName={"px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-3 transition-[height] duration-200 motion-reduce:transition-none " + (headerCollapsed ? "h-12 sm:h-12" : "h-14 sm:h-16")}
+        barClassName={"w-full px-3 sm:px-5 lg:px-8 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(220px,auto)_minmax(0,1fr)_auto] items-center gap-x-2 sm:gap-x-3 transition-[height] duration-200 motion-reduce:transition-none " + (headerCollapsed ? "min-h-12 py-1" : "min-h-14 sm:min-h-16 py-1.5")}
       >
           {/* Left: Back (optional) + Marketplace Wordmark + Delivery Area Pill */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             {onBack && (
               <button
                 type="button"
@@ -1113,10 +1113,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <button
               type="button"
               onClick={exitStoreToMall}
-              className="inline-flex items-center gap-2 text-left shrink-0"
+              className="inline-flex min-w-0 shrink-0 items-center gap-2 text-left"
               aria-label="Maze Mall home"
             >
-              <img src="/icon.png" alt="Maze logo" className="h-9 w-9 shrink-0 rounded-xl border border-[#E5E5E7] object-contain dark:border-[#2C2C2E]" />
+              <img src="/icon.png" alt="Maze logo" className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 object-contain" />
               <span className="min-w-0">
                 <span className="block whitespace-nowrap text-sm font-extrabold tracking-tight text-[#141414] dark:text-white leading-tight">Maze Mall</span>
                 <span className="block whitespace-nowrap text-[10px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA] leading-tight">Shop smarter. Live better.</span>
@@ -1124,10 +1124,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             </button>
 
             {/* Location Selector Pill */}
-            <div className="relative min-w-0" ref={locationPickerRef}>
+            <div className="relative z-30 min-w-0" ref={locationPickerRef}>
               <button
                 type="button"
-                onClick={() => setLocationPickerOpen((o) => !o)}
+                onClick={() => { setStoresDropdownOpen(false); setBusinessTypeMenuOpen(false); setLocationPickerOpen((o) => !o); }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-[175px] sm:max-w-[215px]"
               >
                 <MapPin className="w-3.5 h-3.5 text-[#7A7A7E] dark:text-neutral-400 shrink-0" />
@@ -1223,7 +1223,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           </div>
 
           {/* Center: Desktop/Tablet Pill-Shaped Global Search Bar (>= 768px) */}
-          <div className="hidden md:flex flex-1 max-w-[480px] mx-2">
+          <div className="hidden md:flex min-w-0 w-full max-w-[560px] justify-self-center px-2">
             <SearchWidget
               variant="storefront"
               mode="inline"
@@ -1237,7 +1237,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               label="Search products, brands, stores"
               ariaLabel="Search products, brands, or stores"
               clearButtonLabel="Clear search"
-              className="w-full"
+              className="w-full min-w-0"
               trailingAction={
                 <button
                   type="button"
@@ -1251,7 +1251,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           </div>
 
           {/* Right: Search (mobile), Wishlist, Vouchers, Cart trigger, Account */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 md:col-start-3">
             <SearchWidget
               variant="storefront"
               mode="popover"
@@ -1269,7 +1269,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               label="Search"
               ariaLabel="Toggle search"
               clearButtonLabel="Clear search"
-              className="md:hidden"
+              className="md:hidden"\n              triggerClassName="!h-11 !min-h-11 !w-11 !min-w-11 !p-0 shrink-0"\n              expandedClassName="min-h-11"
               trailingAction={
                 <button
                   type="button"
@@ -1655,10 +1655,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 }}
               />
                 {/* VERIFIED STOREFRONTS DROPDOWN BUTTON (scales cleanly to 1,000+ shops) */}
-                <div className="relative" ref={storesDropdownRef}>
+                <div className="relative z-40" ref={storesDropdownRef}>
                   <button
                     type="button"
-                    onClick={() => setStoresDropdownOpen((o) => !o)}
+                    onClick={() => { setLocationPickerOpen(false); setBusinessTypeMenuOpen(false); setStoresDropdownOpen((o) => !o); }}
                     aria-expanded={storesDropdownOpen}
                     className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${
                       storesDropdownOpen
@@ -1679,7 +1679,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </button>
 
                   {storesDropdownOpen && (
-                    <div className="absolute left-0 mt-2 w-[min(92vw,420px)] rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-black/10 dark:border-neutral-800 p-4 z-40 space-y-3">
+                    <div className="absolute left-0 top-full z-[80] mt-2 w-[min(92vw,420px)] max-w-[calc(100vw-24px)] rounded-[20px] border border-[var(--maze-border)] bg-[var(--maze-surface)] p-4 shadow-xl space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <p className="text-xs font-bold text-[#141414] dark:text-white">
@@ -1779,12 +1779,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
 
                 {/* Business types stay tucked into an accessible pictorial disclosure. */}
-                <div className="relative" onKeyDown={(event) => { if (event.key === "Escape") { setBusinessTypeMenuOpen(false); businessTypeTriggerRef.current?.focus(); } }}>
-                  <button ref={businessTypeTriggerRef} type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} aria-controls="mall-business-types-panel" onClick={() => setBusinessTypeMenuOpen((open) => !open)} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-4 text-sm font-semibold text-[var(--maze-text)] transition-colors hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
+                <div className="relative z-40" onKeyDown={(event) => { if (event.key === "Escape") { setBusinessTypeMenuOpen(false); businessTypeTriggerRef.current?.focus(); } }}>
+                  <button ref={businessTypeTriggerRef} type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} aria-controls="mall-business-types-panel" onClick={() => { setLocationPickerOpen(false); setStoresDropdownOpen(false); setBusinessTypeMenuOpen((open) => !open); }} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-4 text-sm font-semibold text-[var(--maze-text)] transition-colors hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
                     <MoreHorizontal className="h-4 w-4" aria-hidden="true" /><span>More</span><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                   {businessTypeMenuOpen && (
-                    <div id="mall-business-types-panel" role="group" aria-label="Mall business types" className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
+                    <div id="mall-business-types-panel" role="group" aria-label="Mall business types" className="absolute right-0 top-full z-[90] mt-2 w-[min(92vw,560px)] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
                       <div className="mb-2 flex items-center justify-between gap-3 px-1">
                         <div className="min-w-0"><p className="text-sm font-bold text-[var(--maze-text)]">Browse business types</p><p className="text-xs text-[var(--maze-text-muted)]">Choose a category to filter the Mall.</p></div>
                         <button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" aria-hidden="true" /></button>
