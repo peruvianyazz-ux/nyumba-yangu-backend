@@ -1936,7 +1936,188 @@ export default function App() {
                 {[
                   { id: 'calendar' as MainTab, label: 'Calendar', icon: <CalendarDays className="w-4 h-4 shrink-0" /> },
                   { id: 'planner' as MainTab, label: 'Planner', icon: <ShoppingCart className="w-4 h-4 shrink-0" />, badge: basketTripCount },
-             {activeTab === 'prices' && mallExploreContent}
+                  { id: 'purchases' as MainTab, label: 'Purchases', icon: <Receipt className="w-4 h-4 shrink-0" /> },
+                  { id: 'finance' as MainTab, label: 'Finance', icon: <Wallet className="w-4 h-4 shrink-0" /> },
+                  { id: 'more' as MainTab, label: 'More', icon: <LayoutGrid className="w-4 h-4 shrink-0" /> },
+                ].map((item) => {
+                  const active =
+                    activeTab === item.id ||
+                    (item.id === 'more' && (activeTab === 'prices' || activeTab === 'summary'));
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectMainTab(item.id)}
+                      className={`relative flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 py-1.5 rounded-xl text-[10px] sm:text-xs font-semibold min-h-[42px] transition-colors ${
+                        active
+                          ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                          : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
+                      }`}
+                    >
+                      {item.icon}
+                      <span className="truncate max-w-full">{item.label}</span>
+                      {typeof item.badge === 'number' && item.badge > 0 && (
+                        <span
+                          className={`absolute top-1 right-1 sm:static px-1 rounded-full text-[9px] font-bold tabular-nums leading-tight ${
+                            active
+                              ? 'bg-[#15803D] text-white'
+                              : 'bg-[#FFE4E6] text-[#BE123C]'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+          </FloatingNav>
+
+          {/* Platform-Neutral Update Notice */}
+          {hasNewUpdate && (
+            <div className="bg-[#EFF6FF] border-b border-[#BFDBFE] px-4 py-2 text-xs text-[#0F172A]">
+              <div className="maze-container flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  New update ready (<strong>v{policies.latest_android_version}</strong>)
+                </span>
+                {isBuiltinReleasePortalUrl(policies.android_download_url) ? (
+                  <button
+                    type="button"
+                    onClick={openDownloads}
+                    className="font-semibold text-[#1D4ED8] hover:underline"
+                  >
+                    Download
+                  </button>
+                ) : (
+                  <a
+                    href={resolveLiveDownloadUrl(policies.android_download_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[#1D4ED8] hover:underline"
+                  >
+                    Download
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Main Content */}
+          <main className="maze-container px-3 sm:px-6 pt-5 flex-1">
+            {activeTab === 'calendar' && (
+              <CalendarView
+                data={cache.local}
+                username={session.username}
+                readOnly={false}
+                events={events}
+                vendorListings={cache.vendorListings}
+                marketPrices={cache.marketPrices}
+                token={session.token}
+                userUid={session.uid}
+                userAdmin={session.admin}
+                resetSignal={calendarResetSeq}
+                onEventsUpdated={setEvents}
+                onUpdateData={handleUpdateData}
+                onQuickAddShopping={(productName, brand, imageUrl) => {
+                  handleUpdateData((prev) => {
+                    const resolvedImageUrl = resolveProductThumbnailUrl({
+                      product: productName,
+                      brand,
+                      imageUrl,
+                      vendorListings: cacheRef.current.vendorListings,
+                      products: prev.products,
+                      marketPrices: cacheRef.current.marketPrices,
+                      purchases: prev.purchases,
+                    });
+                    return {
+                      ...prev,
+                      shopping_items: [
+                        ...prev.shopping_items,
+                        {
+                          id: makeId(),
+                          product: productName,
+                          ...(brand ? { brand } : {}),
+                          ...(resolvedImageUrl ? { image_url: resolvedImageUrl } : {}),
+                          qty: 1,
+                          unit: 'unit(s)',
+                          est_price: 0,
+                          trip_id: null,
+                          picked: false,
+                          by: session.username,
+                        },
+                      ],
+                    };
+                  });
+                  notify(`Added "${productName}" to Planner checklist`);
+                }}
+                onShareMarketPrice={handleShareMarketPrice}
+              />
+            )}
+
+            {activeTab === 'purchases' && (
+              <PurchasesView
+                data={cache.local}
+                username={session.username}
+                readOnly={false}
+                vendorListings={cache.vendorListings}
+                marketPrices={cache.marketPrices}
+                prefill={purchasePrefill}
+                onClearPrefill={() => setPurchasePrefill(null)}
+                onUpdateData={handleUpdateData}
+                onShareMarketPrice={handleShareMarketPrice}
+              />
+            )}
+
+            {activeTab === 'planner' && (
+              <PlannerView
+                data={cache.local}
+                username={session.username}
+                readOnly={false}
+                vendorListings={cache.vendorListings}
+                marketPrices={cache.marketPrices}
+                events={events}
+                token={session.token}
+                userUid={session.uid}
+                userAdmin={session.admin}
+                consumerLocation={consumerLocation}
+                onEventsUpdated={setEvents}
+                onMessageUser={handleOpenDirectChat}
+                onUpdateData={handleUpdateData}
+                onNotify={(msg) => notify(msg)}
+                onShareMarketPrice={handleShareMarketPrice}
+              />
+            )}
+
+            {activeTab === 'summary' && (
+              <SummaryView
+                data={cache.local}
+                username={session.username}
+                ads={cache.marketAds}
+                vendorListings={cache.vendorListings}
+                marketPrices={cache.marketPrices}
+                onMessageUser={handleOpenDirectChat}
+                onNotify={(msg) => notify(msg)}
+              />
+            )}
+
+            {activeTab === 'finance' && (
+              <React.Suspense
+                fallback={
+                  <div className="bg-white border border-slate-200 rounded-lg p-6 text-xs font-medium text-slate-600">
+                    Loading Personal Finance module...
+                  </div>
+                }
+              >
+                <PersonalFinanceConsole
+                  session={session}
+                  householdData={cache.local}
+                  onNotify={(msg) => notify(msg)}
+                />
+              </React.Suspense>
+            )}
+
+            {activeTab === 'prices' && mallExploreContent}
 
             {activeTab === 'more' && (
               <div className="space-y-4 sm:space-y-5">
