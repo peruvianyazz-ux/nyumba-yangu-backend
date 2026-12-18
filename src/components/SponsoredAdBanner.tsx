@@ -42,25 +42,25 @@ const ROW_BREAK_CARD_ACCENTS = [
     border: 'border-[#FED7AA] hover:border-[#E03A26]',
     headerBg: 'bg-[#FFF1E6]',
     badge: 'bg-[#E03A26] text-white',
-    cta: 'bg-[#E03A26] hover:bg-[#C82E1C] text-white',
+    cta: 'bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#C94F03] text-white',
   },
   {
     border: 'border-[#BAE6FD] hover:border-[#0284C7]',
     headerBg: 'bg-[#EFF6FF]',
     badge: 'bg-[#0284C7] text-white',
-    cta: 'bg-[#0284C7] hover:bg-[#0369A1] text-white',
+    cta: 'bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#C94F03] text-white',
   },
   {
     border: 'border-[#BBF7D0] hover:border-[#15803D]',
     headerBg: 'bg-[#F0FDF4]',
     badge: 'bg-[#15803D] text-white',
-    cta: 'bg-[#15803D] hover:bg-[#166534] text-white',
+    cta: 'bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#C94F03] text-white',
   },
   {
     border: 'border-[#FED7AA] hover:border-[#E85D04]',
     headerBg: 'bg-[#FFF7ED]',
     badge: 'bg-[#C94F03] text-white',
-    cta: 'bg-[#E85D04] hover:bg-[#C94F03] text-white',
+    cta: 'bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#C94F03] text-white',
   },
 ] as const;
 
@@ -88,9 +88,8 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
   if (liveAds.length === 0 && promoListings.length === 0) return null;
 
   const isGreen = accent === 'green';
-  const primaryBtnClass = isGreen
-    ? 'bg-[#0F5132] hover:bg-[#0B3D26] text-white'
-    : 'bg-[#E85D04] hover:bg-[#C94F03] text-white';
+  const primaryBtnClass =
+    'bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#C94F03] text-white';
   const accentTextClass = 'text-[#0F5132]';
   const selectedImg = selectedAd ? resolveRenderableMediaUrl(selectedAd.image_url) : null;
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
@@ -133,7 +132,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                     ) : <span className="text-[10px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]">{tier.label}</span>}
                   </div>
                 </div>
-                <button type="button" onClick={() => setSelectedAd(ad)} className="shrink-0 self-center rounded-[8px] bg-[#141414] px-2.5 py-2 text-[10px] font-semibold text-white transition-colors hover:bg-[#333333] dark:bg-white dark:text-black dark:hover:bg-neutral-200">View</button>
+                <button type="button" onClick={() => setSelectedAd(ad)} className="shrink-0 self-center rounded-[8px] bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] px-2.5 py-2 text-[10px] font-semibold text-white transition-colors hover:bg-[#C94F03]">View</button>
               </div>
             </div>
           </article>
