@@ -735,3 +735,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Darkened primary orange fills and text accents from `#E85D04` to `#C94F03` where white/surface text needs readable contrast; the selected action, quick-add, checkout, product-detail and Market Prices buttons retain the directional specular border.
 - `#C94F03` provides 4.56:1 contrast with white text; hover darkens to `#B84300`.
 - Preserved the warm orange art direction while meeting the consumer UI contrast requirement. Regression assertions updated; full CI pending.
+
+
+## UI Mall discovery filter wiring compatibility — batch 23 (2026-12-19)
+- Wired the reusable MallFilterBar, BusinessTypePickerModal, MallDealTiles and StorefrontSelect components into MarketplaceMallView.
+- Retained the existing listing/store data sources and filter state while replacing the inline business-type disclosure and native select controls with the shared accessible components.
+- No Worker routes, API contracts, database schema, migrations, payment flows or package-manager configuration changed in this batch.
+- Full CI, responsive browser QA and dark/light visual validation are required before merge.
