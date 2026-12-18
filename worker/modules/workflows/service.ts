@@ -730,7 +730,7 @@ export async function escalateDueWorkflowsD1(opts: {
   const stepRes = await opts.db.prepare(`SELECT * FROM workflow_steps WHERE ${stepClauses.join(' OR ')}`).bind(...stepBindings).all<WorkflowStepRecord>();
   const stepByKey = new Map((stepRes.results || []).map((row) => [JSON.stringify([row.business_id, row.workflow_id, row.step_no]), row]));
 
-  const writes: D1Statement[] = [];
+  const writeGroups: D1Statement[][] = [];
   const auditEvents: Array<{ instance: WorkflowInstanceRecord; approval: ApprovalRecord; transition: ReturnType<typeof computeStepEscalationTransition> }> = [];
   for (const inst of instances) {
     const approval = approvalByKey.get(JSON.stringify([inst.business_id, inst.current_approval_id]));
@@ -739,19 +739,21 @@ export async function escalateDueWorkflowsD1(opts: {
     const transition = computeStepEscalationTransition({ instance: inst, step, approval, nowIso });
     if (!transition.shouldEscalate) continue;
 
-    writes.push(
+    writeGroups.push([
       opts.db.prepare(`UPDATE approvals SET assigned_role = ?, assigned_uid = ?, escalation_level = ?, escalated_at = ?, escalation_due_at = ?, summary = CASE WHEN summary LIKE '[ESCALATED%' THEN summary ELSE '[ESCALATED L' || ? || '] ' || summary END, updated_at = ? WHERE business_id = ? AND id = ? AND status = 'PENDING'`)
         .bind(transition.nextAssignedRole, transition.nextAssignedUid, transition.nextEscalationLevel, nowIso, transition.nextEscalationDueAt, transition.nextEscalationLevel, nowIso, inst.business_id, approval.id),
       opts.db.prepare(`UPDATE workflow_instances SET escalated_count = escalated_count + 1, escalation_due_at = ?, updated_at = ? WHERE business_id = ? AND id = ? AND status = 'PENDING'`)
         .bind(transition.nextEscalationDueAt, nowIso, inst.business_id, inst.id),
       opts.db.prepare(`INSERT INTO workflow_step_events (id, business_id, instance_id, step_no, event_type, approval_id, actor_uid, actor_role, assigned_to_role, assigned_to_uid, note, created_at) VALUES (?, ?, ?, ?, 'ESCALATED', ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(nextId('wfe'), inst.business_id, inst.id, inst.current_step_no, approval.id, opts.actorUid, opts.actorRole ?? null, transition.nextAssignedRole, transition.nextAssignedUid, transition.reasonNote, nowIso)
-    );
+        .bind(nextId('wfe'), inst.business_id, inst.id, inst.current_step_no, approval.id, opts.actorUid, opts.actorRole ?? null, transition.nextAssignedRole, transition.nextAssignedUid, transition.reasonNote, nowIso),
+    ]);
     auditEvents.push({ instance: inst, approval, transition });
   }
 
-  // At most 25 instances × 3 statements = 75 statements, split by runBatches as needed.
-  if (writes.length) await runBatches(opts.db, writes);
+  // Keep each bounded batch below the shared 50-statement cap without splitting an instance's three writes.
+  for (let i = 0; i < writeGroups.length; i += 15) {
+    await runBatches(opts.db, writeGroups.slice(i, i + 15).flat());
+  }
   for (const { instance: inst, approval, transition } of auditEvents) {
     await appendAuditEventD1(opts.db, {
       businessId: inst.business_id, branchId: inst.branch_id, eventType: 'WORKFLOW_ESCALATED',
