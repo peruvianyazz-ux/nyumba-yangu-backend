@@ -714,3 +714,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall Market Prices primary actions — batch 17 (2026-12-18)
 - Finished the orange directional treatment on the Market Prices Basket action and active sub-tabs/deal controls. Green remains on verification/success indicators rather than primary navigation and actions.
+
+## UI Mall brand and event campaign source correction — batch 18 (2026-12-18)
+- The optional compact strip now combines the existing `featured_store_row` and `featured_event_slot` campaign placements. This lets admins publish both featured-brand and featured-event creatives through the existing campaign manager; it no longer relies on event campaigns alone.
+- Both slots are fetched through the existing placement API, combined and capped to the configured display limit. No new campaign types, database fields or migrations were introduced.
