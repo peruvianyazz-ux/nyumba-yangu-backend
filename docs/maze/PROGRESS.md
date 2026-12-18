@@ -680,3 +680,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## UI Mall offers source completeness — batch 7 (2026-12-18)
 - Promos & Offers now requests the full storefront catalog and filters paid/sponsored listings plus ordinary price/promo offers locally. This avoids the server's deal-only query excluding sponsored listings that do not also carry a discount.
 - Paid listings are day-shuffled and interleaved at a two-paid-to-one-organic-offer ratio. Product cards retain their own offer labels; paid placements remain explicitly marked as sponsored.
+
+## UI Mall visual-system alignment — batch 8 (2026-12-18)
+- Matched the repository's responsive storefront grid: 2 columns on narrow phones, then 3/4/5/6 columns at the established breakpoints. Promotion cadence uses the same active column count.
+- Product cards now use the documented white/dark surface and hairline border, with the existing neutral photo stage and 20px radius.
+- Flattened sponsored spotlight surfaces and removed purple accents to comply with Maze's no-decorative-gradient / no-purple guardrails while retaining distinct colored campaign headers and badges. Orange is used for the Mall's requested action treatment.
