@@ -630,3 +630,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added mobile (<768px) single-column layout with safe-area floating back/wishlist/share controls, 24px-radius gallery, brand + promo pill, title + `PriceTag`, verified storefront card, real-only variant swatches (48px, 2px ring), stock indicator, keyboard-operable Description/Specifications/Delivery & Returns accordions, and 35%/65% sticky bottom bar.
 - Added tablet/desktop (>=768px) max-w-[1200px] breadcrumb + 55/45 split with sticky 520px gallery and real-only thumbnail strip, plus `actionKind` adaptations (`bag`, `book`, `enquire`, `request`, weighed `kg`/litres).
 - Added `src/components/storefront/ProductDetailView.test.tsx` (6/6 passing).
+
+## Business mobile inventory — SKU card density (2026-12-18, in progress)
+- Added a mobile-only collapsed-by-default SKU detail state in `src/components/BusinessApp.tsx`; product identity, SKU, stock status, tax band, margin, barcode access and photo controls remain visible while the existing editable field grid and save action are revealed on demand.
+- Added an accessible expand/collapse control with an explicit label and `aria-expanded` / `aria-controls`; newly created SKU drafts automatically open their editor so the existing create-and-focus flow is preserved.
+- Tightened mobile card padding and vertical spacing. Desktop inventory table and its existing expansion behavior are unchanged.
+- Added `tests/ui-business-mobile-inventory.test.ts` for the collapsed default, accessible expansion, retained save action and new-SKU creation flow.
+- Validation: pending CI on this branch; no local lint, test, browser, or build result is claimed yet.
