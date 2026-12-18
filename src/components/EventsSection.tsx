@@ -724,7 +724,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] font-semibold text-[var(--maze-text)] hover:bg-slate-50"
+                  className="px-4 py-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
                 >
                   Cancel
                 </button>
@@ -788,7 +788,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                 <div
                   role="status"
                   aria-live="polite"
-                  className="rounded-xl bg-slate-50 border border-[var(--maze-border)] p-3 flex items-center justify-between"
+                  className="rounded-xl bg-[var(--maze-surface-muted)] border border-[var(--maze-border)] p-3 flex items-center justify-between"
                 >
                   <span className="text-[var(--maze-text-muted)] font-medium">Capacity / Slots Left</span>
                   <span className="font-bold text-[var(--maze-text)] tabular-nums">
@@ -805,7 +805,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                       type="button"
                       onClick={() => stepSold(-1)}
                       aria-label="Subtract 1 ticket"
-                      className="min-w-[44px] min-h-[44px] rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] hover:bg-slate-50 font-bold text-[var(--maze-text)]"
+                      className="min-w-[44px] min-h-[44px] rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] hover:bg-[var(--maze-surface-muted)] font-bold text-[var(--maze-text)]"
                     >
                       −1
                     </button>
