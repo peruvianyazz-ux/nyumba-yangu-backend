@@ -11039,9 +11039,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   : 'border-slate-200 bg-white'
                               }`}
                             >
-                              {/* Top Row: Thumbnail (+ HD Photo Upload if supported) + Name & Status */}
+                              {/* Mobile SKU header: image left, name centre, generous disclosure control right */}
                               <div className="flex items-start gap-3">
-                                <div className="flex flex-col items-center gap-1 shrink-0">
+                                <div className="flex w-[104px] shrink-0 flex-col items-center gap-2">
                                   <ProductThumbnail
                                     title={row.name || 'SKU item'}
                                     department={row.category}
@@ -11049,12 +11049,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     size="card"
                                   />
                                   {vertical.allowPhotoUpload && (
-                                    <div className="flex flex-wrap items-center gap-1">
+                                    <div className="flex w-full flex-wrap items-center justify-center gap-1.5">
                                       <label
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-700 cursor-pointer hover:bg-slate-50"
+                                        className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-[10px] font-semibold text-[var(--maze-text)] cursor-pointer hover:bg-[var(--maze-surface-muted)]"
                                         title="Upload HD product photo (auto-compressed)"
                                       >
-                                        <Upload className="w-3 h-3" />
+                                        <Upload className="h-3.5 w-3.5" />
                                         <span>{row.image_url ? 'Swap' : 'Upload'}</span>
                                         <input
                                           type="file"
@@ -11069,168 +11069,115 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       </label>
                                       <button
                                         type="button"
-                                        onClick={() =>
-                                          setPhotoCameraState({
-                                            open: true,
-                                            target: 'sku',
-                                            rowId: row.id,
-                                          })
-                                        }
+                                        onClick={() => setPhotoCameraState({ open: true, target: 'sku', rowId: row.id })}
                                         title="Take product photo with camera"
                                         aria-label="Take product photo"
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                                        className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-[10px] font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
                                       >
-                                        <Camera className="w-3 h-3 text-[#0F5132]" />
+                                        <Camera className="h-3.5 w-3.5 text-[#0F5132]" />
                                         <span>Take</span>
                                       </button>
                                       {row.image_url && (
                                         <button
                                           type="button"
-                                          onClick={() =>
-                                            setSkuDrafts((prev) =>
-                                              prev.map((d) =>
-                                                d.id === row.id ? { ...d, image_url: '' } : d
-                                              )
-                                            )
-                                          }
+                                          onClick={() => setSkuDrafts((prev) => prev.map((d) => d.id === row.id ? { ...d, image_url: '' } : d))}
                                           title="Revert to native thumbnail"
                                           aria-label="Remove product photo"
-                                          className="p-0.5 rounded border border-slate-300 bg-white text-slate-500 hover:text-[#D92B2B]"
+                                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text-muted)] hover:text-[#D92B2B]"
                                         >
-                                          <X className="w-3 h-3" />
+                                          <X className="h-3.5 w-3.5" />
                                         </button>
                                       )}
                                     </div>
                                   )}
                                 </div>
-                                <div className="min-w-0 flex-1 space-y-1">
-                                  <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-2">
+                                  <div className="flex min-w-0 items-start gap-2">
                                     <input
                                       type="text"
                                       value={row.name}
                                       placeholder={vertical.fields.namePlaceholder}
-                                      onChange={(e) =>
-                                        setSkuDrafts((prev) =>
-                                          prev.map((d) =>
-                                            d.id === row.id ? { ...d, name: e.target.value } : d
-                                          )
-                                        )
-                                      }
-                                      className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900"
+                                      onChange={(e) => setSkuDrafts((prev) => prev.map((d) => d.id === row.id ? { ...d, name: e.target.value } : d))}
+                                      className="h-11 min-w-0 flex-1 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-sm font-bold text-[var(--maze-text)] placeholder:text-[var(--maze-text-muted)]"
                                     />
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        if (!row.isNew) {
-                                          setDeletedSkuIds((prev) => [...prev, row.id]);
-                                        }
-                                        setSkuDrafts((prev) => prev.filter((d) => d.id !== row.id));
-                                      }}
-                                      aria-label={`Delete ${row.name || row.sku_code}`}
-                                      className="p-2 text-slate-400 hover:text-[#D92B2B] shrink-0"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setExpandedMobileSkuIds((prev) => ({
-                                          ...prev,
-                                          [row.id]: !prev[row.id],
-                                        }))
-                                      }
+                                      onClick={() => setExpandedMobileSkuIds((prev) => ({ ...prev, [row.id]: !prev[row.id] }))}
                                       aria-expanded={Boolean(expandedMobileSkuIds[row.id])}
                                       aria-controls={`sku-mobile-details-${row.id}`}
                                       aria-label={expandedMobileSkuIds[row.id] ? "Hide SKU details" : "Show SKU details"}
-                                      className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                      className="maze-oled-button inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl"
                                     >
-                                      {expandedMobileSkuIds[row.id] ? (
-                                        <ChevronUp className="h-4 w-4" />
-                                      ) : (
-                                        <ChevronDown className="h-4 w-4" />
-                                      )}
+                                      {expandedMobileSkuIds[row.id] ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
                                     </button>
                                   </div>
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <label className="inline-flex min-h-9 items-center gap-2 text-xs font-semibold text-[var(--maze-text)] cursor-pointer">
                                       <input
                                         type="checkbox"
                                         checked={selectedSkuIds.includes(row.id)}
-                                        onChange={(e) =>
-                                          setSelectedSkuIds((prev) =>
-                                            e.target.checked
-                                              ? Array.from(new Set([...prev, row.id]))
-                                              : prev.filter((id) => id !== row.id)
-                                          )
-                                        }
-                                        className="rounded border-slate-300"
+                                        onChange={(e) => setSelectedSkuIds((prev) => e.target.checked ? Array.from(new Set([...prev, row.id])) : prev.filter((id) => id !== row.id))}
+                                        className="h-4 w-4 rounded border-slate-300"
                                       />
                                       Select
                                     </label>
-                                    <span className="font-mono text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
+                                    <span className="rounded-lg bg-[var(--maze-surface-muted)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--maze-text)] tabular-nums">
                                       {row.sku_code || vertical.fields.codePlaceholder}
                                     </span>
-                                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}`}>
-                                      {badge.label}
-                                    </span>
-                                    {(() => {
-                                      const taxInfo = getEffectiveTaxDetailsForSku(
-                                        {
-                                          category: row.category,
-                                          tax_ty_cd: row.tax_ty_cd,
-                                          tax_override: row.tax_override,
-                                        },
-                                        etimsConfig,
-                                        todayIsoDate()
-                                      );
-                                      return (
-                                        <span
-                                          title={taxInfo.ruleLabel}
-                                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
-                                            taxInfo.source === 'sku_override'
-                                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                          }`}
-                                        >
-                                          Band {taxInfo.taxTyCd} ·{' '}
-                                          {taxInfo.source === 'sku_override' ? 'Override' : 'Inherited'}
-                                        </span>
-                                      );
-                                    })()}
-                                    <span
-                                      className={`text-[11px] font-bold tabular-nums ${
-                                        liveMargin >= 15
-                                          ? 'text-[#2EAB48]'
-                                          : liveMargin > 0
-                                          ? 'text-slate-700'
-                                          : 'text-[#D92B2B]'
-                                      }`}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (!row.isNew) setDeletedSkuIds((prev) => [...prev, row.id]);
+                                        setSkuDrafts((prev) => prev.filter((d) => d.id !== row.id));
+                                      }}
+                                      aria-label={`Delete ${row.name || row.sku_code}`}
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--maze-border)] text-[var(--maze-text-muted)] hover:text-[#D92B2B]"
                                     >
-                                      {liveMargin.toFixed(1)}% margin
-                                    </span>
-                                    {(vertical.fields.showBarcode || showRowBarcodes) && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setBarcodeScannerState({
-                                            open: true,
-                                            target: 'inventory_row',
-                                            rowId: row.id,
-                                          })
-                                        }
-                                        style={{
-                                          background: vertical.theme.tintBgCss,
-                                          borderColor: vertical.theme.tintBorderCss,
-                                          color: vertical.theme.tintTextHex,
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold"
-                                      >
-                                        <ScanBarcode className="w-3 h-3" />
-                                        {row.barcode ? row.barcode : 'Scan Barcode'}
-                                      </button>
-                                    )}
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
                                   </div>
                                 </div>
+                              </div>
+                              {/* Status, tax and margin badges align to the card edge rather than indenting under the name field. */}
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${badgeClass}`}>
+                                  {badge.label}
+                                </span>
+                                {(() => {
+                                  const taxInfo = getEffectiveTaxDetailsForSku(
+                                    { category: row.category, tax_ty_cd: row.tax_ty_cd, tax_override: row.tax_override },
+                                    etimsConfig,
+                                    todayIsoDate()
+                                  );
+                                  return (
+                                    <span
+                                      title={taxInfo.ruleLabel}
+                                      className={`rounded-lg border px-2.5 py-1 text-[10px] font-semibold ${
+                                        taxInfo.source === 'sku_override'
+                                          ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
+                                          : 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                                      }`}
+                                    >
+                                      Band {taxInfo.taxTyCd} · {taxInfo.source === 'sku_override' ? 'Override' : 'Inherited'}
+                                    </span>
+                                  );
+                                })()}
+                                <span className={`text-[11px] font-bold tabular-nums ${
+                                  liveMargin >= 15 ? 'text-[#2EAB48] dark:text-[#86EFAC]' : liveMargin > 0 ? 'text-[var(--maze-text)]' : 'text-[#D92B2B] dark:text-[#FDA4AF]'
+                                }`}>
+                                  {liveMargin.toFixed(1)}% margin
+                                </span>
+                                {(vertical.fields.showBarcode || showRowBarcodes) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setBarcodeScannerState({ open: true, target: 'inventory_row', rowId: row.id })}
+                                    style={{ background: vertical.theme.tintBgCss, borderColor: vertical.theme.tintBorderCss, color: vertical.theme.tintTextHex }}
+                                    className="inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-[11px] font-semibold"
+                                  >
+                                    <ScanBarcode className="h-4 w-4" />
+                                    {row.barcode ? row.barcode : 'Scan Barcode'}
+                                  </button>
+                                )}
                               </div>
 
                               {expandedMobileSkuIds[row.id] && (
