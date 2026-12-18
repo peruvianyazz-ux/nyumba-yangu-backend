@@ -1972,6 +1972,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                               {showBrandBanner && rowIdx === brandBannerRowIndex && (
                                 <SponsoredSlotStrip
                                   slot="featured_event_slot"
+                                  additionalSlots={['featured_store_row']}
                                   surface="maze_mall_brand_events"
                                   heading="Featured Brands & Events"
                                   compact
