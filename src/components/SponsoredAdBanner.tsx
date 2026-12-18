@@ -39,26 +39,8 @@ interface SponsoredAdBannerProps {
 
 const ROW_BREAK_CARD_ACCENTS = [
   {
-    border: 'border-[#FED7AA] hover:border-[#E03A26]',
-    headerBg: 'bg-[#FFF1E6]',
-    badge: 'bg-[#E03A26] text-white',
-    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
-  },
-  {
-    border: 'border-[#BAE6FD] hover:border-[#0284C7]',
-    headerBg: 'bg-[#EFF6FF]',
-    badge: 'bg-[#0284C7] text-white',
-    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
-  },
-  {
-    border: 'border-[#BBF7D0] hover:border-[#15803D]',
-    headerBg: 'bg-[#F0FDF4]',
-    badge: 'bg-[#15803D] text-white',
-    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
-  },
-  {
-    border: 'border-[#FED7AA] hover:border-[#C94F03]',
-    headerBg: 'bg-[#FFF7ED]',
+    border: 'border-[#FED7AA] hover:border-[#C94F03] dark:border-[#7C2D12] dark:hover:border-[#FDBA74]',
+    headerBg: 'bg-[#FFF1E6] dark:bg-[#3A1D0B]',
     badge: 'bg-[#C94F03] text-white',
     cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
   },
@@ -89,7 +71,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
 
   const primaryBtnClass =
     'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white';
-  const accentTextClass = 'text-[#0F5132]';
+  const accentTextClass = 'text-[#C94F03] dark:text-[#FDBA74]';
   const selectedImg = selectedAd ? resolveRenderableMediaUrl(selectedAd.image_url) : null;
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
 
@@ -102,7 +84,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
         return (
           <article
             key={ad.id}
-            className="flex min-w-[260px] max-w-[340px] flex-1 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-white dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
+            className="flex min-w-[260px] max-w-[340px] flex-1 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-[var(--maze-surface)] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
           >
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="flex items-center justify-between gap-2 bg-[#FFF1E6] px-2.5 py-1.5 dark:bg-[#3A1D0B]">
@@ -178,7 +160,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
     <section className="space-y-2.5" aria-label={heading || 'Featured store promotions'}>
       {heading && variant !== 'row_break' && (
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-[#0F172A]">{heading}</h3>
+          <h3 className="text-sm font-bold text-[var(--maze-text)]">{heading}</h3>
           <span className="text-[11px] text-[#64748B]">Tap an offer for full details</span>
         </div>
       )}
@@ -186,18 +168,18 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
       {variant === 'compact_row' ? (
         compactRowMarkup
       ) : variant === 'row_break' ? (
-        <div className="rounded-2xl border border-[#E5E7EB] bg-[#FFFFFF] dark:bg-[#0A0A0A] p-3 sm:p-4 shadow-xs space-y-3">
+        <div className="rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] p-3 sm:p-4 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E03A26] text-white text-[11px] font-bold tracking-tight shrink-0">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#C94F03] text-white text-[11px] font-bold tracking-tight shrink-0">
                 <Sparkles className="w-3 h-3" />
                 Promotions Spotlight
               </span>
-              <span className="text-xs sm:text-sm font-bold text-[#111827] truncate">
+              <span className="text-xs sm:text-sm font-bold text-[var(--maze-text)] truncate">
                 {heading || 'Featured Store Offers & Weekly Savings'}
               </span>
             </div>
-            <span className="text-[11px] font-medium text-[#6B7280] tabular-nums">
+            <span className="text-[11px] font-medium text-[var(--maze-text-muted)] tabular-nums">
               {combinedRowBreakCards.length} curated offer{combinedRowBreakCards.length === 1 ? '' : 's'}
             </span>
           </div>
@@ -213,10 +195,10 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                 return (
                   <article
                     key={entry.key}
-                    className={`bg-white rounded-xl border ${cardTheme.border} overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-all`}
+                    className={`bg-[var(--maze-surface)] text-[var(--maze-text)] rounded-xl border ${cardTheme.border} overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-all`}
                   >
                     <div>
-                      <div className={`px-3 py-2 border-b border-black/5 flex items-center justify-between gap-2 ${cardTheme.headerBg}`}>
+                      <div className={`px-3 py-2 border-b border-[var(--maze-border)] flex items-center justify-between gap-2 ${cardTheme.headerBg}`}>
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9.5px] font-bold uppercase tracking-wider shrink-0">
                             Sponsored
@@ -225,37 +207,37 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                             {ad.promo_badge || (sav.hasDiscount ? `${sav.discountPct}% OFF` : tier.label)}
                           </span>
                         </div>
-                        <span className="text-[11px] font-medium text-[#4B5563] truncate">
+                        <span className="text-[11px] font-medium text-[var(--maze-text-muted)] truncate">
                           {locationText || 'Kenya Storefront'}
                         </span>
                       </div>
 
                       <div className="p-3 flex gap-3 items-start">
-                        <div className="w-20 h-20 rounded-xl overflow-hidden border border-[#E5E7EB] bg-white shrink-0">
+                        <div className="w-20 h-20 rounded-xl overflow-hidden border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] shrink-0">
                           <ProductStudioImage
                             title={`${ad.title} ${ad.description}`}
                             department={ad.department}
                             imageUrl={ad.image_url}
-                            className="w-full h-full p-1 bg-white"
+                            className="w-full h-full p-1 bg-[var(--maze-surface)]"
                           />
                         </div>
                         <div className="min-w-0 flex-1 space-y-1">
-                          <h4 className="text-xs sm:text-sm font-bold text-[#111827] leading-snug line-clamp-2">
+                          <h4 className="text-xs sm:text-sm font-bold text-[var(--maze-text)] leading-snug line-clamp-2">
                             {ad.title}
                           </h4>
-                          <p className="text-[11px] text-[#4B5563] leading-relaxed line-clamp-2">
+                          <p className="text-[11px] text-[var(--maze-text-muted)] leading-relaxed line-clamp-2">
                             {ad.description}
                           </p>
                           {(ad.offer_policy || ad.payment_method) && (
                             <div className="flex flex-wrap items-center gap-1 pt-0.5">
                               {ad.offer_policy && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F3F4F6] text-[10px] font-medium text-[#374151] line-clamp-1 max-w-full">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--maze-surface-muted)] text-[10px] font-medium text-[var(--maze-text)] line-clamp-1 max-w-full">
                                   <ShieldCheck className="w-2.5 h-2.5 text-[#15803D] shrink-0" />
                                   <span className="truncate">{ad.offer_policy}</span>
                                 </span>
                               )}
                               {ad.payment_method && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F3F4F6] text-[10px] font-medium text-[#374151]">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--maze-surface-muted)] text-[10px] font-medium text-[var(--maze-text)]">
                                   <CreditCard className="w-2.5 h-2.5 text-[#4B5563] shrink-0" />
                                   {ad.payment_method}
                                 </span>
@@ -266,20 +248,20 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                       </div>
                     </div>
 
-                    <div className="px-3 py-2.5 border-t border-gray-100 bg-[#FAFAFA] flex items-center justify-between gap-2">
+                    <div className="px-3 py-2.5 border-t border-[var(--maze-border)] bg-[var(--maze-surface-muted)] flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         {sav.hasPromo ? (
                           <div className="flex items-baseline gap-1.5 flex-wrap tabular-nums">
-                            <span className="text-sm sm:text-base font-bold text-[#111827]">
+                            <span className="text-sm sm:text-base font-bold text-[var(--maze-text)]">
                               {formatKes(sav.current)}
                             </span>
                             {sav.hasDiscount && (
-                              <span className="text-[11px] text-gray-400 line-through">
+                              <span className="text-[11px] text-[var(--maze-text-muted)] line-through">
                                 {formatKes(sav.original)}
                               </span>
                             )}
                             {sav.hasDiscount && (
-                              <span className="text-[10px] font-bold text-[#15803D] bg-[#DCFCE7] px-1.5 py-0.5 rounded">
+                              <span className="text-[10px] font-bold text-[#166534] bg-[#DCFCE7] dark:text-[#BBF7D0] dark:bg-[#14532D] px-1.5 py-0.5 rounded">
                                 Save {formatKes(sav.savedAmount)}
                               </span>
                             )}
@@ -291,8 +273,8 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                           </div>
                         )}
                         {sav.hasPromo && (
-                          <p className="text-[10.5px] text-gray-500 truncate flex items-center gap-1 mt-0.5">
-                            <Store className="w-3 h-3 text-gray-400 shrink-0" />
+                          <p className="text-[10.5px] text-[var(--maze-text-muted)] truncate flex items-center gap-1 mt-0.5">
+                            <Store className="w-3 h-3 text-[var(--maze-text-muted)] shrink-0" />
                             <span className="truncate">{ad.shop_name || ad.sponsor}</span>
                           </p>
                         )}
@@ -314,7 +296,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                               )
                             }
                             aria-label={`Message ${ad.shop_name || ad.sponsor}`}
-                            className="p-1.5 rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+                            className="p-1.5 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
                           </button>
@@ -348,10 +330,10 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
               return (
                 <article
                   key={entry.key}
-                  className={`bg-white rounded-xl border ${cardTheme.border} overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-all`}
+                  className={`bg-[var(--maze-surface)] text-[var(--maze-text)] rounded-xl border ${cardTheme.border} overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-all`}
                 >
                   <div>
-                    <div className={`px-3 py-2 border-b border-black/5 flex items-center justify-between gap-2 ${cardTheme.headerBg}`}>
+                    <div className={`px-3 py-2 border-b border-[var(--maze-border)] flex items-center justify-between gap-2 ${cardTheme.headerBg}`}>
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9.5px] font-bold uppercase tracking-wider shrink-0">
                           Sponsored
@@ -360,7 +342,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                           {listing.promo_label?.trim() || (discountPct > 0 ? `${discountPct}% OFF DEAL` : 'Hot Promo')}
                         </span>
                       </div>
-                      <span className="text-[11px] font-medium text-[#4B5563] truncate">
+                      <span className="text-[11px] font-medium text-[var(--maze-text-muted)] truncate">
                         {[listing.town, listing.county].filter(Boolean).join(', ')}
                       </span>
                     </div>
@@ -369,13 +351,13 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                       <button
                         type="button"
                         onClick={() => onSelectPromoListing?.(listing)}
-                        className="w-20 h-20 rounded-xl overflow-hidden border border-[#E5E7EB] bg-white shrink-0 focus:outline-none"
+                        className="w-20 h-20 rounded-xl overflow-hidden border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] shrink-0 focus:outline-none"
                       >
                         <ProductStudioImage
                           title={listing.product}
                           department={listing.business_type || listing.category}
                           imageUrl={listing.image_url}
-                          className="w-full h-full p-1 bg-white"
+                          className="w-full h-full p-1 bg-[var(--maze-surface)]"
                         />
                       </button>
                       <div className="min-w-0 flex-1 space-y-1">
@@ -384,12 +366,12 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                           onClick={() => onSelectPromoListing?.(listing)}
                           className="text-left focus:outline-none"
                         >
-                          <h4 className="text-xs sm:text-sm font-bold text-[#111827] leading-snug line-clamp-2 hover:text-[#E03A26] transition-colors">
+                          <h4 className="text-xs sm:text-sm font-bold text-[var(--maze-text)] leading-snug line-clamp-2 hover:text-[#E03A26] transition-colors">
                             {listing.product}
                             {listing.brand ? ` · ${listing.brand}` : ''}
                           </h4>
                         </button>
-                        <p className="text-[11px] text-[#4B5563] leading-relaxed line-clamp-2">
+                        <p className="text-[11px] text-[var(--maze-text-muted)] leading-relaxed line-clamp-2">
                           {listing.specs ||
                             `${listing.business_type || listing.category || 'Verified store'} offer · ${listing.exact_location || listing.town}`}
                         </p>
@@ -410,25 +392,25 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                     </div>
                   </div>
 
-                  <div className="px-3 py-2.5 border-t border-gray-100 bg-[#FAFAFA] flex items-center justify-between gap-2">
+                  <div className="px-3 py-2.5 border-t border-[var(--maze-border)] bg-[var(--maze-surface-muted)] flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-baseline gap-1.5 flex-wrap tabular-nums">
-                        <span className="text-sm sm:text-base font-bold text-[#111827]">
+                        <span className="text-sm sm:text-base font-bold text-[var(--maze-text)]">
                           {formatKes(sav.hasPromo ? sav.current : regularPrice)}
                         </span>
                         {sav.hasDiscount && (
-                          <span className="text-[11px] text-gray-400 line-through">
+                          <span className="text-[11px] text-[var(--maze-text-muted)] line-through">
                             {formatKes(sav.original)}
                           </span>
                         )}
                         {sav.hasDiscount && (
-                          <span className="text-[10px] font-bold text-[#15803D] bg-[#DCFCE7] px-1.5 py-0.5 rounded">
+                          <span className="text-[10px] font-bold text-[#166534] bg-[#DCFCE7] dark:text-[#BBF7D0] dark:bg-[#14532D] px-1.5 py-0.5 rounded">
                             -{discountPct}%
                           </span>
                         )}
                       </div>
-                      <p className="text-[10.5px] text-gray-500 truncate flex items-center gap-1 mt-0.5">
-                        <Store className="w-3 h-3 text-gray-400 shrink-0" />
+                      <p className="text-[10.5px] text-[var(--maze-text-muted)] truncate flex items-center gap-1 mt-0.5">
+                        <Store className="w-3 h-3 text-[var(--maze-text-muted)] shrink-0" />
                         <span className="truncate">{listing.shop_name}</span>
                       </p>
                     </div>
@@ -511,7 +493,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                         </>
                       )}
                     </div>
-                    <p className="mt-0.5 text-sm font-bold text-[#0F172A] truncate">{ad.title}</p>
+                    <p className="mt-0.5 text-sm font-bold text-[var(--maze-text)] truncate">{ad.title}</p>
                     {(() => {
                       const sav = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
                       if (!sav.hasPromo) return null;

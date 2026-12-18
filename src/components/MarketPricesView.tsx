@@ -1,18 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Bell,
   Bus,
   Calculator,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CheckSquare,
   CreditCard,
+  CalendarDays,
   ExternalLink,
   Flag,
   Lock,
   MapPin,
+  MoreHorizontal,
   Megaphone,
   MessageCircle,
   Navigation,
@@ -92,6 +95,7 @@ import { getProductVisual } from '../lib/productVisuals.ts';
 import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { CategoryPickerButton } from './CategoryPickerButton.tsx';
+import { BusinessCategoryIllustration } from './ui/BusinessCategoryIllustration.tsx';
 import { EventsSection } from './EventsSection.tsx';
 import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
@@ -242,6 +246,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onDeleteAd,
 }) => {
   const [subTab, setSubTab] = useState<MarketSubTab>('vendors');
+  const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
+  const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [search, setSearch] = useState('');
   const [department, setDepartment] = useState<MarketplaceDepartment>('All');
   const [crowdOnly, setCrowdOnly] = useState(false);
@@ -350,6 +356,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       .then((res) => setUnreadAlertsCount(res.unread_count || 0))
       .catch(() => undefined);
   }, [token]);
+
+  useEffect(() => {
+    if (subTab !== 'market' && subTab !== 'promotions') return;
+    const targetId = subTab === 'promotions' ? 'market-prices-promotions' : 'market-prices-market';
+    document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [subTab]);
 
   const effectiveCatalogCounty =
     countyFilter !== 'All'
@@ -1647,18 +1659,39 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 overflow-x-clip min-w-0">
+
+    <div id="market-prices-main" className="space-y-4 sm:space-y-5 overflow-x-clip min-w-0">
+      <section aria-label="Explore Maze Mall" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <button type="button" onClick={() => setSubTab('market')} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><ShoppingCart className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Market Prices</span></button>
+        <button type="button" onClick={() => document.getElementById('market-prices-events')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><CalendarDays className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Events</span></button>
+        <button type="button" onClick={() => { setDepartment('Food'); setSubTab('market'); }} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><Store className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Food</span></button>
+        <div className="relative" onKeyDown={(event) => { if (event.key === "Escape") { setBusinessTypeMenuOpen(false); businessTypeTriggerRef.current?.focus(); } }}>
+          <button ref={businessTypeTriggerRef} type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} aria-controls="market-prices-business-types-panel" onClick={() => setBusinessTypeMenuOpen((open) => !open)} className="flex min-h-12 w-full items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><MoreHorizontal className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span>More</span></button>
+          {businessTypeMenuOpen && <div id="market-prices-business-types-panel" role="group" aria-label="Market Prices business types" className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
+            <div className="mb-2 flex items-center justify-between"><p className="text-sm font-bold text-[var(--maze-text)]">Choose a business type</p><button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-11 w-11 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" /></button></div>
+            <div className="grid max-h-[min(60vh,440px)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
+              {BUSINESS_VERTICALS.map((vertical) => <button key={vertical.id} type="button" aria-pressed={department === vertical.id} onClick={() => { setDepartment(vertical.id as MarketplaceDepartment); setSubTab("market"); setBusinessTypeMenuOpen(false); }} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--maze-border)] p-2 text-left hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><BusinessCategoryIllustration verticalId={vertical.id} size="sm" /><span className="min-w-0 text-xs font-semibold leading-tight text-[var(--maze-text)] line-clamp-2">{vertical.shortLabel}</span></button>)}
+            </div>
+          </div>}
+        </div>
+        <button type="button" onClick={() => setSubTab('promotions')} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><Tag className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Promos &amp; Offers</span></button>
+      </section>
+      <button type="button" onClick={() => setSubTab('promotions')} className="group relative flex min-h-[104px] w-full items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#21170F] p-4 text-left text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[120px]">
+        <img src={BUSINESS_VERTICALS.find((vertical) => /fashion|clothes/i.test(vertical.id + ' ' + vertical.shortLabel))?.heroImage || BUSINESS_VERTICALS[0]?.heroImage} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
+        <span className="absolute inset-0 bg-black/55" aria-hidden="true" />
+        <span className="relative z-10 flex w-full items-center justify-between gap-3"><span><span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-white/75">Curated savings</span><span className="mt-1 block text-lg font-bold tracking-tight sm:text-xl">Explore deals</span></span><span className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-[#C94F03] px-4 text-sm font-bold text-white">Explore <ArrowRight className="h-4 w-4" aria-hidden="true" /></span></span>
+      </button>
       {/* LIVE SHELF PRICES STOREFRONT (Vendor Prices) */}
       {subTab === 'vendors' && (
         <section
           aria-label="Maze Supermarket Vendor Prices"
-          className="rounded-xl bg-white border border-gray-200 overflow-x-clip shadow-xs"
+          className="rounded-xl bg-[var(--maze-surface)] text-[var(--maze-text)] border border-[var(--maze-border)] overflow-x-clip shadow-xs"
         >
           {/* Tier 2 Search + Location Controls: Desktop 1-row bar (>=768px) & Mobile stacked search + scroll pills (<768px) */}
           <div className="bg-[#C94F03] text-white px-3 sm:px-5 py-2.5 sm:py-3 rounded-t-xl space-y-2">
             {/* Desktop (>=768px): All Counties, All Towns, Search Bar, and Basket Pill on one row */}
             <div className="hidden md:flex items-center gap-2.5">
-              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
+              <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
                 <MapPin className="w-3.5 h-3.5 text-[#C94F03] mr-1.5 shrink-0" />
                 <select
                   value={countyFilter}
@@ -1667,7 +1700,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     setTownFilter('');
                   }}
                   aria-label="Filter vendor prices by county"
-                  className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none cursor-pointer pr-1 max-w-[130px] truncate"
+                  className="bg-transparent text-xs font-semibold text-[var(--maze-text)] focus:outline-none cursor-pointer pr-1 max-w-[130px] truncate"
                 >
                   {vendorCounties.map((c) => (
                     <option key={c} value={c}>
@@ -1677,12 +1710,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </select>
               </div>
 
-              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
+              <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
                 <select
                   value={townFilter}
                   onChange={(e) => setTownFilter(e.target.value)}
                   aria-label="Filter vendor prices by town"
-                  className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none cursor-pointer pr-1 max-w-[130px] truncate"
+                  className="bg-transparent text-xs font-semibold text-[var(--maze-text)] focus:outline-none cursor-pointer pr-1 max-w-[130px] truncate"
                 >
                   <option value="">All Towns</option>
                   {vendorTownOptions.map((t) => (
@@ -1704,8 +1737,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   ariaLabel="Search live shelf prices, brands, promos, or dukas"
                   clearButtonLabel="Clear vendor search"
                   className="w-full"
-                  triggerClassName="!bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
-                  expandedClassName="!bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
+                  triggerClassName="!bg-[var(--maze-surface)] !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
+                  expandedClassName="!bg-[var(--maze-surface)] !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
                 />
               </div>
 
@@ -1741,16 +1774,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 ariaLabel="Search products, stores, or towns"
                 clearButtonLabel="Clear vendor search"
                 className="w-full"
-                triggerClassName="w-full justify-start !bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
-                expandedClassName="!bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
+                triggerClassName="w-full justify-start !bg-[var(--maze-surface)] !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
+                expandedClassName="!bg-[var(--maze-surface)] !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
               />
 
-              <div className="flex overflow-x-auto whitespace-nowrap gap-1.5 pb-0.5 no-scrollbar items-center">
+              <details className="rounded-xl border border-white/25 bg-[var(--maze-surface)]/10 p-2">
+  <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-2 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+    <span>Location &amp; filters</span><ChevronDown className="h-4 w-4" aria-hidden="true" />
+  </summary>
+  <div className="grid grid-cols-2 items-center gap-2 pt-2">
                 <button
                   type="button"
                   onClick={handleUseGpsLocation}
                   disabled={gpsLoading}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white text-gray-900 text-xs font-semibold shrink-0 disabled:opacity-60"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)] text-[var(--maze-text)] text-xs font-semibold min-w-0 disabled:opacity-60"
                 >
                   <Navigation className="w-3 h-3 text-[#C94F03]" />
                   <span>
@@ -1762,8 +1799,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </span>
                 </button>
 
-                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/95 text-gray-900 text-xs font-semibold shrink-0">
-                  <MapPin className="w-3 h-3 text-[#C94F03] shrink-0" />
+                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/95 text-[var(--maze-text)] text-xs font-semibold min-w-0">
+                  <MapPin className="w-3 h-3 text-[#C94F03] min-w-0" />
                   <select
                     value={countyFilter}
                     onChange={(e) => {
@@ -1771,7 +1808,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       setTownFilter('');
                     }}
                     aria-label="Filter vendor prices by county"
-                    className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none max-w-[110px]"
+                    className="bg-transparent text-xs font-semibold text-[var(--maze-text)] focus:outline-none max-w-[110px]"
                   >
                     {vendorCounties.map((c) => (
                       <option key={c} value={c}>
@@ -1781,12 +1818,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </select>
                 </label>
 
-                <label className="inline-flex items-center px-2.5 py-1.5 rounded-full bg-white/95 text-gray-900 text-xs font-semibold shrink-0">
+                <label className="inline-flex items-center px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/95 text-[var(--maze-text)] text-xs font-semibold min-w-0">
                   <select
                     value={townFilter}
                     onChange={(e) => setTownFilter(e.target.value)}
                     aria-label="Filter vendor prices by town"
-                    className="bg-transparent text-xs font-semibold text-gray-900 focus:outline-none max-w-[105px]"
+                    className="bg-transparent text-xs font-semibold text-[var(--maze-text)] focus:outline-none max-w-[105px]"
                   >
                     <option value="">All Towns</option>
                     {vendorTownOptions.map((t) => (
@@ -1801,10 +1838,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   type="button"
                   aria-pressed={vendorDealsOnly}
                   onClick={() => setVendorDealsOnly((prev) => !prev)}
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold shrink-0 transition-colors ${
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold min-w-0 transition-colors ${
                     vendorDealsOnly
                       ? 'bg-[#C94F03] text-white border border-[#FDBA74]'
-                      : 'bg-white/20 text-white border border-white/40'
+                      : 'bg-[var(--maze-surface)]/20 text-white border border-white/40'
                   }`}
                 >
                   <Tag className="w-3 h-3" />
@@ -1814,7 +1851,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setManualLocOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/20 text-white border border-white/40 text-xs font-semibold shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/20 text-white border border-white/40 text-xs font-semibold min-w-0"
                 >
                   <Pencil className="w-3 h-3" />
                   <span>{consumerLocation ? 'Area' : 'Set Area'}</span>
@@ -1826,44 +1863,27 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     setBasketOptimizerOpen(true);
                     void handleRunBasketOptimizer();
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/20 text-white border border-white/40 text-xs font-semibold shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/20 text-white border border-white/40 text-xs font-semibold min-w-0"
                 >
                   <Calculator className="w-3 h-3" />
                   <span>Optimize</span>
                 </button>
               </div>
+</details>
             </div>
           </div>
 
           {/* Horizontal Category Strip + Storefront Tools Bar */}
-          <div className="bg-white border-b border-gray-200 px-3 sm:px-5 pt-1.5 pb-2.5 space-y-2">
+          <div className="bg-[var(--maze-surface)] border-b border-[var(--maze-border)] px-3 sm:px-5 pt-1.5 pb-2.5 space-y-2">
             {/* Single-Row Horizontal Category Strip (never wraps on touch devices) */}
-            <div className="flex overflow-x-auto whitespace-nowrap gap-2 py-2 no-scrollbar items-center">
-              {MARKETPLACE_DEPARTMENTS.map((dept) => {
-                const active = department === dept.id;
-                return (
-                  <button
-                    key={dept.id}
-                    type="button"
-                    onClick={() => {
-                      setDepartment(dept.id);
-                      setPage(1);
-                    }}
-                    className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                      active
-                        ? 'bg-[#C94F03] border-[#C94F03] text-white shadow-xs'
-                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-gray-300'
-                    }`}
-                  >
-                    {dept.label}
-                  </button>
-                );
-              })}
+            <div className="flex min-w-0 items-center justify-between gap-3 py-2">
+              <CategoryPickerButton department={department} departmentCounts={departmentCounts} accentTone="orange" onSelect={(nextDept) => { setDepartment(nextDept); setPage(1); }} />
+              <span className="text-xs font-semibold text-[var(--maze-text-muted)] tabular-nums">{department === 'All' ? 'All categories' : department}</span>
             </div>
 
             {/* Sub-Tabs & Desktop Utility Controls */}
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 pt-1.5 border-t border-gray-100 text-[11px]">
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:flex md:flex-wrap items-stretch gap-1 rounded-lg bg-gray-100 p-1 border border-gray-200 w-full sm:w-auto">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 pt-1.5 border-t border-[var(--maze-border)] text-[11px]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:flex md:flex-wrap items-stretch gap-1 rounded-lg bg-[var(--maze-surface-muted)] p-1 border border-[var(--maze-border)] w-full sm:w-auto">
                 {(
                   [
                     { id: 'vendors' as const, label: `Shelves (${filteredVendors.length})` },
@@ -1882,7 +1902,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors min-w-0 truncate text-center ${
                       subTab === btn.id
                         ? 'bg-[#C94F03] text-white border border-[#FDBA74] shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-white'
+                        : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)] hover:bg-[var(--maze-surface)]'
                     }`}
                   >
                     {btn.label}
@@ -1911,7 +1931,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold whitespace-nowrap transition-colors ${
                     vendorDealsOnly
                       ? 'bg-[#C94F03] border-[#C94F03] text-white'
-                      : 'bg-white border-[#FDBA74] text-[#C94F03] hover:bg-[#FFF1E6]'
+                      : 'bg-[var(--maze-surface)] border-[#FDBA74] text-[#C94F03] hover:bg-[#FFF1E6]'
                   }`}
                 >
                   <Tag className="w-3 h-3" />
@@ -1921,7 +1941,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   type="button"
                   onClick={handleUseGpsLocation}
                   disabled={gpsLoading}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-gray-800 hover:bg-gray-50 font-semibold whitespace-nowrap disabled:opacity-60"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)] font-semibold whitespace-nowrap disabled:opacity-60"
                 >
                   <Navigation className="w-3 h-3 text-[#C94F03]" />
                   {gpsLoading
@@ -1933,9 +1953,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setManualLocOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-gray-800 hover:bg-gray-50 font-semibold whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)] font-semibold whitespace-nowrap"
                 >
-                  <Pencil className="w-3 h-3 text-gray-500" />
+                  <Pencil className="w-3 h-3 text-[var(--maze-text-muted)]" />
                   {consumerLocation ? 'Area' : 'Set Area'}
                 </button>
                 {openTrips.length > 0 && onAddToTrip && (
@@ -1986,7 +2006,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             )}
 
             {manualLocOpen && (
-              <div className="pt-2 border-t border-gray-100 flex flex-wrap items-center gap-2">
+              <div className="pt-2 border-t border-[var(--maze-border)] flex flex-wrap items-center gap-2">
                 <select
                   value={manualCounty}
                   onChange={(e) => {
@@ -1995,7 +2015,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     setManualTown(townsForCounty(c)[0] || '');
                   }}
                   aria-label="Choose your County"
-                  className="min-h-[34px] rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium"
+                  className="min-h-[34px] rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 text-xs font-medium"
                 >
                   {KENYA_COUNTIES.map((c) => (
                     <option key={c.code} value={c.name}>
@@ -2030,11 +2050,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           <div className="p-2.5 sm:p-4 bg-[#F4F5F7] space-y-3.5">
             {/* Slim Single-Line Utility & Sort Bar */}
             <div className="flex items-center justify-between text-xs sm:text-sm gap-2 px-0.5">
-              <span className="font-medium text-gray-600 tabular-nums">
-                Showing <strong className="text-gray-900">{filteredVendors.length}</strong> items
+              <span className="font-medium text-[var(--maze-text-muted)] tabular-nums">
+                Showing <strong className="text-[var(--maze-text)]">{filteredVendors.length}</strong> items
               </span>
-              <label className="inline-flex items-center gap-1.5 text-gray-600 shrink-0">
-                <span className="text-xs font-medium text-gray-500">Sort by:</span>
+              <label className="inline-flex items-center gap-1.5 text-[var(--maze-text-muted)] shrink-0">
+                <span className="text-xs font-medium text-[var(--maze-text-muted)]">Sort by:</span>
                 <select
                   value={vendorSortBy}
                   onChange={(e) =>
@@ -2047,7 +2067,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     )
                   }
                   aria-label="Sort shelf products"
-                  className="rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#C94F03] cursor-pointer"
+                  className="rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--maze-text)] focus:outline-none focus:border-[#C94F03] cursor-pointer"
                 >
                   <option value="recommended">Recommended</option>
                   <option value="lowest_price">Lowest Price</option>
@@ -2067,12 +2087,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             />
 
             {filteredVendors.length === 0 ? (
-              <div className="py-12 text-center bg-white rounded-xl border border-gray-200">
-                <Store className="w-9 h-9 text-gray-400 mx-auto mb-2.5" />
-                <p className="text-sm font-semibold text-gray-900">
+              <div className="py-12 text-center bg-[var(--maze-surface)] rounded-xl border border-[var(--maze-border)]">
+                <Store className="w-9 h-9 text-[var(--maze-text-muted)] mx-auto mb-2.5" />
+                <p className="text-sm font-semibold text-[var(--maze-text)]">
                   No matching products found on live vendor shelves.
                 </p>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-[var(--maze-text-muted)] mt-1">
                   Try clearing your search, switching county/town filters, or turning off Active Deals Only.
                 </p>
               </div>
@@ -2153,10 +2173,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             <article
                               key={v.id}
                               onClick={() => setQuickViewListing(v)}
-                              className="bg-white border border-[#E5E7EB] rounded-xl hover:shadow-md hover:border-gray-300 transition-all overflow-hidden flex flex-col cursor-pointer group min-w-0"
+                              className="bg-[var(--maze-surface)] border border-[#E5E7EB] rounded-xl hover:shadow-md hover:border-[var(--maze-border)] transition-all overflow-hidden flex flex-col cursor-pointer group min-w-0"
                             >
                               {/* Compact Image Stage: h-28 mobile / sm:h-32 desktop */}
-                              <div className="relative h-28 sm:h-32 w-full p-2 bg-white border-b border-gray-100 flex items-center justify-center overflow-hidden">
+                              <div className="relative h-28 sm:h-32 w-full p-2 bg-[var(--maze-surface)] border-b border-[var(--maze-border)] flex items-center justify-center overflow-hidden">
                                 <span
                                   className={`absolute top-1.5 left-1.5 z-10 text-[10px] px-2 py-0.5 font-semibold rounded-full truncate max-w-[75%] ${pillClasses}`}
                                 >
@@ -2212,11 +2232,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   <div className="flex items-baseline gap-1.5 flex-wrap tabular-nums">
                                     {priceVis.visible || hasPromoPrice ? (
                                       <>
-                                        <span className="text-sm sm:text-base font-bold text-gray-900">
+                                        <span className="text-sm sm:text-base font-bold text-[var(--maze-text)]">
                                           {formatMoney(effectivePrice)}
                                         </span>
                                         {hasDiscount && (
-                                          <span className="text-[11px] text-gray-400 line-through">
+                                          <span className="text-[11px] text-[var(--maze-text-muted)] line-through">
                                             {formatMoney(v.price)}
                                           </span>
                                         )}
@@ -2229,16 +2249,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                     )}
                                   </div>
 
-                                  <h3 className="text-xs sm:text-sm font-medium text-gray-800 leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#C94F03] transition-colors">
+                                  <h3 className="text-xs sm:text-sm font-medium text-[var(--maze-text)] leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#C94F03] transition-colors">
                                     {v.product}
                                     {v.brand ? (
-                                      <span className="text-gray-400 font-normal"> · {v.brand}</span>
+                                      <span className="text-[var(--maze-text-muted)] font-normal"> · {v.brand}</span>
                                     ) : null}
                                   </h3>
                                 </div>
 
-                                <div className="text-[11px] text-gray-500 truncate pt-1 border-t border-gray-100 flex items-center gap-1">
-                                  <Store className="w-3 h-3 shrink-0 text-gray-400" />
+                                <div className="text-[11px] text-[var(--maze-text-muted)] truncate pt-1 border-t border-[var(--maze-border)] flex items-center gap-1">
+                                  <Store className="w-3 h-3 shrink-0 text-[var(--maze-text-muted)]" />
                                   <span className="truncate">
                                     {v.shop_name}
                                     {v.town || v.county ? ` · ${v.town || v.county}` : ''}
@@ -2255,7 +2275,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           ads={rotatedAds}
                           promoListings={rotatedPromoListings}
                           variant="row_break"
-                          themeIndex={batchIdx}
+                          themeIndex={0}
                           onMessageUser={onMessageUser}
                           onSelectPromoListing={(lst) => setQuickViewListing(lst)}
                           onQuickAddPromoListing={
@@ -2296,13 +2316,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       {subTab !== 'vendors' && (() => {
         const activeDeptCfg = department !== 'All' ? getBusinessVertical(department) : null;
         return (
-          <div className="bg-[#FAF8F4] border border-[#E6DFD3] rounded-[12px] overflow-x-clip min-w-0 p-3.5 sm:p-5">
+          <div className="bg-[var(--maze-surface)] text-[var(--maze-text)] border border-[var(--maze-border)] rounded-2xl overflow-x-clip min-w-0 p-3 sm:p-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#E2E8F0]">
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-bold text-[#0F172A] tracking-tight">
+                <h2 className="text-base sm:text-lg font-bold text-[var(--maze-text)] tracking-tight">
                   {activeDeptCfg ? `${activeDeptCfg.shortLabel} · Market Prices` : 'Market Directory'}
                 </h2>
-                <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                <p className="text-xs text-[var(--maze-text-muted)] mt-0.5 tabular-nums">
                   {vendorListings.length} store shelves · {prices.length} community prices
                 </p>
               </div>
@@ -2357,7 +2377,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           {(subTab === 'market' || subTab === 'promotions') && (
             <div className="mt-4 space-y-3">
               {/* Consumer Location Access & One-Click Trip Target Strip */}
-              <div className="rounded-[8px] border border-[#E5E7EB] bg-[#F6F6F4] p-3 flex flex-col gap-2.5">
+              <div className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] p-3 flex flex-col gap-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
@@ -2563,35 +2583,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     setPage(1);
                   }}
                 />
-                <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                  {MARKETPLACE_DEPARTMENTS.map((dept) => {
-                    const active = department === dept.id;
-                    const countLabel =
-                      dept.id === 'All'
-                        ? `${Math.max(1075, departmentCounts.All).toLocaleString()}+`
-                        : departmentCounts[dept.id].toLocaleString();
-                    return (
-                      <button
-                        key={dept.id}
-                        type="button"
-                        onClick={() => {
-                          setDepartment(dept.id);
-                          setPage(1);
-                        }}
-                        className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                          active
-                            ? 'bg-[#C94F03] border-[#C94F03] text-white'
-                            : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
-                        }`}
-                      >
-                        {dept.label}{' '}
-                        <span className={`font-mono tabular-nums ${active ? 'text-[#A7F3D0]' : 'text-[#6B7280]'}`}>
-                          ({countLabel})
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                
               </div>
             </div>
           )}
@@ -3563,7 +3555,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 ads={rotatedAds}
                                 promoListings={rotatedPromoListings}
                                 variant="row_break"
-                                themeIndex={rowIdx + 1}
+                                themeIndex={0}
                                 onMessageUser={onMessageUser}
                                 onSelectPromoListing={(lst) => setQuickViewListing(lst)}
                                 onQuickAddPromoListing={
@@ -4331,6 +4323,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       )}
 
       {/* Upcoming Local Events Strip */}
+      <div id="market-prices-events" className="scroll-mt-24">
       <EventsSection
         events={events}
         token={token}
@@ -4339,9 +4332,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         userAdmin={isAdmin}
         isAuthenticated={Boolean(username)}
         compact
-        accent="blue"
+        accent="orange"
         onEventsUpdated={(next) => onEventsUpdated?.(next)}
       />
+      </div>
 
       <BarcodeScannerModal
         open={scannerOpen}

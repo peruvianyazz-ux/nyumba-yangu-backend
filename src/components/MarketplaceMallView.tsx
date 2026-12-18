@@ -14,6 +14,7 @@ import {
   Home,
   HeartPulse,
   MapPin,
+  MoreHorizontal,
   MessageCircle,
   Minus,
   Plus,
@@ -54,6 +55,7 @@ import {
   type MarketplaceCartEntry,
 } from '../lib/localCache.ts';
 import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
+import { BUSINESS_VERTICALS } from '../shared/businessVerticals.ts';
 import { computePromoSavings } from '../shared/syncCore.ts';
 import type {
   AffiliateAttributionRecord,
@@ -69,6 +71,7 @@ import { ProductStudioImage, resolveProductThumbnailUrl } from './ProductThumbna
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SponsoredSlotStrip } from './adMarketplace/SponsoredSlotStrip.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
+import { BusinessCategoryIllustration } from './ui/BusinessCategoryIllustration.tsx';
 
 interface MarketplaceMallViewProps {
   initialStoreSlug?: string | null;
@@ -342,17 +345,27 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
+  const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
+  const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [storeSearchInput, setStoreSearchInput] = useState('');
   const [storeSearchApplied, setStoreSearchApplied] = useState('');
 
   const storesDropdownRef = useRef<HTMLDivElement | null>(null);
   const locationPickerRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    const onScroll = () => setHeaderCollapsed(window.scrollY > 48);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   const [mallGridColumns, setMallGridColumns] = useState(2);
   useEffect(() => {
     const updateColumns = () => {
       const width = window.innerWidth;
-      setMallGridColumns(width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
+      setMallGridColumns(width >= 1800 ? 8 : width >= 1536 ? 7 : width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
     };
     updateColumns();
     window.addEventListener('resize', updateColumns, { passive: true });
@@ -1082,7 +1095,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
       <FloatingNav
         ariaLabel="Storefront navigation"
-        barClassName="px-3 sm:px-5 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3"
+        barClassName={"px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-3 transition-[height] duration-200 motion-reduce:transition-none " + (headerCollapsed ? "h-12 sm:h-12" : "h-14 sm:h-16")}
       >
           {/* Left: Back (optional) + Marketplace Wordmark + Delivery Area Pill */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -1103,10 +1116,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               className="inline-flex items-center gap-2 text-left shrink-0"
               aria-label="Maze Mall home"
             >
-              <img src="/icon.png" alt="" className="h-8 w-8 rounded-[9px] border border-[#E5E5E7] object-cover dark:border-[#2C2C2E]" />
+              <img src="/icon.png" alt="Maze logo" className="h-9 w-9 shrink-0 rounded-xl border border-[#E5E5E7] object-contain dark:border-[#2C2C2E]" />
               <span className="min-w-0">
-                <span className="block text-sm font-extrabold tracking-tight text-[#141414] dark:text-white leading-tight">Maze Mall</span>
-                <span className="hidden sm:block text-[9px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA] leading-tight">Shop smarter. Live better.</span>
+                <span className="block whitespace-nowrap text-sm font-extrabold tracking-tight text-[#141414] dark:text-white leading-tight">Maze Mall</span>
+                <span className="block whitespace-nowrap text-[10px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA] leading-tight">Shop smarter. Live better.</span>
               </span>
             </button>
 
@@ -1338,7 +1351,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       </FloatingNav>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}
-      <main className="max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-12 py-4 sm:py-6 pb-24 space-y-6">
+      <main className="w-full max-w-[1920px] mx-auto px-3.5 sm:px-6 2xl:px-10 py-3 sm:py-5 pb-24 space-y-5">
         {activeMallTab === 'explore' ? (
           <section className="min-w-0">
             {exploreContent || (
@@ -1545,7 +1558,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       This shop has not published items yet.
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-[12px] sm:gap-[18px] lg:gap-[20px] xl:gap-[24px]">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 min-[1800px]:grid-cols-7 gap-[12px] sm:gap-[18px] lg:gap-[20px] xl:gap-[24px]">
                       {sortedStoreListings.map((item) =>
                         renderProductCard(item, storeDetail.shop_name)
                       )}
@@ -1765,35 +1778,28 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   )}
                 </div>
 
-                {/* Business-type selector */}
-                <select
-                  aria-label="Filter by business type"
-                  value={activeAisleId !== 'all' ? activeAisleId : selectedCategory !== 'All' ? selectedCategory : 'all'}
-                  onChange={(e) => {
-                    const aisle = MALL_COLLECTIONS.find((col) => col.id === e.target.value);
-                    if (aisle) {
-                      handleSelectCollection(aisle);
-                    } else {
-                      setActiveAisleId('all');
-                      setSelectedCategory(e.target.value);
-                      setQuery('');
-                      setDealsOnly(false);
-                    }
-                  }}
-                  className="h-9 max-w-[190px] px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
-                >
-                  <option value="all">All business types</option>
-                  {MALL_COLLECTIONS.filter((col) => col.id !== 'all' && !col.dealsOnly).map((col) => (
-                    <option key={col.id} value={col.id}>{col.label}</option>
-                  ))}
-                  {categories
-                    .filter((category) => !MALL_COLLECTIONS.some((col) =>
-                      col.categoryFilter === category || col.searchHint === category
-                    ))
-                    .map((category) => (
-                      <option key={category} value={category}>{category}</option>
-                    ))}
-                </select>
+                {/* Business types stay tucked into an accessible pictorial disclosure. */}
+                <div className="relative" onKeyDown={(event) => { if (event.key === "Escape") { setBusinessTypeMenuOpen(false); businessTypeTriggerRef.current?.focus(); } }}>
+                  <button ref={businessTypeTriggerRef} type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} aria-controls="mall-business-types-panel" onClick={() => setBusinessTypeMenuOpen((open) => !open)} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-4 text-sm font-semibold text-[var(--maze-text)] transition-colors hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
+                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" /><span>More</span><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  {businessTypeMenuOpen && (
+                    <div id="mall-business-types-panel" role="group" aria-label="Mall business types" className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
+                      <div className="mb-2 flex items-center justify-between gap-3 px-1">
+                        <div className="min-w-0"><p className="text-sm font-bold text-[var(--maze-text)]">Browse business types</p><p className="text-xs text-[var(--maze-text-muted)]">Choose a category to filter the Mall.</p></div>
+                        <button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" aria-hidden="true" /></button>
+                      </div>
+                      <div className="grid max-h-[min(60vh,440px)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
+                        {BUSINESS_VERTICALS.map((vertical) => (
+                          <button key={vertical.id} type="button" aria-pressed={selectedCategory === vertical.id} onClick={() => { setActiveAisleId("all"); setSelectedCategory(vertical.id); setQuery(""); setDealsOnly(false); setWishlistOnly(false); setBusinessTypeMenuOpen(false); }} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--maze-border)] p-2 text-left transition-colors hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
+                            <BusinessCategoryIllustration verticalId={vertical.id} size="sm" />
+                            <span className="min-w-0 text-xs font-semibold leading-tight text-[var(--maze-text)] line-clamp-2">{vertical.shortLabel}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
 
               </div>
@@ -1894,7 +1900,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
 
               {loading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 min-[1800px]:grid-cols-8 gap-2.5 sm:gap-3.5">
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                     <div
                       key={n}
