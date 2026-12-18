@@ -5834,7 +5834,7 @@ test('Consumer Vendor Prices uses Crisp Supermarket header, 6-col/2-col grid, an
   );
 
   // Warm Vermilion Supermarket Header + Sub-bar
-  assert.equal(viewSrc.includes('bg-[#E85D04]'), true);
+  assert.equal(viewSrc.includes('bg-[#C94F03]'), true);
   assert.equal(viewSrc.includes('Search products, stores, or towns...'), true);
   assert.equal(viewSrc.includes('Active Deals Only'), true);
   assert.equal(viewSrc.includes('Sort by:'), true);
