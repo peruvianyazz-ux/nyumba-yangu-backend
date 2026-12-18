@@ -350,7 +350,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   useEffect(() => {
     const updateColumns = () => {
       const width = window.innerWidth;
-      setMallGridColumns(width >= 1280 ? 5 : width >= 1024 ? 4 : width >= 768 ? 3 : 2);
+      setMallGridColumns(width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
     };
     updateColumns();
     window.addEventListener('resize', updateColumns, { passive: true });
@@ -1879,7 +1879,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
 
               {loading ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                     <div
                       key={n}
@@ -1956,7 +1956,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         <div className="space-y-3">
                           {productRows.map((rowItems, rowIdx) => (
                             <React.Fragment key={`mall-product-row-${batchIdx}-${rowIdx}`}>
-                              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-3.5">
+                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
                                 {rowItems.map((item) => renderProductCard(item))}
                               </div>
                               {showBrandBanner && rowIdx === brandBannerRowIndex && (
