@@ -22,6 +22,8 @@ export function normalizeRoutePolicyKey(method: string, pathPattern: string): st
 
 export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/health": {"kind":"public"},
+  "GET /api/marketplace/listings/:listingId/reviews": {"kind":"public"},
+  "POST /api/marketplace/listings/:listingId/reviews": {"kind":"session"},
   "POST /api/v2/migration/backfill": {"kind":"business","permission":"migration.write","branchScope":"branch"},
   "GET /api/v2/migration/status": {"kind":"business","permission":"migration.read","branchScope":"consolidated"},
   "POST /api/v2/migration/state-mode": {"kind":"business","permission":"migration.write","branchScope":"consolidated"},
