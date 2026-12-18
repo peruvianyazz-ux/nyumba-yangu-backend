@@ -631,3 +631,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - `npx tsx --test src/components/storefront/MallFilters.test.tsx`: PASS (4/4).
 - `npm run lint`: PASS.
 - `npm run build`: PASS.
+
+## ui/mall0-scroll-stability
+- **Done**: Created `src/lib/useCollapsingHeader.ts` with hysteresis (`scrollY > 80` down to collapse, `scrollY < 24` or scroll up `> 12px` to expand) and `requestAnimationFrame` throttling; added `src/lib/useCollapsingHeader.test.ts`; updated `src/components/MarketplaceMallView.tsx` to use `useCollapsingHeader`, `min-h-[100dvh]`, `[overflow-anchor:none]`, `[contain:layout_paint]` on product grid cells, and removed `backdrop-blur` from scrolling buttons.
+- **Files**: `src/lib/useCollapsingHeader.ts`, `src/lib/useCollapsingHeader.test.ts`, `src/components/MarketplaceMallView.tsx`
+- **Checks**: `npx tsx --test src/lib/useCollapsingHeader.test.ts` (2/2 pass), `npm run lint` (pass), `npm run build` (pass), `npm test` (3 pre-existing unrelated failures in `task-h7-android-signing.test.ts`, `wp03a-turso-adapter.test.ts`, and tenant SQL lint), `packageManager` count = 1.

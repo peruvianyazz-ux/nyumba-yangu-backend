@@ -42,6 +42,7 @@ import { MallFilterBar } from './storefront/MallFilterBar.tsx';
 import { StorefrontSelect } from './storefront/StorefrontSelect.tsx';
 import { MALL_LABELS, MALL_SORT_OPTIONS, type MallSortValue } from '../lib/mallFilters.ts';
 import { ProductCard } from './storefront/ProductCard.tsx';
+import { useCollapsingHeader } from '../lib/useCollapsingHeader.ts';
 import { FloatingNav } from './ui/FloatingNav.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { getFocusableElements, handleFocusTrapKeyDown } from '../lib/focusTrap.ts';
@@ -353,6 +354,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [justAddedListingId, setJustAddedListingId] = useState<string | null>(null);
 
   // Adaptive header UI state
+  const headerCollapsed = useCollapsingHeader();
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
@@ -1016,8 +1018,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     const offerTag = item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined);
 
     return (
-      <ProductCard
-        key={item.id}
+      <div key={item.id} className="[contain:layout_paint]">
+        <ProductCard
         title={item.product}
         brand={item.category}
         shopName={displayShopName}
@@ -1038,11 +1040,15 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           else openProductDetail(item, 'message');
         }}
       />
+      </div>
     );
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased">
+    <div
+      data-header-collapsed={headerCollapsed ? 'true' : 'false'}
+      className="min-h-[100dvh] [overflow-anchor:none] bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased"
+    >
       {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
       <FloatingNav
         ariaLabel="Storefront navigation"
@@ -1527,7 +1533,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <button
                         type="button"
                         onClick={onOpenLogin}
-                        className="px-6 py-2.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-semibold hover:bg-white/25 transition-colors"
+                        className="px-6 py-2.5 rounded-full bg-white/15 border border-white/25 text-white text-xs sm:text-sm font-semibold hover:bg-white/25 transition-colors"
                       >
                         Login
                       </button>
@@ -1555,7 +1561,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <button
                     type="button"
                     onClick={dismissWelcome}
-                    className="px-3.5 py-1.5 rounded-full bg-black/30 backdrop-blur-sm text-xs font-medium text-white/90 hover:text-white"
+                    className="px-3.5 py-1.5 rounded-full bg-black/30 text-xs font-medium text-white/90 hover:text-white"
                   >
                     Skip
                   </button>
