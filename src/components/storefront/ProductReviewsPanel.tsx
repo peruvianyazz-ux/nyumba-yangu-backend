@@ -59,6 +59,7 @@ export function ProductReviewsPanel({ listingId, token, onRequireLogin }: Produc
 
   useEffect(() => {
     let active = true;
+    setSummary(null);
     setLoading(true);
     api.fetchMarketplaceProductReviews(listingId)
       .then((result) => {
