@@ -207,7 +207,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           }}
           aria-label={justAdded ? 'Added' : actionLabel}
           title={justAdded ? 'Added' : actionLabel}
-          className="w-[34px] h-[34px] rounded-full shrink-0 flex items-center justify-center bg-[#E85D04] text-white border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] dark:bg-[#E85D04] dark:text-white transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:bg-[#C94F03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white focus-visible:ring-offset-2"
+          className="w-[34px] h-[34px] rounded-full shrink-0 flex items-center justify-center bg-[#C94F03] text-white border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] dark:bg-[#C94F03] dark:text-white transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:bg-[#B84300] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white focus-visible:ring-offset-2"
         >
           {justAdded ? (
             <Check className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
