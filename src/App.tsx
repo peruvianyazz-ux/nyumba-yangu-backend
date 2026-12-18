@@ -1433,7 +1433,7 @@ export default function App() {
     return (
       <React.Suspense
         fallback={
-          <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-sm font-medium text-slate-600">
+          <div className="min-h-screen flex items-center justify-center bg-[var(--maze-canvas)] text-sm font-medium text-[var(--maze-text-muted)]">
             Loading Maze® Mall...
           </div>
         }
@@ -2119,7 +2119,7 @@ export default function App() {
             {activeTab === 'finance' && (
               <React.Suspense
                 fallback={
-                  <div className="bg-white border border-slate-200 rounded-lg p-6 text-xs font-medium text-slate-600">
+                  <div className="bg-[var(--maze-surface)] border border-[var(--maze-border)] text-[var(--maze-text-muted)] rounded-lg p-6 text-xs font-medium">
                     Loading Personal Finance module...
                   </div>
                 }
