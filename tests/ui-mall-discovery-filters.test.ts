@@ -10,7 +10,7 @@ test('Mall discovery keeps All separate from business-type selection', () => {
   assert.ok(filters.includes("onSelectCategory('All')"));
   assert.ok(filters.includes('aria-label="More business types"'));
   assert.ok(filters.includes('MALL_LABELS.more'));
-  assert.ok(picker.includes('Browse business types'));
+  assert.ok(picker.includes('{MALL_LABELS.businessType}'));\n  assert.ok(picker.includes('aria-modal="true"'));\n  assert.ok(picker.includes('Search business types...'));
   assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="sm" />'));
   assert.ok(!mall.includes('<select'));
 });
@@ -147,7 +147,7 @@ test('Mall business categories are disclosed pictorially instead of permanently 
   assert.ok(filters.includes('MALL_LABELS.more'));
   assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="sm" />'));
   assert.ok(picker.includes('item.label'));
-  assert.ok(picker.includes('max-h-[min(60vh,440px)]'));
+  assert.ok(picker.includes('max-h-[82vh]'));\n  assert.ok(picker.includes('overflow-y-auto'));
 });
 
 test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explore deals destination', () => {
