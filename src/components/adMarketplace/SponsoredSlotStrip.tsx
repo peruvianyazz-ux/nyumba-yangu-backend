@@ -164,6 +164,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
                 key={item.campaign_id}
                 role="button"
                 tabIndex={0}
+                aria-label={`Open featured item: ${item.creative_title}`}
                 onClick={() => handleCardClick(item)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -171,7 +172,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
                     handleCardClick(item);
                   }
                 }}
-                className="flex min-w-[220px] max-w-[300px] flex-1 items-center gap-2 rounded-[12px] border border-[#E5E5E7] bg-white p-2 text-left dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
+                className="flex min-w-[220px] max-w-[300px] flex-1 items-center gap-2 rounded-[12px] border border-[#E5E5E7] bg-white p-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04] focus-visible:ring-offset-2 dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
               >
                 {item.creative_image_url ? (
                   <img src={item.creative_image_url} alt={item.creative_title} loading="lazy" className="h-[54px] w-[68px] shrink-0 rounded-[8px] object-cover bg-[#F0F0F2] dark:bg-[#141414]" />
