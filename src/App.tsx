@@ -1638,7 +1638,7 @@ export default function App() {
                   <img
                     src="/icon.png"
                     alt="Maze®"
-                    className="w-8 h-8 rounded-[9px] border border-[#E5E5E7] dark:border-[#2C2C2E] object-cover shrink-0"
+                    className="w-9 h-9 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] object-cover shrink-0"
                     referrerPolicy="no-referrer"
                   />
                   <div className="min-w-0">
@@ -1654,7 +1654,7 @@ export default function App() {
 
               {/* Desktop Primary Nav (>= 1024px): Calendar, Planner, Purchases, Finance, Mall, Business, More */}
               <nav
-                className="hidden lg:flex items-center gap-1"
+                className="hidden lg:flex flex-none items-center gap-1 whitespace-nowrap"
                 aria-label="Primary navigation"
               >
                 {DESKTOP_PRIMARY_TABS.map((item) => {
@@ -1664,9 +1664,9 @@ export default function App() {
                       key={item.id}
                       type="button"
                       onClick={() => selectMainTab(item.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold whitespace-nowrap transition-colors ${
+                      className={`inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold whitespace-nowrap [word-break:keep-all] transition-colors ${
                         active
-                          ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                          ? 'maze-oled-button bg-[#141414] text-white dark:bg-[#141414] dark:text-white'
                           : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white'
                       }`}
                     >
