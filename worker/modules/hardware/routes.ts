@@ -1788,6 +1788,34 @@ export const hardwareModule: WorkerModule = {
       let totalMinor = 0;
       let reservedLines = 0;
 
+      const stockSkuIds = opts.reserveStock
+        ? [...new Set(opts.lines.map((line) => line.sku_id).filter((skuId): skuId is string => Boolean(skuId)))]
+        : [];
+      const stockBySku = opts.reserveStock
+        ? await loadHardwareStockRows(opts.db, opts.businessId, opts.branchId, opts.warehouseId, stockSkuIds)
+        : new Map<string, { qty: number; reserved_qty: number }>();
+      const requestedBySku = new Map<string, { qty: number; itemName: string }>();
+      for (const line of opts.lines) {
+        if (!opts.reserveStock || !line.sku_id) continue;
+        const current = requestedBySku.get(line.sku_id);
+        requestedBySku.set(line.sku_id, {
+          qty: (current?.qty || 0) + line.qty_milli / 1000,
+          itemName: current?.itemName || line.item_name,
+        });
+      }
+      for (const [skuId, requested] of requestedBySku) {
+        const stockRow = stockBySku.get(skuId);
+        if (!stockRow) continue;
+        const available = Math.max(0, Number(stockRow.qty || 0) - Number(stockRow.reserved_qty || 0));
+        if (available + 1e-6 < requested.qty) {
+          throw new GuardError(
+            400,
+            'INSUFFICIENT_AVAILABLE_STOCK',
+            `Insufficient unreserved stock for ${requested.itemName} (available ${available.toFixed(2)}, requested ${requested.qty.toFixed(2)}).`
+          );
+        }
+      }
+
       for (let i = 0; i < opts.lines.length; i += 1) {
         const l = opts.lines[i];
         const grossMinor = Math.round((l.qty_milli * l.unit_price_minor) / 1000);
@@ -1809,26 +1837,9 @@ export const hardwareModule: WorkerModule = {
 
         let reservedQtyMilli = 0;
         if (opts.reserveStock && l.sku_id) {
-          // Check stock availability if SKU exists in vendor_stock_levels
-          const stockRow = await opts.db
-            .prepare(
-              `SELECT qty, reserved_qty FROM vendor_stock_levels
-               WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? LIMIT 1`
-            )
-            .bind(opts.businessId, l.sku_id, opts.branchId, opts.warehouseId)
-            .first<{ qty: number; reserved_qty: number }>()
-            .catch(() => null);
-
+          const stockRow = stockBySku.get(l.sku_id);
           const requestedQty = l.qty_milli / 1000;
           if (stockRow) {
-            const avail = Math.max(0, Number(stockRow.qty || 0) - Number(stockRow.reserved_qty || 0));
-            if (avail + 1e-6 < requestedQty) {
-              throw new GuardError(
-                400,
-                'INSUFFICIENT_AVAILABLE_STOCK',
-                `Insufficient unreserved stock for ${l.item_name} (available ${avail.toFixed(2)}, requested ${requestedQty.toFixed(2)}).`
-              );
-            }
             stmts.push(
               opts.db
                 .prepare(
