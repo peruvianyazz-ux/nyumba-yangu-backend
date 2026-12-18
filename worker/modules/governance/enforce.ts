@@ -168,16 +168,16 @@ export async function appendAuditEventsD1(
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const businessIds = [...new Set(inputs.map((input) => input.businessId))];
     const tailRes = await db.prepare(
-      `SELECT event.business_id, event.seq, event.event_hash
-       FROM audit_events event
+      `SELECT audit_row.business_id, audit_row.seq, audit_row.event_hash
+       FROM audit_events audit_row
        JOIN (
          SELECT business_id, MAX(seq) AS seq
          FROM audit_events
          WHERE business_id IN (${businessIds.map(() => '?').join(', ')})
          GROUP BY business_id
        ) latest
-         ON latest.business_id = event.business_id
-        AND latest.seq = event.seq`
+         ON latest.business_id = audit_row.business_id
+        AND latest.seq = audit_row.seq`
     ).bind(...businessIds).all<{ business_id: string; seq: number; event_hash: string }>();
     const chainState = new Map<string, { seq: number; hash: string }>();
     for (const tail of tailRes.results || []) {
