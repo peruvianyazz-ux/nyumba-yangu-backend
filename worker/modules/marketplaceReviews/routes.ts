@@ -51,7 +51,7 @@ async function findReviewTarget(
     .first<ListingReviewTarget>();
 }
 
-async function buildReviewSummary(db: D1Database, listingId: string) {
+async function buildReviewSummary(db: ReviewD1Database, listingId: string) {
   const [aggregate, distribution, reviews] = await Promise.all([
     db
       .prepare(
