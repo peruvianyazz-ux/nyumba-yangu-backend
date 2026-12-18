@@ -572,3 +572,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added `src/styles/tokens.css` (imported in `src/index.css`) with light and dark (`html[data-maze-theme="dark"]`) semantic tokens, category tokens, neutral black messenger tokens, 6-step type scale, 4px spacing scale, radii, elevation, density modes, `.maze-glass` utility with fallbacks, and motion tokens with `prefers-reduced-motion` support.
 - Replaced purple/violet/fuchsia/indigo and hard-coded hex values in `BusinessApp.tsx`, `EnergyOrb.tsx`, `StoreIconPicker.tsx`, `EventsErpConsole.tsx`, `OfflineQrCheckInPanel.tsx`, and `SearchWidget.tsx`.
 - Added `tests/ds1-tokens.test.ts` verifying light/dark token parity and color/gradient guardrails.
+
+## ui/ds2-primitives (2026-12-18)
+- Added `SectionGroup`, `ActionButton`, `EmptyState`, `Skeleton`, and `ChartCard` in `src/components/ui/` using DS-1 tokens and `src/lib/scrollToTarget.ts`.
+- Wrapped 25 high-frequency buttons across `src/App.tsx` and `src/components/BusinessApp.tsx` with `ActionButton` (handlers unchanged).
+- Added `tests/ds2-primitives.test.ts`.
