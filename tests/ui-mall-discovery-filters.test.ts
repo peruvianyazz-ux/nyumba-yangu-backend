@@ -30,7 +30,8 @@ test('Mall paid promotions use a compact row after three responsive product rows
 test('unpaid listing offers are not re-labelled as sponsored in the interstitial promotion row', () => {
   const banner = fs.readFileSync(new URL('../src/components/SponsoredAdBanner.tsx', import.meta.url), 'utf8');
   assert.ok(banner.includes("variant?: 'default' | 'row_break' | 'compact_row'"));
-  assert.ok(banner.includes("if (variant === 'compact_row')"));
+  assert.ok(banner.includes('const compactRowMarkup = ('));
   assert.ok(banner.includes('liveAds.map((ad) =>'));
+  assert.ok(banner.includes("variant === 'compact_row' ? (\n        compactRowMarkup"));
   assert.ok(banner.includes('{ad.promo_badge || (savings.hasDiscount'));
 });
