@@ -1242,7 +1242,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void loadDirectory()}
-                  className="px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[11px] font-semibold shrink-0"
+                  className="inline-flex h-9 min-w-[68px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#141414] px-3 text-xs font-semibold leading-none text-white dark:bg-white dark:text-black"
                 >
                   Search
                 </button>
@@ -1274,7 +1274,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void loadDirectory()}
-                  className="px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold shrink-0"
+                  className="inline-flex h-9 min-w-[68px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#141414] px-3 text-xs font-semibold leading-none text-white dark:bg-white dark:text-black"
                 >
                   Search
                 </button>
