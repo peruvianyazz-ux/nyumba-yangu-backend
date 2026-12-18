@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Star } from 'lucide-react';
 import { api } from '../../lib/api';
 
@@ -56,19 +56,6 @@ export function ProductReviewsPanel({ listingId, token, onRequireLogin }: Produc
   const [rating, setRating] = useState(0);
   const [reviewText, setReviewText] = useState('');
   const [error, setError] = useState('');
-
-  const loadReviews = useCallback(async () => {
-    setLoading(true);
-    try {
-      const result = await api.fetchMarketplaceProductReviews(listingId);
-      setSummary(result);
-      setError('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load product reviews.');
-    } finally {
-      setLoading(false);
-    }
-  }, [listingId]);
 
   useEffect(() => {
     let active = true;
