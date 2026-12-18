@@ -133,7 +133,8 @@ test('Mall cart and store primary actions use the orange directional specular fi
   assert.ok(mall.includes('Confirm Order'));
   assert.ok(mall.includes('Message Shop'));
   assert.ok(mall.includes('Shop smarter. Live better.'));
-  assert.ok(mall.includes('className="block text-[9px] font-medium'));
+  assert.ok(mall.includes('onClick={() => handleMessageSpecificStore(storeDetail)}'));
+  assert.ok(mall.includes('bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45)'));
   assert.ok(mall.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
 });
 
