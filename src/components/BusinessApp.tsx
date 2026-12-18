@@ -11203,7 +11203,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <div className="sku-mobile-fields grid gap-2 text-xs">
                                 {vertical.itemModes && vertical.itemModes.length > 0 && (
                                   <div className="sm:col-span-2">
-                                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                    <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                       Listing Mode
                                     </label>
                                     <select
@@ -11215,7 +11215,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
+                                      className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 py-1.5 font-semibold"
                                     >
                                       {vertical.itemModes.map((modeOpt) => (
                                         <option key={modeOpt} value={modeOpt}>
@@ -11228,7 +11228,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                                 {getVerticalCustomFieldsForItem(vertical, row.item_mode || vertical.itemModes?.[0]).map((field) => (
                                   <div key={field.key}>
-                                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5 truncate">
+                                    <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5 truncate">
                                       {field.label}
                                     </label>
                                     {field.type === 'select' && field.options ? (
@@ -11247,7 +11247,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             )
                                           );
                                         }}
-                                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                        className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2 py-1.5"
                                       >
                                         <option value="">Select...</option>
                                         {field.options.map((opt) => (
@@ -11274,14 +11274,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             )
                                           );
                                         }}
-                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                                        className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 py-1.5"
                                       />
                                     )}
                                   </div>
                                 ))}
 
                                 <div className="sm:col-span-2">
-                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                     {vertical.fields.specsLabel}
                                   </label>
                                   <input
@@ -11295,7 +11295,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       )
                                     }
                                     placeholder={vertical.fields.specsPlaceholder}
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                                    className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 py-1.5"
                                   />
                                   <div className="flex flex-wrap gap-1 mt-1">
                                     {vertical.fields.specSuggestions.map((tag) => (
@@ -11324,7 +11324,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </div>
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                     Category
                                   </label>
                                   <select
@@ -11336,7 +11336,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                    className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2 py-1.5"
                                   >
                                     {ALL_VENDOR_CATEGORIES.map((c) => (
                                       <option key={c} value={c}>
@@ -11346,7 +11346,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </select>
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                     Unit
                                   </label>
                                   <select
@@ -11358,7 +11358,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                    className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2 py-1.5"
                                   >
                                     {buildVerticalUnitOptions(vertical, row.unit).map((u) => (
                                       <option key={u} value={u}>
@@ -11368,7 +11368,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </select>
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                     {vertical.fields.costLabel}
                                   </label>
                                   <input
@@ -11383,11 +11383,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 tabular-nums"
+                                    className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 py-1.5 tabular-nums"
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                                  <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                     {vertical.fields.priceLabel}
                                   </label>
                                   <input
@@ -11402,12 +11402,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold tabular-nums"
+                                    className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 py-1.5 font-semibold tabular-nums"
                                   />
                                 </div>
                                 <div className="col-span-full">
                                   <div className="flex items-center justify-between gap-2 mb-0.5">
-                                    <label className="block text-[10px] font-semibold text-slate-500">
+                                    <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)]">
                                       KRA eTIMS Tax Band ({row.tax_override ? 'SKU Override' : 'Category Inherited'})
                                     </label>
                                     {row.tax_override && (
@@ -11430,7 +11430,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             )
                                           )
                                         }
-                                        className="text-[10px] font-semibold text-[#1F5FCF] hover:underline"
+                                        className="text-[11px] font-semibold text-[#0F5132] dark:text-[#86EFAC] hover:underline"
                                       >
                                         Reset to Inherited
                                       </button>
@@ -11451,7 +11451,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                                    className="w-full min-h-11 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2 py-1.5"
                                   >
                                     {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
                                       <option key={t.code} value={t.code}>
@@ -11462,7 +11462,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 mb-1">
-                                    <label className="block shrink-0 text-[10px] font-semibold text-amber-700">
+                                    <label className="block shrink-0 text-[11px] font-semibold text-amber-700">
                                       Promo Price (Optional)
                                     </label>
                                     {Number(row.sell_price || 0) > 0 && (
@@ -11483,7 +11483,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                 )
                                               );
                                             }}
-                                            className="px-1 py-0.5 rounded bg-orange-100 hover:bg-orange-200 text-[#DC2626] text-[9px] font-extrabold tabular-nums"
+                                            className="px-1 py-0.5 rounded bg-[#FFE4E6] hover:bg-[#FECDD3] text-[#BE123C] dark:bg-[#4C0519] dark:hover:bg-[#881337] dark:text-[#FDA4AF] text-[9px] font-extrabold tabular-nums"
                                             title={`Auto-fill -${pct}% off ${row.sell_price}`}
                                           >
                                             -{pct}%
@@ -11512,7 +11512,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     if (!s.hasDiscount) return null;
                                     return (
                                       <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] font-mono tabular-nums">
-                                        <span className="text-[#6B7280] line-through">
+                                        <span className="text-[var(--maze-text-muted)] line-through">
                                           {formatMoney(s.original)}
                                         </span>
                                         <span className="px-1.5 py-0.5 rounded-[4px] bg-[#DC2626] text-white font-semibold">
@@ -11526,7 +11526,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   })()}
                                 </div>
                                 <div className="min-w-0">
-                                  <label className="block text-[10px] font-semibold text-amber-700 mb-0.5">
+                                  <label className="block text-[11px] font-semibold text-amber-700 mb-0.5">
                                     Offer Tag / Buffer
                                   </label>
                                   <div className="grid grid-cols-[minmax(0,1fr)_4.5rem] gap-1">
@@ -11541,7 +11541,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px]"
+                                      className="w-full min-w-0 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-2 py-1.5 text-[11px]"
                                     />
                                     <input
                                       type="number"
@@ -11558,7 +11558,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-1.5 py-1.5 text-[11px] tabular-nums"
+                                      className="w-full min-w-0 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-1.5 py-1.5 text-[11px] tabular-nums"
                                     />
                                   </div>
                                 </div>
@@ -11629,7 +11629,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-16 min-h-[40px] border-x border-slate-300 bg-white px-1 text-center font-bold text-slate-900 tabular-nums"
+                                    className="w-16 min-h-[40px] border-x border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-1 text-center font-bold text-slate-900 tabular-nums"
                                   />
                                   <button
                                     type="button"
