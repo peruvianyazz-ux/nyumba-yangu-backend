@@ -178,8 +178,8 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                       style={
                         selected
                           ? {
-                              background: v.theme.tintBgCss,
-                              borderColor: v.theme.primaryHex,
+                              background: '#FFF1E6',
+                              borderColor: '#E85D04',
                             }
                           : undefined
                       }
@@ -204,7 +204,7 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                       {selected && (
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
-                          style={{ background: v.theme.primaryHex }}
+                          style={{ background: "#E85D04" }}
                         />
                       )}
                     </button>
