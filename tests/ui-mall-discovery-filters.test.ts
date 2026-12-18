@@ -31,7 +31,7 @@ test('Mall paid promotions use a compact row after three responsive product rows
 test('unpaid listing offers are not re-labelled as sponsored in the interstitial promotion row', () => {
   const banner = fs.readFileSync(new URL('../src/components/SponsoredAdBanner.tsx', import.meta.url), 'utf8');
   assert.ok(banner.includes("variant?: 'default' | 'row_break' | 'compact_row'"));
-  assert.ok(banner.includes("if (variant === 'compact_row')"));
+  assert.ok(banner.includes("variant === 'compact_row' ? ("));
   assert.ok(banner.includes('liveAds.map((ad) =>'));
   assert.ok(banner.includes('{ad.promo_badge || (savings.hasDiscount'));
 });
@@ -65,4 +65,15 @@ test('Market Prices is reachable from Maze Mall Explore and reuses the existing 
   assert.ok(app.includes('exploreContent={marketPricesContent}'));
   assert.ok(app.includes("{activeTab === 'prices' && marketPricesContent}"));
   assert.ok(app.includes('<MarketPricesView'));
+});
+
+test('Maze Mall has the requested five destinations in a fixed mobile bottom bar', () => {
+  assert.ok(mall.includes('aria-label="Maze Mall navigation"'));
+  assert.ok(mall.includes('Home'));
+  assert.ok(mall.includes('Explore'));
+  assert.ok(mall.includes('Chats'));
+  assert.ok(mall.includes('Saved'));
+  assert.ok(mall.includes('Cart'));
+  assert.ok(mall.includes('onOpenChats?.()'));
+  assert.ok(mall.includes('pb-[max(env(safe-area-inset-bottom),8px)]'));
 });
