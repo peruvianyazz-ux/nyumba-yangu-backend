@@ -1217,3 +1217,23 @@ test('8. enqueueBatch persists up to 50 jobs with one D1 batch and preserves ide
   assert.equal(metrics.queriesExecuted, 5, 'four INSERT attempts plus one consolidated SELECT');
   assert.equal(metrics.rowsWritten, 2, 'only the two new idempotency keys should insert');
 });
+
+
+test('accounting schedule next-pending lookup uses the dedicated business/schedule/status/sequence index', () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const plan = explainPlan(
+    sqlite,
+    `SELECT release_date FROM accounting_schedule_lines
+     WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING'
+     ORDER BY seq ASC LIMIT 1`,
+    'biz_schedule_index',
+    'schedule_index'
+  );
+  assert.ok(
+    plan.some((detail) => detail.includes('idx_accounting_sched_lines_schedule_pending_seq')),
+    plan.join('\n')
+  );
+  assert.equal(plan.some((detail) => detail.includes('USE TEMP B-TREE FOR ORDER BY')), false);
+  sqlite.close();
+});
