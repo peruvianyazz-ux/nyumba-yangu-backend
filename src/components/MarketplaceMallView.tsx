@@ -160,7 +160,6 @@ const MALL_COLLECTIONS: MallCollectionCategory[] = [
 
 const SAVED_VOUCHERS_STORAGE_KEY = 'maze_mall_saved_vouchers_v1';
 const LOYALTY_POINTS_STORAGE_KEY = 'maze_mall_loyalty_points_v1';
-const WISHLIST_STORAGE_KEY = 'maze_mall_wishlist_v1';
 const ONBOARDING_DISMISSED_KEY = 'maze_mall_welcome_dismissed_v1';
 
 interface SavedLoyaltyVoucher {
