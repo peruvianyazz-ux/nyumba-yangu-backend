@@ -142,7 +142,7 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border text-left transition-all ${
                   department === 'All'
                     ? accentTone === 'orange'
-                      ? 'border-[#E85D04] bg-[#FFF1E6] text-[#C94F03]'
+                      ? 'border-[#C94F03] bg-[#FFF1E6] text-[#C94F03]'
                       : accentTone === 'emerald'
                         ? 'border-[#0F5132] bg-[#ECFDF5] text-[#0F5132]'
                         : 'border-[#0284c7] bg-sky-50/90 text-[#0369A1]'
@@ -150,7 +150,7 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className={`w-8 h-8 rounded-xl ${accentTone === "orange" ? "bg-[#E85D04]" : "bg-slate-900"} text-white flex items-center justify-center shrink-0`}>
+                  <div className={`w-8 h-8 rounded-xl ${accentTone === "orange" ? "bg-[#C94F03]" : "bg-slate-900"} text-white flex items-center justify-center shrink-0`}>
                     <LayoutGrid className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
