@@ -719,6 +719,202 @@ export async function escalateDueWorkflowsD1(opts: {
         .bind(nowIso, limit)
         .all<WorkflowInstanceRecord>();
 
+  const instances = (dueRes.results || []).filter((inst) => Boolean(inst.current_approval_id));
+  const escalated: Array<{
+    instance_id: string;
+    approval_id: string;
+    step_no: number;
+    assigned_role: string | null;
+    assigned_uid: string | null;
+    escalation_level: number;
+  }> = [];
+  if (instances.length === 0) {
+    return { checked_count: dueRes.results?.length || 0, escalated_count: 0, escalated };
+  }
+
+  // Load every referenced approval and workflow step in bounded set queries.
+  // This replaces two D1 round-trips per workflow instance with two total reads.
+  const approvalGroups = new Map<string, string[]>();
+  const stepKeys = new Map<string, { businessId: string; workflowId: string; stepNo: number }>();
+  for (const inst of instances) {
+    const approvalIds = approvalGroups.get(inst.business_id) || [];
+    if (!approvalIds.includes(inst.current_approval_id!)) approvalIds.push(inst.current_approval_id!);
+    approvalGroups.set(inst.business_id, approvalIds);
+    const key = JSON.stringify([inst.business_id, inst.workflow_id, inst.current_step_no]);
+    stepKeys.set(key, {
+      businessId: inst.business_id,
+      workflowId: inst.workflow_id,
+      stepNo: inst.current_step_no,
+    });
+  }
+
+  const approvalClauses: string[] = [];
+  const approvalBindings: string[] = [];
+  for (const [businessId, ids] of approvalGroups) {
+    approvalClauses.push(`(business_id = ? AND id IN (${ids.map(() => '?').join(', ')}))`);
+    approvalBindings.push(businessId, ...ids);
+  }
+  const approvalRes = await opts.db
+    .prepare(`SELECT * FROM approvals WHERE ${approvalClauses.join(' OR ')}`)
+    .bind(...approvalBindings)
+    .all<ApprovalRecord>();
+  const approvalByKey = new Map(
+    (approvalRes.results || []).map((approval) => [
+      JSON.stringify([approval.business_id, approval.id]),
+      approval,
+    ])
+  );
+
+  const stepClauses: string[] = [];
+  const stepBindings: Array<string | number> = [];
+  for (const step of stepKeys.values()) {
+    stepClauses.push('(business_id = ? AND workflow_id = ? AND step_no = ?)');
+    stepBindings.push(step.businessId, step.workflowId, step.stepNo);
+  }
+  const stepRes = await opts.db
+    .prepare(`SELECT * FROM workflow_steps WHERE ${stepClauses.join(' OR ')}`)
+    .bind(...stepBindings)
+    .all<WorkflowStepRecord>();
+  const stepByKey = new Map(
+    (stepRes.results || []).map((step) => [
+      JSON.stringify([step.business_id, step.workflow_id, step.step_no]),
+      step,
+    ])
+  );
+
+  const writeStatements: D1Statement[] = [];
+  const auditEvents: Array<{
+    instance: WorkflowInstanceRecord;
+    approval: ApprovalRecord;
+    transition: ReturnType<typeof computeStepEscalationTransition>;
+  }> = [];
+
+  for (const inst of instances) {
+    const approval = approvalByKey.get(JSON.stringify([inst.business_id, inst.current_approval_id]));
+    const step = stepByKey.get(JSON.stringify([inst.business_id, inst.workflow_id, inst.current_step_no]));
+    if (!approval || !step) continue;
+
+    const transition = computeStepEscalationTransition({ instance: inst, step, approval, nowIso });
+    if (!transition.shouldEscalate) continue;
+
+    writeStatements.push(
+      opts.db
+        .prepare(
+          `UPDATE approvals
+           SET assigned_role = ?, assigned_uid = ?, escalation_level = ?,
+               escalated_at = ?, escalation_due_at = ?,
+               summary = CASE WHEN summary LIKE '[ESCALATED%' THEN summary ELSE '[ESCALATED L' || ? || '] ' || summary END,
+               updated_at = ?
+           WHERE business_id = ? AND id = ? AND status = 'PENDING'`
+        )
+        .bind(
+          transition.nextAssignedRole, transition.nextAssignedUid, transition.nextEscalationLevel,
+          nowIso, transition.nextEscalationDueAt, transition.nextEscalationLevel, nowIso,
+          inst.business_id, approval.id
+        ),
+      opts.db
+        .prepare(
+          `UPDATE workflow_instances
+           SET escalated_count = escalated_count + 1,
+               escalation_due_at = ?,
+               updated_at = ?
+           WHERE business_id = ? AND id = ? AND status = 'PENDING'`
+        )
+        .bind(transition.nextEscalationDueAt, nowIso, inst.business_id, inst.id),
+      opts.db
+        .prepare(
+          `INSERT INTO workflow_step_events (
+            id, business_id, instance_id, step_no, event_type, approval_id,
+            actor_uid, actor_role, assigned_to_role, assigned_to_uid, note, created_at
+          ) VALUES (?, ?, ?, ?, 'ESCALATED', ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          nextId('wfe'), inst.business_id, inst.id, inst.current_step_no, approval.id,
+          opts.actorUid, opts.actorRole ?? null, transition.nextAssignedRole,
+          transition.nextAssignedUid, transition.reasonNote, nowIso
+        )
+    );
+    auditEvents.push({ instance: inst, approval, transition });
+  }
+
+  // At most 25 instances × 3 statements = 75 statements, within D1 batch limits.
+  if (writeStatements.length > 0) await runBatches(opts.db, writeStatements);
+
+  for (const { instance: inst, approval, transition } of auditEvents) {
+    await appendAuditEventD1(opts.db, {
+      businessId: inst.business_id,
+      branchId: inst.branch_id,
+      eventType: 'WORKFLOW_ESCALATED',
+      entityType: inst.entity_type,
+      entityId: inst.entity_id,
+      actorUid: opts.actorUid,
+      actorRole: opts.actorRole,
+      payload: {
+        workflow_instance_id: inst.id,
+        approval_id: approval.id,
+        step_no: inst.current_step_no,
+        escalation_level: transition.nextEscalationLevel,
+        assigned_role: transition.nextAssignedRole,
+        assigned_uid: transition.nextAssignedUid,
+      },
+      createdAt: nowIso,
+    });
+
+    escalated.push({
+      instance_id: inst.id,
+      approval_id: approval.id,
+      step_no: inst.current_step_no,
+      assigned_role: transition.nextAssignedRole,
+      assigned_uid: transition.nextAssignedUid,
+      escalation_level: transition.nextEscalationLevel,
+    });
+  }
+
+  return {
+    checked_count: dueRes.results?.length || 0,
+    escalated_count: escalated.length,
+    escalated,
+  };
+}): Promise<{
+  checked_count: number;
+  escalated_count: number;
+  escalated: Array<{
+    instance_id: string;
+    approval_id: string;
+    step_no: number;
+    assigned_role: string | null;
+    assigned_uid: string | null;
+    escalation_level: number;
+  }>;
+}> {
+  const nowIso = opts.nowIso || new Date().toISOString();
+  const limit = Math.max(1, Math.min(25, Math.trunc(Number(opts.limit || 25))));
+
+  const dueRes = opts.businessId
+    ? await opts.db
+        .prepare(
+          `SELECT * FROM workflow_instances
+           WHERE business_id = ?
+             AND status = 'PENDING'
+             AND escalation_due_at IS NOT NULL
+             AND escalation_due_at <= ?
+           ORDER BY escalation_due_at ASC
+           LIMIT ?`
+        )
+        .bind(opts.businessId, nowIso, limit)
+        .all<WorkflowInstanceRecord>()
+    : await opts.db
+        .prepare(
+          `SELECT * FROM workflow_instances
+           WHERE status = 'PENDING'
+             AND escalation_due_at IS NOT NULL
+             AND escalation_due_at <= ?
+           ORDER BY escalation_due_at ASC
+           LIMIT ?`
+        )
+        .bind(nowIso, limit)
+        .all<WorkflowInstanceRecord>();
+
   const instances = dueRes.results || [];
   const escalated: Array<{
     instance_id: string;
