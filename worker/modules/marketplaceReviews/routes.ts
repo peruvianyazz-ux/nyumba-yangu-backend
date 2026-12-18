@@ -3,8 +3,9 @@ import { cleanText, nextId, readJsonBody } from '../_shared/operationsCommon.ts'
 import type { WorkerModule } from '../registry.ts';
 
 export function normalizeProductReviewRating(value: unknown): number | null {
-  const rating = typeof value === 'number' ? value : Number(value);
-  return Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : null;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5
+    ? value
+    : null;
 }
 
 interface ReviewD1Statement {
