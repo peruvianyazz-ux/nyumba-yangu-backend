@@ -172,6 +172,9 @@ export async function appendAuditEventsD1(
   if (inputs.length + extraStatements.length > 100) {
     throw new Error('Audit event batch exceeds the D1 atomic batch limit.');
   }
+  if (extraStatements.length > 0 && typeof db.batch !== 'function') {
+    throw new Error('Atomic D1 batch support is required when appending audit events with domain writes.');
+  }
   await ensureGovernanceTables(db);
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
