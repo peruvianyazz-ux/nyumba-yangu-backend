@@ -40,27 +40,27 @@ interface SponsoredAdBannerProps {
 const ROW_BREAK_CARD_ACCENTS = [
   {
     border: 'border-[#FED7AA] hover:border-[#E03A26]',
-    headerBg: 'bg-gradient-to-r from-[#FFF7ED] to-[#FFEDD5]/70',
+    headerBg: 'bg-[#FFF1E6]',
     badge: 'bg-[#E03A26] text-white',
     cta: 'bg-[#E03A26] hover:bg-[#C82E1C] text-white',
   },
   {
     border: 'border-[#BAE6FD] hover:border-[#0284C7]',
-    headerBg: 'bg-gradient-to-r from-[#F0F9FF] to-[#E0F2FE]/80',
+    headerBg: 'bg-[#EFF6FF]',
     badge: 'bg-[#0284C7] text-white',
     cta: 'bg-[#0284C7] hover:bg-[#0369A1] text-white',
   },
   {
     border: 'border-[#BBF7D0] hover:border-[#15803D]',
-    headerBg: 'bg-gradient-to-r from-[#F0FDF4] to-[#DCFCE7]/80',
+    headerBg: 'bg-[#F0FDF4]',
     badge: 'bg-[#15803D] text-white',
     cta: 'bg-[#15803D] hover:bg-[#166534] text-white',
   },
   {
-    border: 'border-[#E9D5FF] hover:border-[#7E22CE]',
-    headerBg: 'bg-gradient-to-r from-[#FAF5FF] to-[#F3E8FF]/80',
-    badge: 'bg-[#7E22CE] text-white',
-    cta: 'bg-[#7E22CE] hover:bg-[#6B21A8] text-white',
+    border: 'border-[#FED7AA] hover:border-[#E85D04]',
+    headerBg: 'bg-[#FFF7ED]',
+    badge: 'bg-[#C94F03] text-white',
+    cta: 'bg-[#E85D04] hover:bg-[#C94F03] text-white',
   },
 ] as const;
 
@@ -90,7 +90,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
   const isGreen = accent === 'green';
   const primaryBtnClass = isGreen
     ? 'bg-[#0F5132] hover:bg-[#0B3D26] text-white'
-    : 'bg-[#E03A26] hover:bg-[#C82E1C] text-white';
+    : 'bg-[#E85D04] hover:bg-[#C94F03] text-white';
   const accentTextClass = 'text-[#0F5132]';
   const selectedImg = selectedAd ? resolveRenderableMediaUrl(selectedAd.image_url) : null;
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
@@ -188,7 +188,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
       {variant === 'compact_row' ? (
         compactRowMarkup
       ) : variant === 'row_break' ? (
-        <div className="rounded-2xl border border-[#E5E7EB] bg-gradient-to-br from-[#FFFFFF] via-[#FFFBF7] to-[#FFF3EB] p-3 sm:p-4 shadow-xs space-y-3">
+        <div className="rounded-2xl border border-[#E5E7EB] bg-[#FFFFFF] dark:bg-[#0A0A0A] p-3 sm:p-4 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E03A26] text-white text-[11px] font-bold tracking-tight shrink-0">
