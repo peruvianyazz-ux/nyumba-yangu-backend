@@ -1171,7 +1171,7 @@ export const itemModelModule: WorkerModule = {
           return results.flat();
         };
 
-        const [variantRows, batchRows, serialRows, idRows] = await Promise.all([
+        const [variantRows, batchRows, serialRows, ownIdRows, foreignIdRows] = await Promise.all([
           loadByKeys<{ id: string }>(
             variantKeys,
             'SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id IN',
@@ -1189,13 +1189,19 @@ export const itemModelModule: WorkerModule = {
           ),
           loadByKeys<{ id: string; business_id: string; branch_id: string; sku_id: string }>(
             serialIdKeys,
-            'SELECT id, business_id, branch_id, sku_id FROM item_serial_units WHERE id IN'
+            'SELECT id, business_id, branch_id, sku_id FROM item_serial_units WHERE business_id = ? AND id IN',
+            [businessId]
+          ),
+          loadByKeys<{ id: string; business_id: string; branch_id: string; sku_id: string }>(
+            serialIdKeys,
+            'SELECT id, business_id, branch_id, sku_id FROM item_serial_units WHERE business_id != ? AND id IN',
+            [businessId]
           ),
         ]);
         const validVariantIds = new Set(variantRows.map((row) => row.id));
         const validBatchIds = new Set(batchRows.map((row) => row.id));
         const existingBySerial = new Map(serialRows.map((row) => [row.serial_no, row]));
-        const existingById = new Map(idRows.map((row) => [row.id, row]));
+        const existingById = new Map([...ownIdRows, ...foreignIdRows].map((row) => [row.id, row]));
 
         const serialRecords: ItemSerialUnitRecord[] = [];
         const statements: D1Statement[] = [];
