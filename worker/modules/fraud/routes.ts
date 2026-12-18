@@ -858,15 +858,25 @@ export const fraudDetectionModule: WorkerModule = {
       )];
       const existingAlertsByFingerprint = new Map<string, { branch_id: string }>();
       if (fingerprints.length > 0) {
-        const existingRes = await env.DB.prepare(
-          `SELECT fingerprint, branch_id
-           FROM fraud_alerts
-           WHERE business_id = ? AND fingerprint IN (${fingerprints.map(() => '?').join(', ')})`
-        )
-          .bind(businessId, ...fingerprints)
-          .all<{ fingerprint: string; branch_id: string }>();
-        for (const row of existingRes.results || []) {
-          existingAlertsByFingerprint.set(row.fingerprint, { branch_id: row.branch_id });
+        const fingerprintChunks: string[][] = [];
+        for (let i = 0; i < fingerprints.length; i += 90) {
+          fingerprintChunks.push(fingerprints.slice(i, i + 90));
+        }
+        const existingResults = await Promise.all(
+          fingerprintChunks.map((chunk) =>
+            env.DB.prepare(
+              `SELECT fingerprint, branch_id
+               FROM fraud_alerts
+               WHERE business_id = ? AND fingerprint IN (${chunk.map(() => '?').join(', ')})`
+            )
+              .bind(businessId, ...chunk)
+              .all<{ fingerprint: string; branch_id: string }>()
+          )
+        );
+        for (const existingRes of existingResults) {
+          for (const row of existingRes.results || []) {
+            existingAlertsByFingerprint.set(row.fingerprint, { branch_id: row.branch_id });
+          }
         }
       }
 
