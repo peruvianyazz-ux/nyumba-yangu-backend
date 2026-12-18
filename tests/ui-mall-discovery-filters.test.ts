@@ -120,3 +120,8 @@ test('Market Prices shortcuts enter Maze Mall directly on the Explore tab', () =
   assert.ok(app.includes('initialTab={mallInitialTab}'));
   assert.ok(mall.includes("initialTab = 'home'"));
 });
+
+test('Promos & Offers clears the business-type filter so all paid and ordinary offers can appear', () => {
+  assert.ok(mall.includes('const next = !dealsOnly;'));
+  assert.ok(mall.includes("setSelectedCategory('All');\n                      setActiveAisleId('all');\n                      setQuery('');"));
+});
