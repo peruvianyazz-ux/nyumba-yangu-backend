@@ -1146,10 +1146,12 @@ export const itemModelModule: WorkerModule = {
           variantId: cleanText(item.variant_id, 80),
           batchId: cleanText(item.batch_id, 80),
         }));
-        const serialNoKeys = [...new Set(preparedItems.map((x) => x.serialNo).filter(Boolean))];
-        const serialIdKeys = [...new Set(preparedItems.map((x) => x.id).filter(Boolean))];
-        const variantKeys = [...new Set(preparedItems.map((x) => x.variantId).filter(Boolean))];
-        const batchKeys = [...new Set(preparedItems.map((x) => x.batchId).filter(Boolean))];
+        const uniqueNonEmptyKeys = (values: Array<string | null>): string[] =>
+          [...new Set(values.filter((value): value is string => Boolean(value)))];
+        const serialNoKeys = uniqueNonEmptyKeys(preparedItems.map((x) => x.serialNo));
+        const serialIdKeys = uniqueNonEmptyKeys(preparedItems.map((x) => x.id));
+        const variantKeys = uniqueNonEmptyKeys(preparedItems.map((x) => x.variantId));
+        const batchKeys = uniqueNonEmptyKeys(preparedItems.map((x) => x.batchId));
 
         const loadByKeys = async <T>(
           keys: string[],
