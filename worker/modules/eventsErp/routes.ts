@@ -2076,25 +2076,82 @@ export const eventsErpModule: WorkerModule = {
       if (!preflightEvent) throw new GuardError(404, 'EVENT_NOT_FOUND', 'Event not found.');
       const [preflightOrderSchedules, preflightSponsorSchedules] = await Promise.all([
         env.DB.prepare(
-          'SELECT id, schedule_id FROM event_ticket_orders WHERE business_id = ? AND branch_id = ? AND event_id = ? AND deferred_status = \'DEFERRED\' AND schedule_id IS NOT NULL LIMIT 200'
-        ).bind(businessId, branchId, params.id).all<{ id: string; schedule_id: string }>(),
+          `SELECT o.id, o.schedule_id, o.category_id,
+                  c.id AS linked_category_id, c.branch_id AS linked_category_branch_id,
+                  o.promo_campaign_id, p.id AS linked_promo_id, p.branch_id AS linked_promo_branch_id
+           FROM event_ticket_orders o
+           LEFT JOIN event_ticket_categories c
+             ON c.business_id = o.business_id AND c.id = o.category_id
+           LEFT JOIN event_promo_campaigns p
+             ON p.business_id = o.business_id AND p.id = o.promo_campaign_id
+           WHERE o.business_id = ? AND o.branch_id = ? AND o.event_id = ?
+             AND o.deferred_status = 'DEFERRED' AND o.schedule_id IS NOT NULL
+           LIMIT 200`
+        ).bind(businessId, branchId, params.id).all<{
+          id: string; schedule_id: string; category_id: string;
+          linked_category_id: string | null; linked_category_branch_id: string | null;
+          promo_campaign_id: string | null; linked_promo_id: string | null; linked_promo_branch_id: string | null;
+        }>(),
         env.DB.prepare(
-          'SELECT id, schedule_id FROM event_sponsors WHERE business_id = ? AND branch_id = ? AND event_id = ? AND schedule_id IS NOT NULL AND payment_status != \'CANCELLED\' LIMIT 50'
-        ).bind(businessId, branchId, params.id).all<{ id: string; schedule_id: string }>(),
+          `SELECT s.id, s.schedule_id, s.promo_campaign_id,
+                  p.id AS linked_promo_id, p.branch_id AS linked_promo_branch_id
+           FROM event_sponsors s
+           LEFT JOIN event_promo_campaigns p
+             ON p.business_id = s.business_id AND p.id = s.promo_campaign_id
+           WHERE s.business_id = ? AND s.branch_id = ? AND s.event_id = ?
+             AND s.schedule_id IS NOT NULL AND s.payment_status != 'CANCELLED'
+           LIMIT 50`
+        ).bind(businessId, branchId, params.id).all<{
+          id: string; schedule_id: string; promo_campaign_id: string | null;
+          linked_promo_id: string | null; linked_promo_branch_id: string | null;
+        }>(),
       ]);
+
+      const preflightScheduleIds = [...new Set([
+        ...(preflightOrderSchedules.results || []).map((row) => row.schedule_id),
+        ...(preflightSponsorSchedules.results || []).map((row) => row.schedule_id),
+      ])];
+      const scheduleChunks: string[][] = [];
+      for (let i = 0; i < preflightScheduleIds.length; i += 80) {
+        scheduleChunks.push(preflightScheduleIds.slice(i, i + 80));
+      }
+      const scheduleResults = await Promise.all(scheduleChunks.map((chunk) =>
+        env.DB.prepare(
+          `SELECT id FROM accounting_schedules
+           WHERE business_id = ? AND branch_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`
+        ).bind(businessId, branchId, ...chunk).all<{ id: string }>()
+      ));
+      const validScheduleIds = new Set(
+        scheduleResults.flatMap((result) => (result.results || []).map((row) => row.id))
+      );
+
       for (const row of preflightOrderSchedules.results || []) {
-        await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_orders', row.id, branchId, 'Ticket order', new Set(), true);
-        const schedule = await env.DB.prepare(
-          'SELECT id FROM accounting_schedules WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
-        ).bind(businessId, branchId, row.schedule_id).first<{ id: string }>();
-        if (!schedule) throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Deferred revenue schedule not found in this branch.');
+        if (!row.linked_category_id) {
+          throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Ticket category not found.');
+        }
+        if (String(row.linked_category_branch_id || 'main') !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Ticket category belongs to another branch.');
+        }
+        if (row.promo_campaign_id && !row.linked_promo_id) {
+          throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Promotion campaign not found.');
+        }
+        if (row.promo_campaign_id && String(row.linked_promo_branch_id || 'main') !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Promotion campaign belongs to another branch.');
+        }
+        if (!validScheduleIds.has(row.schedule_id)) {
+          throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Deferred revenue schedule not found in this branch.');
+        }
       }
       for (const row of preflightSponsorSchedules.results || []) {
-        await assertEventsResourceBranch(env.DB, businessId, 'event_sponsors', row.id, branchId, 'Sponsor', new Set(), true);
-        const schedule = await env.DB.prepare(
-          'SELECT id FROM accounting_schedules WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
-        ).bind(businessId, branchId, row.schedule_id).first<{ id: string }>();
-        if (!schedule) throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Deferred revenue schedule not found in this branch.');
+        if (row.promo_campaign_id && !row.linked_promo_id) {
+          throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Promotion campaign not found.');
+        }
+        if (row.promo_campaign_id && String(row.linked_promo_branch_id || 'main') !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Promotion campaign belongs to another branch.');
+        }
+        if (!validScheduleIds.has(row.schedule_id)) {
+          throw new GuardError(404, 'SCHEDULE_NOT_FOUND', 'Deferred revenue schedule not found in this branch.');
+        }
       }
 
       const idempotencyKey = scopeEventsIdempotencyKey(branchId, 'recognize-revenue', requireIdempotencyKey(request, body));
