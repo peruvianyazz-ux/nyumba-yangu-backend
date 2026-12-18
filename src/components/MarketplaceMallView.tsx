@@ -1199,7 +1199,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setLocationPickerOpen(false)}
-                      className="px-3.5 py-1.5 rounded-full bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold hover:bg-[#C94F03]"
+                      className="px-3.5 py-1.5 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold hover:bg-[#B84300]"
                     >
                       Apply
                     </button>
@@ -1313,7 +1313,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 setBagOpen(true);
               }}
               aria-label={`Open shopping cart with ${totalBagCount} items`}
-              className="relative inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold tabular-nums transition-colors hover:bg-[#C94F03]"
+              className="relative inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold tabular-nums transition-colors hover:bg-[#B84300]"
             >
               <ShoppingBag className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Cart</span>
@@ -1369,7 +1369,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleMessageSpecificStore(storeDetail)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold hover:bg-[#C94F03]"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold hover:bg-[#B84300]"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
                     Message Shop
@@ -2095,7 +2095,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 }`}>
                   <Icon className="h-[18px] w-[18px]" strokeWidth={1.5} />
                   {id === 'cart' && totalBagCount > 0 ? (
-                    <span className="absolute -right-1.5 -top-1 min-w-[14px] rounded-full bg-[#E85D04] px-1 text-[8px] leading-[14px] text-white tabular-nums">{totalBagCount}</span>
+                    <span className="absolute -right-1.5 -top-1 min-w-[14px] rounded-full bg-[#C94F03] px-1 text-[8px] leading-[14px] text-white tabular-nums">{totalBagCount}</span>
                   ) : null}
                 </span>
                 {label}
@@ -2370,7 +2370,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setPlacedOrders(null);
                       setBagOpen(false);
                     }}
-                    className="w-full py-3 rounded-full bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#C94F03]"
+                    className="w-full py-3 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#B84300]"
                   >
                     Continue Shopping
                   </button>
@@ -2626,7 +2626,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   type="submit"
                   form="mall-checkout-form"
                   disabled={checkoutBusy}
-                  className="w-full py-3 rounded-full bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#C94F03] disabled:opacity-50"
+                  className="w-full py-3 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#B84300] disabled:opacity-50"
                 >
                   {checkoutBusy ? 'Placing Order...' : 'Confirm Order'}
                 </button>
