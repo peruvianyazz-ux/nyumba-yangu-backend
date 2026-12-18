@@ -18,6 +18,7 @@ interface SponsoredSlotStripProps {
   lng?: number | null;
   limit?: number;
   heading?: string;
+  compact?: boolean;
   onSelectStoreSlug?: (storeSlug: string) => void;
   onSelectSlot?: (item: SponsoredSlotItem) => void;
 }
@@ -41,6 +42,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   lng,
   limit = 4,
   heading,
+  compact = false,
   onSelectStoreSlug,
   onSelectSlot,
 }) => {
@@ -127,25 +129,55 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     <section
       aria-label={sectionTitle}
       data-sponsored-slot={slot}
-      className="rounded-xl border border-[#FCD34D]/80 bg-[#FFFBEB]/75 p-3 sm:p-4 space-y-2.5"
+      className={compact
+        ? "w-full min-w-0 space-y-1.5"
+        : "rounded-xl border border-[#FCD34D]/80 bg-[#FFFBEB]/75 p-3 sm:p-4 space-y-2.5"}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded bg-[#92400E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-            <Megaphone className="w-3 h-3" />
-            Sponsored
-          </span>
-          <h3 className="text-xs sm:text-sm font-bold text-[#0F172A]">{sectionTitle}</h3>
+          {!compact && (
+            <span className="inline-flex items-center gap-1 rounded bg-[#92400E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+              <Megaphone className="w-3 h-3" />
+              Sponsored
+            </span>
+          )}
+          <h3 className={compact ? "text-[11px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]" : "text-xs sm:text-sm font-bold text-[#0F172A]"}>{sectionTitle}</h3>
         </div>
-        <span className="text-[11px] font-medium text-[#78350F]">
-          Separate paid slot · Never alters cheapest-first order
-        </span>
+        {!compact && (
+          <span className="text-[11px] font-medium text-[#78350F]">
+            Separate paid slot · Never alters cheapest-first order
+          </span>
+        )}
       </div>
 
-      <div
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
-      >
+      <div className={compact ? "flex gap-2 overflow-x-auto no-scrollbar pb-1" : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"}>
         {items.map((item) => {
+          if (compact) {
+            return (
+              <article
+                key={item.campaign_id}
+                role="button"
+                tabIndex={0}
+                onClick={() => handleCardClick(item)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleCardClick(item);
+                  }
+                }}
+                className="flex min-w-[220px] max-w-[300px] flex-1 items-center gap-2 rounded-[12px] border border-[#E5E5E7] bg-white p-2 text-left dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
+              >
+                {item.creative_image_url ? (
+                  <img src={item.creative_image_url} alt={item.creative_title} loading="lazy" className="h-[54px] w-[68px] shrink-0 rounded-[8px] object-cover bg-[#F0F0F2] dark:bg-[#141414]" />
+                ) : null}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[10px] font-semibold text-[#141414] dark:text-white">{item.creative_title}</span>
+                  <span className="mt-0.5 block truncate text-[9px] text-[#7A7A7E] dark:text-[#B4B4BA]">{item.shop_name || item.sponsored_label}</span>
+                  <span className="mt-1 block truncate text-[10px] font-bold text-[#C94F03] dark:text-[#FDBA74]">{item.cta_label || 'View feature'}</span>
+                </span>
+              </article>
+            );
+          }
           const hasPromoPrice =
             typeof item.promo_price_minor === 'number' && item.promo_price_minor > 0;
           const hasOrigPrice =
