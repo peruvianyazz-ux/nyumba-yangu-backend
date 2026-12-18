@@ -455,7 +455,7 @@ test('04B-12 item-model handlers enforce global configuration and branch parent 
   ]);
   assertRouteContains(source, 'POST', '/api/v2/item-model/serials', [
     'existingBySerial', 'item_serial_units.branch_id = excluded.branch_id',
-    'item_batches WHERE business_id = ? AND id = ? AND branch_id = ?',
+    'item_batches WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id IN',
   ]);
   assertRouteContains(source, 'POST', '/api/v2/item-model/fefo-pick', [
     'scopedIdempotencyKey', 'AND branch_id = ?',

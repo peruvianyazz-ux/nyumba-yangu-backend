@@ -94,7 +94,6 @@
   "worker/modules/fraud/routes.ts | SELECT id, business_id, branch_id, detector_key, fingerprint, severity, risk_score, title, summary, subject_type, subject_id, subject_label, exposure_minor, met",
   "worker/modules/governance/routes.ts | SELECT id, business_id, branch_id FROM business_rules WHERE id = ? LIMIT 1",
   "worker/modules/itemModel/routes.ts | SELECT business_id, branch_id, sku_id FROM item_batches WHERE id = ? LIMIT 1",
-  "worker/modules/itemModel/routes.ts | SELECT business_id, branch_id, sku_id FROM item_serial_units WHERE id = ? LIMIT 1",
   "worker/modules/jobs/d1JobBus.ts | SELECT * FROM jobs WHERE ${clauses.join(' AND ')} ORDER BY CASE WHEN status = 'dead_letter' THEN 0 ELSE 1 END, updated_at DESC LIMIT ?",
   "worker/modules/jobs/d1JobBus.ts | SELECT * FROM jobs WHERE id = ? LIMIT 1",
   "worker/modules/jobs/d1JobBus.ts | UPDATE jobs SET status = 'completed', result_json = ?, last_error = NULL, locked_by = NULL, locked_at = NULL, completed_at = ?, updated_at = ? WHERE id = ? AND ",

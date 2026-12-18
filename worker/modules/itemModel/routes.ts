@@ -1139,11 +1139,76 @@ export const itemModelModule: WorkerModule = {
         const enforceImeiLuhn = body.skip_imei_luhn !== true;
         const nowIso = new Date().toISOString();
 
+        const preparedItems = rawList.map((item) => ({
+          item,
+          serialNo: cleanText(item.serial_no, 80),
+          id: cleanText(item.id, 80) || nextId('ser'),
+          variantId: cleanText(item.variant_id, 80),
+          batchId: cleanText(item.batch_id, 80),
+        }));
+        const uniqueNonEmptyKeys = (values: Array<string | null>): string[] =>
+          [...new Set(values.filter((value): value is string => Boolean(value)))];
+        const serialNoKeys = uniqueNonEmptyKeys(preparedItems.map((x) => x.serialNo));
+        const serialIdKeys = uniqueNonEmptyKeys(preparedItems.map((x) => x.id));
+        const variantKeys = uniqueNonEmptyKeys(preparedItems.map((x) => x.variantId));
+        const batchKeys = uniqueNonEmptyKeys(preparedItems.map((x) => x.batchId));
+
+        const loadByKeys = async <T>(
+          keys: string[],
+          sqlPrefix: string,
+          prefixValues: unknown[] = []
+        ): Promise<T[]> => {
+          if (keys.length === 0) return [];
+          const chunks = [];
+          for (let i = 0; i < keys.length; i += 90) chunks.push(keys.slice(i, i + 90));
+          const results = await Promise.all(chunks.map(async (chunk) => {
+            const placeholders = chunk.map(() => '?').join(', ');
+            const res = await env.DB.prepare(`${sqlPrefix} (${placeholders})`)
+              .bind(...prefixValues, ...chunk)
+              .all<T>();
+            return res.results || [];
+          }));
+          return results.flat();
+        };
+
+        const [variantRows, batchRows, serialRows, ownIdRows, foreignIdRows] = await Promise.all([
+          loadByKeys<{ id: string }>(
+            variantKeys,
+            'SELECT id FROM item_variants WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id IN',
+            [businessId, branchId, skuId]
+          ),
+          loadByKeys<{ id: string }>(
+            batchKeys,
+            'SELECT id FROM item_batches WHERE business_id = ? AND branch_id = ? AND sku_id = ? AND id IN',
+            [businessId, branchId, skuId]
+          ),
+          loadByKeys<{ serial_no: string; branch_id: string; sku_id: string }>(
+            serialNoKeys,
+            'SELECT serial_no, branch_id, sku_id FROM item_serial_units WHERE business_id = ? AND serial_no IN',
+            [businessId]
+          ),
+          loadByKeys<{ id: string; business_id: string; branch_id: string; sku_id: string }>(
+            serialIdKeys,
+            'SELECT id, business_id, branch_id, sku_id FROM item_serial_units WHERE business_id = ? AND id IN',
+            [businessId]
+          ),
+          loadByKeys<{ id: string; business_id: string; branch_id: string; sku_id: string }>(
+            serialIdKeys,
+            'SELECT id, business_id, branch_id, sku_id FROM item_serial_units WHERE business_id != ? AND id IN',
+            [businessId]
+          ),
+        ]);
+        const validVariantIds = new Set(variantRows.map((row) => row.id));
+        const validBatchIds = new Set(batchRows.map((row) => row.id));
+        const existingBySerial = new Map(serialRows.map((row) => [row.serial_no, row]));
+        const existingById = new Map([...ownIdRows, ...foreignIdRows].map((row) => [row.id, row]));
+
         const serialRecords: ItemSerialUnitRecord[] = [];
         const statements: D1Statement[] = [];
 
-        for (const item of rawList) {
-          const serialNo = cleanText(item.serial_no, 80);
+        for (const prepared of preparedItems) {
+          const item = prepared.item;
+          const serialNo = prepared.serialNo;
           if (!serialNo) {
             throw new GuardError(400, 'MISSING_SERIAL_NO', 'Each entry requires a serial_no.');
           }
@@ -1164,32 +1229,22 @@ export const itemModelModule: WorkerModule = {
             imei2 = check2.normalized;
           }
 
-          const id = cleanText(item.id, 80) || nextId('ser');
-          const variantId = cleanText(item.variant_id, 80);
-          const batchId = cleanText(item.batch_id, 80);
-          if (variantId) {
-            const variant = await env.DB.prepare(
-              'SELECT id FROM item_variants WHERE business_id = ? AND id = ? AND branch_id = ? AND sku_id = ? LIMIT 1'
-            ).bind(businessId, variantId, branchId, skuId).first<{ id: string }>();
-            if (!variant) throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Variant was not found in this branch and SKU.');
+          const id = prepared.id;
+          const variantId = prepared.variantId;
+          const batchId = prepared.batchId;
+          if (variantId && !validVariantIds.has(variantId)) {
+            throw new GuardError(404, 'VARIANT_NOT_FOUND', 'Variant was not found in this branch and SKU.');
           }
-          if (batchId) {
-            const batch = await env.DB.prepare(
-              'SELECT id FROM item_batches WHERE business_id = ? AND id = ? AND branch_id = ? AND sku_id = ? LIMIT 1'
-            ).bind(businessId, batchId, branchId, skuId).first<{ id: string }>();
-            if (!batch) throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch was not found in this branch and SKU.');
+          if (batchId && !validBatchIds.has(batchId)) {
+            throw new GuardError(404, 'BATCH_NOT_FOUND', 'Batch was not found in this branch and SKU.');
           }
-          const existingBySerial = await env.DB.prepare(
-            'SELECT branch_id, sku_id FROM item_serial_units WHERE business_id = ? AND serial_no = ? LIMIT 1'
-          ).bind(businessId, serialNo).first<{ branch_id: string; sku_id: string }>();
-          if (existingBySerial && (existingBySerial.branch_id !== branchId || existingBySerial.sku_id !== skuId)) {
+          const existingSerial = existingBySerial.get(serialNo);
+          if (existingSerial && (existingSerial.branch_id !== branchId || existingSerial.sku_id !== skuId)) {
             throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial was not found in this branch and SKU.');
           }
-          const existingById = await env.DB.prepare(
-            'SELECT business_id, branch_id, sku_id FROM item_serial_units WHERE id = ? LIMIT 1'
-          ).bind(id).first<{ business_id: string; branch_id: string; sku_id: string }>();
-          if (existingById && (existingById.business_id !== businessId ||
-            existingById.branch_id !== branchId || existingById.sku_id !== skuId)) {
+          const existingId = existingById.get(id);
+          if (existingId && (existingId.business_id !== businessId ||
+            existingId.branch_id !== branchId || existingId.sku_id !== skuId)) {
             throw new GuardError(404, 'SERIAL_NOT_FOUND', 'Serial was not found in this business, branch and SKU.');
           }
           const status = (cleanText(item.status, 24) || 'IN_STOCK') as ItemSerialUnitRecord['status'];
