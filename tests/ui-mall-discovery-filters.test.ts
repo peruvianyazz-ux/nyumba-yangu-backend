@@ -121,7 +121,7 @@ test('Product detail primary action uses the orange directional finish', () => {
 test('Mall discovery row places All, Verified Stores and business type above Promos & Offers', () => {
   const allIndex = mall.indexOf('<CategoryStrip');
   const verifiedIndex = mall.indexOf('<span>Verified Stores</span>');
-  const businessTypeIndex = mall.indexOf('aria-label="Filter by business type"');
+  const businessTypeIndex = mall.indexOf('aria-label="More business types"');
   const offersIndex = mall.indexOf('<span>Promos &amp; Offers</span>');
   assert.ok(allIndex >= 0 && allIndex < verifiedIndex);
   assert.ok(verifiedIndex < businessTypeIndex);
@@ -147,6 +147,9 @@ test('Mall business categories are disclosed pictorially instead of permanently 
 test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explore deals destination', () => {
   const prices = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
   assert.ok(prices.includes('aria-label="Explore Maze Mall"'));
+  assert.ok(prices.includes('aria-label="More business types"'));
+  assert.ok(prices.includes('{BUSINESS_VERTICALS.map((vertical) => <button'));
+  assert.ok(prices.includes('vertical.heroImage'));
   assert.ok(prices.includes('Market Prices</span>'));
   assert.ok(prices.includes('Events</span>'));
   assert.ok(prices.includes('Food</span>'));
