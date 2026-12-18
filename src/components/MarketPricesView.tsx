@@ -2172,7 +2172,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             <article
                               key={v.id}
                               onClick={() => setQuickViewListing(v)}
-                              className="bg-[var(--maze-surface)] border border-[#E5E7EB] rounded-xl hover:shadow-md hover:border-gray-300 transition-all overflow-hidden flex flex-col cursor-pointer group min-w-0"
+                              className="bg-[var(--maze-surface)] border border-[#E5E7EB] rounded-xl hover:shadow-md hover:border-[var(--maze-border)] transition-all overflow-hidden flex flex-col cursor-pointer group min-w-0"
                             >
                               {/* Compact Image Stage: h-28 mobile / sm:h-32 desktop */}
                               <div className="relative h-28 sm:h-32 w-full p-2 bg-[var(--maze-surface)] border-b border-[var(--maze-border)] flex items-center justify-center overflow-hidden">
