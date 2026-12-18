@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StorefrontSelect } from './storefront/StorefrontSelect.tsx';
+import { MALL_LABELS } from '../lib/mallFilters.ts';
 import {
   ArrowLeft,
   ArrowRight,
@@ -1192,46 +1194,40 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                         County
                       </label>
-                      <select
-                        aria-label="Select County"
+                      <StorefrontSelect
+                        ariaLabel="Select County"
                         value={selectedCounty}
-                        onChange={(e) => {
-                          setSelectedCounty(e.target.value);
+                        onChange={(val) => {
+                          setSelectedCounty(val);
                           setSelectedTown('');
                           if (activeStoreSlug) exitStoreToMall();
                         }}
-                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
-                      >
-                        <option value="All">All Counties</option>
-                        {Array.from(
-                          new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
-                        ).map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
+                        className="w-full"
+                        options={[
+                          { value: 'All', label: 'All Counties' },
+                          ...Array.from(
+                            new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
+                          ).map((c) => ({ value: c, label: c })),
+                        ]}
+                      />
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                         Town / Estate
                       </label>
-                      <select
-                        aria-label="Select Town"
+                      <StorefrontSelect
+                        ariaLabel="Select Town"
                         value={selectedTown}
-                        onChange={(e) => {
-                          setSelectedTown(e.target.value);
+                        onChange={(val) => {
+                          setSelectedTown(val);
                           if (activeStoreSlug) exitStoreToMall();
                         }}
-                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
-                      >
-                        <option value="">All Towns</option>
-                        {townOptions.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
+                        className="w-full"
+                        options={[
+                          { value: '', label: 'All Towns' },
+                          ...townOptions.map((t) => ({ value: t, label: t })),
+                        ]}
+                      />
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
@@ -1557,25 +1553,25 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       Catalog ({sortedStoreListings.length})
                     </h2>
                     <div className="flex items-center gap-2.5">
-                      <select
+                      <StorefrontSelect
+                        ariaLabel="Sort store catalog"
                         value={mallSortBy}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setMallSortBy(
-                            e.target.value as
+                            val as
                               | 'recommended'
                               | 'lowest_price'
                               | 'biggest_discount'
                               | 'nearest_store'
                           )
                         }
-                        aria-label="Sort store catalog"
-                        className="rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-3.5 py-2 text-xs font-semibold text-[#141414] dark:text-white focus:outline-none cursor-pointer"
-                      >
-                        <option value="recommended">Recommended</option>
-                        <option value="lowest_price">Lowest Price</option>
-                        <option value="biggest_discount">Biggest Discount</option>
-                        <option value="nearest_store">Nearest Store</option>
-                      </select>
+                        options={[
+                          { value: 'recommended', label: 'Recommended' },
+                          { value: 'lowest_price', label: 'Lowest Price' },
+                          { value: 'biggest_discount', label: 'Biggest Discount' },
+                          { value: 'nearest_store', label: 'Nearest Store' },
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -1871,22 +1867,18 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
                 {/* Department Selector */}
                 {categories.length > 0 && (
-                  <select
-                    aria-label="Filter by department"
+                  <StorefrontSelect
+                    ariaLabel="Filter by department"
                     value={selectedCategory}
-                    onChange={(e) => {
-                      setSelectedCategory(e.target.value);
+                    onChange={(val) => {
+                      setSelectedCategory(val);
                       setActiveAisleId('all');
                     }}
-                    className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
-                  >
-                    <option value="All">All Departments</option>
-                    {categories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: 'All', label: 'All Departments' },
+                      ...categories.map((cat) => ({ value: cat, label: cat })),
+                    ]}
+                  />
                 )}
 
                 <button
@@ -1899,7 +1891,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   }`}
                 >
                   <Tag className="w-3.5 h-3.5" />
-                  <span>Showroom Offers</span>
+                  <span>{MALL_LABELS.promosAndOffers}</span>
                 </button>
               </div>
 
@@ -1909,25 +1901,25 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <strong className="text-[#141414] dark:text-white">{sortedListings.length}</strong>{' '}
                   items
                 </span>
-                <select
+                <StorefrontSelect
+                  ariaLabel="Sort marketplace items"
                   value={mallSortBy}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setMallSortBy(
-                      e.target.value as
+                      val as
                         | 'recommended'
                         | 'lowest_price'
                         | 'biggest_discount'
                         | 'nearest_store'
                     )
                   }
-                  aria-label="Sort marketplace items"
-                  className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
-                >
-                  <option value="recommended">Recommended</option>
-                  <option value="lowest_price">Lowest Price</option>
-                  <option value="biggest_discount">Biggest Discount</option>
-                  <option value="nearest_store">Nearest Store</option>
-                </select>
+                  options={[
+                    { value: 'recommended', label: 'Recommended' },
+                    { value: 'lowest_price', label: 'Lowest Price' },
+                    { value: 'biggest_discount', label: 'Biggest Discount' },
+                    { value: 'nearest_store', label: 'Nearest Store' },
+                  ]}
+                />
               </div>
             </section>
 
@@ -1949,7 +1941,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     : query.trim()
                       ? `Results for "${query.trim()}"`
                       : dealsOnly
-                        ? 'Showroom Offers'
+                        ? MALL_LABELS.promosAndOffers
                         : 'Discover Products'}
                 </h2>
                 {(query.trim() ||
