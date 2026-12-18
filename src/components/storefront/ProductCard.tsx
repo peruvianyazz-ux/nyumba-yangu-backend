@@ -138,9 +138,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               <img
                 src={imageUrl}
                 alt={title}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
                 onLoad={() => setImgState('loaded')}
                 onError={() => setImgState('error')}
-                className={`w-full h-full object-contain transition-opacity duration-300 motion-reduce:transition-none ${
+                className={`crisp-studio-img w-full h-full object-contain transition-opacity duration-300 motion-reduce:transition-none ${
                   imgState === 'loaded' ? 'opacity-100' : 'opacity-0'
                 }`}
               />
