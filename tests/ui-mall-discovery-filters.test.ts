@@ -108,3 +108,11 @@ test('Mall visual system uses the responsive six-column storefront grid and flat
   assert.ok(!banner.includes('#7E22CE'));
   assert.ok(!banner.includes('#E9D5FF'));
 });
+
+test('Market Prices shortcuts enter Maze Mall directly on the Explore tab', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes("openMarketplaceMall = useCallback((slug: string | null = null, initialTab: 'home' | 'explore' = 'home')"));
+  assert.ok(app.includes("openMarketplaceMall(null, 'explore')"));
+  assert.ok(app.includes('initialTab={mallInitialTab}'));
+  assert.ok(mall.includes("initialTab = 'home'"));
+});
