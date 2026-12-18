@@ -1348,8 +1348,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             )}
           </section>
         ) : null}
-        <div className={activeMallTab === 'explore' ? 'hidden' : ''}>
-        {activeStoreSlug ? (
+        {activeMallTab !== 'explore' && (
+        activeStoreSlug ? (
           /* ---------------- STORE MINI-PAGE VIEW (/store/:slug) ---------------- */
           <section className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2031,8 +2031,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             />
           </>
         )}
-      
-        </div>
+        )}
 </main>
 
       <nav
