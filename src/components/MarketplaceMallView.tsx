@@ -40,6 +40,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { useCollapsingHeader } from '../lib/useCollapsingHeader.ts';
 import { CategoryStrip } from './storefront/CategoryStrip.tsx';
 import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
 import { ProductDetailView } from './storefront/ProductDetailView.tsx';
@@ -347,19 +348,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
   const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
   const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [headerCollapsed, setHeaderCollapsed] = useState(false);
+  const headerCollapsed = useCollapsingHeader();
   const [storeSearchInput, setStoreSearchInput] = useState('');
   const [storeSearchApplied, setStoreSearchApplied] = useState('');
 
   const storesDropdownRef = useRef<HTMLDivElement | null>(null);
   const locationPickerRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    const onScroll = () => setHeaderCollapsed(window.scrollY > 48);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
 
   const [mallGridColumns, setMallGridColumns] = useState(2);
   useEffect(() => {
@@ -1091,11 +1086,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased">
+    <div data-header-collapsed={headerCollapsed ? 'true' : 'false'} className="min-h-[100dvh] [overflow-anchor:none] bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased">
       {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
       <FloatingNav
         ariaLabel="Storefront navigation"
-        barClassName={"px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-3 transition-[height] duration-200 motion-reduce:transition-none " + (headerCollapsed ? "h-12 sm:h-12" : "h-14 sm:h-16")}
+        barClassName={"px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-3 transition-[height] duration-200 motion-reduce:transition-none " + "h-14 sm:h-16"}
       >
           {/* Left: Back (optional) + Marketplace Wordmark + Delivery Area Pill */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
