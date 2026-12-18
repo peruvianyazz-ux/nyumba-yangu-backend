@@ -643,3 +643,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Updated Verified Stores, Promos & Offers, and Maze Mall wording.
 - Paid promotion interstitials use compact cards after every three responsive product rows; unpaid listing offers remain in ordinary product cards.
 - Existing product, store, cart, wishlist, PDP, checkout, and promotion detail interactions are preserved.
+
+## Maze Mall Promos & Offers — batch 3 (2026-12-18)
+- Promos & Offers now requests the full listing catalogue, then selects ordinary offers from genuine discount/promo fields and flash-deal listings without duplicates.
+- Paid placements are filtered to currently live, non-unpaid ads with a positive recorded amount and sorted using the existing priority-rank ordering.
+- Featured-tier paid promotions use the existing larger sponsored template; other paid tiers use compact sponsored cards. Ordinary offers remain in the normal product grid and do not receive a Sponsored label.
+- Existing normal All-filter placement remains compact and interstitial. No new campaign payment, ranking, or backend rules introduced.
