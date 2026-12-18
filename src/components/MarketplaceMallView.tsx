@@ -36,6 +36,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { CategoryStrip } from './storefront/CategoryStrip.tsx';
+import { ProductCard } from './storefront/ProductCard.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import {
   clearMarketplaceCart,
@@ -999,136 +1001,33 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       imageUrl: item.image_url || undefined,
     });
     const displayShopName = storeNameOverride || item.shop_name;
+    const amountMinor = Math.round(pr.effective * 100);
+    const oldAmountMinor = pr.hasDeal && pr.regular > pr.effective ? Math.round(pr.regular * 100) : undefined;
+    const offerTag = item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined);
 
     return (
-      <article
+      <ProductCard
         key={item.id}
-        onClick={() => openProductDetail(item, 'details')}
-        className="group rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] border border-transparent hover:border-[#141414]/15 dark:hover:border-neutral-700 p-3 sm:p-4 flex flex-col justify-between cursor-pointer transition-colors min-w-0"
-      >
-        <div className="space-y-3 min-w-0">
-          {/* Card top bar: discount/promo badge + wishlist heart */}
-          <div className="flex items-center justify-between gap-2 min-h-[24px]">
-            {pr.discountPct > 0 ? (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#BE123C] text-white text-[10px] font-semibold tracking-wide tabular-nums">
-                -{pr.discountPct}%
-              </span>
-            ) : pr.hasDeal || (item.promo_label && item.promo_label.trim()) ? (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/20 dark:text-[#FDA4AF] text-[10px] font-semibold truncate max-w-[140px]">
-                {item.promo_label?.trim() || 'Offer'}
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[#7A7A7E] dark:text-neutral-400">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    Number(item.units_remaining ?? 0) > 0 || item.listing_type !== 'direct_vendor'
-                      ? 'bg-[#22C55E]'
-                      : 'bg-[#BE123C]'
-                  }`}
-                />
-                <span className="truncate">{item.category || 'Catalog'}</span>
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleWishlist(item.id);
-              }}
-              aria-label={isSaved ? `Remove ${item.product} from wishlist` : `Save ${item.product} to wishlist`}
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors shrink-0 ${
-                isSaved
-                  ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
-                  : 'bg-white/80 dark:bg-[#141414] text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white'
-              }`}
-            >
-              <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-            </button>
-          </div>
-
-          {/* Studio Photo Surface */}
-          <div className="relative h-32 sm:h-40 w-full rounded-[14px] bg-white dark:bg-[#141414] flex items-center justify-center overflow-hidden p-3">
-            <ProductStudioImage
-              title={item.product}
-              department={item.business_type || item.category}
-              imageUrl={resolvedThumb || undefined}
-              className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
-            />
-          </div>
-
-          {/* Store / Brand attribution + Product title (ZERO SKUs on card) */}
-          <div className="space-y-1 min-w-0">
-            <div className="flex items-center justify-between gap-1.5">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openStore(storeSlug);
-                }}
-                className="text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 hover:text-[#141414] dark:hover:text-white truncate text-left"
-              >
-                {displayShopName}
-                {item.town ? ` · ${item.town}` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onMessageStore && isSignedIn) {
-                    onMessageStore(item);
-                  } else {
-                    openProductDetail(item, 'message');
-                  }
-                }}
-                aria-label={`Message ${displayShopName}`}
-                title={`Message ${displayShopName}`}
-                className="p-1 rounded-full text-[#7A7A7E] hover:text-[#141414] dark:text-neutral-400 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <h3 className="text-[13px] sm:text-sm font-semibold text-[#141414] dark:text-white leading-snug line-clamp-2 min-h-[2.5em]">
-              {item.product}
-            </h3>
-          </div>
-        </div>
-
-        {/* Footer: Price (tabular-nums KSh) + 34x34 Charcoal circular quick-add bag */}
-        <div className="pt-3 mt-2 flex items-end justify-between gap-2">
-          <div className="min-w-0 tabular-nums">
-            <p className="text-sm sm:text-[15px] font-bold text-[#141414] dark:text-white tracking-tight truncate">
-              {formatKesAmount(pr.effective)}
-            </p>
-            {pr.hasDeal && pr.regular > pr.effective && (
-              <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-500 line-through truncate">
-                {formatKesAmount(pr.regular)}
-              </p>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleAddToBag(item, 1);
-            }}
-            aria-label={`Quick add ${item.product} to cart`}
-            title="Add to cart"
-            className={`w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 ${
-              justAdded
-                ? 'bg-[#22C55E] text-white'
-                : 'bg-[#141414] text-white hover:bg-black dark:bg-white dark:text-black dark:hover:bg-neutral-200'
-            }`}
-          >
-            {justAdded ? (
-              <Check className="w-4 h-4" strokeWidth={2.2} />
-            ) : (
-              <ShoppingBag className="w-4 h-4" strokeWidth={2} />
-            )}
-          </button>
-        </div>
-      </article>
+        title={item.product}
+        brand={item.category}
+        shopName={displayShopName}
+        imageUrl={resolvedThumb || undefined}
+        amountMinor={amountMinor}
+        oldAmountMinor={oldAmountMinor}
+        unit={item.unit}
+        offerTag={offerTag}
+        actionKind="bag"
+        justAdded={justAdded}
+        isSaved={isSaved}
+        onToggleWishlist={() => toggleWishlist(item.id)}
+        onOpen={() => openProductDetail(item, 'details')}
+        onAction={() => handleAddToBag(item, 1)}
+        onShopClick={() => openStore(storeSlug)}
+        onMessageStore={() => {
+          if (onMessageStore && isSignedIn) onMessageStore(item);
+          else openProductDetail(item, 'message');
+        }}
+      />
     );
   };
 
@@ -1584,7 +1483,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       This shop has not published items yet.
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-[12px] sm:gap-[18px] lg:gap-[20px] xl:gap-[24px]">
                       {sortedStoreListings.map((item) =>
                         renderProductCard(item, storeDetail.shop_name)
                       )}
@@ -1674,11 +1573,42 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
             {/* Screen 2: Collection Strip (48x48 12px-radius minimalist tiles) */}
             <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white">
-                  Collection
-                </h2>
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                    {selectedCategory !== 'All' ? selectedCategory : 'Marketplace'}
+                  </p>
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white truncate">
+                      {activeAisleId !== 'all'
+                        ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label || 'Collection'
+                        : 'Collection'}
+                    </h2>
+                    <span className="text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums shrink-0">
+                      {sortedListings.length} {sortedListings.length === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <select
+                    aria-label="Sort listings"
+                    value={mallSortBy}
+                    onChange={(e) =>
+                      setMallSortBy(
+                        e.target.value as
+                          | 'recommended'
+                          | 'lowest_price'
+                          | 'biggest_discount'
+                          | 'nearest_store'
+                      )
+                    }
+                    className="h-8 px-2.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white cursor-pointer"
+                  >
+                    <option value="biggest_discount">Biggest savings</option>
+                    <option value="lowest_price">Price low to high</option>
+                    <option value="recommended">Price high to low</option>
+                    <option value="nearest_store">Newest</option>
+                  </select>
                   {onOpenDownloads && (
                     <button
                       type="button"
@@ -1705,41 +1635,21 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex overflow-x-auto no-scrollbar gap-3 pb-1">
-                {MALL_COLLECTIONS.map((col) => {
-                  const isActive = activeAisleId === col.id && !wishlistOnly;
-                  return (
-                    <button
-                      key={col.id}
-                      type="button"
-                      onClick={() => {
-                        setWishlistOnly(false);
-                        handleSelectCollection(col);
-                      }}
-                      className="group flex flex-col items-center gap-1.5 shrink-0"
-                    >
-                      <span
-                        className={`w-12 h-12 rounded-[12px] flex items-center justify-center transition-colors ${
-                          isActive
-                            ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                            : 'bg-[#F0F0F2] text-[#141414] hover:bg-black/10 dark:bg-[#141414] dark:text-neutral-200 dark:hover:bg-neutral-800'
-                        }`}
-                      >
-                        {col.icon}
-                      </span>
-                      <span
-                        className={`text-[11px] font-medium whitespace-nowrap ${
-                          isActive
-                            ? 'text-[#141414] dark:text-white font-semibold'
-                            : 'text-[#7A7A7E] dark:text-neutral-400'
-                        }`}
-                      >
-                        {col.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <CategoryStrip
+                items={MALL_COLLECTIONS.map((col) => ({
+                  id: col.id,
+                  label: col.label,
+                  icon: col.icon,
+                }))}
+                activeId={wishlistOnly ? '' : activeAisleId}
+                onSelect={(id) => {
+                  const col = MALL_COLLECTIONS.find((c) => c.id === id);
+                  if (col) {
+                    setWishlistOnly(false);
+                    handleSelectCollection(col);
+                  }
+                }}
+              />
             </section>
 
             {/* Toolbar Row: Verified Storefronts Dropdown + Category Pill + Deals + Sort */}
