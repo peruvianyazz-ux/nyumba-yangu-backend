@@ -618,3 +618,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Preserved the `main` versions of `PriceTag` and `listingModel`, including whole-KSh to minor-unit conversion and partner/external-stock ownership rules; no rollback of PR #50 compatibility fixes.
 - Preserved per-listing wishlist toggles and store messaging in the new card. Product opening is exposed through explicit image/title buttons rather than a clickable article containing nested buttons.
 - No API, Worker, database, migration, dependency, or checkout-flow changes. Validation is performed by the PR CI workflow before merge.
+
+## UI-13 — Storefront Shell compatibility integration (2026-12-18)
+- Integrated the UI-13 FloatingNav shell on top of the current UI-12 storefront grid without reverting current category, product-card, wishlist, store messaging, filtering, sorting, sponsored placements, store-page, or checkout behavior.
+- Added accessible cart drawer semantics, backdrop dismissal, focus restoration/trapping, and Escape-to-close handling; extracted resilient wishlist persistence with a bounded 200-item in-memory fallback.
+- Reused the established `src/components/storefront/PriceTag.tsx` and explicitly converted the existing whole-KSh cart subtotal to minor units; did not add a competing `src/components/ui/PriceTag.tsx` implementation.
+- No Worker, API, database, migration, dependency, or package-manager changes. Full CI/build/Worker dry-run validation is required before merge.
