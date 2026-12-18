@@ -4,10 +4,10 @@ import test from 'node:test';
 import { normalizeProductReviewRating } from '../worker/modules/marketplaceReviews/routes.ts';
 
 test('product review ratings accept only integer values from one to five', () => {
-  for (const rating of [1, 2, 3, 4, 5, '5']) {
+  for (const rating of [1, 2, 3, 4, 5]) {
     assert.ok(normalizeProductReviewRating(rating) !== null, `expected valid rating: ${rating}`);
   }
-  for (const rating of [0, 6, -1, 3.5, NaN, Infinity, 'abc', null, undefined]) {
+  for (const rating of [0, 6, -1, 3.5, NaN, Infinity, '5', 'abc', true, null, undefined]) {
     assert.equal(normalizeProductReviewRating(rating), null, `expected invalid rating: ${rating}`);
   }
 });
