@@ -624,3 +624,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added accessible cart drawer semantics, backdrop dismissal, focus restoration/trapping, and Escape-to-close handling; extracted resilient wishlist persistence with a bounded 200-item in-memory fallback.
 - Reused the established `src/components/storefront/PriceTag.tsx` and explicitly converted the existing whole-KSh cart subtotal to minor units; did not add a competing `src/components/ui/PriceTag.tsx` implementation.
 - No Worker, API, database, migration, dependency, or package-manager changes. Full CI/build/Worker dry-run validation is required before merge.
+
+## ui/14-storefront-detail
+- Reworked storefront product detail view into `src/components/storefront/ProductDetailView.tsx` and wired it into `src/components/MarketplaceMallView.tsx`.
+- Added mobile (<768px) single-column layout with safe-area floating back/wishlist/share controls, 24px-radius gallery, brand + promo pill, title + `PriceTag`, verified storefront card, real-only variant swatches (48px, 2px ring), stock indicator, keyboard-operable Description/Specifications/Delivery & Returns accordions, and 35%/65% sticky bottom bar.
+- Added tablet/desktop (>=768px) max-w-[1200px] breadcrumb + 55/45 split with sticky 520px gallery and real-only thumbnail strip, plus `actionKind` adaptations (`bag`, `book`, `enquire`, `request`, weighed `kg`/litres).
+- Added `src/components/storefront/ProductDetailView.test.tsx` (6/6 passing).
