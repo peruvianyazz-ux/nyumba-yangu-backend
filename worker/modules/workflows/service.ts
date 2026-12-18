@@ -9,7 +9,7 @@ import {
   type WorkflowStepRecord,
 } from '../../../src/shared/workflows/engine.ts';
 import type { Env } from '../../index.ts';
-import { appendAuditEventsD1 } from '../governance/enforce.ts';
+import { appendAuditEventD1, appendAuditEventsD1 } from '../governance/enforce.ts';
 import {
   nextId,
   runBatches,
