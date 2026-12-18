@@ -7,8 +7,10 @@ const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx'
 test('Mall discovery keeps All separate from business-type selection', () => {
   assert.ok(mall.includes("id: 'all',\n    label: 'All',\n    icon: <LayoutGrid"));
   assert.ok(mall.includes("items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map"));
-  assert.ok(mall.includes('aria-label="Filter by business type"'));
-  assert.ok(mall.includes('<option value="all">All business types</option>'));
+  assert.ok(mall.includes('aria-label="More business types"'));
+  assert.ok(mall.includes('{BUSINESS_VERTICALS.map((vertical) => ('));
+  assert.ok(mall.includes('Browse business types'));
+  assert.ok(!mall.includes('<select\n                  aria-label="Filter by business type"'));
 });
 
 test('Mall discovery uses requested verified-store, offers and section labels', () => {
@@ -132,4 +134,37 @@ test('Mall cart and store primary actions use the orange directional specular fi
   assert.ok(mall.includes('Message Shop'));
   assert.ok(mall.includes('Shop smarter. Live better.'));
   assert.ok(mall.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
+});
+
+
+test('Mall business categories are disclosed pictorially instead of permanently occupying the discovery row', () => {
+  assert.ok(mall.includes('MoreHorizontal'));
+  assert.ok(mall.includes('vertical.heroImage'));
+  assert.ok(mall.includes('vertical.shortLabel'));
+  assert.ok(mall.includes('max-h-[min(60vh,440px)]'));
+});
+
+test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explore deals destination', () => {
+  const prices = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
+  assert.ok(prices.includes('aria-label="Explore Maze Mall"'));
+  assert.ok(prices.includes('Market Prices</span>'));
+  assert.ok(prices.includes('Events</span>'));
+  assert.ok(prices.includes('Food</span>'));
+  assert.ok(prices.includes('Promos &amp; Offers</span>'));
+  assert.ok(prices.includes('>Explore deals</span>'));
+  assert.ok(prices.includes("setSubTab('promotions')"));
+  assert.ok(prices.includes("setDepartment('Food'); setSubTab('market')"));
+});
+
+test('compact local event cards use a reduced vertical footprint', () => {
+  const events = fs.readFileSync(new URL('../src/components/EventsSection.tsx', import.meta.url), 'utf8');
+  assert.ok(events.includes("compact ? 'min-h-[176px]' : 'min-h-[264px]'"));
+});
+
+test('leaving Maze Mall returns through browser history when the Mall entry was pushed', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes('mallReturnPathRef'));
+  assert.ok(app.includes('mazeMallEntry: true'));
+  assert.ok(app.includes('window.history.back()'));
+  assert.ok(!app.includes("window.history.pushState({}, '', target);"));
 });
