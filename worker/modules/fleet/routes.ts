@@ -3115,6 +3115,21 @@ export const fleetModule: WorkerModule = {
           .all<FleetCommissionRuleRecord>(),
       ]);
 
+      const normalizedItems = rawItems.map((item) => ({
+        item,
+        ticketUuid: cleanText(item.ticket_uuid, 80) || nextId('tuuid'),
+        tripId: cleanText(item.trip_id, 64) || '',
+        seatNo: cleanText(item.seat_no, 16) || '',
+      }));
+      const ticketUuids = [...new Set(normalizedItems.map((entry) => entry.ticketUuid))];
+      const existingTicketsRes = await env.DB.prepare(
+        `SELECT * FROM fleet_tickets
+         WHERE business_id = ? AND ticket_uuid IN (${ticketUuids.map(() => '?').join(', ')})`
+      ).bind(businessId, ...ticketUuids).all<FleetTicketRecord>();
+      const existingTicketsByUuid = new Map(
+        (existingTicketsRes.results || []).map((ticket) => [ticket.ticket_uuid, ticket])
+      );
+
       const tripCache = new Map<string, FleetTripRecord | null>();
       const vehicleCache = new Map<string, FleetVehicleRecord | null>();
       const routeCache = new Map<string, FleetRouteRecord | null>();
@@ -3124,15 +3139,10 @@ export const fleetModule: WorkerModule = {
       const results: FleetOfflineBatchSyncResult[] = [];
       const allStmts: D1Statement[] = [];
 
-      for (const item of rawItems) {
-        const ticketUuid = cleanText(item.ticket_uuid, 80) || nextId('tuuid');
-        const tripId = cleanText(item.trip_id, 64) || '';
-        const seatNo = cleanText(item.seat_no, 16) || '';
+      for (const normalized of normalizedItems) {
+        const { item, ticketUuid, tripId, seatNo } = normalized;
         try {
-          const existingByUuid = await env.DB
-            .prepare('SELECT * FROM fleet_tickets WHERE business_id = ? AND ticket_uuid = ? LIMIT 1')
-            .bind(businessId, ticketUuid)
-            .first<FleetTicketRecord>();
+          const existingByUuid = existingTicketsByUuid.get(ticketUuid);
           if (existingByUuid) {
             assertFleetParentBranch(ctx, branchId, existingByUuid.branch_id, 'Ticket');
             results.push({
