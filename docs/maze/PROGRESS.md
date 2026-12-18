@@ -581,3 +581,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## ui/erp1-navigation (2026-12-18)
 - Added `tests/erp-navigation-inventory.test.ts` recording all reachable tab ids per role-visible set in `BusinessApp.tsx`.
 - Added `src/components/erp/erpNavCategories.ts` (`ERP_NAV_CATEGORIES`) and applied `.maze-glass` to `FloatingNav` in `BusinessApp.tsx` without removing any tab or changing permission checks.
+
+## ui/fin1-finance-insights (2026-12-18)
+- Added hand-built SVG charts (`SparklineSvg`, `BarChartSvg`, `LineChartSvg`, `StackedBarSvg`) in `src/components/charts/` using DS-1 tokens.
+- Added `FinanceInsightsScreen` in `src/components/erp/FinanceInsightsScreen.tsx` with `canViewFinanceInsights` role gating (`reports.view` + finance permission, excluding cashiers and IT administrators) and registered `finance_insights` under `Insights` in `erpNavCategories.ts`.
+- Added `tests/fin1-finance-insights.test.ts`.

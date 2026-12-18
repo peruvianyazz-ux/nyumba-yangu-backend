@@ -34,7 +34,10 @@ export const ERP_NAV_CATEGORIES: ErpNavCategory[] = [
   {
     id: 'insights',
     label: 'Insights',
-    tabs: [{ id: 'summary', label: 'Summary' }],
+    tabs: [
+      { id: 'summary', label: 'Summary' },
+      { id: 'finance_insights', label: 'Finance insights' },
+    ],
   },
   {
     id: 'settings',
