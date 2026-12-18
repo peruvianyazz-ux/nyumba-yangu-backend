@@ -82,6 +82,7 @@ interface MarketplaceMallViewProps {
   onOpenDownloads?: () => void;
   onMessageStore?: (listing: VendorListing) => void;
   onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
+  exploreContent?: React.ReactNode;
 }
 
 interface MallCollectionCategory {
@@ -330,7 +331,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   onOpenDownloads,
   onMessageStore,
   onNotify,
+  exploreContent,
 }) => {
+  const [showExplore, setShowExplore] = useState(false);
   const [activeStoreSlug, setActiveStoreSlug] = useState<string | null>(initialStoreSlug || null);
   useEffect(() => {
     setActiveStoreSlug(initialStoreSlug || null);
@@ -1087,6 +1090,29 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     );
   };
 
+  if (showExplore && exploreContent) {
+    return (
+      <div className="min-h-screen bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100">
+        <header className="sticky top-0 z-40 border-b border-black/5 dark:border-white/10 bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-xl">
+          <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-3 px-4 sm:px-6 lg:px-12">
+            <button
+              type="button"
+              onClick={() => setShowExplore(false)}
+              className="inline-flex h-9 items-center gap-2 rounded-full bg-[#F0F0F2] px-3 text-xs font-semibold text-[#141414] transition-colors hover:bg-black/10 dark:bg-[#171717] dark:text-white dark:hover:bg-neutral-800"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Maze Mall
+            </button>
+            <span className="text-sm font-bold tracking-tight">Explore</span>
+          </div>
+        </header>
+        <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-6">
+          {exploreContent}
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased">
       {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
@@ -1274,6 +1300,18 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </button>
               }
             />
+
+            {exploreContent && !activeStoreSlug && (
+              <button
+                type="button"
+                onClick={() => setShowExplore(true)}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#FFF1E6] text-[#9A3412] dark:bg-[#3A1D0B] dark:text-[#FDBA74] text-xs font-semibold transition-colors hover:bg-[#FFE4CC] dark:hover:bg-[#54270E]"
+                aria-label="Open Maze Mall Explore"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Explore</span>
+              </button>
+            )}
 
             <button
               type="button"
