@@ -678,6 +678,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [skuFilter, setSkuFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [expandedDesktopSkuIds, setExpandedDesktopSkuIds] = useState<Record<string, boolean>>({});
+  const [expandedMobileSkuIds, setExpandedMobileSkuIds] = useState<Record<string, boolean>>({});
   const [selectedSkuIds, setSelectedSkuIds] = useState<string[]>([]);
   const [bulkTaxBand, setBulkTaxBand] = useState<KraTaxTypeCode>('B');
 
@@ -2264,6 +2265,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       ...prev,
     ]);
     setExpandedDesktopSkuIds((prev) => ({ ...prev, [newId]: true }));
+      setExpandedMobileSkuIds((prev) => ({ ...prev, [newId]: true }));
   };
 
   const handleUploadSkuPhoto = async (rowId: string, file: File) => {
@@ -3499,6 +3501,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ...prev,
       ]);
       setExpandedDesktopSkuIds((prev) => ({ ...prev, [newId]: true }));
+      setExpandedMobileSkuIds((prev) => ({ ...prev, [newId]: true }));
       setTab('inventory');
       scrollToTarget(`sku-draft-${newId}`, 'input[type="text"], input');
       onNotify(`Prepared new ${vertical.fields.nameLabel.toLowerCase()} draft — fill details & save.`);
@@ -11030,7 +11033,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             <div
                               key={row.id}
                               id={`sku-draft-${row.id}`}
-                              className={`rounded-2xl border p-3.5 space-y-3 shadow-xs ${
+                              className={`rounded-2xl border p-3 space-y-2 shadow-xs ${
                                 low
                                   ? 'border-amber-300 bg-amber-50/45'
                                   : 'border-slate-200 bg-white'
@@ -11128,6 +11131,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     >
                                       <Trash2 className="w-4 h-4" />
                                     </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedMobileSkuIds((prev) => ({
+                                          ...prev,
+                                          [row.id]: !prev[row.id],
+                                        }))
+                                      }
+                                      aria-expanded={Boolean(expandedMobileSkuIds[row.id])}
+                                      aria-controls={`sku-mobile-details-${row.id}`}
+                                      aria-label={expandedMobileSkuIds[row.id] ? "Hide SKU details" : "Show SKU details"}
+                                      className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                    >
+                                      {expandedMobileSkuIds[row.id] ? (
+                                        <ChevronUp className="h-4 w-4" />
+                                      ) : (
+                                        <ChevronDown className="h-4 w-4" />
+                                      )}
+                                    </button>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 cursor-pointer">
@@ -11211,6 +11233,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                               </div>
 
+                              {expandedMobileSkuIds[row.id] && (
+                                <div
+                                  id={`sku-mobile-details-${row.id}`}
+                                  className="space-y-2"
+                                >
                               {row.name.trim() && (
                                 <p
                                   className="text-[10px] font-medium border rounded-lg px-2 py-1"
@@ -11710,6 +11737,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   )}
                                 </button>
                               </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
