@@ -35,3 +35,18 @@ test('unpaid listing offers are not re-labelled as sponsored in the interstitial
   assert.ok(banner.includes("variant === 'compact_row' ? (\n        compactRowMarkup"));
   assert.ok(banner.includes('{ad.promo_badge || (savings.hasDiscount'));
 });
+
+test('Promos & Offers keeps paid placements ahead while mixing organic offers', () => {
+  assert.ok(mall.includes('if (!dealsOnly) return ordered;'));
+  assert.ok(mall.includes('const paid = stableShuffle(ordered.filter((item) => item.is_sponsored));'));
+  assert.ok(mall.includes('for (let slot = 0; slot < 2 && paidIndex < paid.length; slot += 1)'));
+  assert.ok(mall.includes('if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);'));
+});
+
+test('Featured-tier paid campaigns retain the larger promotion spotlight template', () => {
+  assert.ok(mall.includes("ad.ad_tier === 'featured'"));
+  assert.ok(mall.includes('ads={featuredAds}'));
+  assert.ok(mall.includes('variant="row_break"'));
+  assert.ok(mall.includes('ads={compactAds}'));
+  assert.ok(mall.includes('variant="compact_row"'));
+});
