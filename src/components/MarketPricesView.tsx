@@ -14,6 +14,7 @@ import {
   Flag,
   Lock,
   MapPin,
+  MoreHorizontal,
   Megaphone,
   MessageCircle,
   Navigation,
@@ -243,6 +244,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onDeleteAd,
 }) => {
   const [subTab, setSubTab] = useState<MarketSubTab>('vendors');
+  const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [department, setDepartment] = useState<MarketplaceDepartment>('All');
   const [crowdOnly, setCrowdOnly] = useState(false);
@@ -351,6 +353,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       .then((res) => setUnreadAlertsCount(res.unread_count || 0))
       .catch(() => undefined);
   }, [token]);
+
+  useEffect(() => {
+    if (subTab !== 'market' && subTab !== 'promotions') return;
+    const targetId = subTab === 'promotions' ? 'market-prices-promotions' : 'market-prices-market';
+    document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [subTab]);
 
   const effectiveCatalogCounty =
     countyFilter !== 'All'
@@ -1650,10 +1658,19 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   return (
 
     <div id="market-prices-main" className="space-y-4 sm:space-y-5 overflow-x-clip min-w-0">
-      <section aria-label="Explore Maze Mall" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <section aria-label="Explore Maze Mall" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         <button type="button" onClick={() => setSubTab('market')} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><ShoppingCart className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Market Prices</span></button>
         <button type="button" onClick={() => document.getElementById('market-prices-events')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><CalendarDays className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Events</span></button>
         <button type="button" onClick={() => { setDepartment('Food'); setSubTab('market'); }} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><Store className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Food</span></button>
+        <div className="relative">
+          <button type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} onClick={() => setBusinessTypeMenuOpen((open) => !open)} className="flex min-h-12 w-full items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><MoreHorizontal className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span>More</span></button>
+          {businessTypeMenuOpen && <div className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
+            <div className="mb-2 flex items-center justify-between"><p className="text-sm font-bold text-[var(--maze-text)]">Choose a business type</p><button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-10 w-10 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" /></button></div>
+            <div className="grid max-h-[min(60vh,440px)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
+              {BUSINESS_VERTICALS.map((vertical) => <button key={vertical.id} type="button" aria-pressed={department === vertical.id} onClick={() => { setDepartment(vertical.id as MarketplaceDepartment); setSubTab("market"); setBusinessTypeMenuOpen(false); }} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--maze-border)] p-2 text-left hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><img src={vertical.heroImage} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-lg bg-[var(--maze-surface-muted)] object-cover" /><span className="min-w-0 text-xs font-semibold leading-tight text-[var(--maze-text)] line-clamp-2">{vertical.shortLabel}</span></button>)}
+            </div>
+          </div>}
+        </div>
         <button type="button" onClick={() => setSubTab('promotions')} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><Tag className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Promos &amp; Offers</span></button>
       </section>
       <button type="button" onClick={() => setSubTab('promotions')} className="group relative flex min-h-[104px] w-full items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#21170F] p-4 text-left text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[120px]">
