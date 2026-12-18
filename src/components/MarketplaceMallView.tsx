@@ -2022,6 +2022,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   if (id === 'home') {
                     setActiveMallTab('home');
                     setWishlistOnly(false);
+                    if (activeStoreSlug) exitStoreToMall();
                     return;
                   }
                   if (id === 'explore') {
@@ -2041,6 +2042,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     return;
                   }
                   setActiveMallTab('cart');
+                  if (activeStoreSlug) exitStoreToMall();
                   setPlacedOrders(null);
                   setBagOpen(true);
                 }}
