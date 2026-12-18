@@ -688,3 +688,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall sponsored disclosure refinement — batch 9 (2026-12-18)
 - Kept a compact Sponsored label on optional brand/event banners so the slimmer presentation does not hide paid-placement disclosure.
+
+## UI Mall Explore entry-point refinement — batch 10 (2026-12-18)
+- The existing Market Prices shortcut now opens Maze Mall directly on Explore, rather than opening a separate top-level page. The existing standalone route remains available for backward compatibility.
