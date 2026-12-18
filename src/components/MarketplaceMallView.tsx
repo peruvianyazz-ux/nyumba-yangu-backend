@@ -5,11 +5,13 @@ import {
   Award,
   BadgeCheck,
   Check,
+  Compass,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
   Heart,
+  Home,
   HeartPulse,
   MapPin,
   MessageCircle,
@@ -80,6 +82,8 @@ interface MarketplaceMallViewProps {
   onOpenDownloads?: () => void;
   onMessageStore?: (listing: VendorListing) => void;
   onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
+  exploreContent?: React.ReactNode;
+  onOpenChats?: () => void;
 }
 
 interface MallCollectionCategory {
@@ -309,8 +313,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   onOpenDownloads,
   onMessageStore,
   onNotify,
+  exploreContent,
+  onOpenChats,
 }) => {
   const [activeStoreSlug, setActiveStoreSlug] = useState<string | null>(initialStoreSlug || null);
+  const [activeMallTab, setActiveMallTab] = useState<'home' | 'explore' | 'chats' | 'saved' | 'cart'>('home');
   useEffect(() => {
     setActiveStoreSlug(initialStoreSlug || null);
   }, [initialStoreSlug]);
@@ -1324,7 +1331,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       </FloatingNav>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}
-      <main className="max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-12 py-4 sm:py-6 space-y-6">
+      <main className="max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-12 py-4 sm:py-6 pb-24 space-y-6">
+        {activeMallTab === 'explore' ? (
+          <section className="min-w-0">
+            {exploreContent || (
+              <div className="rounded-[20px] border border-[#E5E5E7] bg-white p-6 text-sm text-[#7A7A7E] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]">
+                Market Prices will appear here.
+              </div>
+            )}
+          </section>
+        ) : null}
+        <div className={activeMallTab === 'explore' ? 'hidden' : ''}>
         {activeStoreSlug ? (
           /* ---------------- STORE MINI-PAGE VIEW (/store/:slug) ---------------- */
           <section className="space-y-6">
@@ -1976,7 +1993,74 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             />
           </>
         )}
-      </main>
+      
+        </div>
+</main>
+
+      <nav
+        aria-label="Maze Mall bottom navigation"
+        className="fixed inset-x-0 bottom-0 z-[70] border-t border-[#E5E5E7] bg-white/95 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] backdrop-blur-sm dark:border-[#2C2C2E] dark:bg-[#0A0A0A]/95"
+      >
+        <div className="mx-auto grid max-w-[620px] grid-cols-5 gap-1">
+          {([
+            { id: 'home', label: 'Home', Icon: Home },
+            { id: 'explore', label: 'Explore', Icon: Compass },
+            { id: 'chats', label: 'Chats', Icon: MessageCircle },
+            { id: 'saved', label: 'Saved', Icon: Heart },
+            { id: 'cart', label: 'Cart', Icon: ShoppingBag },
+          ] as const).map(({ id, label, Icon }) => {
+            const active = activeMallTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => {
+                  if (id === 'home') {
+                    setActiveMallTab('home');
+                    setWishlistOnly(false);
+                    return;
+                  }
+                  if (id === 'explore') {
+                    setActiveMallTab('explore');
+                    return;
+                  }
+                  if (id === 'chats') {
+                    if (onOpenChats) onOpenChats();
+                    else if (!isSignedIn) onOpenLogin?.();
+                    else onNotify?.('Open a store to start a conversation.');
+                    return;
+                  }
+                  if (id === 'saved') {
+                    setActiveMallTab('saved');
+                    setWishlistOnly(true);
+                    if (activeStoreSlug) exitStoreToMall();
+                    return;
+                  }
+                  setActiveMallTab('cart');
+                  setPlacedOrders(null);
+                  setBagOpen(true);
+                }}
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-[10px] px-1 text-[10px] font-semibold transition-colors motion-reduce:transition-none ${
+                  active
+                    ? 'text-[#C94F03] dark:text-[#FDBA74]'
+                    : 'text-[#7A7A7E] dark:text-[#B4B4BA]'
+                }`}
+              >
+                <span className={`relative flex h-6 w-7 items-center justify-center rounded-[7px] ${
+                  active ? 'bg-[#FFF1E6] dark:bg-[#3A1D0B]' : ''
+                }`}>
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={1.5} />
+                  {id === 'cart' && totalBagCount > 0 ? (
+                    <span className="absolute -right-1.5 -top-1 min-w-[14px] rounded-full bg-[#E85D04] px-1 text-[8px] leading-[14px] text-white tabular-nums">{totalBagCount}</span>
+                  ) : null}
+                </span>
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* ---------------- SCREEN 3: FULL-SCREEN PRODUCT DETAIL PAGE (PDP) ---------------- */}
       {claimTarget && (() => {
