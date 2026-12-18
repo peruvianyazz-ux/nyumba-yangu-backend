@@ -141,9 +141,105 @@ export class D1JobBus implements JobBus {
   async enqueueBatch<T extends Record<string, unknown>>(
     inputs: Array<EnqueueJobInput<T>>
   ): Promise<EnqueueJobResult[]> {
-    const out: EnqueueJobResult[] = [];
-    for (const item of inputs.slice(0, MAX_BATCH_SIZE)) {
-      out.push(await this.enqueue(item));
+    const boundedInputs = inputs.slice(0, MAX_BATCH_SIZE);
+    if (boundedInputs.length === 0) return [];
+
+    const nowIso = new Date().toISOString();
+    const prepared = boundedInputs.map((input) => {
+      const businessId = cleanBusinessId(input.business_id);
+      const branchId = cleanBranchId(input.branch_id);
+      const idempotencyKey = cleanIdempotencyKey(input.idempotency_key);
+      if (!businessId) throw new Error('business_id is required to enqueue a job.');
+      if (!isValidJobType(input.type)) {
+        throw new Error(`Unsupported job type: ${String(input.type)}`);
+      }
+      if (!idempotencyKey) throw new Error('idempotency_key is required to enqueue a job.');
+
+      const nextRunAt =
+        typeof input.run_at === 'string' && input.run_at.trim()
+          ? input.run_at.trim()
+          : nowIso;
+      const maxAttempts = Math.max(
+        1,
+        Math.min(10, Math.trunc(Number(input.max_attempts || DEFAULT_MAX_JOB_ATTEMPTS)))
+      );
+      const id = makeJobId();
+      const statement = this.db.prepare(
+        `INSERT INTO jobs (
+          id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+          next_run_at, idempotency_key, last_error, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, NULL, ?, ?)
+        ON CONFLICT(business_id, type, idempotency_key) DO NOTHING`
+      ).bind(
+        id,
+        businessId,
+        branchId,
+        input.type,
+        JSON.stringify(input.payload ?? {}),
+        maxAttempts,
+        nextRunAt,
+        idempotencyKey,
+        nowIso,
+        nowIso
+      );
+      return {
+        id,
+        key: JSON.stringify([businessId, input.type, idempotencyKey]),
+        statement,
+      };
+    });
+
+    const out: EnqueueJobResult[] = new Array(prepared.length);
+    // 24 tenant tuples keep even a cross-business batch below D1's 100-bind limit.
+    const LOOKUP_CHUNK_SIZE = 24;
+    for (let offset = 0; offset < prepared.length; offset += LOOKUP_CHUNK_SIZE) {
+      const chunk = prepared.slice(offset, offset + LOOKUP_CHUNK_SIZE);
+      const lookupKeys = chunk.map((item) =>
+        JSON.parse(item.key) as [string, JobRecord['type'], string]
+      );
+      const lookupBusinessIds = [...new Set(lookupKeys.map(([businessId]) => businessId))];
+      const lookupClauses = chunk.map(() =>
+        '(business_id = ? AND type = ? AND idempotency_key = ?)'
+      );
+      const lookupBindings = lookupKeys.flatMap(([businessId, type, idempotencyKey]) => [
+        businessId, type, idempotencyKey,
+      ]);
+      const lookupStatement = this.db.prepare(
+        `SELECT * FROM jobs
+         WHERE business_id IN (${lookupBusinessIds.map(() => '?').join(', ')})
+           AND (${lookupClauses.join(' OR ')})`
+      ).bind(...lookupBusinessIds, ...lookupBindings);
+
+      let rows: JobRecord[];
+      if (typeof this.db.batch === 'function') {
+        const batchResults = await this.db.batch([
+          ...chunk.map((item) => item.statement),
+          lookupStatement,
+        ]);
+        const lookupResult = batchResults[batchResults.length - 1] as { results?: JobRecord[] } | undefined;
+        rows = lookupResult?.results || [];
+      } else {
+        for (const item of chunk) await item.statement.run();
+        const lookupResult = await lookupStatement.all<JobRecord>();
+        rows = lookupResult.results || [];
+      }
+
+      const rowsByKey = new Map(
+        rows.map((row) => [
+          JSON.stringify([row.business_id, row.type, row.idempotency_key]),
+          row,
+        ])
+      );
+      const freshIds = new Set(chunk.map((item) => item.id));
+      const seenKeys = new Set<string>();
+      for (let i = 0; i < chunk.length; i += 1) {
+        const item = chunk[i];
+        const job = rowsByKey.get(item.key);
+        if (!job) throw new Error('Failed to persist or retrieve enqueued job.');
+        const deduplicated = !freshIds.has(job.id) || seenKeys.has(item.key);
+        seenKeys.add(item.key);
+        out[offset + i] = { job, deduplicated };
+      }
     }
     return out;
   }
