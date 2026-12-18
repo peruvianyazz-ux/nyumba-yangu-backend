@@ -77,6 +77,7 @@ test('Maze Mall bottom navigation exposes Home, Explore, Chats, Saved and Cart',
     assert.ok(mall.includes(label), `missing Mall navigation item: ${label}`);
   }
   assert.ok(mall.includes('aria-label="Maze Mall bottom navigation"'));
+  assert.ok(mall.includes('fixed inset-x-0 bottom-0 z-40'));
   assert.ok(mall.includes('pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]'));
   assert.ok(mall.includes('exploreContent'));
   assert.ok(mall.includes('onOpenChats'));
