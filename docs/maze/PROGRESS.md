@@ -567,3 +567,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
     10. `AccountAndHelpModal.tsx` (`helpQuery` — User Documentation help search)
   - Added `src/components/ui/SearchWidget.test.ts` (6 tests passing) covering `Ctrl/Cmd+F`/`K` detection, unmigrated-screen native find preservation, modal isolation, focus return, PC-only hint CSS, and all 10 migrations.
 - Notes: Workspace has no `.git` directory so branch `ui/03-search-widget` could not be created locally; `tsconfig.json` and `tests/helpers/sqliteMigrations.ts` / worker modules are absent in this container (`npm run lint` exits 1 printing `tsc` help, while `npx tsc --noEmit` with explicit compiler flags + `--types node,vite/client` across all 11 touched/created files passes with 0 errors; `grep -c '"packageManager"' package.json` prints `0`). Browser widths (`320`, `375`, `768`, `1280` px) were not run interactively because no headless Chromium binary is installed in the container.
+
+## ui/fin1b-wire-finance-insights (2026-12-18)
+- Copied `src/components/charts/*`, `src/components/erp/FinanceInsightsScreen.tsx`, `src/components/ui/{ChartCard,EmptyState,Skeleton}.tsx` from `ui/fin1-finance-insights`.
+- Wired `finance_insights` tab into `BusinessErpPanel.tsx` using `erpPermissionContext` (`ROLE_TEMPLATES` + `evaluatePermission`), hiding the tab when `canViewFinanceInsights` is false (`cashier`, `it_admin`) and feeding widgets from `/api/business/erp/summary` (`statements`, `starter_taste`, `runway_90d`, `ecl_aging`) with labelled empty states for unsupported widgets (`marginByBranch`, `tillVarianceAndShrinkage`).
+- Updated `tests/fin1-finance-insights.test.ts` to test `owner`, `accountant`, `cashier`, and `it_admin` role gating and `mapErpSummaryToFinanceInsights`.

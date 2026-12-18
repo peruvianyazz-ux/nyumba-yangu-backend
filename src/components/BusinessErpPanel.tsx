@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  FinanceInsightsScreen,
+  canViewFinanceInsights,
+  mapErpSummaryToFinanceInsights,
+} from './erp/FinanceInsightsScreen';
+import {
+  CANONICAL_ROLE_PERMISSIONS,
+  type PermissionEvaluationContext,
+} from '../shared/orgRbac/permissions';
+import {
   Building2,
   Camera,
   Check,
@@ -176,6 +185,7 @@ interface BusinessErpPanelProps {
 type StatementTab = 'pnl' | 'balance_sheet' | 'cash_flow' | 'trial_balance';
 type ErpWorkspaceTab =
   | 'statements'
+  | 'finance_insights'
   | 'close'
   | 'receivables'
   | 'crm_sales'
@@ -260,6 +270,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Statements',
     category: 'overview',
     description: 'Financial statements, KPIs, tax jar & custom widgets',
+  },
+  {
+    id: 'finance_insights',
+    label: 'Finance insights',
+    shortLabel: 'Finance insights',
+    category: 'overview',
+    description: 'Read-only KPIs, cash flow, margins, ageing & till variance',
   },
   {
     id: 'reporting_ratios',
@@ -955,9 +972,50 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     }
   }, [requestedVerticalLink]);
 
+  const erpPermissionContext = useMemo<PermissionEvaluationContext>(() => {
+    const normalizedRole = String(actorRole || 'owner').toLowerCase();
+    const templatePerms =
+      CANONICAL_ROLE_PERMISSIONS[normalizedRole as keyof typeof CANONICAL_ROLE_PERMISSIONS] ?? [];
+    return {
+      uid: businessUid,
+      business_id: businessUid,
+      organisation_id: '',
+      legal_entity_id: '',
+      branch_ids: [],
+      role: normalizedRole,
+      assignments: [
+        {
+          id: `erp-${normalizedRole}`,
+          business_id: businessUid,
+          subject_uid: businessUid,
+          subject_type: 'user',
+          staff_id: null,
+          role_id: normalizedRole,
+          scope_type: 'business',
+          scope_id: businessUid,
+          active: true,
+          permissions: [...templatePerms],
+        },
+      ],
+    };
+  }, [actorRole, businessUid]);
+
+  const canSeeFinanceInsights = useMemo(
+    () => canViewFinanceInsights(erpPermissionContext),
+    [erpPermissionContext]
+  );
+
+  const visibleWorkspaceTabs = useMemo(
+    () =>
+      WORKSPACE_TABS.filter((t) =>
+        t.id === 'finance_insights' ? canSeeFinanceInsights : true
+      ),
+    [canSeeFinanceInsights]
+  );
+
   const activeModuleMeta = useMemo(
-    () => WORKSPACE_TABS.find((t) => t.id === workspaceTab) || WORKSPACE_TABS[0],
-    [workspaceTab]
+    () => visibleWorkspaceTabs.find((t) => t.id === workspaceTab) || visibleWorkspaceTabs[0],
+    [visibleWorkspaceTabs, workspaceTab]
   );
   const [activeCategory, setActiveCategory] = useState<ErpCategoryId>(
     () => activeModuleMeta.category
@@ -1466,7 +1524,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     typeof window !== 'undefined' ? `${window.location.origin}/store/${storeSlug}` : `/store/${storeSlug}`;
 
   const categoryModules = useMemo(() => {
-    const filtered = WORKSPACE_TABS.filter((t) => t.category === activeCategory);
+    const filtered = visibleWorkspaceTabs.filter((t) => t.category === activeCategory);
     const preferred = verticalBlueprint.primaryErpTab;
     return [...filtered].sort((a, b) => (a.id === preferred ? -1 : b.id === preferred ? 1 : 0));
   }, [activeCategory, verticalBlueprint.primaryErpTab]);
@@ -1497,8 +1555,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
   const filteredDrawerModules = useMemo(() => {
     const q = moduleFilterQuery.trim().toLowerCase();
-    if (!q) return WORKSPACE_TABS;
-    return WORKSPACE_TABS.filter(
+    if (!q) return visibleWorkspaceTabs;
+    return visibleWorkspaceTabs.filter(
       (m) =>
         m.label.toLowerCase().includes(q) ||
         m.description.toLowerCase().includes(q) ||
@@ -1729,7 +1787,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           })()}
 
           {ERP_CATEGORIES.map((cat) => {
-            const mods = WORKSPACE_TABS.filter((t) => t.category === cat.id);
+            const mods = visibleWorkspaceTabs.filter((t) => t.category === cat.id);
             return (
               <div key={cat.id} className="space-y-1">
                 <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
@@ -1763,6 +1821,15 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         </aside>
 
         <div id="erp-workspace-stage" className="min-w-0 space-y-4 sm:space-y-5">
+      {workspaceTab === 'finance_insights' && (
+        <FinanceInsightsScreen
+          permissionContext={erpPermissionContext}
+          data={mapErpSummaryToFinanceInsights(erp)}
+          loading={loading}
+          error={error || null}
+          onRetry={() => void loadErp(true)}
+        />
+      )}
       {workspaceTab === 'close' && (
         <AccountingCloseConsole
           sessionToken={sessionToken}
