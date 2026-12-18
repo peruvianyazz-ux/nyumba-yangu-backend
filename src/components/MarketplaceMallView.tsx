@@ -71,6 +71,7 @@ import { ProductStudioImage, resolveProductThumbnailUrl } from './ProductThumbna
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SponsoredSlotStrip } from './adMarketplace/SponsoredSlotStrip.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
+import { BusinessCategoryIllustration } from './ui/BusinessCategoryIllustration.tsx';
 
 interface MarketplaceMallViewProps {
   initialStoreSlug?: string | null;
@@ -1791,7 +1792,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <div className="grid max-h-[min(60vh,440px)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
                         {BUSINESS_VERTICALS.map((vertical) => (
                           <button key={vertical.id} type="button" aria-pressed={selectedCategory === vertical.id} onClick={() => { setActiveAisleId("all"); setSelectedCategory(vertical.id); setQuery(""); setDealsOnly(false); setWishlistOnly(false); setBusinessTypeMenuOpen(false); }} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--maze-border)] p-2 text-left transition-colors hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
-                            <img src={vertical.heroImage} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-lg bg-[var(--maze-surface-muted)] object-cover" />
+                            <BusinessCategoryIllustration verticalId={vertical.id} size="sm" />
                             <span className="min-w-0 text-xs font-semibold leading-tight text-[var(--maze-text)] line-clamp-2">{vertical.shortLabel}</span>
                           </button>
                         ))}
