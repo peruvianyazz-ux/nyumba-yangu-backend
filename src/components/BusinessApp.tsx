@@ -11035,8 +11035,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               id={`sku-draft-${row.id}`}
                               className={`rounded-2xl border p-3 space-y-2 shadow-xs ${
                                 low
-                                  ? 'border-amber-300 bg-amber-50/45'
-                                  : 'border-slate-200 bg-white'
+                                  ? 'border-amber-300 bg-amber-50/45 dark:border-amber-800 dark:bg-amber-950/20'
+                                  : 'border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)]'
                               }`}
                             >
                               {/* Mobile SKU header: image left, name centre, generous disclosure control right */}
@@ -11117,7 +11117,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         type="checkbox"
                                         checked={selectedSkuIds.includes(row.id)}
                                         onChange={(e) => setSelectedSkuIds((prev) => e.target.checked ? Array.from(new Set([...prev, row.id])) : prev.filter((id) => id !== row.id))}
-                                        className="h-4 w-4 rounded border-slate-300"
+                                        className="h-4 w-4 rounded border-[var(--maze-border)]"
                                       />
                                       Select
                                     </label>
@@ -11565,16 +11565,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </div>
 
                               {/* Bottom Row: Velocity Metric Left + Thumb-Friendly Stepper Right */}
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--maze-border)]">
                                 <div className="space-y-1 min-w-0">
-                                  <p className="text-[11px] font-medium text-slate-600 tabular-nums">
+                                  <p className="text-[11px] font-medium text-[var(--maze-text-muted)] tabular-nums">
                                     {intel
                                       ? `${formatQty(intel.sold30d)} sold/30d · ${
                                           intel.daysOfCover !== null ? `${intel.daysOfCover}d cover` : '—'
                                         }`
                                       : '0 sold/30d · —'}
                                   </p>
-                                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--maze-text-muted)] cursor-pointer">
                                     <input
                                       type="checkbox"
                                       checked={row.published}
@@ -11585,14 +11585,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         )
                                       }
-                                      className="rounded border-slate-300"
+                                      className="rounded border-[var(--maze-border)]"
                                       style={{ accentColor: vertical.theme.primaryHex }}
                                     />
                                     {vertical.fields.publishLabel}
                                   </label>
                                 </div>
 
-                                <div className="inline-flex items-center rounded-xl border border-slate-300 bg-slate-50 overflow-hidden shrink-0">
+                                <div className="inline-flex items-center rounded-xl border border-slate-300 bg-[var(--maze-surface-muted)] overflow-hidden shrink-0">
                                   <button
                                     type="button"
                                     aria-label={`Decrease stock for ${row.name || row.sku_code}`}
@@ -11610,7 +11610,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-base font-bold text-slate-700 hover:bg-slate-200/70"
+                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-base font-bold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
                                   >
                                     −
                                   </button>
@@ -11629,7 +11629,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         )
                                       )
                                     }
-                                    className="w-16 min-h-[40px] border-x border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-1 text-center font-bold text-slate-900 tabular-nums"
+                                    className="w-16 min-h-[40px] border-x border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] px-1 text-center font-bold text-[var(--maze-text)] tabular-nums"
                                   />
                                   <button
                                     type="button"
@@ -11649,7 +11649,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       )
                                     }
                                     style={{ color: vertical.theme.primaryHex }}
-                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-base font-bold hover:bg-slate-100"
+                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-base font-bold hover:bg-[var(--maze-surface-muted)]"
                                   >
                                     +
                                   </button>
