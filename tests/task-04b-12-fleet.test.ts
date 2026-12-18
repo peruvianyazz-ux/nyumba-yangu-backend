@@ -280,3 +280,22 @@ test('04B-12 fleet handlers contain explicit branch-qualified reads and writes f
     }
   }
 });
+
+
+test('04B-12 fleet offline ticket sync prefetches existing UUIDs in one tenant-scoped query', () => {
+  const source = readFileSync(new URL('../worker/modules/fleet/routes.ts', import.meta.url), 'utf8');
+  const marker = "router.post('/api/v2/fleet/tickets/sync-batch'";
+  const start = source.indexOf(marker);
+  assert.notEqual(start, -1);
+  const next = source.indexOf('router.', start + marker.length);
+  const handler = source.slice(start, next === -1 ? source.length : next);
+  assert.ok(handler.includes('const existingTicketsRes = await env.DB.prepare('));
+  assert.ok(handler.includes('ticket_uuid IN ('));
+  assert.ok(handler.includes('WHERE business_id = ? AND ticket_uuid IN'));
+  assert.ok(handler.includes('existingTicketsByUuid.get(ticketUuid)'));
+  assert.equal(
+    handler.includes("SELECT * FROM fleet_tickets WHERE business_id = ? AND ticket_uuid = ? LIMIT 1"),
+    false,
+    'the per-ticket existence SELECT must not return'
+  );
+});
