@@ -694,3 +694,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall image fidelity — batch 11 (2026-12-18)
 - Product photography now uses the repository's crisp image utility, asynchronous decode, lazy loading and `no-referrer` policy. This improves rendering quality where source assets support it without claiming to upscale low-resolution source images.
+
+## UI Mall overlay stacking — batch 12 (2026-12-18)
+- Set the fixed Mall dock below product-detail and cart dialogs in the stacking order so it remains available on catalog views without obscuring modal controls.
