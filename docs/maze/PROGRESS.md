@@ -727,3 +727,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall Home navigation behavior — batch 21 (2026-12-18)
 - The Home dock action now clears search, category/business-type and offers filters before returning to the full Mall catalog; location preference is retained.
+
+## UI Mall discovery filter hierarchy refinement — batch 22 (2026-12-18)
+- Aligned the toolbar hierarchy with the requested order: All, Verified Stores and business-type selector share the discovery row; Promos & Offers is now a distinct row immediately below. Sorting/count remain on the right side of the discovery row.
