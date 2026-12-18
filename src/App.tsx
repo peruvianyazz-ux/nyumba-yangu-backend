@@ -1255,6 +1255,166 @@ export default function App() {
     );
   }
 
+
+  const mallExploreContent = session ? (
+    <MarketPricesView
+                prices={cache.marketPrices}
+                vendorListings={cache.vendorListings}
+                ads={cache.marketAds}
+                events={events}
+                token={session.token}
+                userUid={session.uid}
+                trips={cache.local.trips}
+                products={cache.local.products}
+                purchases={cache.local.purchases}
+                plannerItems={cache.local.shopping_items}
+                username={session.username}
+                isAdmin={session.admin}
+                consumerLocation={consumerLocation}
+                onChangeConsumerLocation={handleChangeConsumerLocation}
+                onOpenPlanner={() => {
+                  if (mallRoute.open) closeMarketplaceMall();
+                  setActiveTab('planner');
+                }}
+                onEventsUpdated={setEvents}
+                onAddToTrip={(tripId, item) => {
+                  const currentTrips = cacheRef.current.local.trips;
+                  const existingTarget = tripId
+                    ? currentTrips.find((t) => t.id === tripId) || null
+                    : currentTrips.find((t) => !t.done) || null;
+                  const originCounty = consumerLocation?.county || 'Nairobi';
+                  const originTown =
+                    consumerLocation?.town || townsForCounty(originCounty)[0] || 'Nairobi CBD';
+                  const destCounty = item.destination_county || originCounty;
+                  const destTown =
+                    item.destination_town ||
+                    townsForCounty(destCounty)[0] ||
+                    originTown;
+                  const fareEstimate = estimateKenyaCorridorFare({
+                    originCounty,
+                    originTown,
+                    destinationCounty: destCounty,
+                    destinationTown: destTown,
+                    mode: 'matatu',
+                  });
+                  const estFare = fareEstimate.oneWayFareKes;
+                  const newTripId = makeId();
+                  const newTitle = item.preferred_shop
+                    ? `Trip · ${item.preferred_shop}`
+                    : `Shopping Run · ${destTown}`;
+
+                  const feedbackMsg = existingTarget
+                    ? `Added "${item.product}" to "${existingTarget.title}"`
+                    : `Added "${item.product}" to new trip "${newTitle}"${estFare > 0 ? ` (est. fare KES ${estFare.toLocaleString()})` : ''}`;
+
+                  handleUpdateData((prev) => {
+                    const matchedTrip = tripId
+                      ? prev.trips.find((t) => t.id === tripId) || null
+                      : prev.trips.find((t) => !t.done) || null;
+                    const createdTrip = matchedTrip
+                      ? null
+                      : {
+                          id: newTripId,
+                          title: newTitle,
+                          date: new Date().toISOString().slice(0, 10),
+                          notes: 'Created via 1-Click Marketplace Add',
+                          done: false,
+                          by: session.username,
+                          origin_county: originCounty,
+                          origin_town: originTown,
+                          destination_county: destCounty,
+                          destination_town: destTown,
+                          transport_mode: fareEstimate.mode,
+                          est_fare_kes: estFare,
+                          round_trip: true,
+                        };
+                    const resolvedTrip = matchedTrip || createdTrip!;
+                    const nextTrips = createdTrip ? [createdTrip, ...prev.trips] : prev.trips;
+                    const resolvedImageUrl = resolveProductThumbnailUrl({
+                      product: item.product,
+                      brand: item.brand,
+                      unit: item.unit,
+                      imageUrl: item.image_url,
+                      vendorListingId: item.vendor_listing_id,
+                      vendorListings: cacheRef.current.vendorListings,
+                      products: prev.products,
+                      marketPrices: cacheRef.current.marketPrices,
+                      purchases: prev.purchases,
+                    });
+
+                    return {
+                      ...prev,
+                      trips: nextTrips,
+                      shopping_items: [
+                        ...prev.shopping_items,
+                        {
+                          id: makeId(),
+                          product: item.product,
+                          ...(item.brand ? { brand: item.brand } : {}),
+                          qty: Math.max(1, item.qty || 1),
+                          unit: item.unit || 'unit(s)',
+                          est_price: Math.max(0, item.est_price || 0),
+                          trip_id: resolvedTrip.id,
+                          picked: false,
+                          by: session.username,
+                          ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
+                          ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
+                          ...(item.specs_note ? { specs_note: item.specs_note } : {}),
+                          ...(resolvedImageUrl ? { image_url: resolvedImageUrl } : {}),
+                        },
+                      ],
+                    };
+                  });
+                  notify(feedbackMsg);
+                }}
+                onSharePrice={handleShareMarketPrice}
+                onUpdatePrice={handleUpdateMarketPrice}
+                onDeletePrice={handleDeleteMarketPrice}
+                onReportPrice={handleReportMarketPrice}
+                onMessageUser={handleOpenDirectChat}
+                onSaveAd={async (ad) => {
+                  const res = await api.adminSaveAd(session.token, ad);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify('Sponsored promotion saved');
+                }}
+                onToggleAd={async (id) => {
+                  const res = await api.adminToggleAd(session.token, id);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                }}
+                onModerateAd={async (id, status) => {
+                  const res = await api.adminModerateAd(session.token, id, status);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify(`Promotion updated (${status})`);
+                }}
+                onDeleteAd={async (id) => {
+                  const res = await api.adminDeleteAd(session.token, id);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify('Sponsored promotion deleted');
+                }}
+              />
+  ) : (
+    <section className="mx-auto max-w-3xl rounded-[20px] border border-[#E5E5E7] bg-white p-6 text-center dark:border-[#2C2C2E] dark:bg-[#0A0A0A]">
+      <h2 className="text-lg font-bold text-[#141414] dark:text-white">Market Prices</h2>
+      <p className="mt-2 text-sm text-[#7A7A7E] dark:text-[#B4B4BA]">Sign in to compare community prices, save alerts and manage market listings.</p>
+    </section>
+  );
+
   if (mallRoute.open) {
     return (
       <React.Suspense
@@ -1281,6 +1441,13 @@ export default function App() {
             }
           }}
           onOpenDownloads={openDownloads}
+          exploreContent={mallExploreContent}
+          onOpenChats={() => {
+            closeMarketplaceMall();
+            setChatInitialTopic('');
+            setChatOpen(true);
+            refreshChat();
+          }}
           onMessageStore={(listing) => {
             if (!session) {
               closeMarketplaceMall();
@@ -1765,174 +1932,7 @@ export default function App() {
                 {[
                   { id: 'calendar' as MainTab, label: 'Calendar', icon: <CalendarDays className="w-4 h-4 shrink-0" /> },
                   { id: 'planner' as MainTab, label: 'Planner', icon: <ShoppingCart className="w-4 h-4 shrink-0" />, badge: basketTripCount },
-                  { id: 'purchases' as MainTab, label: 'Purchases', icon: <Receipt className="w-4 h-4 shrink-0" /> },
-                  { id: 'finance' as MainTab, label: 'Finance', icon: <Wallet className="w-4 h-4 shrink-0" /> },
-                  { id: 'more' as MainTab, label: 'More', icon: <LayoutGrid className="w-4 h-4 shrink-0" /> },
-                ].map((item) => {
-                  const active =
-                    activeTab === item.id ||
-                    (item.id === 'more' && (activeTab === 'prices' || activeTab === 'summary'));
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => selectMainTab(item.id)}
-                      className={`relative flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 py-1.5 rounded-xl text-[10px] sm:text-xs font-semibold min-h-[42px] transition-colors ${
-                        active
-                          ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                          : 'text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414]'
-                      }`}
-                    >
-                      {item.icon}
-                      <span className="truncate max-w-full">{item.label}</span>
-                      {typeof item.badge === 'number' && item.badge > 0 && (
-                        <span
-                          className={`absolute top-1 right-1 sm:static px-1 rounded-full text-[9px] font-bold tabular-nums leading-tight ${
-                            active
-                              ? 'bg-[#15803D] text-white'
-                              : 'bg-[#FFE4E6] text-[#BE123C]'
-                          }`}
-                        >
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </nav>
-          </FloatingNav>
-
-          {/* Platform-Neutral Update Notice */}
-          {hasNewUpdate && (
-            <div className="bg-[#EFF6FF] border-b border-[#BFDBFE] px-4 py-2 text-xs text-[#0F172A]">
-              <div className="maze-container flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  New update ready (<strong>v{policies.latest_android_version}</strong>)
-                </span>
-                {isBuiltinReleasePortalUrl(policies.android_download_url) ? (
-                  <button
-                    type="button"
-                    onClick={openDownloads}
-                    className="font-semibold text-[#1D4ED8] hover:underline"
-                  >
-                    Download
-                  </button>
-                ) : (
-                  <a
-                    href={resolveLiveDownloadUrl(policies.android_download_url)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-semibold text-[#1D4ED8] hover:underline"
-                  >
-                    Download
-                  </a>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Main Content */}
-          <main className="maze-container px-3 sm:px-6 pt-5 flex-1">
-            {activeTab === 'calendar' && (
-              <CalendarView
-                data={cache.local}
-                username={session.username}
-                readOnly={false}
-                events={events}
-                vendorListings={cache.vendorListings}
-                marketPrices={cache.marketPrices}
-                token={session.token}
-                userUid={session.uid}
-                userAdmin={session.admin}
-                resetSignal={calendarResetSeq}
-                onEventsUpdated={setEvents}
-                onUpdateData={handleUpdateData}
-                onQuickAddShopping={(productName, brand, imageUrl) => {
-                  handleUpdateData((prev) => {
-                    const resolvedImageUrl = resolveProductThumbnailUrl({
-                      product: productName,
-                      brand,
-                      imageUrl,
-                      vendorListings: cacheRef.current.vendorListings,
-                      products: prev.products,
-                      marketPrices: cacheRef.current.marketPrices,
-                      purchases: prev.purchases,
-                    });
-                    return {
-                      ...prev,
-                      shopping_items: [
-                        ...prev.shopping_items,
-                        {
-                          id: makeId(),
-                          product: productName,
-                          ...(brand ? { brand } : {}),
-                          ...(resolvedImageUrl ? { image_url: resolvedImageUrl } : {}),
-                          qty: 1,
-                          unit: 'unit(s)',
-                          est_price: 0,
-                          trip_id: null,
-                          picked: false,
-                          by: session.username,
-                        },
-                      ],
-                    };
-                  });
-                  notify(`Added "${productName}" to Planner checklist`);
-                }}
-                onShareMarketPrice={handleShareMarketPrice}
-              />
-            )}
-
-            {activeTab === 'purchases' && (
-              <PurchasesView
-                data={cache.local}
-                username={session.username}
-                readOnly={false}
-                vendorListings={cache.vendorListings}
-                marketPrices={cache.marketPrices}
-                prefill={purchasePrefill}
-                onClearPrefill={() => setPurchasePrefill(null)}
-                onUpdateData={handleUpdateData}
-                onShareMarketPrice={handleShareMarketPrice}
-              />
-            )}
-
-            {activeTab === 'planner' && (
-              <PlannerView
-                data={cache.local}
-                username={session.username}
-                readOnly={false}
-                vendorListings={cache.vendorListings}
-                marketPrices={cache.marketPrices}
-                events={events}
-                token={session.token}
-                userUid={session.uid}
-                userAdmin={session.admin}
-                consumerLocation={consumerLocation}
-                onEventsUpdated={setEvents}
-                onMessageUser={handleOpenDirectChat}
-                onUpdateData={handleUpdateData}
-                onNotify={(msg) => notify(msg)}
-                onShareMarketPrice={handleShareMarketPrice}
-              />
-            )}
-
-            {activeTab === 'summary' && (
-              <SummaryView
-                data={cache.local}
-                username={session.username}
-                ads={cache.marketAds}
-                vendorListings={cache.vendorListings}
-                marketPrices={cache.marketPrices}
-                onMessageUser={handleOpenDirectChat}
-                onNotify={(msg) => notify(msg)}
-              />
-            )}
-
-            {activeTab === 'finance' && (
-              <React.Suspense
-                fallback={
+             {activeTab === 'prices' && mallExploreContent}            fallback={
                   <div className="bg-white border border-slate-200 rounded-lg p-6 text-xs font-medium text-slate-600">
                     Loading Personal Finance module...
                   </div>
