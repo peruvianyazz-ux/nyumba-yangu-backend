@@ -7,6 +7,7 @@ import workerApp from '../worker/index.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
+import { issueSkuStockForOperationsBatch } from '../worker/modules/_shared/operationsCommon.ts';
 
 type TestEnv = Parameters<typeof workerApp.fetch>[1];
 
@@ -226,6 +227,62 @@ function seedConsignment(sqlite: DatabaseSync, businessId: string, id: string, b
     id, businessId, branchId, `lot_${id}`, `idem_${id}`, now, now
   );
 }
+
+test('bulk inventory valuation issues share one loaded state per SKU and preserve same-SKU order', async () => {
+  const { sqlite, env } = createTestEnv();
+  try {
+    const businessId = 'valuation_batch_test';
+    seedBusiness(sqlite, businessId, 'valuation-batch-test-token');
+    seedSku(sqlite, businessId, 'sku_shared');
+    seedSku(sqlite, businessId, 'sku_second');
+    seedStock(sqlite, businessId, 'branch_a', 10);
+    const now = new Date().toISOString();
+    sqlite.prepare(
+      `INSERT INTO vendor_stock_levels (
+        business_id, sku_id, branch_id, warehouse_id, qty, updated_at
+      ) VALUES (?, 'sku_second', 'branch_a', 'default', 10, ?)`
+    ).run(businessId, now);
+    sqlite.prepare(
+      'UPDATE vendor_skus SET cost_price_minor = 100 WHERE business_id = ? AND id IN (?, ?)'
+    ).run(businessId, 'sku_shared', 'sku_second');
+    sqlite.prepare(
+      `INSERT INTO inventory_valuation_policies (
+        id, business_id, category, method, effective_from, verification_status,
+        created_by, created_at, updated_at
+      ) VALUES (?, ?, 'General', 'WEIGHTED_AVERAGE', '2026-01-01', 'VERIFIED', ?, ?, ?)`
+    ).run('policy_valuation_batch', businessId, businessId, now, now);
+
+    const batch = await issueSkuStockForOperationsBatch(env.DB, {
+      businessId,
+      branchId: 'branch_a',
+      warehouseId: 'default',
+      issueDate: '2026-12-19',
+      actorUid: businessId,
+      nowIso: now,
+      issues: [
+        { skuId: 'sku_shared', qty: 3, issueId: 'issue_shared_1' },
+        { skuId: 'sku_second', qty: 3, issueId: 'issue_second_1' },
+        { skuId: 'sku_shared', qty: 4, issueId: 'issue_shared_2' },
+        { skuId: 'sku_second', qty: 8, issueId: 'issue_second_2' },
+      ],
+    });
+
+    assert.equal(batch.results[0].total_cost_minor, 300);
+    assert.equal(batch.results[1].total_cost_minor, 300);
+    assert.equal(batch.results[2].total_cost_minor, 400);
+    assert.ok(batch.results[3].error, 'the second same-SKU issue must see the first issue’s reduced quantity');
+    await env.DB.batch(batch.persist_statements);
+
+    assert.equal((sqlite.prepare(
+      'SELECT qty FROM vendor_stock_levels WHERE business_id = ? AND sku_id = ?'
+    ).get(businessId, 'sku_shared') as { qty: number }).qty, 3);
+    assert.equal((sqlite.prepare(
+      'SELECT qty FROM vendor_stock_levels WHERE business_id = ? AND sku_id = ?'
+    ).get(businessId, 'sku_second') as { qty: number }).qty, 7);
+  } finally {
+    sqlite.close();
+  }
+});
 
 test('04B-10 warehouse read endpoints return only the selected branch resources', async () => {
   const { sqlite, env } = createTestEnv();
