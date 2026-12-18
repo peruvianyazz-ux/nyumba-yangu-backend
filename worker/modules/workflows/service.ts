@@ -718,7 +718,8 @@ export async function escalateDueWorkflowsD1(opts: {
     approvalClauses.push(`(business_id = ? AND id IN (${ids.map(() => '?').join(', ') }))`);
     approvalBindings.push(businessId, ...ids);
   }
-  const approvalRes = await opts.db.prepare(`SELECT * FROM approvals WHERE ${approvalClauses.join(' OR ')}`).bind(...approvalBindings).all<ApprovalRecord>();
+  const approvalBusinessIds = [...approvalGroups.keys()];
+  const approvalRes = await opts.db.prepare(`SELECT * FROM approvals WHERE business_id IN (${approvalBusinessIds.map(() => '?').join(', ')}) AND (${approvalClauses.join(' OR ')})`).bind(...approvalBusinessIds, ...approvalBindings).all<ApprovalRecord>();
   const approvalByKey = new Map((approvalRes.results || []).map((row) => [JSON.stringify([row.business_id, row.id]), row]));
 
   const stepClauses: string[] = [];
@@ -727,7 +728,8 @@ export async function escalateDueWorkflowsD1(opts: {
     stepClauses.push('(business_id = ? AND workflow_id = ? AND step_no = ?)');
     stepBindings.push(step.businessId, step.workflowId, step.stepNo);
   }
-  const stepRes = await opts.db.prepare(`SELECT * FROM workflow_steps WHERE ${stepClauses.join(' OR ')}`).bind(...stepBindings).all<WorkflowStepRecord>();
+  const stepBusinessIds = [...new Set([...stepKeys.values()].map((step) => step.businessId))];
+  const stepRes = await opts.db.prepare(`SELECT * FROM workflow_steps WHERE business_id IN (${stepBusinessIds.map(() => '?').join(', ')}) AND (${stepClauses.join(' OR ')})`).bind(...stepBusinessIds, ...stepBindings).all<WorkflowStepRecord>();
   const stepByKey = new Map((stepRes.results || []).map((row) => [JSON.stringify([row.business_id, row.workflow_id, row.step_no]), row]));
 
   const writeGroups: D1Statement[][] = [];
