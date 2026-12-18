@@ -630,3 +630,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added mobile (<768px) single-column layout with safe-area floating back/wishlist/share controls, 24px-radius gallery, brand + promo pill, title + `PriceTag`, verified storefront card, real-only variant swatches (48px, 2px ring), stock indicator, keyboard-operable Description/Specifications/Delivery & Returns accordions, and 35%/65% sticky bottom bar.
 - Added tablet/desktop (>=768px) max-w-[1200px] breadcrumb + 55/45 split with sticky 520px gallery and real-only thumbnail strip, plus `actionKind` adaptations (`bag`, `book`, `enquire`, `request`, weighed `kg`/litres).
 - Added `src/components/storefront/ProductDetailView.test.tsx` (6/6 passing).
+
+## UI Mall discovery filters — batch 1 (2026-12-18)
+- Changed the Mall category strip to a dedicated All filter using the four-square LayoutGrid icon; business-type filters remain available through the separate selectable business-type control.
+- Renamed Verified Storefronts to Verified Stores and Showroom Offers to Promos & Offers. Replaced Collection headings with Maze Mall.
+- Kept existing category IDs, filter state, offer filter behavior, store search, listing sort, and data sources intact; no promotion, payment, pricing, inventory, or backend logic changed.
+- Added source regression coverage in `tests/ui-mall-discovery-filters.test.ts`.
+- Validation pending PR CI; no local lint/test/build or browser result claimed.
