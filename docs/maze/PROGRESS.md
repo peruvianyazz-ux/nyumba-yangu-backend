@@ -637,3 +637,101 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Tightened mobile card padding and vertical spacing. Desktop inventory table and its existing expansion behavior are unchanged.
 - Added `tests/ui-business-mobile-inventory.test.ts` for the collapsed default, accessible expansion, retained save action and new-SKU creation flow.
 - Validation: pending CI on this branch; no local lint, test, browser, or build result is claimed yet.
+
+## UI Mall discovery filters — batch 1 (2026-12-18)
+- Changed the Mall category strip to a dedicated All filter using the four-square LayoutGrid icon; business-type filters remain available through the separate selectable business-type control.
+- Renamed Verified Storefronts to Verified Stores and Showroom Offers to Promos & Offers. Replaced Collection headings with Maze Mall.
+- Kept existing category IDs, filter state, offer filter behavior, store search, listing sort, and data sources intact; no promotion, payment, pricing, inventory, or backend logic changed.
+- Added source regression coverage in `tests/ui-mall-discovery-filters.test.ts`.
+- Validation pending PR CI; no local lint/test/build or browser result claimed.
+
+## UI Mall paid promotion placement — batch 2 (2026-12-18)
+- Replaced the Mall's fixed 15-item promotion break with a responsive product-row calculation: one interstitial placement after each three actual grid rows (2/3/4/5 columns by viewport).
+- Added a compact horizontal paid-promotion presentation. It retains the sponsored marker, creative badge/tier, image, description, store/location, current price, crossed-out original price, and view action.
+- The compact interstitial now receives live paid ad records only. Unpaid listings remain in the normal product grid with their existing offer indicators and are no longer inserted into the sponsored band or falsely labelled Sponsored.
+- Existing sponsored-ad modal, store messaging, product detail, quick-add, and the older row-break variant remain available to their existing callers.
+- Added focused source regression coverage. Full CI pending.
+
+## UI Mall mixed offers and premium placements — batch 3 (2026-12-18)
+- Promos & Offers now applies a stable day-seeded mix: two paid/sponsored listings followed by one ordinary offer, with paid listings prioritized while preventing the feed from splitting into two isolated blocks.
+- Featured-tier paid ad campaigns retain the larger existing Promotions Spotlight template. Other paid campaigns use the compact row after three responsive product rows.
+- The stable daily ordering avoids reshuffling during React renders or scroll; organic offer indicators remain rendered by the existing product cards.
+- Added regression assertions for mixed ordering and premium-tier template selection.
+
+## UI Mall optional brand/event banner — batch 4 (2026-12-18)
+- Reused the existing `featured_store_row` / `featured_event_slot` campaign placements rather than introducing a parallel campaign or admin system.
+- Added a compact SponsoredSlotStrip presentation with small image/title/CTA treatment. It returns no markup when no approved active campaign is returned.
+- The Mall places the optional strip at one day-rotated eligible product-batch position, avoiding batches already containing a paid promotion row. The campaign slot can be populated by the existing campaign manager.
+- Removed the oversized Mall welcome/hero introduction as requested; sign-in remains accessible through the compact header.
+- Added regression coverage for optional empty behavior and removal of the hero.
+
+## UI Mall Explore and five-item navigation — batch 5 (2026-12-18)
+- Added fixed, safe-area-aware Mall navigation for Home, Explore, Chats, Saved and Cart. Chats returns to the existing encrypted chat modal; Saved reuses the existing wishlist filter; Cart opens the existing cart drawer.
+- Embedded the existing MarketPricesView inside the Mall Explore view. Reused the current price data, events, alerts, reporting, admin moderation, share, planner and trip actions; no duplicate market-pricing data or APIs were introduced.
+- Retained the existing standalone Market Prices route as a compatibility entry point while the Mall Explore view is introduced.
+- Added Maze Mall wordmark/motto treatment using the existing public app mark; no new logo asset or remote image dependency.
+- Added regression coverage for navigation, Explore data/action wiring, and orange compact product cards. Full CI and viewport/browser validation remain pending.
+
+## UI Mall brand-banner placement refinement — batch 6 (2026-12-18)
+- Refined featured brand/event banners to appear inside a selected product batch after the first or second product row, leaving at least one product row before the paid promotion break.
+- Placement is day-rotated across batches with at least two rows; this prevents adjacency to the paid promotion row while allowing banners to appear throughout the product feed instead of only at the end.
+- The existing ad placement API still suppresses the strip entirely when there are no active campaigns.
+
+## UI Mall offers source completeness — batch 7 (2026-12-18)
+- Promos & Offers now requests the full storefront catalog and filters paid/sponsored listings plus ordinary price/promo offers locally. This avoids the server's deal-only query excluding sponsored listings that do not also carry a discount.
+- Paid listings are day-shuffled and interleaved at a two-paid-to-one-organic-offer ratio. Product cards retain their own offer labels; paid placements remain explicitly marked as sponsored.
+
+## UI Mall visual-system alignment — batch 8 (2026-12-18)
+- Matched the repository's responsive storefront grid: 2 columns on narrow phones, then 3/4/5/6 columns at the established breakpoints. Promotion cadence uses the same active column count.
+- Product cards now use the documented white/dark surface and hairline border, with the existing neutral photo stage and 20px radius.
+- Flattened sponsored spotlight surfaces and removed purple accents to comply with Maze's no-decorative-gradient / no-purple guardrails while retaining distinct colored campaign headers and badges. Orange is used for the Mall's requested action treatment.
+
+## UI Mall sponsored disclosure refinement — batch 9 (2026-12-18)
+- Kept a compact Sponsored label on optional brand/event banners so the slimmer presentation does not hide paid-placement disclosure.
+
+## UI Mall Explore entry-point refinement — batch 10 (2026-12-18)
+- The existing Market Prices shortcut now opens Maze Mall directly on Explore, rather than opening a separate top-level page. The existing standalone route remains available for backward compatibility.
+
+## UI Mall image fidelity — batch 11 (2026-12-18)
+- Product photography now uses the repository's crisp image utility, asynchronous decode, lazy loading and `no-referrer` policy. This improves rendering quality where source assets support it without claiming to upscale low-resolution source images.
+
+## UI Mall overlay stacking — batch 12 (2026-12-18)
+- Set the fixed Mall dock below product-detail and cart dialogs in the stacking order so it remains available on catalog views without obscuring modal controls.
+
+## UI Mall global offers filter — batch 13 (2026-12-18)
+- Activating Promos & Offers clears any selected business type/category and search term so the filter can show paid placements and organic offers across the full catalog, as specified.
+
+## UI Mall Market Prices theme alignment — batch 14 (2026-12-18)
+- Applied the requested orange action treatment to Market Prices Explore: active department/subtab controls, GPS/location actions, basket optimization, scanning, save/publish actions and vendor-deal controls now use Maze orange instead of the previous green/red primary fills.
+- Updated the 21-vertical category picker with an orange All-category treatment while retaining each vertical's own color identity when selected.
+- Flattened the Market Prices promotions header and removed its gradient; green remains reserved for positive/verified states and status indicators.
+
+## UI Mall product detail action styling — batch 15 (2026-12-18)
+- Applied the orange directional specular finish to the product-detail primary action while preserving its stock guard, quantity handling, booking/enquiry variants and existing action callback.
+
+## UI Mall product detail media refinement — batch 16 (2026-12-18)
+- Product-detail gallery and thumbnails now use the crisp storefront image utility, async decoding and no-referrer policy while preserving existing image source, aspect ratio, zoom-free object-fit and fallback behavior.
+
+## UI Mall Market Prices primary actions — batch 17 (2026-12-18)
+- Finished the orange directional treatment on the Market Prices Basket action and active sub-tabs/deal controls. Green remains on verification/success indicators rather than primary navigation and actions.
+
+## UI Mall brand and event campaign source correction — batch 18 (2026-12-18)
+- The optional compact strip now combines the existing `featured_store_row` and `featured_event_slot` campaign placements. This lets admins publish both featured-brand and featured-event creatives through the existing campaign manager; it no longer relies on event campaigns alone.
+- Both slots are fetched through the existing placement API, combined and capped to the configured display limit. No new campaign types, database fields or migrations were introduced.
+
+## UI Mall sponsored promotion action consistency — batch 19 (2026-12-18)
+- Standardized sponsored spotlight and compact paid-promotion CTAs to the same orange directional button finish used by product cards and Market Prices. Existing campaign header color variants remain distinct; no purple or gradient treatments were reintroduced.
+
+## UI Mall Market Prices category accent — batch 20 (2026-12-18)
+- The 21-vertical Market Prices category picker now uses Maze orange for selected states instead of applying each vertical's raw primary color. This keeps the new Mall/Explore theme consistent and avoids purple/violet selection states while preserving category names and imagery.
+
+## UI Mall Home navigation behavior — batch 21 (2026-12-18)
+- The Home dock action now clears search, category/business-type and offers filters before returning to the full Mall catalog; location preference is retained.
+
+## UI Mall discovery filter hierarchy refinement — batch 22 (2026-12-18)
+- Aligned the toolbar hierarchy with the requested order: All, Verified Stores and business-type selector share the discovery row; Promos & Offers is now a distinct row immediately below. Sorting/count remain on the right side of the discovery row.
+
+## UI Mall orange contrast refinement — batch 15 (2026-12-18)
+- Darkened primary orange fills and text accents from `#E85D04` to `#C94F03` where white/surface text needs readable contrast; the selected action, quick-add, checkout, product-detail and Market Prices buttons retain the directional specular border.
+- `#C94F03` provides 4.56:1 contrast with white text; hover darkens to `#B84300`.
+- Preserved the warm orange art direction while meeting the consumer UI contrast requirement. Regression assertions updated; full CI pending.

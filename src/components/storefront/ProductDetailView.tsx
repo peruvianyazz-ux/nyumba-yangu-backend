@@ -282,7 +282,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 <img
                   src={activeImage}
                   alt={listing.product}
-                  className="w-full h-full object-contain p-6 md:p-10"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="crisp-studio-img w-full h-full object-contain p-6 md:p-10"
                 />
               ) : (
                 <div className="flex flex-col items-center justify-center text-[#7A7A7E] dark:text-[#B4B4BA] p-8">
@@ -307,7 +309,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                         : 'border-[#E5E5E7] dark:border-[#2C2C2E]'
                     }`}
                   >
-                    <img src={src} alt="" className="w-full h-full object-contain p-1.5" />
+                    <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="crisp-studio-img w-full h-full object-contain p-1.5" />
                   </button>
                 ))}
               </div>
@@ -487,7 +489,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 type="button"
                 disabled={!inStock && actionKind === 'bag'}
                 onClick={() => onPrimaryAction(listing, qty, activeVariant)}
-                className="flex-1 h-12 rounded-full bg-[#141414] dark:bg-white text-white dark:text-[#141414] text-sm font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414]"
+                className="flex-1 h-12 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#B84300] disabled:opacity-50 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C94F03]"
               >
                 {primaryLabel}
               </button>

@@ -5,11 +5,13 @@ import {
   Award,
   BadgeCheck,
   Check,
+  Compass,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
   Heart,
+  Home,
   HeartPulse,
   MapPin,
   MessageCircle,
@@ -25,6 +27,7 @@ import {
   Smartphone,
   Sparkles,
   Store,
+  LayoutGrid,
   Tag,
   Ticket,
   Trash2,
@@ -50,7 +53,6 @@ import {
   saveMarketplaceCart,
   type MarketplaceCartEntry,
 } from '../lib/localCache.ts';
-import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
 import { computePromoSavings } from '../shared/syncCore.ts';
 import type {
@@ -80,6 +82,9 @@ interface MarketplaceMallViewProps {
   onOpenDownloads?: () => void;
   onMessageStore?: (listing: VendorListing) => void;
   onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
+  exploreContent?: React.ReactNode;
+  onOpenChats?: () => void;
+  initialTab?: 'home' | 'explore';
 }
 
 interface MallCollectionCategory {
@@ -95,7 +100,7 @@ const MALL_COLLECTIONS: MallCollectionCategory[] = [
   {
     id: 'all',
     label: 'All',
-    icon: <Sparkles className="w-4 h-4" strokeWidth={1.9} />,
+    icon: <LayoutGrid className="w-4 h-4" strokeWidth={1.5} />,
   },
   {
     id: 'groceries',
@@ -161,7 +166,6 @@ const MALL_COLLECTIONS: MallCollectionCategory[] = [
 
 const SAVED_VOUCHERS_STORAGE_KEY = 'maze_mall_saved_vouchers_v1';
 const LOYALTY_POINTS_STORAGE_KEY = 'maze_mall_loyalty_points_v1';
-const ONBOARDING_DISMISSED_KEY = 'maze_mall_welcome_dismissed_v1';
 
 interface SavedLoyaltyVoucher {
   code: string;
@@ -197,14 +201,6 @@ function loadSavedLoyaltyPoints(fallbackVoucherCount: number): number {
   return Math.max(0, fallbackVoucherCount * 50);
 }
 
-function loadWelcomeDismissed(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return localStorage.getItem(ONBOARDING_DISMISSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 function extractSkuIdFromListing(listing: VendorListing): string {
   const raw = String(listing.id || '');
@@ -318,22 +314,15 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   onOpenDownloads,
   onMessageStore,
   onNotify,
+  exploreContent,
+  onOpenChats,
+  initialTab = 'home',
 }) => {
   const [activeStoreSlug, setActiveStoreSlug] = useState<string | null>(initialStoreSlug || null);
+  const [activeMallTab, setActiveMallTab] = useState<'home' | 'explore' | 'chats' | 'saved' | 'cart'>(initialTab);
   useEffect(() => {
     setActiveStoreSlug(initialStoreSlug || null);
   }, [initialStoreSlug]);
-
-  // Welcome / Onboarding Screen 1 state
-  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => loadWelcomeDismissed());
-  const dismissWelcome = () => {
-    setWelcomeDismissed(true);
-    try {
-      localStorage.setItem(ONBOARDING_DISMISSED_KEY, '1');
-    } catch {
-      // ignore
-    }
-  };
 
   // Search, Filter, Wishlist & Sort state
   const [query, setQuery] = useState('');
@@ -358,6 +347,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   const storesDropdownRef = useRef<HTMLDivElement | null>(null);
   const locationPickerRef = useRef<HTMLDivElement | null>(null);
+
+  const [mallGridColumns, setMallGridColumns] = useState(2);
+  useEffect(() => {
+    const updateColumns = () => {
+      const width = window.innerWidth;
+      setMallGridColumns(width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
+    };
+    updateColumns();
+    window.addEventListener('resize', updateColumns, { passive: true });
+    return () => window.removeEventListener('resize', updateColumns);
+  }, []);
 
   // Storefront data
   const [loading, setLoading] = useState(true);
@@ -475,7 +475,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         category: selectedCategory !== 'All' ? selectedCategory : undefined,
         county: selectedCounty !== 'All' ? selectedCounty : undefined,
         town: selectedTown.trim() || undefined,
-        dealsOnly: dealsOnly || undefined,
       });
       setStores(res.stores || []);
       setListings(res.listings || []);
@@ -488,7 +487,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [query, selectedCategory, selectedCounty, selectedTown, dealsOnly]);
+  }, [query, selectedCategory, selectedCounty, selectedTown]);
 
   const loadStoreMiniPage = useCallback(async (slug: string) => {
     setLoading(true);
@@ -943,7 +942,48 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds]
   );
 
-  const sortedListings = useMemo(() => sortMallItems(listings), [listings, sortMallItems]);
+  const sortedListings = useMemo(() => {
+    const ordered = sortMallItems(listings);
+    if (!dealsOnly) return ordered;
+
+    // Fetch the full catalog and filter locally so promoted listings and ordinary offers coexist.
+    const eligible = ordered.filter((item) =>
+      item.is_sponsored || effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
+    );
+
+    // Keep the offer feed mixed, but give paid placements a clear majority near the top.
+    // A day-seeded stable shuffle avoids reshuffling on every render or scroll.
+    const dayKey = new Date().toISOString().slice(0, 10);
+    const stableShuffle = (items: VendorListing[]) =>
+      [...items].sort((a, b) => {
+        const score = (id: string) => {
+          let hash = 2166136261;
+          for (const char of `${dayKey}:${id}`) {
+            hash ^= char.charCodeAt(0);
+            hash = Math.imul(hash, 16777619);
+          }
+          return hash >>> 0;
+        };
+        return score(a.id) - score(b.id);
+      });
+    const paid = stableShuffle(eligible.filter((item) => item.is_sponsored));
+    const regularOffers = stableShuffle(
+      eligible.filter((item) => !item.is_sponsored && (
+        effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
+      ))
+    );
+
+    const mixed: VendorListing[] = [];
+    let paidIndex = 0;
+    let offerIndex = 0;
+    while (paidIndex < paid.length || offerIndex < regularOffers.length) {
+      for (let slot = 0; slot < 2 && paidIndex < paid.length; slot += 1) {
+        mixed.push(paid[paidIndex++]);
+      }
+      if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);
+    }
+    return mixed;
+  }, [listings, sortMallItems, dealsOnly]);
   const sortedStoreListings = useMemo(
     () => sortMallItems(storeListings),
     [storeListings, sortMallItems]
@@ -1060,10 +1100,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <button
               type="button"
               onClick={exitStoreToMall}
-              className="hidden md:inline-flex items-center gap-1.5 text-left shrink-0"
+              className="inline-flex items-center gap-2 text-left shrink-0"
+              aria-label="Maze Mall home"
             >
-              <span className="text-lg font-bold tracking-tight text-[#141414] dark:text-white">
-                Maze<span className="text-[#7A7A7E] font-medium">.</span>
+              <img src="/icon.png" alt="" className="h-8 w-8 rounded-[9px] border border-[#E5E5E7] object-cover dark:border-[#2C2C2E]" />
+              <span className="min-w-0">
+                <span className="block text-sm font-extrabold tracking-tight text-[#141414] dark:text-white leading-tight">Maze Mall</span>
+                <span className="hidden sm:block text-[9px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA] leading-tight">Shop smarter. Live better.</span>
               </span>
             </button>
 
@@ -1156,7 +1199,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setLocationPickerOpen(false)}
-                      className="px-3.5 py-1.5 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                      className="px-3.5 py-1.5 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold hover:bg-[#B84300]"
                     >
                       Apply
                     </button>
@@ -1235,7 +1278,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               title="Wishlist"
               className={`relative w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
                 wishlistOnly
-                  ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
+                  ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
                   : 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white hover:bg-black/10 dark:hover:bg-neutral-800'
               }`}
             >
@@ -1270,7 +1313,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 setBagOpen(true);
               }}
               aria-label={`Open shopping cart with ${totalBagCount} items`}
-              className="relative inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold tabular-nums transition-colors hover:bg-black dark:hover:bg-neutral-200"
+              className="relative inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold tabular-nums transition-colors hover:bg-[#B84300]"
             >
               <ShoppingBag className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Cart</span>
@@ -1295,8 +1338,18 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       </FloatingNav>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8 space-y-8">
-        {activeStoreSlug ? (
+      <main className="max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-12 py-4 sm:py-6 pb-24 space-y-6">
+        {activeMallTab === 'explore' ? (
+          <section className="min-w-0">
+            {exploreContent || (
+              <div className="rounded-[20px] border border-[#E5E5E7] bg-white p-6 text-sm text-[#7A7A7E] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]">
+                Market Prices will appear here.
+              </div>
+            )}
+          </section>
+        ) : null}
+        {activeMallTab !== 'explore' && (
+        activeStoreSlug ? (
           /* ---------------- STORE MINI-PAGE VIEW (/store/:slug) ---------------- */
           <section className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1311,10 +1364,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
               {storeDetail && (
                 <div className="flex flex-wrap items-center gap-2">
+
+
                   <button
                     type="button"
                     onClick={() => handleMessageSpecificStore(storeDetail)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold hover:bg-[#B84300]"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
                     Message Shop
@@ -1503,82 +1558,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            {/* Screen 1: Collapsible Scandinavian Welcome Experience */}
-            {!welcomeDismissed && !activeStoreSlug && !query.trim() && (
-              <section className="relative rounded-[24px] overflow-hidden bg-[#141414] text-white min-h-[260px] sm:min-h-[300px] grid grid-cols-1 md:grid-cols-12">
-                <img
-                  src={CONSUMER_GALLERY_BANNERS.sunlitPromenade}
-                  alt="Curated marketplace interiors"
-                  className="absolute inset-0 w-full h-full object-cover opacity-55"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-black/20 md:bg-gradient-to-r md:from-black/80 md:via-black/45 md:to-transparent" />
-
-                <div className="relative z-10 md:col-span-7 p-6 sm:p-10 flex flex-col justify-between gap-6">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/80">
-                      Maze® Marketplace
-                    </span>
-                    <button
-                      type="button"
-                      onClick={dismissWelcome}
-                      className="md:hidden text-xs font-medium text-white/80 hover:text-white"
-                    >
-                      Skip
-                    </button>
-                  </div>
-
-                  <div className="space-y-2 max-w-md">
-                    <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white">
-                      Maze® Mall.
-                    </h1>
-                    <p className="text-xs sm:text-sm text-white/85 leading-relaxed">
-                      Curated local shops bringing everyday essentials, furniture, tech, and pantry
-                      staples together in one quiet, fast marketplace.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {onOpenLogin && !isSignedIn && (
-                      <button
-                        type="button"
-                        onClick={onOpenLogin}
-                        className="px-6 py-2.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-semibold hover:bg-white/25 transition-colors"
-                      >
-                        Login
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={dismissWelcome}
-                      className="px-6 py-2.5 rounded-full bg-[#141414] text-white text-xs sm:text-sm font-semibold border border-white/15 hover:bg-black transition-colors"
-                    >
-                      Get Started
-                    </button>
-                    {onOpenLogin && !isSignedIn && (
-                      <button
-                        type="button"
-                        onClick={onOpenLogin}
-                        className="text-xs text-white/80 hover:text-white underline underline-offset-4 ml-1"
-                      >
-                        Doesn&apos;t have an account? Register
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="relative z-10 hidden md:flex md:col-span-5 p-6 items-start justify-end">
-                  <button
-                    type="button"
-                    onClick={dismissWelcome}
-                    className="px-3.5 py-1.5 rounded-full bg-black/30 backdrop-blur-sm text-xs font-medium text-white/90 hover:text-white"
-                  >
-                    Skip
-                  </button>
-                </div>
-              </section>
-            )}
-
-            {/* Screen 2: Collection Strip (48x48 12px-radius minimalist tiles) */}
+            {/* Mall section heading */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div className="min-w-0">
@@ -1588,8 +1568,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <div className="flex items-baseline gap-2 min-w-0">
                     <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white truncate">
                       {activeAisleId !== 'all'
-                        ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label || 'Collection'
-                        : 'Collection'}
+                        ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label || 'Maze Mall'
+                        : 'Maze Mall'}
                     </h2>
                     <span className="text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums shrink-0">
                       {sortedListings.length} {sortedListings.length === 1 ? 'item' : 'items'}
@@ -1641,9 +1621,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </button>
                 </div>
               </div>
+            </section>
 
+            {/* Discovery row: All, verified stores and business type; sort remains on the right */}
+            <section className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
               <CategoryStrip
-                items={MALL_COLLECTIONS.map((col) => ({
+                items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map((col) => ({
                   id: col.id,
                   label: col.label,
                   icon: col.icon,
@@ -1657,11 +1641,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   }
                 }}
               />
-            </section>
-
-            {/* Toolbar Row: Verified Storefronts Dropdown + Category Pill + Deals + Sort */}
-            <section className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-2">
                 {/* VERIFIED STOREFRONTS DROPDOWN BUTTON (scales cleanly to 1,000+ shops) */}
                 <div className="relative" ref={storesDropdownRef}>
                   <button
@@ -1675,7 +1654,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     }`}
                   >
                     <Store className="w-3.5 h-3.5" />
-                    <span>Verified Storefronts</span>
+                    <span>Verified Stores</span>
                     <span className="px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/15 text-[10px] font-semibold tabular-nums">
                       {stores.length}
                     </span>
@@ -1691,7 +1670,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <p className="text-xs font-bold text-[#141414] dark:text-white">
-                            Verified Storefronts ({stores.length})
+                            Verified Stores ({stores.length})
                           </p>
                           <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
                             Search a shop to view its items or message directly
@@ -1786,38 +1765,37 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   )}
                 </div>
 
-                {/* Department Selector */}
-                {categories.length > 0 && (
-                  <select
-                    aria-label="Filter by department"
-                    value={selectedCategory}
-                    onChange={(e) => {
-                      setSelectedCategory(e.target.value);
+                {/* Business-type selector */}
+                <select
+                  aria-label="Filter by business type"
+                  value={activeAisleId !== 'all' ? activeAisleId : selectedCategory !== 'All' ? selectedCategory : 'all'}
+                  onChange={(e) => {
+                    const aisle = MALL_COLLECTIONS.find((col) => col.id === e.target.value);
+                    if (aisle) {
+                      handleSelectCollection(aisle);
+                    } else {
                       setActiveAisleId('all');
-                    }}
-                    className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
-                  >
-                    <option value="All">All Departments</option>
-                    {categories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setDealsOnly((d) => !d)}
-                  className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
-                    dealsOnly
-                      ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
-                      : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
-                  }`}
+                      setSelectedCategory(e.target.value);
+                      setQuery('');
+                      setDealsOnly(false);
+                    }
+                  }}
+                  className="h-9 max-w-[190px] px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
                 >
-                  <Tag className="w-3.5 h-3.5" />
-                  <span>Showroom Offers</span>
-                </button>
+                  <option value="all">All business types</option>
+                  {MALL_COLLECTIONS.filter((col) => col.id !== 'all' && !col.dealsOnly).map((col) => (
+                    <option key={col.id} value={col.id}>{col.label}</option>
+                  ))}
+                  {categories
+                    .filter((category) => !MALL_COLLECTIONS.some((col) =>
+                      col.categoryFilter === category || col.searchHint === category
+                    ))
+                    .map((category) => (
+                      <option key={category} value={category}>{category}</option>
+                    ))}
+                </select>
+
+
               </div>
 
               {/* Sort & Count */}
@@ -1848,6 +1826,29 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
             </section>
 
+            <section className="flex items-center justify-start pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !dealsOnly;
+                  setDealsOnly(next);
+                  if (next) {
+                    setSelectedCategory('All');
+                    setActiveAisleId('all');
+                    setQuery('');
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
+                  dealsOnly
+                    ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
+                    : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
+                }`}
+              >
+                <Tag className="w-3.5 h-3.5" />
+                <span>Promos &amp; Offers</span>
+              </button>
+            </section>
+
             <SponsoredSlotStrip
               slot="hero_banner"
               surface="maze_mall"
@@ -1866,7 +1867,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     : query.trim()
                       ? `Results for "${query.trim()}"`
                       : dealsOnly
-                        ? 'Showroom Offers'
+                        ? 'Promos & Offers'
                         : 'Discover Products'}
                 </h2>
                 {(query.trim() ||
@@ -1893,7 +1894,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
 
               {loading ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                     <div
                       key={n}
@@ -1918,7 +1919,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     No matching products found
                   </p>
                   <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
-                    Try clearing your search or selecting a different area or collection.
+                    Try clearing your search or selecting a different area or browsing Maze Mall.
                   </p>
                   <button
                     type="button"
@@ -1938,48 +1939,82 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               ) : (
                 <div className="space-y-6">
-                  {chunkMallRows(sortedListings, 15).map((batchItems, batchIdx, allBatches) => {
+                  {chunkMallRows(sortedListings, mallGridColumns * 3).map((batchItems, batchIdx, allBatches) => {
                     const rotatedAds =
                       ads.length > 0
                         ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
                             ads[(batchIdx * 2 + offset) % ads.length]
                           )
                         : [];
-                    const promoPool =
-                      flashDeals.length > 0
-                        ? flashDeals
-                        : sortedListings.filter(
-                            (l) =>
-                              effectiveListingUnitPrice(l).hasDeal ||
-                              Boolean(l.promo_label && l.promo_label.trim())
-                          );
-                    const rotatedPromoListings =
-                      promoPool.length > 0
-                        ? Array.from({ length: Math.min(4, promoPool.length) }, (_, offset) =>
-                            promoPool[(batchIdx * 2 + offset) % promoPool.length]
-                          )
-                        : [];
+                    const featuredAds = rotatedAds.filter((ad) => ad.ad_tier === 'featured');
+                    const compactAds = rotatedAds.filter((ad) => ad.ad_tier !== 'featured');
                     const showPromoBand =
-                      (rotatedAds.length > 0 || rotatedPromoListings.length > 0) &&
+                      rotatedAds.length > 0 &&
                       (batchIdx < allBatches.length - 1 ||
-                        (allBatches.length === 1 && sortedListings.length >= 6));
+                        (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
+                    const brandBannerCandidates = allBatches
+                      .map((items, index) => ({ items, index }))
+                      .filter(({ items }) => items.length >= mallGridColumns * 2)
+                      .map(({ index }) => index);
+                    const brandBannerIndex = brandBannerCandidates.length > 0
+                      ? brandBannerCandidates[new Date().getDate() % brandBannerCandidates.length]
+                      : -1;
+                    const showBrandBanner = batchIdx === brandBannerIndex;
+                    const productRows = chunkMallRows(batchItems, mallGridColumns);
+                    const brandBannerRowIndex = Math.min(
+                      productRows.length - 2,
+                      new Date().getDate() % Math.max(1, productRows.length - 1)
+                    );
 
                     return (
                       <React.Fragment key={`mall-batch-${batchIdx}`}>
-                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
-                          {batchItems.map((item) => renderProductCard(item))}
+                        <div className="space-y-3">
+                          {productRows.map((rowItems, rowIdx) => (
+                            <React.Fragment key={`mall-product-row-${batchIdx}-${rowIdx}`}>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
+                                {rowItems.map((item) => renderProductCard(item))}
+                              </div>
+                              {showBrandBanner && rowIdx === brandBannerRowIndex && (
+                                <SponsoredSlotStrip
+                                  slot="featured_event_slot"
+                                  additionalSlots={['featured_store_row']}
+                                  surface="maze_mall_brand_events"
+                                  heading="Featured Brands & Events"
+                                  compact
+                                  limit={4}
+                                />
+                              )}
+                            </React.Fragment>
+                          ))}
                         </div>
                         {showPromoBand && (
-                          <SponsoredAdBanner
-                            ads={rotatedAds}
-                            promoListings={rotatedPromoListings}
-                            variant="row_break"
-                            themeIndex={batchIdx}
-                            onMessageUser={handlePromoAdMessage}
-                            onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
-                            onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
-                          />
+                          <div className="space-y-3">
+                            {featuredAds.length > 0 && (
+                              <SponsoredAdBanner
+                                ads={featuredAds}
+                                promoListings={[]}
+                                variant="row_break"
+                                heading="Featured promotion"
+                                themeIndex={batchIdx}
+                                onMessageUser={handlePromoAdMessage}
+                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
+                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
+                              />
+                            )}
+                            {compactAds.length > 0 && (
+                              <SponsoredAdBanner
+                                ads={compactAds}
+                                promoListings={[]}
+                                variant="compact_row"
+                                themeIndex={batchIdx}
+                                onMessageUser={handlePromoAdMessage}
+                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
+                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
+                              />
+                            )}
+                          </div>
                         )}
+
                       </React.Fragment>
                     );
                   })}
@@ -1995,8 +2030,80 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               onSelectStoreSlug={openStore}
             />
           </>
+        )
         )}
-      </main>
+</main>
+
+      <nav
+        aria-label="Maze Mall bottom navigation"
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-[#E5E5E7] bg-white/95 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] backdrop-blur-sm dark:border-[#2C2C2E] dark:bg-[#0A0A0A]/95"
+      >
+        <div className="mx-auto grid max-w-[620px] grid-cols-5 gap-1">
+          {([
+            { id: 'home', label: 'Home', Icon: Home },
+            { id: 'explore', label: 'Explore', Icon: Compass },
+            { id: 'chats', label: 'Chats', Icon: MessageCircle },
+            { id: 'saved', label: 'Saved', Icon: Heart },
+            { id: 'cart', label: 'Cart', Icon: ShoppingBag },
+          ] as const).map(({ id, label, Icon }) => {
+            const active = activeMallTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => {
+                  if (id === 'home') {
+                    setActiveMallTab('home');
+                    setWishlistOnly(false);
+                    setQuery('');
+                    setSelectedCategory('All');
+                    setActiveAisleId('all');
+                    setDealsOnly(false);
+                    if (activeStoreSlug) exitStoreToMall();
+                    return;
+                  }
+                  if (id === 'explore') {
+                    setActiveMallTab('explore');
+                    return;
+                  }
+                  if (id === 'chats') {
+                    if (!isSignedIn) onOpenLogin?.();
+                    else if (onOpenChats) onOpenChats();
+                    else onNotify?.('Open a store to start a conversation.');
+                    return;
+                  }
+                  if (id === 'saved') {
+                    setActiveMallTab('saved');
+                    setWishlistOnly(true);
+                    if (activeStoreSlug) exitStoreToMall();
+                    return;
+                  }
+                  setActiveMallTab('cart');
+                  if (activeStoreSlug) exitStoreToMall();
+                  setPlacedOrders(null);
+                  setBagOpen(true);
+                }}
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-[10px] px-1 text-[10px] font-semibold transition-colors motion-reduce:transition-none ${
+                  active
+                    ? 'text-[#C94F03] dark:text-[#FDBA74]'
+                    : 'text-[#7A7A7E] dark:text-[#B4B4BA]'
+                }`}
+              >
+                <span className={`relative flex h-6 w-7 items-center justify-center rounded-[7px] ${
+                  active ? 'bg-[#FFF1E6] dark:bg-[#3A1D0B]' : ''
+                }`}>
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={1.5} />
+                  {id === 'cart' && totalBagCount > 0 ? (
+                    <span className="absolute -right-1.5 -top-1 min-w-[14px] rounded-full bg-[#C94F03] px-1 text-[8px] leading-[14px] text-white tabular-nums">{totalBagCount}</span>
+                  ) : null}
+                </span>
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* ---------------- SCREEN 3: FULL-SCREEN PRODUCT DETAIL PAGE (PDP) ---------------- */}
       {claimTarget && (() => {
@@ -2263,7 +2370,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setPlacedOrders(null);
                       setBagOpen(false);
                     }}
-                    className="w-full py-3 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-sm font-semibold"
+                    className="w-full py-3 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#B84300]"
                   >
                     Continue Shopping
                   </button>
@@ -2519,7 +2626,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   type="submit"
                   form="mall-checkout-form"
                   disabled={checkoutBusy}
-                  className="w-full py-3 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-sm font-semibold disabled:opacity-50"
+                  className="w-full py-3 rounded-full bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#B84300] disabled:opacity-50"
                 >
                   {checkoutBusy ? 'Placing Order...' : 'Confirm Order'}
                 </button>

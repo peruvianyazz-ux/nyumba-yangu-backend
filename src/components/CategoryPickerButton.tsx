@@ -7,7 +7,7 @@ import type { MarketplaceDepartment } from '../lib/extraCatalog.ts';
 interface CategoryPickerButtonProps {
   department: 'All' | MarketplaceDepartment;
   departmentCounts: Record<'All' | MarketplaceDepartment, number>;
-  accentTone?: 'blue' | 'emerald';
+  accentTone?: 'blue' | 'emerald' | 'orange';
   onSelect: (nextDept: 'All' | MarketplaceDepartment) => void;
 }
 
@@ -141,12 +141,16 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                 }}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border text-left transition-all ${
                   department === 'All'
-                    ? 'border-[#0284c7] bg-sky-50/90 text-[#0369A1]'
+                    ? accentTone === 'orange'
+                      ? 'border-[#C94F03] bg-[#FFF1E6] text-[#C94F03]'
+                      : accentTone === 'emerald'
+                        ? 'border-[#0F5132] bg-[#ECFDF5] text-[#0F5132]'
+                        : 'border-[#0284c7] bg-sky-50/90 text-[#0369A1]'
                     : 'border-slate-200/70 bg-white/80 text-slate-700 hover:bg-slate-50'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <div className={`w-8 h-8 rounded-xl ${accentTone === "orange" ? "bg-[#C94F03]" : "bg-slate-900"} text-white flex items-center justify-center shrink-0`}>
                     <LayoutGrid className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
@@ -174,8 +178,8 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                       style={
                         selected
                           ? {
-                              background: v.theme.tintBgCss,
-                              borderColor: v.theme.primaryHex,
+                              background: '#FFF1E6',
+                              borderColor: '#C94F03',
                             }
                           : undefined
                       }
@@ -200,7 +204,7 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                       {selected && (
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
-                          style={{ background: v.theme.primaryHex }}
+                          style={{ background: "#C94F03" }}
                         />
                       )}
                     </button>

@@ -25,7 +25,7 @@ interface SponsoredAdBannerProps {
   promoListings?: VendorListing[];
   heading?: string;
   accent?: 'blue' | 'green';
-  variant?: 'default' | 'row_break';
+  variant?: 'default' | 'row_break' | 'compact_row';
   themeIndex?: number;
   onMessageUser?: (
     targetUid: string,
@@ -40,27 +40,27 @@ interface SponsoredAdBannerProps {
 const ROW_BREAK_CARD_ACCENTS = [
   {
     border: 'border-[#FED7AA] hover:border-[#E03A26]',
-    headerBg: 'bg-gradient-to-r from-[#FFF7ED] to-[#FFEDD5]/70',
+    headerBg: 'bg-[#FFF1E6]',
     badge: 'bg-[#E03A26] text-white',
-    cta: 'bg-[#E03A26] hover:bg-[#C82E1C] text-white',
+    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
   },
   {
     border: 'border-[#BAE6FD] hover:border-[#0284C7]',
-    headerBg: 'bg-gradient-to-r from-[#F0F9FF] to-[#E0F2FE]/80',
+    headerBg: 'bg-[#EFF6FF]',
     badge: 'bg-[#0284C7] text-white',
-    cta: 'bg-[#0284C7] hover:bg-[#0369A1] text-white',
+    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
   },
   {
     border: 'border-[#BBF7D0] hover:border-[#15803D]',
-    headerBg: 'bg-gradient-to-r from-[#F0FDF4] to-[#DCFCE7]/80',
+    headerBg: 'bg-[#F0FDF4]',
     badge: 'bg-[#15803D] text-white',
-    cta: 'bg-[#15803D] hover:bg-[#166534] text-white',
+    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
   },
   {
-    border: 'border-[#E9D5FF] hover:border-[#7E22CE]',
-    headerBg: 'bg-gradient-to-r from-[#FAF5FF] to-[#F3E8FF]/80',
-    badge: 'bg-[#7E22CE] text-white',
-    cta: 'bg-[#7E22CE] hover:bg-[#6B21A8] text-white',
+    border: 'border-[#FED7AA] hover:border-[#C94F03]',
+    headerBg: 'bg-[#FFF7ED]',
+    badge: 'bg-[#C94F03] text-white',
+    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
   },
 ] as const;
 
@@ -87,13 +87,60 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
   const liveAds = sortLiveAds(ads.filter((ad) => isAdLive(ad)));
   if (liveAds.length === 0 && promoListings.length === 0) return null;
 
-  const isGreen = accent === 'green';
-  const primaryBtnClass = isGreen
-    ? 'bg-[#0F5132] hover:bg-[#0B3D26] text-white'
-    : 'bg-[#E03A26] hover:bg-[#C82E1C] text-white';
+  const primaryBtnClass =
+    'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white';
   const accentTextClass = 'text-[#0F5132]';
   const selectedImg = selectedAd ? resolveRenderableMediaUrl(selectedAd.image_url) : null;
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
+
+  const compactRowMarkup = (
+    <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+      {liveAds.map((ad) => {
+        const savings = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
+        const tier = getAdTierSpec(ad.ad_tier);
+        const location = [ad.town, ad.county].filter(Boolean).join(', ');
+        return (
+          <article
+            key={ad.id}
+            className="flex min-w-[260px] max-w-[340px] flex-1 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-white dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
+          >
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex items-center justify-between gap-2 bg-[#FFF1E6] px-2.5 py-1.5 dark:bg-[#3A1D0B]">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="shrink-0 rounded-[4px] bg-[#C94F03] px-1.5 py-0.5 text-[9px] font-bold text-white">Sponsored</span>
+                  <span className="truncate text-[10px] font-semibold text-[#9A3412] dark:text-[#FDBA74]">
+                    {ad.promo_badge || (savings.hasDiscount ? `${savings.discountPct}% OFF` : tier.label)}
+                  </span>
+                </div>
+                {location ? <span className="max-w-[110px] truncate text-[9px] text-[#7A7A7E] dark:text-[#B4B4BA]">{location}</span> : null}
+              </div>
+              <div className="flex min-h-[76px] min-w-0 flex-1 items-center gap-2.5 p-2.5">
+                <div className="h-[58px] w-[58px] shrink-0 overflow-hidden rounded-[8px] bg-[#F0F0F2] dark:bg-[#141414]">
+                  <ProductStudioImage title={ad.title} department={ad.department} imageUrl={ad.image_url} className="h-full w-full bg-transparent p-1" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="line-clamp-1 text-[11px] font-bold text-[#141414] dark:text-white">{ad.title}</h4>
+                  <p className="mt-0.5 line-clamp-1 text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">{ad.description}</p>
+                  <p className="mt-1 truncate text-[10px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">{ad.shop_name || ad.sponsor}</p>
+                  <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums">
+                    {savings.hasPromo ? (
+                      <>
+                        <span className="text-[12px] font-bold text-[#141414] dark:text-white">{formatKes(savings.current)}</span>
+                        {savings.hasDiscount ? <span className="text-[10px] text-[#7A7A7E] line-through dark:text-[#B4B4BA]">{formatKes(savings.original)}</span> : null}
+                      </>
+                    ) : <span className="text-[10px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]">{tier.label}</span>}
+                  </div>
+                </div>
+                <button type="button" onClick={() => setSelectedAd(ad)} className="shrink-0 self-center rounded-[8px] bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] px-2.5 py-2 text-[10px] font-semibold text-white transition-colors hover:bg-[#B84300]">View</button>
+              </div>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+
+
 
   type CombinedPromoCard =
     | { kind: 'ad'; key: string; ad: SponsoredAd }
@@ -136,8 +183,10 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
         </div>
       )}
 
-      {variant === 'row_break' ? (
-        <div className="rounded-2xl border border-[#E5E7EB] bg-gradient-to-br from-[#FFFFFF] via-[#FFFBF7] to-[#FFF3EB] p-3 sm:p-4 shadow-xs space-y-3">
+      {variant === 'compact_row' ? (
+        compactRowMarkup
+      ) : variant === 'row_break' ? (
+        <div className="rounded-2xl border border-[#E5E7EB] bg-[#FFFFFF] dark:bg-[#0A0A0A] p-3 sm:p-4 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E03A26] text-white text-[11px] font-bold tracking-tight shrink-0">

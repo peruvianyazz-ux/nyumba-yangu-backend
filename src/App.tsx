@@ -166,6 +166,7 @@ export default function App() {
   const [mallRoute, setMallRoute] = useState<{ open: boolean; storeSlug: string | null }>(() =>
     parseMarketplaceRoute()
   );
+  const [mallInitialTab, setMallInitialTab] = useState<'home' | 'explore'>('home');
   const [portal, setPortal] = useState<PortalKind>(() => {
     if (IS_BUSINESS_FLAVOR) return 'vendor';
     if (IS_CONSUMER_FLAVOR) return 'consumer';
@@ -400,8 +401,9 @@ export default function App() {
     }
   }, [portal]);
 
-  const openMarketplaceMall = useCallback((slug: string | null = null) => {
+  const openMarketplaceMall = useCallback((slug: string | null = null, initialTab: 'home' | 'explore' = 'home') => {
     setShowDownloads(false);
+    setMallInitialTab(initialTab);
     setMallRoute({ open: true, storeSlug: slug || null });
     if (typeof window !== 'undefined') {
       const targetPath = slug ? `/store/${encodeURIComponent(slug)}` : '/marketplace';
@@ -1255,6 +1257,166 @@ export default function App() {
     );
   }
 
+
+  const mallExploreContent = session ? (
+    <MarketPricesView
+                prices={cache.marketPrices}
+                vendorListings={cache.vendorListings}
+                ads={cache.marketAds}
+                events={events}
+                token={session.token}
+                userUid={session.uid}
+                trips={cache.local.trips}
+                products={cache.local.products}
+                purchases={cache.local.purchases}
+                plannerItems={cache.local.shopping_items}
+                username={session.username}
+                isAdmin={session.admin}
+                consumerLocation={consumerLocation}
+                onChangeConsumerLocation={handleChangeConsumerLocation}
+                onOpenPlanner={() => {
+                  if (mallRoute.open) closeMarketplaceMall();
+                  setActiveTab('planner');
+                }}
+                onEventsUpdated={setEvents}
+                onAddToTrip={(tripId, item) => {
+                  const currentTrips = cacheRef.current.local.trips;
+                  const existingTarget = tripId
+                    ? currentTrips.find((t) => t.id === tripId) || null
+                    : currentTrips.find((t) => !t.done) || null;
+                  const originCounty = consumerLocation?.county || 'Nairobi';
+                  const originTown =
+                    consumerLocation?.town || townsForCounty(originCounty)[0] || 'Nairobi CBD';
+                  const destCounty = item.destination_county || originCounty;
+                  const destTown =
+                    item.destination_town ||
+                    townsForCounty(destCounty)[0] ||
+                    originTown;
+                  const fareEstimate = estimateKenyaCorridorFare({
+                    originCounty,
+                    originTown,
+                    destinationCounty: destCounty,
+                    destinationTown: destTown,
+                    mode: 'matatu',
+                  });
+                  const estFare = fareEstimate.oneWayFareKes;
+                  const newTripId = makeId();
+                  const newTitle = item.preferred_shop
+                    ? `Trip · ${item.preferred_shop}`
+                    : `Shopping Run · ${destTown}`;
+
+                  const feedbackMsg = existingTarget
+                    ? `Added "${item.product}" to "${existingTarget.title}"`
+                    : `Added "${item.product}" to new trip "${newTitle}"${estFare > 0 ? ` (est. fare KES ${estFare.toLocaleString()})` : ''}`;
+
+                  handleUpdateData((prev) => {
+                    const matchedTrip = tripId
+                      ? prev.trips.find((t) => t.id === tripId) || null
+                      : prev.trips.find((t) => !t.done) || null;
+                    const createdTrip = matchedTrip
+                      ? null
+                      : {
+                          id: newTripId,
+                          title: newTitle,
+                          date: new Date().toISOString().slice(0, 10),
+                          notes: 'Created via 1-Click Marketplace Add',
+                          done: false,
+                          by: session.username,
+                          origin_county: originCounty,
+                          origin_town: originTown,
+                          destination_county: destCounty,
+                          destination_town: destTown,
+                          transport_mode: fareEstimate.mode,
+                          est_fare_kes: estFare,
+                          round_trip: true,
+                        };
+                    const resolvedTrip = matchedTrip || createdTrip!;
+                    const nextTrips = createdTrip ? [createdTrip, ...prev.trips] : prev.trips;
+                    const resolvedImageUrl = resolveProductThumbnailUrl({
+                      product: item.product,
+                      brand: item.brand,
+                      unit: item.unit,
+                      imageUrl: item.image_url,
+                      vendorListingId: item.vendor_listing_id,
+                      vendorListings: cacheRef.current.vendorListings,
+                      products: prev.products,
+                      marketPrices: cacheRef.current.marketPrices,
+                      purchases: prev.purchases,
+                    });
+
+                    return {
+                      ...prev,
+                      trips: nextTrips,
+                      shopping_items: [
+                        ...prev.shopping_items,
+                        {
+                          id: makeId(),
+                          product: item.product,
+                          ...(item.brand ? { brand: item.brand } : {}),
+                          qty: Math.max(1, item.qty || 1),
+                          unit: item.unit || 'unit(s)',
+                          est_price: Math.max(0, item.est_price || 0),
+                          trip_id: resolvedTrip.id,
+                          picked: false,
+                          by: session.username,
+                          ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
+                          ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
+                          ...(item.specs_note ? { specs_note: item.specs_note } : {}),
+                          ...(resolvedImageUrl ? { image_url: resolvedImageUrl } : {}),
+                        },
+                      ],
+                    };
+                  });
+                  notify(feedbackMsg);
+                }}
+                onSharePrice={handleShareMarketPrice}
+                onUpdatePrice={handleUpdateMarketPrice}
+                onDeletePrice={handleDeleteMarketPrice}
+                onReportPrice={handleReportMarketPrice}
+                onMessageUser={handleOpenDirectChat}
+                onSaveAd={async (ad) => {
+                  const res = await api.adminSaveAd(session.token, ad);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify('Sponsored promotion saved');
+                }}
+                onToggleAd={async (id) => {
+                  const res = await api.adminToggleAd(session.token, id);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                }}
+                onModerateAd={async (id, status) => {
+                  const res = await api.adminModerateAd(session.token, id, status);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify(`Promotion updated (${status})`);
+                }}
+                onDeleteAd={async (id) => {
+                  const res = await api.adminDeleteAd(session.token, id);
+                  updateCache((cur) => ({
+                    ...cur,
+                    marketRev: res.rev,
+                    marketAds: res.ads,
+                  }));
+                  notify('Sponsored promotion deleted');
+                }}
+              />
+  ) : (
+    <section className="mx-auto max-w-3xl rounded-[20px] border border-[#E5E5E7] bg-white p-6 text-center dark:border-[#2C2C2E] dark:bg-[#0A0A0A]">
+      <h2 className="text-lg font-bold text-[#141414] dark:text-white">Market Prices</h2>
+      <p className="mt-2 text-sm text-[#7A7A7E] dark:text-[#B4B4BA]">Sign in to compare community prices, save alerts and manage market listings.</p>
+    </section>
+  );
+
   if (mallRoute.open) {
     return (
       <React.Suspense
@@ -1281,6 +1443,18 @@ export default function App() {
             }
           }}
           onOpenDownloads={openDownloads}
+          exploreContent={mallExploreContent}
+          initialTab={mallInitialTab}
+          onOpenChats={() => {
+            if (!session) {
+              closeMarketplaceMall();
+              return;
+            }
+            closeMarketplaceMall();
+            setChatInitialTopic('');
+            setChatOpen(true);
+            refreshChat();
+          }}
           onMessageStore={(listing) => {
             if (!session) {
               closeMarketplaceMall();
@@ -1946,156 +2120,7 @@ export default function App() {
               </React.Suspense>
             )}
 
-            {activeTab === 'prices' && (
-              <MarketPricesView
-                prices={cache.marketPrices}
-                vendorListings={cache.vendorListings}
-                ads={cache.marketAds}
-                events={events}
-                token={session.token}
-                userUid={session.uid}
-                trips={cache.local.trips}
-                products={cache.local.products}
-                purchases={cache.local.purchases}
-                plannerItems={cache.local.shopping_items}
-                username={session.username}
-                isAdmin={session.admin}
-                consumerLocation={consumerLocation}
-                onChangeConsumerLocation={handleChangeConsumerLocation}
-                onOpenPlanner={() => setActiveTab('planner')}
-                onEventsUpdated={setEvents}
-                onAddToTrip={(tripId, item) => {
-                  const currentTrips = cacheRef.current.local.trips;
-                  const existingTarget = tripId
-                    ? currentTrips.find((t) => t.id === tripId) || null
-                    : currentTrips.find((t) => !t.done) || null;
-                  const originCounty = consumerLocation?.county || 'Nairobi';
-                  const originTown =
-                    consumerLocation?.town || townsForCounty(originCounty)[0] || 'Nairobi CBD';
-                  const destCounty = item.destination_county || originCounty;
-                  const destTown =
-                    item.destination_town ||
-                    townsForCounty(destCounty)[0] ||
-                    originTown;
-                  const fareEstimate = estimateKenyaCorridorFare({
-                    originCounty,
-                    originTown,
-                    destinationCounty: destCounty,
-                    destinationTown: destTown,
-                    mode: 'matatu',
-                  });
-                  const estFare = fareEstimate.oneWayFareKes;
-                  const newTripId = makeId();
-                  const newTitle = item.preferred_shop
-                    ? `Trip · ${item.preferred_shop}`
-                    : `Shopping Run · ${destTown}`;
-
-                  const feedbackMsg = existingTarget
-                    ? `Added "${item.product}" to "${existingTarget.title}"`
-                    : `Added "${item.product}" to new trip "${newTitle}"${estFare > 0 ? ` (est. fare KES ${estFare.toLocaleString()})` : ''}`;
-
-                  handleUpdateData((prev) => {
-                    const matchedTrip = tripId
-                      ? prev.trips.find((t) => t.id === tripId) || null
-                      : prev.trips.find((t) => !t.done) || null;
-                    const createdTrip = matchedTrip
-                      ? null
-                      : {
-                          id: newTripId,
-                          title: newTitle,
-                          date: new Date().toISOString().slice(0, 10),
-                          notes: 'Created via 1-Click Marketplace Add',
-                          done: false,
-                          by: session.username,
-                          origin_county: originCounty,
-                          origin_town: originTown,
-                          destination_county: destCounty,
-                          destination_town: destTown,
-                          transport_mode: fareEstimate.mode,
-                          est_fare_kes: estFare,
-                          round_trip: true,
-                        };
-                    const resolvedTrip = matchedTrip || createdTrip!;
-                    const nextTrips = createdTrip ? [createdTrip, ...prev.trips] : prev.trips;
-                    const resolvedImageUrl = resolveProductThumbnailUrl({
-                      product: item.product,
-                      brand: item.brand,
-                      unit: item.unit,
-                      imageUrl: item.image_url,
-                      vendorListingId: item.vendor_listing_id,
-                      vendorListings: cacheRef.current.vendorListings,
-                      products: prev.products,
-                      marketPrices: cacheRef.current.marketPrices,
-                      purchases: prev.purchases,
-                    });
-
-                    return {
-                      ...prev,
-                      trips: nextTrips,
-                      shopping_items: [
-                        ...prev.shopping_items,
-                        {
-                          id: makeId(),
-                          product: item.product,
-                          ...(item.brand ? { brand: item.brand } : {}),
-                          qty: Math.max(1, item.qty || 1),
-                          unit: item.unit || 'unit(s)',
-                          est_price: Math.max(0, item.est_price || 0),
-                          trip_id: resolvedTrip.id,
-                          picked: false,
-                          by: session.username,
-                          ...(item.preferred_shop ? { preferred_shop: item.preferred_shop } : {}),
-                          ...(item.vendor_listing_id ? { vendor_listing_id: item.vendor_listing_id } : {}),
-                          ...(item.specs_note ? { specs_note: item.specs_note } : {}),
-                          ...(resolvedImageUrl ? { image_url: resolvedImageUrl } : {}),
-                        },
-                      ],
-                    };
-                  });
-                  notify(feedbackMsg);
-                }}
-                onSharePrice={handleShareMarketPrice}
-                onUpdatePrice={handleUpdateMarketPrice}
-                onDeletePrice={handleDeleteMarketPrice}
-                onReportPrice={handleReportMarketPrice}
-                onMessageUser={handleOpenDirectChat}
-                onSaveAd={async (ad) => {
-                  const res = await api.adminSaveAd(session.token, ad);
-                  updateCache((cur) => ({
-                    ...cur,
-                    marketRev: res.rev,
-                    marketAds: res.ads,
-                  }));
-                  notify('Sponsored promotion saved');
-                }}
-                onToggleAd={async (id) => {
-                  const res = await api.adminToggleAd(session.token, id);
-                  updateCache((cur) => ({
-                    ...cur,
-                    marketRev: res.rev,
-                    marketAds: res.ads,
-                  }));
-                }}
-                onModerateAd={async (id, status) => {
-                  const res = await api.adminModerateAd(session.token, id, status);
-                  updateCache((cur) => ({
-                    ...cur,
-                    marketRev: res.rev,
-                    marketAds: res.ads,
-                  }));
-                  notify(`Promotion updated (${status})`);
-                }}
-                onDeleteAd={async (id) => {
-                  const res = await api.adminDeleteAd(session.token, id);
-                  updateCache((cur) => ({
-                    ...cur,
-                    marketRev: res.rev,
-                    marketAds: res.ads,
-                  }));
-                  notify('Sponsored promotion deleted');
-                }}
-              />
-            )}
+            {activeTab === 'prices' && mallExploreContent}
 
             {activeTab === 'more' && (
               <div className="space-y-4 sm:space-y-5">
@@ -2169,7 +2194,7 @@ export default function App() {
 
                     <button
                       type="button"
-                      onClick={() => setActiveTab('prices')}
+                      onClick={() => openMarketplaceMall(null, 'explore')}
                       className="rounded-2xl bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] hover:border-[#141414] dark:hover:border-white p-3.5 flex flex-col items-start justify-between gap-2.5 text-left min-h-[96px] transition-colors"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white flex items-center justify-center shrink-0">

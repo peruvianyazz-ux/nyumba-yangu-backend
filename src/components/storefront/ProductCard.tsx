@@ -97,9 +97,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   return (
     <article
-      className={`group rounded-[20px] bg-[#F0F0F2] dark:bg-[#141414] border border-transparent p-3.5 sm:p-4 shadow-none flex flex-col justify-between cursor-pointer transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-[#141414]/20 dark:[@media(hover:hover)]:hover:border-white/20 motion-reduce:hover:translate-y-0 min-w-0 ${className}`.trim()}
+      className={`group rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] p-2.5 sm:p-3 shadow-none flex flex-col justify-between cursor-pointer transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-[#141414]/20 dark:[@media(hover:hover)]:hover:border-white/20 motion-reduce:hover:translate-y-0 min-w-0 ${className}`.trim()}
     >
-      <div className="space-y-2.5 min-w-0">
+      <div className="space-y-2 min-w-0">
         {/* Top row: optional discount micro-badge top-left + optional offer tag top-right */}
         {(discountPct > 0 || cleanOffer || onToggleWishlist) && (
           <div className="flex items-center justify-between gap-2 min-w-0">
@@ -126,7 +126,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         )}
 
         {/* Centred image: 110px mobile, 150px desktop, #E5E5EA fallback, shimmer or plain name tile */}
-        <button type="button" onClick={onOpen} aria-label={`View ${title}`} className="relative h-[110px] sm:h-[150px] w-full rounded-[14px] bg-[#E5E5EA] dark:bg-[#1C1C1E] flex items-center justify-center overflow-hidden p-2">
+        <button type="button" onClick={onOpen} aria-label={`View ${title}`} className="relative h-[100px] sm:h-[132px] w-full rounded-[14px] bg-[#E5E5EA] dark:bg-[#1C1C1E] flex items-center justify-center overflow-hidden p-2">
           {imageUrl && imgState !== 'error' ? (
             <>
               {imgState === 'loading' && (
@@ -138,9 +138,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               <img
                 src={imageUrl}
                 alt={title}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
                 onLoad={() => setImgState('loaded')}
                 onError={() => setImgState('error')}
-                className={`w-full h-full object-contain transition-opacity duration-300 motion-reduce:transition-none ${
+                className={`crisp-studio-img w-full h-full object-contain transition-opacity duration-300 motion-reduce:transition-none ${
                   imgState === 'loaded' ? 'opacity-100' : 'opacity-0'
                 }`}
               />
@@ -189,7 +192,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       </div>
 
       {/* Bottom row: PriceTag on left, 34px circular action button on right */}
-      <div className="pt-3 mt-1 flex items-center justify-between gap-2 min-w-0">
+      <div className="pt-2.5 mt-0.5 flex items-center justify-between gap-2 min-w-0">
         <PriceTag
           amountMinor={amountMinor}
           oldAmountMinor={hasValidOldPrice ? oldAmountMinor : undefined}
@@ -204,7 +207,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           }}
           aria-label={justAdded ? 'Added' : actionLabel}
           title={justAdded ? 'Added' : actionLabel}
-          className="w-[34px] h-[34px] rounded-full shrink-0 flex items-center justify-center bg-[#141414] text-white dark:bg-white dark:text-[#141414] transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white focus-visible:ring-offset-2"
+          className="w-[34px] h-[34px] rounded-full shrink-0 flex items-center justify-center bg-[#C94F03] text-white border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] dark:bg-[#C94F03] dark:text-white transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:bg-[#B84300] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white focus-visible:ring-offset-2"
         >
           {justAdded ? (
             <Check className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
