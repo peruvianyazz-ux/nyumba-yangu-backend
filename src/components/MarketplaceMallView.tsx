@@ -84,6 +84,7 @@ interface MarketplaceMallViewProps {
   onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
   exploreContent?: React.ReactNode;
   onOpenChats?: () => void;
+  initialTab?: 'home' | 'explore';
 }
 
 interface MallCollectionCategory {
@@ -315,9 +316,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   onNotify,
   exploreContent,
   onOpenChats,
+  initialTab = 'home',
 }) => {
   const [activeStoreSlug, setActiveStoreSlug] = useState<string | null>(initialStoreSlug || null);
-  const [activeMallTab, setActiveMallTab] = useState<'home' | 'explore' | 'chats' | 'saved' | 'cart'>('home');
+  const [activeMallTab, setActiveMallTab] = useState<'home' | 'explore' | 'chats' | 'saved' | 'cart'>(initialTab);
   useEffect(() => {
     setActiveStoreSlug(initialStoreSlug || null);
   }, [initialStoreSlug]);
