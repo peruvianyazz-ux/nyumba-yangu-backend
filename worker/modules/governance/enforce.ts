@@ -157,10 +157,11 @@ export interface AuditEventAppendInput {
  */
 export async function appendAuditEventsD1(
   db: Env['DB'],
-  inputs: AuditEventAppendInput[]
+  inputs: AuditEventAppendInput[],
+  extraStatements: ReturnType<Env['DB']['prepare']>[] = []
 ): Promise<AuditEventRecord[]> {
-  if (inputs.length === 0) return [];
-  if (inputs.length > 100) {
+  if (inputs.length === 0 && extraStatements.length === 0) return [];
+  if (inputs.length + extraStatements.length > 100) {
     throw new Error('Audit event batch exceeds the D1 atomic batch limit.');
   }
   await ensureGovernanceTables(db);
@@ -204,18 +205,21 @@ export async function appendAuditEventsD1(
       events.push(event);
     }
 
-    const statements = events.map((event) =>
-      db.prepare(
-        `INSERT INTO audit_events (
-          id, business_id, branch_id, seq, event_type, entity_type, entity_id,
-          actor_uid, actor_role, payload_json, prev_hash, event_hash, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        event.id, event.business_id, event.branch_id, event.seq, event.event_type,
-        event.entity_type, event.entity_id, event.actor_uid, event.actor_role ?? null,
-        event.payload_json, event.prev_hash, event.event_hash, event.created_at
-      )
-    );
+    const statements = [
+      ...extraStatements,
+      ...events.map((event) =>
+        db.prepare(
+          `INSERT INTO audit_events (
+            id, business_id, branch_id, seq, event_type, entity_type, entity_id,
+            actor_uid, actor_role, payload_json, prev_hash, event_hash, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          event.id, event.business_id, event.branch_id, event.seq, event.event_type,
+          event.entity_type, event.entity_id, event.actor_uid, event.actor_role ?? null,
+          event.payload_json, event.prev_hash, event.event_hash, event.created_at
+        )
+      ),
+    ];
 
     try {
       if (typeof db.batch === 'function') {
