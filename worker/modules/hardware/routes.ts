@@ -2216,27 +2216,40 @@ export const hardwareModule: WorkerModule = {
       const stmts: D1Statement[] = [];
       let reservedCount = 0;
 
-      for (const l of linesRes.results || []) {
-        if (!l.sku_id) continue;
-        const stockRow = await env.DB
-          .prepare(
-            `SELECT qty, reserved_qty FROM vendor_stock_levels
-             WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? LIMIT 1`
-          )
-          .bind(businessId, l.sku_id, quote.branch_id, quote.warehouse_id)
-          .first<{ qty: number; reserved_qty: number }>()
-          .catch(() => null);
+      const quoteLines = linesRes.results || [];
+      const stockSkuIds = [...new Set(quoteLines
+        .map((line) => line.sku_id)
+        .filter((skuId): skuId is string => Boolean(skuId)))];
+      const stockBySku = await loadHardwareStockRows(
+        env.DB, businessId, quote.branch_id, quote.warehouse_id, stockSkuIds
+      );
+      const requestedBySku = new Map<string, { qty: number; itemName: string }>();
+      for (const line of quoteLines) {
+        if (!line.sku_id) continue;
+        const current = requestedBySku.get(line.sku_id);
+        requestedBySku.set(line.sku_id, {
+          qty: (current?.qty || 0) + line.qty_milli / 1000,
+          itemName: current?.itemName || line.item_name,
+        });
+      }
+      for (const [skuId, requested] of requestedBySku) {
+        const stockRow = stockBySku.get(skuId);
+        if (!stockRow) continue;
+        const available = Math.max(0, Number(stockRow.qty || 0) - Number(stockRow.reserved_qty || 0));
+        if (available + 1e-6 < requested.qty) {
+          throw new GuardError(
+            400,
+            'INSUFFICIENT_AVAILABLE_STOCK',
+            `Insufficient unreserved stock for ${requested.itemName} (available ${available.toFixed(2)}, requested ${requested.qty.toFixed(2)}).`
+          );
+        }
+      }
 
+      for (const l of quoteLines) {
+        if (!l.sku_id) continue;
+        const stockRow = stockBySku.get(l.sku_id);
         const reqQty = l.qty_milli / 1000;
         if (stockRow) {
-          const avail = Math.max(0, Number(stockRow.qty || 0) - Number(stockRow.reserved_qty || 0));
-          if (avail + 1e-6 < reqQty) {
-            throw new GuardError(
-              400,
-              'INSUFFICIENT_AVAILABLE_STOCK',
-              `Insufficient unreserved stock for ${l.item_name} (available ${avail.toFixed(2)}, requested ${reqQty.toFixed(2)}).`
-            );
-          }
           stmts.push(
             env.DB
               .prepare(
