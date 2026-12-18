@@ -1926,23 +1926,38 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       (batchIdx < allBatches.length - 1 ||
                         (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
                     const brandBannerCandidates = allBatches
-                      .map((_, index) => index)
-                      .filter((index) => {
-                        const hasPaidRow =
-                          ads.length > 0 &&
-                          (index < allBatches.length - 1 ||
-                            (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
-                        return !hasPaidRow;
-                      });
+                      .map((items, index) => ({ items, index }))
+                      .filter(({ items }) => items.length >= mallGridColumns * 2)
+                      .map(({ index }) => index);
                     const brandBannerIndex = brandBannerCandidates.length > 0
                       ? brandBannerCandidates[new Date().getDate() % brandBannerCandidates.length]
                       : -1;
                     const showBrandBanner = batchIdx === brandBannerIndex;
+                    const productRows = chunkMallRows(batchItems, mallGridColumns);
+                    const brandBannerRowIndex = Math.min(
+                      productRows.length - 2,
+                      new Date().getDate() % Math.max(1, productRows.length - 1)
+                    );
 
                     return (
                       <React.Fragment key={`mall-batch-${batchIdx}`}>
-                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
-                          {batchItems.map((item) => renderProductCard(item))}
+                        <div className="space-y-3">
+                          {productRows.map((rowItems, rowIdx) => (
+                            <React.Fragment key={`mall-product-row-${batchIdx}-${rowIdx}`}>
+                              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-3.5">
+                                {rowItems.map((item) => renderProductCard(item))}
+                              </div>
+                              {showBrandBanner && rowIdx === brandBannerRowIndex && (
+                                <SponsoredSlotStrip
+                                  slot="featured_event_slot"
+                                  surface="maze_mall_brand_events"
+                                  heading="Featured Brands & Events"
+                                  compact
+                                  limit={4}
+                                />
+                              )}
+                            </React.Fragment>
+                          ))}
                         </div>
                         {showPromoBand && (
                           <div className="space-y-3">
@@ -1971,15 +1986,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             )}
                           </div>
                         )}
-                        {showBrandBanner && (
-                          <SponsoredSlotStrip
-                            slot="featured_event_slot"
-                            surface="maze_mall_brand_events"
-                            heading="Featured Brands & Events"
-                            compact
-                            limit={4}
-                          />
-                        )}
+
                       </React.Fragment>
                     );
                   })}
