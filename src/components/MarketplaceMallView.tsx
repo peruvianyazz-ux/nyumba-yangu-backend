@@ -473,7 +473,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         category: selectedCategory !== 'All' ? selectedCategory : undefined,
         county: selectedCounty !== 'All' ? selectedCounty : undefined,
         town: selectedTown.trim() || undefined,
-        dealsOnly: dealsOnly || undefined,
       });
       setStores(res.stores || []);
       setListings(res.listings || []);
@@ -486,7 +485,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [query, selectedCategory, selectedCounty, selectedTown, dealsOnly]);
+  }, [query, selectedCategory, selectedCounty, selectedTown]);
 
   const loadStoreMiniPage = useCallback(async (slug: string) => {
     setLoading(true);
@@ -945,6 +944,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     const ordered = sortMallItems(listings);
     if (!dealsOnly) return ordered;
 
+    // Fetch the full catalog and filter locally so promoted listings and ordinary offers coexist.
+    const eligible = ordered.filter((item) =>
+      item.is_sponsored || effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
+    );
+
     // Keep the offer feed mixed, but give paid placements a clear majority near the top.
     // A day-seeded stable shuffle avoids reshuffling on every render or scroll.
     const dayKey = new Date().toISOString().slice(0, 10);
@@ -960,15 +964,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         };
         return score(a.id) - score(b.id);
       });
-    const paid = stableShuffle(ordered.filter((item) => item.is_sponsored));
+    const paid = stableShuffle(eligible.filter((item) => item.is_sponsored));
     const regularOffers = stableShuffle(
-      ordered.filter((item) => !item.is_sponsored && (
+      eligible.filter((item) => !item.is_sponsored && (
         effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
       ))
     );
-    const remaining = ordered.filter((item) =>
-      !item.is_sponsored && !regularOffers.some((offer) => offer.id === item.id)
-    );
+
     const mixed: VendorListing[] = [];
     let paidIndex = 0;
     let offerIndex = 0;
@@ -978,7 +980,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       }
       if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);
     }
-    return [...mixed, ...remaining];
+    return mixed;
   }, [listings, sortMallItems, dealsOnly]);
   const sortedStoreListings = useMemo(
     () => sortMallItems(storeListings),
