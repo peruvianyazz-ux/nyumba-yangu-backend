@@ -140,7 +140,7 @@ test('Mall cart and store primary actions use the orange directional specular fi
 
 test('Mall business categories are disclosed pictorially instead of permanently occupying the discovery row', () => {
   assert.ok(mall.includes('MoreHorizontal'));
-  assert.ok(mall.includes('vertical.heroImage'));
+  assert.ok(mall.includes('<BusinessCategoryIllustration verticalId={vertical.id} size="sm" />'));
   assert.ok(mall.includes('vertical.shortLabel'));
   assert.ok(mall.includes('max-h-[min(60vh,440px)]'));
 });
@@ -150,7 +150,7 @@ test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explor
   assert.ok(prices.includes('aria-label="Explore Maze Mall"'));
   assert.ok(prices.includes('aria-label="More business types"'));
   assert.ok(prices.includes('{BUSINESS_VERTICALS.map((vertical) => <button'));
-  assert.ok(prices.includes('vertical.heroImage'));
+  assert.ok(prices.includes('<BusinessCategoryIllustration verticalId={vertical.id} size="sm" />'));
   assert.ok(prices.includes('<details className="rounded-xl border border-white/25'));
   assert.ok(!prices.includes('overflow-x-auto'));
   assert.ok(prices.includes('Market Prices</span>'));
@@ -207,4 +207,16 @@ test('OLED primary controls use a subtle specular rim without gradients and reta
   assert.ok(tokens.includes('backdrop-filter: blur(10px)'));
   assert.ok(tokens.includes('.maze-oled-button:focus-visible'));
   assert.ok(tokens.includes('prefers-reduced-transparency: reduce'));
+});
+
+
+test('business type picker uses distinct pictorial category drawings, not vendor logos or generic native selectors', () => {
+  const illustrations = fs.readFileSync(new URL('../src/components/ui/BusinessCategoryIllustration.tsx', import.meta.url), 'utf8');
+  for (const category of ['Electronics', 'Food', 'Pharmacy & Chemists', 'Fashion', 'Building & Construction', 'Real Estate']) {
+    assert.ok(illustrations.includes(`'${category}'`) || illustrations.includes(`${category}:`), `missing category illustration: ${category}`);
+  }
+  assert.ok(illustrations.includes('Laptop'));
+  assert.ok(illustrations.includes('ShoppingBasket'));
+  assert.ok(illustrations.includes('strokeWidth={1.5}'));
+  assert.ok(illustrations.includes('aria-hidden="true"'));
 });
