@@ -90,7 +90,7 @@ test('Market Prices is embedded as Maze Mall Explore content and reuses its exis
 test('Mall product cards use tighter media spacing and the requested orange directional action finish', () => {
   const card = fs.readFileSync(new URL('../src/components/storefront/ProductCard.tsx', import.meta.url), 'utf8');
   assert.ok(card.includes('h-[100px] sm:h-[132px]'));
-  assert.ok(card.includes('bg-[#E85D04] text-white border border-[#FDBA74]'));
+  assert.ok(card.includes('bg-[#C94F03] text-white border border-[#FDBA74]'));
   assert.ok(card.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
 });
 
@@ -98,7 +98,7 @@ test('Market Prices Explore uses the Mall orange treatment without decorative gr
   const prices = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
   const picker = fs.readFileSync(new URL('../src/components/CategoryPickerButton.tsx', import.meta.url), 'utf8');
   assert.ok(prices.includes('accentTone="orange"'));
-  assert.ok(prices.includes('bg-[#E85D04]'));
+  assert.ok(prices.includes('bg-[#C94F03]'));
   assert.ok(prices.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
   assert.ok(!prices.includes('bg-gradient'));
   assert.ok(picker.includes("accentTone?: 'blue' | 'emerald' | 'orange'"));
@@ -110,7 +110,7 @@ test('Market Prices Explore uses the Mall orange treatment without decorative gr
 
 test('Product detail primary action uses the orange directional finish', () => {
   const detail = fs.readFileSync(new URL('../src/components/storefront/ProductDetailView.tsx', import.meta.url), 'utf8');
-  assert.ok(detail.includes('bg-[#E85D04] border border-[#FDBA74]'));
+  assert.ok(detail.includes('bg-[#C94F03] border border-[#FDBA74]'));
   assert.ok(detail.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
   assert.ok(detail.includes('crisp-studio-img'));
   assert.ok(detail.includes('referrerPolicy="no-referrer"'));
@@ -127,7 +127,7 @@ test('Mall discovery row places All, Verified Stores and business type above Pro
 });
 
 test('Mall cart and store primary actions use the orange directional specular finish', () => {
-  assert.ok(mall.includes('bg-[#E85D04] border border-[#FDBA74]'));
+  assert.ok(mall.includes('bg-[#C94F03] border border-[#FDBA74]'));
   assert.ok(mall.includes('Confirm Order'));
   assert.ok(mall.includes('Message Shop'));
   assert.ok(mall.includes('Shop smarter. Live better.'));
