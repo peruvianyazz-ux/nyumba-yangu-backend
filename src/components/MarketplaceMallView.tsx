@@ -345,6 +345,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
   const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
+  const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [storeSearchInput, setStoreSearchInput] = useState('');
   const [storeSearchApplied, setStoreSearchApplied] = useState('');
@@ -1777,15 +1778,15 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
 
                 {/* Business types stay tucked into an accessible pictorial disclosure. */}
-                <div className="relative">
-                  <button type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} onClick={() => setBusinessTypeMenuOpen((open) => !open)} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-4 text-sm font-semibold text-[var(--maze-text)] transition-colors hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
+                <div className="relative" onKeyDown={(event) => { if (event.key === "Escape") { setBusinessTypeMenuOpen(false); businessTypeTriggerRef.current?.focus(); } }}>
+                  <button ref={businessTypeTriggerRef} type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} aria-controls="mall-business-types-panel" onClick={() => setBusinessTypeMenuOpen((open) => !open)} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-4 text-sm font-semibold text-[var(--maze-text)] transition-colors hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
                     <MoreHorizontal className="h-4 w-4" aria-hidden="true" /><span>More</span><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                   {businessTypeMenuOpen && (
-                    <div className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
+                    <div id="mall-business-types-panel" role="group" aria-label="Mall business types" className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
                       <div className="mb-2 flex items-center justify-between gap-3 px-1">
                         <div className="min-w-0"><p className="text-sm font-bold text-[var(--maze-text)]">Browse business types</p><p className="text-xs text-[var(--maze-text-muted)]">Choose a category to filter the Mall.</p></div>
-                        <button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" aria-hidden="true" /></button>
+                        <button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" aria-hidden="true" /></button>
                       </div>
                       <div className="grid max-h-[min(60vh,440px)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
                         {BUSINESS_VERTICALS.map((vertical) => (
