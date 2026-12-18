@@ -307,7 +307,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                   }}
                   aria-label={`View full details for ${ev.title}`}
                   className={`group relative overflow-hidden rounded-[24px] flex flex-col justify-between shadow-[0_14px_34px_rgba(15,23,42,0.14)] border transition-transform duration-300 hover:-translate-y-0.5 cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-sky-400 ${
-                    compact ? 'min-h-[228px]' : 'min-h-[264px]'
+                    compact ? 'min-h-[176px]' : 'min-h-[264px]'
                   } ${
                     ev.is_featured
                       ? 'border-amber-300/90 ring-2 ring-amber-300/65'
