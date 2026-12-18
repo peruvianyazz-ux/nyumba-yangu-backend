@@ -23,6 +23,26 @@ function setup() {
   return { sqlite, env };
 }
 
+test('procurement supplier score grouped match aggregate uses its covering tenant index', () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    applySqliteMigrations(sqlite);
+    const plan = sqlite.prepare(
+      `EXPLAIN QUERY PLAN
+       SELECT supplier_id, COUNT(*) AS match_count
+       FROM procurement_three_way_matches
+       WHERE business_id = ?
+       GROUP BY supplier_id`
+    ).all('biz_index_test') as Array<{ detail: string }>;
+    assert.ok(
+      plan.some((row) => row.detail.includes('idx_3way_match_biz_supplier')),
+      'supplier match aggregate should use the business/supplier covering index'
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
 function seedBusiness(sqlite: DatabaseSync, id: string, token: string) {
   const now = new Date().toISOString();
   const nowSec = Math.floor(Date.now() / 1000);
