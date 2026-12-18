@@ -160,7 +160,15 @@ export async function appendAuditEventsD1(
   inputs: AuditEventAppendInput[],
   extraStatements: ReturnType<Env['DB']['prepare']>[] = []
 ): Promise<AuditEventRecord[]> {
-  if (inputs.length === 0 && extraStatements.length === 0) return [];
+  if (inputs.length === 0) {
+    if (extraStatements.length === 0) return [];
+    if (extraStatements.length > 100) {
+      throw new Error('Audit event batch exceeds the D1 atomic batch limit.');
+    }
+    if (typeof db.batch === 'function') await db.batch(extraStatements);
+    else for (const statement of extraStatements) await statement.run();
+    return [];
+  }
   if (inputs.length + extraStatements.length > 100) {
     throw new Error('Audit event batch exceeds the D1 atomic batch limit.');
   }
