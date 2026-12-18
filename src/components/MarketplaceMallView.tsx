@@ -1096,10 +1096,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <button
               type="button"
               onClick={exitStoreToMall}
-              className="hidden md:inline-flex items-center gap-1.5 text-left shrink-0"
+              className="inline-flex items-center gap-2 text-left shrink-0"
+              aria-label="Maze Mall home"
             >
-              <span className="text-lg font-bold tracking-tight text-[#141414] dark:text-white">
-                Maze<span className="text-[#7A7A7E] font-medium">.</span>
+              <img src="/icon.png" alt="" className="h-8 w-8 rounded-[9px] border border-[#E5E5E7] object-cover dark:border-[#2C2C2E]" />
+              <span className="min-w-0">
+                <span className="block text-sm font-extrabold tracking-tight text-[#141414] dark:text-white leading-tight">Maze Mall</span>
+                <span className="hidden sm:block text-[9px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA] leading-tight">Shop smarter. Live better.</span>
               </span>
             </button>
 
