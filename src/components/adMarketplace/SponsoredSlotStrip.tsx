@@ -9,6 +9,7 @@ import type { AdPlacementSlot, SponsoredSlotItem } from '../../shared/adMarketpl
 
 interface SponsoredSlotStripProps {
   slot: AdPlacementSlot;
+  additionalSlots?: readonly AdPlacementSlot[];
   surface: string;
   county?: string | null;
   town?: string | null;
@@ -33,6 +34,7 @@ function formatKesFromMinor(minor: number | null | undefined): string {
 
 export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   slot,
+  additionalSlots = [],
   surface,
   county,
   town,
@@ -49,14 +51,17 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   const [items, setItems] = useState<SponsoredSlotItem[]>([]);
   const impressedIdsRef = useRef<Set<string>>(new Set());
 
+  const additionalSlotKey = additionalSlots.join('|');
   useEffect(() => {
-    if (slot === 'hero_banner') {
+    const slots = [slot, ...additionalSlotKey.split('|').filter(Boolean) as AdPlacementSlot[]]
+      .filter((value, index, all) => value !== 'hero_banner' && all.indexOf(value) === index);
+    if (slots.length === 0) {
       setItems([]);
       return;
     }
     let cancelled = false;
-    fetchSponsoredPlacements({
-      slot,
+    Promise.all(slots.map((placementSlot) => fetchSponsoredPlacements({
+      slot: placementSlot,
       county: county || undefined,
       town: town || undefined,
       vertical: vertical || undefined,
@@ -64,10 +69,11 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
       lat: typeof lat === 'number' ? lat : undefined,
       lng: typeof lng === 'number' ? lng : undefined,
       limit,
-    })
-      .then((res) => {
-        if (!cancelled && Array.isArray(res.slots)) {
-          setItems(res.slots);
+    })))
+      .then((results) => {
+        if (!cancelled) {
+          const combined = results.flatMap((res) => Array.isArray(res.slots) ? res.slots : []);
+          setItems(combined.sort((a, b) => a.slot_rank - b.slot_rank).slice(0, limit));
         }
       })
       .catch(() => {
@@ -76,10 +82,10 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [slot, county, town, vertical, query, lat, lng, limit]);
+  }, [slot, additionalSlotKey, county, town, vertical, query, lat, lng, limit]);
 
   useEffect(() => {
-    if (slot === 'hero_banner') return;
+    if (slot === 'hero_banner' && additionalSlotKey.length === 0) return;
     for (const item of items) {
       if (impressedIdsRef.current.has(item.campaign_id)) continue;
       impressedIdsRef.current.add(item.campaign_id);
@@ -91,7 +97,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     }
   }, [items, surface]);
 
-  if (slot === 'hero_banner' || items.length === 0) {
+  if ((slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0) {
     return null;
   }
 
@@ -128,7 +134,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   return (
     <section
       aria-label={sectionTitle}
-      data-sponsored-slot={slot}
+      data-sponsored-slot={[slot, ...additionalSlotKey.split('|').filter(Boolean)].join(',')}
       className={compact
         ? "w-full min-w-0 space-y-1.5"
         : "rounded-xl border border-[#FCD34D]/80 bg-[#FFFBEB]/75 p-3 sm:p-4 space-y-2.5"}
