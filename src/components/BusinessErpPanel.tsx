@@ -1,4 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { SectionGroup } from './ui/SectionGroup';
+import {
+  ERP_WORKSPACE_GROUPS,
+  findGroupForWorkspace,
+  type ErpWorkspaceGroupId,
+} from './erp/erpWorkspaceGroups';
 import {
   Building2,
   Camera,
@@ -174,7 +180,7 @@ interface BusinessErpPanelProps {
 }
 
 type StatementTab = 'pnl' | 'balance_sheet' | 'cash_flow' | 'trial_balance';
-type ErpWorkspaceTab =
+export type ErpWorkspaceTab =
   | 'statements'
   | 'close'
   | 'receivables'
@@ -247,7 +253,7 @@ const ERP_CATEGORIES: ReadonlyArray<{ id: ErpCategoryId; label: string }> = [
   { id: 'planning', label: 'Budgets & FX' },
 ];
 
-const WORKSPACE_TABS: ReadonlyArray<{
+export const WORKSPACE_TABS: ReadonlyArray<{
   id: ErpWorkspaceTab;
   label: string;
   shortLabel: string;
@@ -966,6 +972,14 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   useEffect(() => {
     setActiveCategory(activeModuleMeta.category);
   }, [activeModuleMeta.category]);
+
+  const [openWorkspaceGroupId, setOpenWorkspaceGroupId] = useState<ErpWorkspaceGroupId | null>(
+    () => findGroupForWorkspace(workspaceTab)
+  );
+
+  useEffect(() => {
+    setOpenWorkspaceGroupId(findGroupForWorkspace(workspaceTab));
+  }, [workspaceTab]);
 
   const selectWorkspaceModule = useCallback(
     (nextTab: ErpWorkspaceTab, categoryOverride?: ErpCategoryId) => {
@@ -1728,13 +1742,19 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             );
           })()}
 
-          {ERP_CATEGORIES.map((cat) => {
-            const mods = WORKSPACE_TABS.filter((t) => t.category === cat.id);
+          {ERP_WORKSPACE_GROUPS.map((group) => {
+            const mods = group.workspaces
+              .map((id) => WORKSPACE_TABS.find((t) => t.id === id))
+              .filter((t): t is (typeof WORKSPACE_TABS)[number] => Boolean(t));
             return (
-              <div key={cat.id} className="space-y-1">
-                <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                  {cat.label}
-                </p>
+              <SectionGroup
+                key={group.id}
+                id={`erp-group-${group.id}`}
+                title={group.label}
+                count={mods.length}
+                open={openWorkspaceGroupId === group.id}
+                onOpenChange={(next) => setOpenWorkspaceGroupId(next ? group.id : null)}
+              >
                 <div className="space-y-0.5">
                   {mods.map((mod) => {
                     const active = workspaceTab === mod.id;
@@ -1742,7 +1762,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                       <button
                         key={mod.id}
                         type="button"
-                        onClick={() => selectWorkspaceModule(mod.id, cat.id)}
+                        onClick={() => selectWorkspaceModule(mod.id, mod.category)}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[7px] text-xs font-semibold text-left transition-colors ${
                           active
                             ? 'bg-[#ECFDF5] text-[#0F5132] font-bold'
@@ -1757,7 +1777,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     );
                   })}
                 </div>
-              </div>
+              </SectionGroup>
             );
           })}
         </aside>

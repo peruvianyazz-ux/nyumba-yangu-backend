@@ -567,3 +567,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
     10. `AccountAndHelpModal.tsx` (`helpQuery` — User Documentation help search)
   - Added `src/components/ui/SearchWidget.test.ts` (6 tests passing) covering `Ctrl/Cmd+F`/`K` detection, unmigrated-screen native find preservation, modal isolation, focus return, PC-only hint CSS, and all 10 migrations.
 - Notes: Workspace has no `.git` directory so branch `ui/03-search-widget` could not be created locally; `tsconfig.json` and `tests/helpers/sqliteMigrations.ts` / worker modules are absent in this container (`npm run lint` exits 1 printing `tsc` help, while `npx tsc --noEmit` with explicit compiler flags + `--types node,vite/client` across all 11 touched/created files passes with 0 errors; `grep -c '"packageManager"' package.json` prints `0`). Browser widths (`320`, `375`, `768`, `1280` px) were not run interactively because no headless Chromium binary is installed in the container.
+
+## ui/erp1b-erp-workspace-groups (2026-12-18)
+- Added `src/components/erp/erpWorkspaceGroups.ts` (`ERP_WORKSPACE_GROUPS`, 6 groups covering all 49 `ErpWorkspaceTab` ids) and `src/components/ui/SectionGroup.tsx`.
+- Updated `BusinessErpPanel.tsx` desktop workspace rail to render `ERP_WORKSPACE_GROUPS` as `SectionGroup` accordions with the active workspace group open and others collapsed.
+- Added `ERP_WORKSPACE_COMMANDS` and `searchErpWorkspaceCommands` in `src/lib/globalSearch.ts`, wired into `GlobalSearchPalette.tsx`, `App.tsx`, and `BusinessApp.tsx` so Ctrl/Cmd+K lists and opens all 49 ERP workspaces.
+- Added `tests/erp-workspace-inventory.test.ts` verifying 49/49 workspace ids before and after, exact 1-to-1 group coverage, Ctrl/Cmd+K entries, and `SectionGroup` accordion rendering.

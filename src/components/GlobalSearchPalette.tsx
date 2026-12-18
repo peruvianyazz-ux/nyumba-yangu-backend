@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import {
+  searchErpWorkspaceCommands,
   searchMazeNavigationCommands,
   type MazeSearchPortal,
 } from '../lib/globalSearch.ts';
@@ -32,10 +33,11 @@ export const GlobalSearchPalette: React.FC<GlobalSearchPaletteProps> = ({
   const dialogRef = useRef<HTMLElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const { t } = useLang();
-  const results = useMemo(
-    () => searchMazeNavigationCommands(query, availablePortals),
-    [query, availablePortals]
-  );
+  const results = useMemo(() => {
+    const base = searchMazeNavigationCommands(query, availablePortals);
+    const erp = searchErpWorkspaceCommands(query, availablePortals, query.trim() ? 16 : 6);
+    return [...base, ...erp];
+  }, [query, availablePortals]);
 
   useEffect(() => {
     if (!open) return;

@@ -1,3 +1,5 @@
+import { ERP_WORKSPACE_GROUPS } from '../components/erp/erpWorkspaceGroups.ts';
+
 export type MazeSearchPortal =
   | 'consumer'
   | 'business'
@@ -107,5 +109,44 @@ export function searchMazeNavigationCommands(
     .sort((a, b) => a.score - b.score || a.index - b.index);
 
   const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.min(50, Math.floor(limit))) : 12;
+  return ranked.slice(0, safeLimit).map((entry) => entry.command);
+}
+
+export const ERP_WORKSPACE_COMMANDS: readonly MazeNavigationCommand[] = ERP_WORKSPACE_GROUPS.flatMap(
+  (group) =>
+    group.workspaces.map((id) => ({
+      id: `business.erp.${id}`,
+      label: id
+        .split('_')
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' '),
+      detail: `${group.label} · ERP workspace`,
+      keywords: ['erp', group.label.toLowerCase(), id, id.replace(/_/g, ' ')],
+      portal: 'business' as const,
+      target: `business:erp:${id}`,
+    }))
+);
+
+export function searchErpWorkspaceCommands(
+  rawQuery: string,
+  availablePortals: readonly MazeSearchPortal[] = ['consumer', 'business', 'shared', 'cross-portal'],
+  limit = 16
+): MazeNavigationCommand[] {
+  const allowed = new Set(availablePortals);
+  if (!allowed.has('business') && !allowed.has('business-finance')) {
+    return [];
+  }
+  const normalizedQuery = normalizeSearchText(rawQuery);
+  const ranked = ERP_WORKSPACE_COMMANDS.map((command, index) => ({
+    command,
+    index,
+    score: normalizedQuery ? scoreCommand(command, normalizedQuery) : index,
+  }))
+    .filter((entry): entry is { command: MazeNavigationCommand; index: number; score: number } =>
+      entry.score !== null
+    )
+    .sort((a, b) => a.score - b.score || a.index - b.index);
+
+  const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.min(60, Math.floor(limit))) : 16;
   return ranked.slice(0, safeLimit).map((entry) => entry.command);
 }

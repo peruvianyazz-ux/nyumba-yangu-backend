@@ -237,6 +237,7 @@ export default function App() {
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [requestedBusinessSearchTab, setRequestedBusinessSearchTab] = useState<{
     tab: MazeBusinessTab;
+    erpTab?: string;
     nonce: number;
   } | null>(null);
   const [businessSearchAccess, setBusinessSearchAccess] = useState<
@@ -1067,6 +1068,16 @@ export default function App() {
         const tab = target.slice('consumer:'.length) as MainTab;
         if (IS_UNIFIED_FLAVOR) navigatePortal('consumer');
         selectMainTab(tab);
+        return;
+      }
+      if (target.startsWith('business:erp:')) {
+        const erpTab = target.slice('business:erp:'.length);
+        if (IS_UNIFIED_FLAVOR) navigatePortal('vendor');
+        setRequestedBusinessSearchTab((current) => ({
+          tab: 'erp',
+          erpTab,
+          nonce: (current?.nonce || 0) + 1,
+        }));
         return;
       }
       if (target.startsWith('business:')) {
