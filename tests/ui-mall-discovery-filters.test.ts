@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx', import.meta.url), 'utf8');
+const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 
 test('Mall discovery keeps All separate from business-type selection', () => {
   assert.ok(mall.includes("id: 'all',\n    label: 'All',\n    icon: <LayoutGrid"));
@@ -53,4 +54,15 @@ test('equal-tier paid promotions rotate deterministically by day without losing 
   assert.ok(mall.includes('const dayKey = new Date().toISOString().slice(0, 10)'));
   assert.ok(mall.includes('const tierPriority = (b.priority_rank || 1) - (a.priority_rank || 1)'));
   assert.ok(mall.includes('dailyPromotionShuffleKey(a.id, dayKey) - dailyPromotionShuffleKey(b.id, dayKey)'));
+});
+
+test('Market Prices is reachable from Maze Mall Explore and reuses the existing feature panel', () => {
+  assert.ok(mall.includes('exploreContent?: React.ReactNode'));
+  assert.ok(mall.includes('onClick={() => setShowExplore(true)}'));
+  assert.ok(mall.includes('aria-label="Open Maze Mall Explore"'));
+  assert.ok(mall.includes('onClick={() => setShowExplore(false)}'));
+  assert.ok(app.includes('const marketPricesContent = session ? ('));
+  assert.ok(app.includes('exploreContent={marketPricesContent}'));
+  assert.ok(app.includes("{activeTab === 'prices' && marketPricesContent}"));
+  assert.ok(app.includes('<MarketPricesView'));
 });
