@@ -54,6 +54,7 @@ import {
 import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
 import { computePromoSavings } from '../shared/syncCore.ts';
+import { isAdLive, sortLiveAds } from '../shared/summaryCore.ts';
 import type {
   AffiliateAttributionRecord,
   MarketplaceFulfillmentMode,
@@ -487,7 +488,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         category: selectedCategory !== 'All' ? selectedCategory : undefined,
         county: selectedCounty !== 'All' ? selectedCounty : undefined,
         town: selectedTown.trim() || undefined,
-        dealsOnly: dealsOnly || undefined,
+        dealsOnly: undefined,
       });
       setStores(res.stores || []);
       setListings(res.listings || []);
@@ -956,6 +957,27 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   );
 
   const sortedListings = useMemo(() => sortMallItems(listings), [listings, sortMallItems]);
+  const promoListings = useMemo(() => {
+    const unique = new Map<string, VendorListing>();
+    [...listings, ...flashDeals].forEach((item) => unique.set(item.id, item));
+    return sortMallItems(Array.from(unique.values())).filter((item) => {
+      const price = effectiveListingUnitPrice(item);
+      return price.hasDeal || Boolean(item.promo_label?.trim());
+    });
+  }, [listings, flashDeals, sortMallItems]);
+  const visibleListings = dealsOnly ? promoListings : sortedListings;
+  const livePaidAds = useMemo(
+    () => sortLiveAds(ads.filter((ad) => isAdLive(ad) && Number(ad.amount_kes || 0) > 0)),
+    [ads]
+  );
+  const premiumPaidAds = useMemo(
+    () => livePaidAds.filter((ad) => ad.ad_tier === 'featured'),
+    [livePaidAds]
+  );
+  const standardPaidAds = useMemo(
+    () => livePaidAds.filter((ad) => ad.ad_tier !== 'featured'),
+    [livePaidAds]
+  );
   const sortedStoreListings = useMemo(
     () => sortMallItems(storeListings),
     [storeListings, sortMallItems]
@@ -1604,7 +1626,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         : 'Maze Mall'}
                     </h2>
                     <span className="text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums shrink-0">
-                      {sortedListings.length} {sortedListings.length === 1 ? 'item' : 'items'}
+                      {visibleListings.length} {visibleListings.length === 1 ? 'item' : 'items'}
                     </span>
                   </div>
                 </div>
@@ -1835,7 +1857,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               {/* Sort & Count */}
               <div className="flex items-center gap-3 text-xs">
                 <span className="text-[#7A7A7E] dark:text-neutral-400 tabular-nums">
-                  <strong className="text-[#141414] dark:text-white">{sortedListings.length}</strong>{' '}
+                  <strong className="text-[#141414] dark:text-white">{visibleListings.length + (dealsOnly ? livePaidAds.length : 0)}</strong>{' '}
                   items
                 </span>
                 <select
@@ -1924,7 +1946,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     Retry
                   </button>
                 </div>
-              ) : sortedListings.length === 0 ? (
+              ) : visibleListings.length === 0 && (!dealsOnly || livePaidAds.length === 0) ? (
                 <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center space-y-3">
                   <p className="text-sm font-semibold text-[#141414] dark:text-white">
                     No matching products found
@@ -1950,7 +1972,27 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               ) : (
                 <div className="space-y-6">
-                  {chunkMallRows(sortedListings, mallGridColumns * 3).map((batchItems, batchIdx, allBatches) => {
+                  {dealsOnly && premiumPaidAds.length > 0 && (
+                    <SponsoredAdBanner
+                      ads={premiumPaidAds}
+                      promoListings={[]}
+                      variant="default"
+                      onMessageUser={handlePromoAdMessage}
+                      onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
+                      onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
+                    />
+                  )}
+                  {dealsOnly && standardPaidAds.length > 0 && (
+                    <SponsoredAdBanner
+                      ads={standardPaidAds}
+                      promoListings={[]}
+                      variant="compact_row"
+                      onMessageUser={handlePromoAdMessage}
+                      onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
+                      onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
+                    />
+                  )}
+                  {chunkMallRows(visibleListings, mallGridColumns * 3).map((batchItems, batchIdx, allBatches) => {
                     const rotatedAds =
                       ads.length > 0
                         ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
@@ -1958,9 +2000,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           )
                         : [];
                     const showPromoBand =
-                      rotatedAds.length > 0 &&
+                      !dealsOnly && rotatedAds.length > 0 &&
                       (batchIdx < allBatches.length - 1 ||
-                        (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
+                        (allBatches.length === 1 && visibleListings.length >= mallGridColumns * 3));
 
                     return (
                       <React.Fragment key={`mall-batch-${batchIdx}`}>
