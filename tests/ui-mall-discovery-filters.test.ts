@@ -175,3 +175,36 @@ test('leaving Maze Mall returns through browser history when the Mall entry was 
   assert.ok(app.includes('window.history.back()'));
   assert.ok(!app.includes("window.history.pushState({}, '', target);"));
 });
+
+
+test('Maze brand lockup keeps the official mark, Maze Mall name and slogan together on mobile', () => {
+  assert.ok(mall.includes('src="/icon.png" alt="Maze logo"'));
+  assert.ok(mall.includes('whitespace-nowrap text-sm font-extrabold'));
+  assert.ok(mall.includes('whitespace-nowrap text-[10px] font-medium'));
+  assert.ok(mall.includes('Shop smarter. Live better.'));
+});
+
+test('desktop navigation preserves whole words instead of compressing labels into fragments', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes('hidden lg:flex flex-none items-center gap-1 whitespace-nowrap'));
+  assert.ok(app.includes('inline-flex shrink-0 items-center gap-1.5'));
+  assert.ok(app.includes('[word-break:keep-all]'));
+});
+
+test('mobile SKU card follows image-left, name-centre and spacious disclosure-right hierarchy', () => {
+  const business = fs.readFileSync(new URL('../src/components/BusinessApp.tsx', import.meta.url), 'utf8');
+  assert.ok(business.includes('Mobile SKU header: image left, name centre, generous disclosure control right'));
+  assert.ok(business.includes('className="maze-oled-button inline-flex h-12 w-12 shrink-0'));
+  assert.ok(business.includes('Status, tax and margin badges align to the card edge'));
+  assert.ok(business.includes('min-h-10 items-center gap-2 rounded-lg'));
+  assert.ok(!business.includes('bg-indigo-50 text-indigo-700 border border-indigo-200'));
+});
+
+test('OLED primary controls use a subtle specular rim without gradients and retain visible keyboard focus', () => {
+  const tokens = fs.readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8');
+  assert.ok(tokens.includes('.maze-oled-button {'));
+  assert.ok(tokens.includes('inset 0 1px 0 rgba(255, 255, 255, 0.22)'));
+  assert.ok(tokens.includes('backdrop-filter: blur(10px)'));
+  assert.ok(tokens.includes('.maze-oled-button:focus-visible'));
+  assert.ok(tokens.includes('prefers-reduced-transparency: reduce'));
+});
