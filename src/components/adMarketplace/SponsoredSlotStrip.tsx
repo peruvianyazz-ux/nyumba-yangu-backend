@@ -135,12 +135,12 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          {!compact && (
-            <span className="inline-flex items-center gap-1 rounded bg-[#92400E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-              <Megaphone className="w-3 h-3" />
-              Sponsored
-            </span>
-          )}
+          <span className={compact
+            ? "inline-flex items-center rounded-[4px] bg-[#C94F03] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
+            : "inline-flex items-center gap-1 rounded bg-[#92400E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white"}>
+            {!compact ? <Megaphone className="w-3 h-3" /> : null}
+            Sponsored
+          </span>
           <h3 className={compact ? "text-[11px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]" : "text-xs sm:text-sm font-bold text-[#0F172A]"}>{sectionTitle}</h3>
         </div>
         {!compact && (
