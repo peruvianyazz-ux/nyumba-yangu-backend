@@ -376,7 +376,7 @@ async function loadSkuValuationState(
 }
 
 
-async function loadSkuValuationStates(
+export async function loadSkuValuationStates(
   db: Env['DB'],
   opts: {
     businessId: string;
