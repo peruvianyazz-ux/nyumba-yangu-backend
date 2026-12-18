@@ -552,7 +552,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       })
     ).toString('base64url');
     // Always change the MAC, even when its original suffix already happens to be AA.
-    const forgedMac = `${macPart.slice(0, -1)}${macPart.endsWith('A') ? 'B' : 'A'}`;
+    const forgedMac = `${macPart.startsWith('A') ? 'B' : 'A'}${macPart.slice(1)}`;
     const expiredToken = await signStaffToken(sha256Hex('tok_a'), {
       sid: 'stf_cash_a',
       uid: 'biz_a',
