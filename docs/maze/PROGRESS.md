@@ -567,3 +567,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
     10. `AccountAndHelpModal.tsx` (`helpQuery` — User Documentation help search)
   - Added `src/components/ui/SearchWidget.test.ts` (6 tests passing) covering `Ctrl/Cmd+F`/`K` detection, unmigrated-screen native find preservation, modal isolation, focus return, PC-only hint CSS, and all 10 migrations.
 - Notes: Workspace has no `.git` directory so branch `ui/03-search-widget` could not be created locally; `tsconfig.json` and `tests/helpers/sqliteMigrations.ts` / worker modules are absent in this container (`npm run lint` exits 1 printing `tsc` help, while `npx tsc --noEmit` with explicit compiler flags + `--types node,vite/client` across all 11 touched/created files passes with 0 errors; `grep -c '"packageManager"' package.json` prints `0`). Browser widths (`320`, `375`, `768`, `1280` px) were not run interactively because no headless Chromium binary is installed in the container.
+
+## ui/ds1-tokens (2026-12-18)
+- Added `src/styles/tokens.css` (imported in `src/index.css`) with light and dark (`html[data-maze-theme="dark"]`) semantic tokens, category tokens, neutral black messenger tokens, 6-step type scale, 4px spacing scale, radii, elevation, density modes, `.maze-glass` utility with fallbacks, and motion tokens with `prefers-reduced-motion` support.
+- Replaced purple/violet/fuchsia/indigo and hard-coded hex values in `BusinessApp.tsx`, `EnergyOrb.tsx`, `StoreIconPicker.tsx`, `EventsErpConsole.tsx`, `OfflineQrCheckInPanel.tsx`, and `SearchWidget.tsx`.
+- Added `tests/ds1-tokens.test.ts` verifying light/dark token parity and color/gradient guardrails.

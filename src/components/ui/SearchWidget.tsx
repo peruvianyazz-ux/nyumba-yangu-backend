@@ -302,16 +302,16 @@ export const SearchWidget: React.FC<SearchWidgetProps> = ({
 
   const isStorefront = variant === 'storefront';
   const triggerBaseClasses = isStorefront
-    ? 'rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-[#E5E5E7] dark:hover:bg-[#1C1C1E] text-[#141414] dark:text-white border border-[#E5E5E7] dark:border-[#2C2C2E] focus-visible:ring-[#141414]/25 dark:focus-visible:ring-white/30'
-    : 'rounded-[8px] bg-[#FFFFFF] dark:bg-[#141414] hover:bg-[#F8FAFC] dark:hover:bg-[#1C1C1E] text-[#0F172A] dark:text-white border border-[#E2E8F0] dark:border-[#2C2C2E] focus-visible:ring-[#0F5132]/30 dark:focus-visible:ring-[#2EAB48]/40';
+    ? 'rounded-full bg-[var(--maze-surface-muted)] hover:bg-[var(--maze-border)] text-[var(--maze-text)] border border-[var(--maze-border)] focus-visible:ring-[var(--maze-accent)]/25'
+    : 'rounded-[8px] bg-[var(--maze-surface)] hover:bg-[var(--maze-surface-muted)] text-[var(--maze-text)] border border-[var(--maze-border)] focus-visible:ring-[var(--maze-success)]/30';
 
   const expandedBaseClasses = isStorefront
-    ? 'rounded-full bg-[#F0F0F2] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#2C2C2E] text-[#141414] dark:text-white focus-within:border-[#141414] dark:focus-within:border-white'
-    : 'rounded-[8px] bg-[#FFFFFF] dark:bg-[#141414] border border-[#E2E8F0] dark:border-[#2C2C2E] text-[#0F172A] dark:text-white focus-within:border-[#0F5132] dark:focus-within:border-[#2EAB48]';
+    ? 'rounded-full bg-[var(--maze-surface-muted)] border border-[var(--maze-border)] text-[var(--maze-text)] focus-within:border-[var(--maze-accent)]'
+    : 'rounded-[8px] bg-[var(--maze-surface)] border border-[var(--maze-border)] text-[var(--maze-text)] focus-within:border-[var(--maze-success)]';
 
   const kbdClasses = isStorefront
-    ? 'bg-black/[0.06] dark:bg-white/[0.1] text-[#7A7A7E] dark:text-[#B4B4BA]'
-    : 'bg-slate-100 dark:bg-[#1C1C1E] text-[#64748B] dark:text-[#B4B4BA] border border-slate-200/80 dark:border-[#2C2C2E]';
+    ? 'bg-black/[0.06] dark:bg-white/[0.1] text-[var(--maze-text-muted)]'
+    : 'bg-[var(--maze-surface-muted)] text-[var(--maze-text-muted)] border border-[var(--maze-border)]';
 
   const renderSearchBar = (extraClasses = '') => (
     <div
@@ -320,7 +320,7 @@ export const SearchWidget: React.FC<SearchWidgetProps> = ({
       className={`flex items-center gap-1.5 min-w-0 max-w-full min-h-[38px] px-3 transition-colors ${expandedBaseClasses} ${extraClasses} ${expandedClassName}`}
     >
       <Search
-        className="w-4 h-4 shrink-0 text-[#7A7A7E] dark:text-[#B4B4BA] pointer-events-none"
+        className="w-4 h-4 shrink-0 text-[var(--maze-text-muted)] pointer-events-none"
         strokeWidth={1.5}
         aria-hidden="true"
       />
@@ -337,14 +337,14 @@ export const SearchWidget: React.FC<SearchWidgetProps> = ({
         aria-label={effectiveAriaLabel}
         autoComplete={autoComplete}
         spellCheck={spellCheck}
-        className={`flex-1 min-w-0 bg-transparent border-0 py-1.5 text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:outline-none focus:ring-0 ${inputClassName}`}
+        className={`flex-1 min-w-0 bg-transparent border-0 py-1.5 text-sm text-[var(--maze-text)] placeholder:text-[var(--maze-text-muted)] focus:outline-none focus:ring-0 ${inputClassName}`}
       />
       {hasQuery && (
         <button
           type="button"
           onClick={handleClear}
           aria-label={clearButtonLabel}
-          className="px-1.5 py-0.5 rounded text-[11px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 shrink-0 transition-colors"
+          className="px-1.5 py-0.5 rounded text-[11px] font-semibold text-[var(--maze-text-muted)] hover:text-[var(--maze-text)] hover:bg-black/5 dark:hover:bg-white/10 shrink-0 transition-colors"
         >
           Clear
         </button>
@@ -355,7 +355,7 @@ export const SearchWidget: React.FC<SearchWidgetProps> = ({
         onClick={() => closeWidget({ restoreFocus: true })}
         aria-label="Close search"
         title="Close (Esc)"
-        className="p-1 -mr-1 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 shrink-0 transition-colors"
+        className="p-1 -mr-1 rounded-full text-[var(--maze-text-muted)] hover:text-[var(--maze-text)] hover:bg-black/5 dark:hover:bg-white/10 shrink-0 transition-colors"
       >
         <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
       </button>
@@ -391,7 +391,7 @@ export const SearchWidget: React.FC<SearchWidgetProps> = ({
             } py-1.5 text-xs font-medium min-w-0 max-w-full transition-colors focus-visible:outline-none focus-visible:ring-2 ${triggerBaseClasses} ${triggerClassName}`}
           >
             <Search
-              className="w-4 h-4 shrink-0 text-[#7A7A7E] dark:text-[#B4B4BA]"
+              className="w-4 h-4 shrink-0 text-[var(--maze-text-muted)]"
               strokeWidth={1.5}
               aria-hidden="true"
             />
@@ -401,7 +401,7 @@ export const SearchWidget: React.FC<SearchWidgetProps> = ({
               </span>
             ) : (
               label && (
-                <span className={`${compactTrigger ? 'hidden sm:inline' : 'inline'} truncate text-[#7A7A7E] dark:text-[#B4B4BA]`}>
+                <span className={`${compactTrigger ? 'hidden sm:inline' : 'inline'} truncate text-[var(--maze-text-muted)]`}>
                   {label}
                 </span>
               )
@@ -442,7 +442,7 @@ export const SearchWidget: React.FC<SearchWidgetProps> = ({
           style={popoverStyle}
           className={`absolute top-[calc(100%+6px)] z-50 w-[min(calc(100vw-1.5rem),24rem)] max-w-[calc(100vw-1.5rem)] ${
             popoverAlign === 'left' ? 'left-0' : 'right-0'
-          } rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#0A0A0A] p-2 shadow-sm`}
+          } rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-2 shadow-sm`}
         >
           {renderSearchBar('w-full')}
         </div>
