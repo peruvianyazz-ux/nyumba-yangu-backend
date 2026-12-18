@@ -60,7 +60,7 @@ test('optional featured brand and event campaigns render as compact placements o
   assert.ok(slot.includes('additionalSlots?: readonly AdPlacementSlot[]'));
   assert.ok(mall.includes("additionalSlots={['featured_store_row']}"));
   assert.ok(slot.includes("if ((slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0)"));
-  assert.ok(slot.includes('data-sponsored-slot={slot}'));
+  assert.ok(slot.includes("data-sponsored-slot={[slot, ...additionalSlotKey.split('|').filter(Boolean)].join(',')}"));
 });
 test('Mall no longer renders the oversized welcome hero introduction', () => {
   assert.ok(!mall.includes('Collapsible Scandinavian Welcome Experience'));
