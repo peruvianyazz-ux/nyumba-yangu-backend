@@ -34,3 +34,16 @@ test('unpaid listing offers are not re-labelled as sponsored in the interstitial
   assert.ok(banner.includes('liveAds.map((ad) =>'));
   assert.ok(banner.includes('{ad.promo_badge || (savings.hasDiscount'));
 });
+
+test('Promos & Offers combines live paid ads with ordinary discounted listings', () => {
+  assert.ok(mall.includes('dealsOnly: undefined'));
+  assert.ok(mall.includes('const promoListings = useMemo'));
+  assert.ok(mall.includes('[...listings, ...flashDeals]'));
+  assert.ok(mall.includes('return price.hasDeal || Boolean(item.promo_label?.trim())'));
+  assert.ok(mall.includes('const livePaidAds = useMemo'));
+  assert.ok(mall.includes('isAdLive(ad) && Number(ad.amount_kes || 0) > 0'));
+  assert.ok(mall.includes("ad.ad_tier === 'featured'"));
+  assert.ok(mall.includes('variant="default"'));
+  assert.ok(mall.includes('variant="compact_row"'));
+  assert.ok(mall.includes('!dealsOnly && rotatedAds.length > 0'));
+});
