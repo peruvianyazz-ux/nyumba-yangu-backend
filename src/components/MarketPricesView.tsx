@@ -1658,7 +1658,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           <div className="bg-[#E85D04] text-white px-3 sm:px-5 py-2.5 sm:py-3 rounded-t-xl space-y-2">
             {/* Desktop (>=768px): All Counties, All Towns, Search Bar, and Basket Pill on one row */}
             <div className="hidden md:flex items-center gap-2.5">
-              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0 border border-red-200/40">
+              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
                 <MapPin className="w-3.5 h-3.5 text-[#E85D04] mr-1.5 shrink-0" />
                 <select
                   value={countyFilter}
@@ -1677,7 +1677,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </select>
               </div>
 
-              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0 border border-red-200/40">
+              <div className="inline-flex items-center rounded-lg bg-white text-gray-900 px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
                 <select
                   value={townFilter}
                   onChange={(e) => setTownFilter(e.target.value)}
@@ -1719,7 +1719,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     void handleRunBasketOptimizer();
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-full bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors tabular-nums shadow-xs"
+                className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-full bg-[#E85D04] hover:bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors tabular-nums shadow-xs"
               >
                 <ShoppingCart className="w-4 h-4" />
                 <span>Basket</span>
@@ -1803,7 +1803,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   onClick={() => setVendorDealsOnly((prev) => !prev)}
                   className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold shrink-0 transition-colors ${
                     vendorDealsOnly
-                      ? 'bg-gray-900 text-white'
+                      ? 'bg-[#E85D04] text-white border border-[#FDBA74]'
                       : 'bg-white/20 text-white border border-white/40'
                   }`}
                 >
@@ -1881,7 +1881,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     onClick={() => setSubTab(btn.id)}
                     className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors min-w-0 truncate text-center ${
                       subTab === btn.id
-                        ? 'bg-gray-900 text-white shadow-xs'
+                        ? 'bg-[#E85D04] text-white border border-[#FDBA74] shadow-xs'
                         : 'text-gray-600 hover:text-gray-900 hover:bg-white'
                     }`}
                   >
@@ -1911,7 +1911,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold whitespace-nowrap transition-colors ${
                     vendorDealsOnly
                       ? 'bg-[#E85D04] border-[#E85D04] text-white'
-                      : 'bg-white border-red-200 text-[#E85D04] hover:bg-red-50'
+                      : 'bg-white border-[#FDBA74] text-[#C94F03] hover:bg-[#FFF1E6]'
                   }`}
                 >
                   <Tag className="w-3 h-3" />
@@ -2327,7 +2327,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${
                         active
                           ? btn.id === 'promotions'
-                            ? 'bg-[#DC2626] border-[#DC2626] text-white'
+                            ? 'bg-[#E85D04] border-[#FDBA74] text-white'
                             : 'bg-[#E85D04] border-[#E85D04] text-white'
                           : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A] hover:bg-[#F5F5F4]'
                       }`}
