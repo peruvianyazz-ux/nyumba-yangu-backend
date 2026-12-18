@@ -37,7 +37,8 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { CategoryStrip } from './storefront/CategoryStrip.tsx';
-import { ProductCard } from './storefront/ProductCard.tsx';
+import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
+import { ProductDetailView } from './storefront/ProductDetailView.tsx';
 import { FloatingNav } from './ui/FloatingNav.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { getFocusableElements, handleFocusTrapKeyDown } from '../lib/focusTrap.ts';
@@ -1998,479 +1999,171 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       </main>
 
       {/* ---------------- SCREEN 3: FULL-SCREEN PRODUCT DETAIL PAGE (PDP) ---------------- */}
-      {claimTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={claimTarget.product}
-          className="fixed inset-0 z-50 bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
-        >
-          {/* Sticky PDP Header */}
-          <div className="sticky top-0 z-20 bg-[#F8F8F8]/95 dark:bg-black/95 backdrop-blur-md border-b border-black/5 dark:border-neutral-900">
-            <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-12 h-16 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setClaimTarget(null)}
-                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#141414] dark:text-white"
-              >
-                <span className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center">
-                  <ArrowLeft className="w-4 h-4" />
-                </span>
-                <span className="hidden sm:inline">Back to Catalog</span>
-              </button>
+      {claimTarget && (() => {
+        const storeMeta = storeByUid.get(claimTarget.vendor_uid);
+        const isService =
+          (claimTarget.business_type || '').toLowerCase().includes('service') ||
+          (claimTarget.category || '').toLowerCase().includes('service');
+        const isRental =
+          (claimTarget.business_type || '').toLowerCase().includes('real estate') ||
+          (claimTarget.category || '').toLowerCase().includes('rental') ||
+          (claimTarget.category || '').toLowerCase().includes('property');
+        const isRestricted =
+          (claimTarget.business_type || '').toLowerCase().includes('pharmacy') ||
+          (claimTarget.category || '').toLowerCase().includes('pharmacy');
+        const derivedActionKind: ProductActionKind = isRestricted
+          ? 'request'
+          : isService
+            ? 'book'
+            : isRental
+              ? 'enquire'
+              : 'bag';
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const slug =
-                      claimTarget.store_slug ||
-                      storeByUid.get(claimTarget.vendor_uid)?.store_slug ||
-                      claimTarget.vendor_uid;
-                    const shareUrl =
-                      typeof window !== 'undefined'
-                        ? `${window.location.origin}/store/${slug}`
-                        : '';
-                    void handleCopyText(shareUrl, 'Product link');
-                  }}
-                  aria-label="Share product"
-                  className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
-                >
-                  <Share2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleWishlist(claimTarget.id)}
-                  aria-label="Toggle wishlist"
-                  className={`w-9 h-9 rounded-full flex items-center justify-center ${
-                    wishlistIds.includes(claimTarget.id)
-                      ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
-                      : 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white'
-                  }`}
-                >
-                  <Heart
-                    className={`w-4 h-4 ${wishlistIds.includes(claimTarget.id) ? 'fill-current' : ''}`}
-                  />
-                </button>
-              </div>
-            </div>
-          </div>
+        return (
+          <ProductDetailView
+            listing={claimTarget}
+            storeMeta={storeMeta}
+            actionKind={derivedActionKind}
+            isWishlisted={wishlistIds.includes(claimTarget.id)}
+            selectedLocationLabel={selectedCounty !== 'All' ? selectedCounty : undefined}
+            onBack={() => setClaimTarget(null)}
+            onToggleWishlist={toggleWishlist}
+            onShare={(lst) => {
+              const slug =
+                lst.store_slug || storeByUid.get(lst.vendor_uid)?.store_slug || lst.vendor_uid;
+              const shareUrl =
+                typeof window !== 'undefined' ? `${window.location.origin}/store/${slug}` : '';
+              void handleCopyText(shareUrl, 'Product link');
+            }}
+            onVisitStore={(slug) => openStore(slug)}
+            onMessageStore={(lst) => {
+              if (onMessageStore && isSignedIn) {
+                setClaimTarget(null);
+                onMessageStore(lst);
+              } else {
+                setClaimTab('message');
+              }
+            }}
+            onPrimaryAction={(lst, qty) => {
+              if (derivedActionKind === 'request' || derivedActionKind === 'enquire' || derivedActionKind === 'book') {
+                if (onMessageStore && isSignedIn) {
+                  setClaimTarget(null);
+                  onMessageStore(lst);
+                } else {
+                  setClaimTab('message');
+                }
+                return;
+              }
+              handleAddToBag(lst, qty);
+              setClaimTarget(null);
+              setBagOpen(true);
+            }}
+            extraContent={
+              <div className="pt-2 space-y-3">
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414]">
+                  <button
+                    type="button"
+                    onClick={() => setClaimTab('details')}
+                    className={`py-2 rounded-full text-xs font-semibold transition-colors ${
+                      claimTab === 'details'
+                        ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                        : 'text-[#7A7A7E]'
+                    }`}
+                  >
+                    Overview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClaimTab('voucher')}
+                    className={`py-2 rounded-full text-xs font-semibold transition-colors ${
+                      claimTab === 'voucher'
+                        ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                        : 'text-[#7A7A7E]'
+                    }`}
+                  >
+                    Voucher
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClaimTab('message')}
+                    className={`py-2 rounded-full text-xs font-semibold transition-colors ${
+                      claimTab === 'message'
+                        ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                        : 'text-[#7A7A7E]'
+                    }`}
+                  >
+                    Message Shop
+                  </button>
+                </div>
 
-          {/* PDP Split Body: 55% Gallery Left / 45% Details Right on Desktop */}
-          <div className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-12 py-6 pb-28 md:pb-12">
-            {(() => {
-              const pricing = effectiveListingUnitPrice(claimTarget);
-              const stockMeta = getStockStatusMeta(claimTarget);
-              const storeMeta = storeByUid.get(claimTarget.vendor_uid);
-              const storeSlug =
-                claimTarget.store_slug || storeMeta?.store_slug || claimTarget.vendor_uid;
-              const resolvedThumb = resolveProductThumbnailUrl({
-                product: claimTarget.product,
-                imageUrl: claimTarget.image_url || undefined,
-              });
-              const variantOptions = [
-                claimTarget.unit || 'Standard',
-                ...(claimTarget.specs
-                  ? claimTarget.specs
-                      .split(/[,|/]/)
-                      .map((s) => s.trim())
-                      .filter(Boolean)
-                      .slice(0, 3)
-                  : []),
-              ];
-
-              return (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 lg:gap-12 items-start">
-                  {/* Left 55% (7 cols): Sticky Studio Gallery */}
-                  <div className="md:col-span-7 md:sticky md:top-24 space-y-3">
-                    <div className="rounded-[24px] bg-[#F0F0F2] dark:bg-[#0A0A0A] aspect-[4/3] sm:aspect-square max-h-[520px] w-full flex items-center justify-center p-8 sm:p-12 overflow-hidden">
-                      <ProductStudioImage
-                        title={claimTarget.product}
-                        department={claimTarget.business_type || claimTarget.category}
-                        imageUrl={resolvedThumb || undefined}
-                        className="w-full h-full object-contain"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Right 45% (5 cols): Scrollable Details, Storefront Card, Variants, CTAs */}
-                  <div className="md:col-span-5 space-y-5">
-                    {/* Title & Price */}
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {pricing.hasDeal && (
-                          <span className="px-3 py-1 rounded-full bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/20 dark:text-[#FDA4AF] text-[11px] font-semibold tabular-nums">
-                            {claimTarget.promo_label?.trim() || 'Showroom Edit'} • Save{' '}
-                            {formatKesAmount(pricing.savedAmount)}
-                          </span>
-                        )}
-                        <span className="px-3 py-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-300">
-                          {claimTarget.category || 'Marketplace'}
-                        </span>
-                      </div>
-
-                      <div className="flex items-start justify-between gap-4">
-                        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#141414] dark:text-white leading-tight">
-                          {claimTarget.product}
-                        </h1>
-                        <div className="text-right shrink-0 tabular-nums">
-                          <p className="text-xl sm:text-2xl font-bold text-[#141414] dark:text-white">
-                            {formatKesAmount(pricing.effective)}
-                          </p>
-                          {pricing.hasDeal && pricing.regular > pricing.effective && (
-                            <p className="text-xs text-[#7A7A7E] line-through">
-                              {formatKesAmount(pricing.regular)}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Storefront Card with Visit Store + Small Message Button */}
-                    <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-4 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <StoreAvatar
-                          name={claimTarget.shop_name}
-                          icon={claimTarget.vendor_icon || storeMeta?.icon}
-                          size="sm"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1">
-                            <p className="text-sm font-semibold text-[#141414] dark:text-white truncate">
-                              {claimTarget.shop_name}
-                            </p>
-                            <BadgeCheck className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
-                          </div>
-                          <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400 truncate">
-                            {claimTarget.town}, {claimTarget.county} ·{' '}
-                            {storeMeta?.local_delivery_enabled
-                              ? `Local Delivery (${formatKesAmount(storeMeta.local_delivery_fee_kes)})`
-                              : 'Click & Collect'}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (onMessageStore && isSignedIn) {
-                              const target = claimTarget;
-                              setClaimTarget(null);
-                              onMessageStore(target);
-                            } else {
-                              setClaimTab('message');
-                            }
-                          }}
-                          aria-label={`Message ${claimTarget.shop_name}`}
-                          title={`Message ${claimTarget.shop_name}`}
-                          className="w-9 h-9 rounded-full bg-white dark:bg-[#141414] text-[#141414] dark:text-white flex items-center justify-center hover:bg-black/5 dark:hover:bg-neutral-800"
-                        >
-                          <MessageCircle className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openStore(storeSlug)}
-                          className="px-3.5 py-2 rounded-full bg-white dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white hover:bg-black/5 dark:hover:bg-neutral-800"
-                        >
-                          Visit Store &rsaquo;
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Variant / Unit Swatches (48x48 12px radius feel) */}
-                    <div className="space-y-2">
-                      <p className="text-xs font-medium text-[#7A7A7E] dark:text-neutral-400">
-                        Option:{' '}
-                        <span className="font-semibold text-[#141414] dark:text-white">
-                          ({variantOptions[pdpVariantIdx] || claimTarget.unit})
-                        </span>
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        {variantOptions.map((opt, idx) => (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => setPdpVariantIdx(idx)}
-                            className={`min-w-[48px] h-12 px-3 rounded-[12px] text-xs font-semibold transition-colors ${
-                              pdpVariantIdx === idx
-                                ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                                : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
-                            }`}
-                          >
-                            {opt}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Live Stock Indicator (#22C55E green dot) */}
-                    <div className="flex items-center gap-2 text-xs font-medium text-[#141414] dark:text-neutral-200">
-                      <span className={`w-2 h-2 rounded-full ${stockMeta.dotColor}`} />
-                      <span>{stockMeta.label}</span>
-                    </div>
-
-                    {/* Collapsible Product Description */}
-                    <div className="space-y-1.5 border-t border-black/5 dark:border-neutral-900 pt-4">
-                      <p
-                        className={`text-xs sm:text-sm text-[#7A7A7E] dark:text-neutral-400 leading-relaxed ${
-                          pdpDescExpanded ? '' : 'line-clamp-3'
-                        }`}
-                      >
-                        Sold directly by {claimTarget.shop_name} in {claimTarget.exact_location || claimTarget.town}.{' '}
-                        {claimTarget.specs ? `${claimTarget.specs}. ` : ''}
-                        {storeMeta?.local_delivery_enabled
-                          ? `Eligible for Click & Collect or Local Delivery (${formatKesAmount(
-                              storeMeta.local_delivery_fee_kes
-                            )}).`
-                          : 'Available for Click & Collect counter pickup.'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setPdpDescExpanded((v) => !v)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#141414] dark:text-white"
-                      >
-                        <span>{pdpDescExpanded ? 'Show less' : 'Show more'}</span>
-                        {pdpDescExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-
-                    {/* Desktop Qty Stepper + Add to Cart CTA */}
-                    <div className="hidden md:flex items-center gap-3 pt-2">
-                      <div className="inline-flex items-center h-12 rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-2">
-                        <button
-                          type="button"
-                          onClick={() => setPdpQty((q) => Math.max(1, q - 1))}
-                          aria-label="Decrease quantity"
-                          className="w-8 h-8 rounded-full flex items-center justify-center text-[#141414] dark:text-white"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="w-8 text-center text-sm font-semibold tabular-nums">
-                          {pdpQty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPdpQty((q) => q + 1)}
-                          aria-label="Increase quantity"
-                          className="w-8 h-8 rounded-full flex items-center justify-center text-[#141414] dark:text-white"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleAddToBag(claimTarget, pdpQty);
-                          setClaimTarget(null);
-                          setBagOpen(true);
-                        }}
-                        className="flex-1 h-12 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-sm font-semibold hover:bg-black dark:hover:bg-neutral-200 transition-colors"
-                      >
-                        Add to cart · {formatKesAmount(pricing.effective * pdpQty)}
-                      </button>
-                    </div>
-
-                    {/* Secondary Actions: Claim Counter Voucher / Direct Message Store */}
-                    <div className="pt-2 space-y-3 border-t border-black/5 dark:border-neutral-900">
-                      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414]">
-                        <button
-                          type="button"
-                          onClick={() => setClaimTab('details')}
-                          className={`py-2 rounded-full text-xs font-semibold transition-colors ${
-                            claimTab === 'details'
-                              ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
-                              : 'text-[#7A7A7E]'
-                          }`}
-                        >
-                          Overview
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setClaimTab('voucher')}
-                          className={`py-2 rounded-full text-xs font-semibold transition-colors ${
-                            claimTab === 'voucher'
-                              ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
-                              : 'text-[#7A7A7E]'
-                          }`}
-                        >
-                          Voucher
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setClaimTab('message')}
-                          className={`py-2 rounded-full text-xs font-semibold transition-colors ${
-                            claimTab === 'message'
-                              ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
-                              : 'text-[#7A7A7E]'
-                          }`}
-                        >
-                          Message Shop
-                        </button>
-                      </div>
-
-                      {claimTab === 'voucher' && (
-                        <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-4 space-y-3">
-                          {issuedClaim ? (
-                            <div className="text-center space-y-3">
-                              <div className="flex justify-center">
-                                <QrSvgGraphic
-                                  value={issuedClaim.code}
-                                  label="Present at Shop POS Counter"
-                                  sizePx={136}
-                                />
-                              </div>
-                              <div className="rounded-[12px] bg-white dark:bg-[#141414] py-2 px-3.5 flex items-center justify-between">
-                                <span className="font-mono text-base font-bold text-[#141414] dark:text-white">
-                                  {issuedClaim.code}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleCopyText(issuedClaim.code, 'Voucher code')}
-                                  className="text-xs font-semibold text-[#141414] dark:text-white inline-flex items-center gap-1"
-                                >
-                                  <Copy className="w-3.5 h-3.5" />
-                                  {copiedCode === issuedClaim.code ? 'Copied' : 'Copy'}
-                                </button>
-                              </div>
-                              <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
-                                Present this voucher code at {claimTarget.shop_name} counter (+50
-                                Loyalty Points).
-                              </p>
-                            </div>
-                          ) : (
-                            <form onSubmit={handleClaimVoucher} className="space-y-3">
-                              <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
-                                Lock in this price for in-store pickup (+50 Loyalty Points).
-                              </p>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <input
-                                  type="text"
-                                  value={claimName}
-                                  onChange={(e) => setClaimName(e.target.value)}
-                                  placeholder="Your name (optional)"
-                                  className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-xs text-[#141414] dark:text-white focus:outline-none"
-                                />
-                                <input
-                                  type="tel"
-                                  value={claimPhone}
-                                  onChange={(e) => setClaimPhone(e.target.value)}
-                                  placeholder="07XXXXXXXX"
-                                  className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-xs font-mono text-[#141414] dark:text-white focus:outline-none"
-                                />
-                              </div>
-                              {claimError && (
-                                <p className="text-xs text-[#BE123C]">{claimError}</p>
-                              )}
-                              <button
-                                type="submit"
-                                disabled={claimBusy}
-                                className="w-full py-2.5 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold disabled:opacity-50"
-                              >
-                                {claimBusy ? 'Issuing Voucher...' : 'Claim Store Voucher'}
-                              </button>
-                            </form>
-                          )}
-                        </div>
-                      )}
-
-                      {claimTab === 'message' && (
-                        <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-4 space-y-3">
-                          <textarea
-                            rows={3}
-                            value={guestInquiryText}
-                            onChange={(e) => setGuestInquiryText(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-xs text-[#141414] dark:text-white focus:outline-none"
+                {claimTab === 'voucher' && (
+                  <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-4 space-y-3">
+                    {issuedClaim ? (
+                      <div className="text-center space-y-3">
+                        <div className="flex justify-center">
+                          <QrSvgGraphic
+                            value={issuedClaim.code}
+                            label="Present at Shop POS Counter"
+                            sizePx={136}
                           />
-                          <div className="flex flex-col sm:flex-row gap-2">
-                            {onMessageStore && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const target = claimTarget;
-                                  setClaimTarget(null);
-                                  onMessageStore(target);
-                                }}
-                                className="flex-1 py-2.5 px-4 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" />
-                                {isSignedIn ? 'Open Chat with Shop' : 'Sign In & Message Shop'}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleCopyText(
-                                  `${guestInquiryText}${
-                                    claimTarget.contact_info
-                                      ? ` (Tel: ${claimTarget.contact_info})`
-                                      : ''
-                                  }`,
-                                  'Inquiry message'
-                                )
-                              }
-                              className="py-2.5 px-4 rounded-full bg-white dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white inline-flex items-center justify-center gap-1.5"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                              Copy Inquiry
-                            </button>
-                          </div>
                         </div>
-                      )}
-                    </div>
+                        <div className="rounded-[12px] bg-white dark:bg-[#141414] py-2 px-3.5 flex items-center justify-between">
+                          <span className="font-mono text-base font-bold text-[#141414] dark:text-white">
+                            {issuedClaim.code}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText(issuedClaim.code, 'Voucher code')}
+                            className="text-xs font-semibold text-[#141414] dark:text-white inline-flex items-center gap-1"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            {copiedCode === issuedClaim.code ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
+                          Present this voucher code at {claimTarget.shop_name} counter (+50 Loyalty Points).
+                        </p>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleClaimVoucher} className="space-y-3">
+                        <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                          Lock in this price for in-store pickup (+50 Loyalty Points).
+                        </p>
+                        {claimError && <p className="text-xs text-[#BE123C]">{claimError}</p>}
+                        <button
+                          type="submit"
+                          disabled={claimBusy}
+                          className="w-full h-11 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                        >
+                          {claimBusy ? 'Issuing Voucher...' : 'Issue Counter Voucher'}
+                        </button>
+                      </form>
+                    )}
                   </div>
-                </div>
-              );
-            })()}
-          </div>
+                )}
 
-          {/* Mobile Sticky Bottom Bar on PDP */}
-          {(() => {
-            const pricing = effectiveListingUnitPrice(claimTarget);
-            return (
-              <div className="md:hidden fixed bottom-0 inset-x-0 bg-[#F8F8F8]/95 dark:bg-black/95 backdrop-blur-md border-t border-black/5 dark:border-neutral-900 px-4 py-3 flex items-center gap-3 z-30">
-                <div className="inline-flex items-center h-11 rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setPdpQty((q) => Math.max(1, q - 1))}
-                    aria-label="Decrease quantity"
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#141414] dark:text-white"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="w-7 text-center text-xs font-semibold tabular-nums">
-                    {pdpQty}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPdpQty((q) => q + 1)}
-                    aria-label="Increase quantity"
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#141414] dark:text-white"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleAddToBag(claimTarget, pdpQty);
-                    setClaimTarget(null);
-                    setBagOpen(true);
-                  }}
-                  className="flex-1 h-11 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold tabular-nums"
-                >
-                  Add to cart · {formatKesAmount(pricing.effective * pdpQty)}
-                </button>
+                {claimTab === 'message' && (
+                  <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-4 space-y-3">
+                    <textarea
+                      rows={3}
+                      value={guestInquiryText}
+                      onChange={(e) => setGuestInquiryText(e.target.value)}
+                      className="w-full rounded-[12px] bg-white dark:bg-[#141414] px-3 py-2 text-xs text-[#141414] dark:text-white outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(guestInquiryText, 'Inquiry message')}
+                      className="w-full h-10 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                    >
+                      Copy Inquiry
+                    </button>
+                  </div>
+                )}
               </div>
-            );
-          })()}
-        </div>
-      )}
+            }
+          />
+        );
+      })()}
 
       {/* ---------------- SLIDE-OVER CART & CHECKOUT DRAWER ---------------- */}
       {bagOpen && (
