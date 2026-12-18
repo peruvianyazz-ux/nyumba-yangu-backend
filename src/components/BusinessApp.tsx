@@ -8147,7 +8147,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                       stockDisplayMode === 'exact'
                         ? 'bg-[#2EAB48] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)]'
                     }`}
                   >
                     Exact Units Left
@@ -8159,7 +8159,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                       stockDisplayMode === 'relative'
                         ? 'bg-[#2EAB48] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)]'
                     }`}
                   >
                     Relative Availability
@@ -9799,7 +9799,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               className={`px-2 py-0.5 rounded-md transition-colors ${
                                 dispatchForm.driver_commission_mode !== 'percent'
                                   ? 'bg-white text-slate-900 shadow-xs'
-                                  : 'text-slate-600 hover:text-slate-900'
+                                  : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)]'
                               }`}
                             >
                               Manual (KES)
@@ -9812,7 +9812,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               className={`px-2 py-0.5 rounded-md transition-colors ${
                                 dispatchForm.driver_commission_mode === 'percent'
                                   ? 'bg-white text-slate-900 shadow-xs'
-                                  : 'text-slate-600 hover:text-slate-900'
+                                  : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)]'
                               }`}
                             >
                               % of Trip
@@ -10934,7 +10934,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                             stockDisplayMode === 'exact'
                               ? 'text-white shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)]'
                           }`}
                         >
                           Exact Units Left
@@ -10951,7 +10951,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                             stockDisplayMode === 'relative'
                               ? 'text-white shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)]'
                           }`}
                         >
                           Relative Tiers
@@ -12824,7 +12824,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           setPosOrdersExpanded(true);
                           void refreshPosOrders(false);
                         }}
-                        className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1"
+                        className="text-xs font-medium text-[var(--maze-text-muted)] hover:text-[var(--maze-text)] inline-flex items-center gap-1"
                       >
                         <RefreshCw className={`w-3 h-3 ${posOrdersLoading ? 'animate-spin' : ''}`} />
                         Refresh
@@ -15672,7 +15672,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <button
                           type="button"
                           onClick={handleCancelEditAd}
-                          className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1 rounded-lg border border-slate-200"
+                          className="text-xs font-semibold text-[var(--maze-text-muted)] hover:text-[var(--maze-text)] px-2 py-1 rounded-lg border border-slate-200"
                         >
                           Cancel Edit
                         </button>
