@@ -1765,7 +1765,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 {/* Business-type selector */}
                 <select
                   aria-label="Filter by business type"
-                  value={MALL_COLLECTIONS.some((col) => col.id === activeAisleId) ? activeAisleId : selectedCategory}
+                  value={activeAisleId !== 'all' ? activeAisleId : selectedCategory !== 'All' ? selectedCategory : 'all'}
                   onChange={(e) => {
                     const aisle = MALL_COLLECTIONS.find((col) => col.id === e.target.value);
                     if (aisle) {
