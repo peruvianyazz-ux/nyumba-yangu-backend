@@ -664,3 +664,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Retained the existing standalone Market Prices route as a compatibility entry point while the Mall Explore view is introduced.
 - Added Maze Mall wordmark/motto treatment using the existing public app mark; no new logo asset or remote image dependency.
 - Added regression coverage for navigation, Explore data/action wiring, and orange compact product cards. Full CI and viewport/browser validation remain pending.
+
+## UI Mall Market Prices theme alignment — batch 14 (2026-12-18)
+- Applied the requested orange action treatment to Market Prices Explore: active department/subtab controls, GPS/location actions, basket optimization, scanning, save/publish actions and vendor-deal controls now use Maze orange instead of the previous green/red primary fills.
+- Updated the 21-vertical category picker with an orange All-category treatment while retaining each vertical's own color identity when selected.
+- Flattened the Market Prices promotions header and removed its gradient; green remains reserved for positive/verified states and status indicators.
