@@ -51,7 +51,6 @@ import {
   saveMarketplaceCart,
   type MarketplaceCartEntry,
 } from '../lib/localCache.ts';
-import { CONSUMER_GALLERY_BANNERS } from '../lib/visualAssets.ts';
 import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
 import { computePromoSavings } from '../shared/syncCore.ts';
 import type {
@@ -162,7 +161,6 @@ const MALL_COLLECTIONS: MallCollectionCategory[] = [
 
 const SAVED_VOUCHERS_STORAGE_KEY = 'maze_mall_saved_vouchers_v1';
 const LOYALTY_POINTS_STORAGE_KEY = 'maze_mall_loyalty_points_v1';
-const ONBOARDING_DISMISSED_KEY = 'maze_mall_welcome_dismissed_v1';
 
 interface SavedLoyaltyVoucher {
   code: string;
@@ -198,14 +196,6 @@ function loadSavedLoyaltyPoints(fallbackVoucherCount: number): number {
   return Math.max(0, fallbackVoucherCount * 50);
 }
 
-function loadWelcomeDismissed(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return localStorage.getItem(ONBOARDING_DISMISSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 function extractSkuIdFromListing(listing: VendorListing): string {
   const raw = String(listing.id || '');
@@ -324,17 +314,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   useEffect(() => {
     setActiveStoreSlug(initialStoreSlug || null);
   }, [initialStoreSlug]);
-
-  // Welcome / Onboarding Screen 1 state
-  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(() => loadWelcomeDismissed());
-  const dismissWelcome = () => {
-    setWelcomeDismissed(true);
-    try {
-      localStorage.setItem(ONBOARDING_DISMISSED_KEY, '1');
-    } catch {
-      // ignore
-    }
-  };
 
   // Search, Filter, Wishlist & Sort state
   const [query, setQuery] = useState('');
@@ -1553,81 +1532,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            {/* Screen 1: Collapsible Scandinavian Welcome Experience */}
-            {!welcomeDismissed && !activeStoreSlug && !query.trim() && (
-              <section className="relative rounded-[24px] overflow-hidden bg-[#141414] text-white min-h-[260px] sm:min-h-[300px] grid grid-cols-1 md:grid-cols-12">
-                <img
-                  src={CONSUMER_GALLERY_BANNERS.sunlitPromenade}
-                  alt="Curated marketplace interiors"
-                  className="absolute inset-0 w-full h-full object-cover opacity-55"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-black/20 md:bg-gradient-to-r md:from-black/80 md:via-black/45 md:to-transparent" />
-
-                <div className="relative z-10 md:col-span-7 p-6 sm:p-10 flex flex-col justify-between gap-6">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/80">
-                      Maze® Marketplace
-                    </span>
-                    <button
-                      type="button"
-                      onClick={dismissWelcome}
-                      className="md:hidden text-xs font-medium text-white/80 hover:text-white"
-                    >
-                      Skip
-                    </button>
-                  </div>
-
-                  <div className="space-y-2 max-w-md">
-                    <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white">
-                      Maze® Mall.
-                    </h1>
-                    <p className="text-xs sm:text-sm text-white/85 leading-relaxed">
-                      Curated local shops bringing everyday essentials, furniture, tech, and pantry
-                      staples together in one quiet, fast marketplace.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {onOpenLogin && !isSignedIn && (
-                      <button
-                        type="button"
-                        onClick={onOpenLogin}
-                        className="px-6 py-2.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-semibold hover:bg-white/25 transition-colors"
-                      >
-                        Login
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={dismissWelcome}
-                      className="px-6 py-2.5 rounded-full bg-[#141414] text-white text-xs sm:text-sm font-semibold border border-white/15 hover:bg-black transition-colors"
-                    >
-                      Get Started
-                    </button>
-                    {onOpenLogin && !isSignedIn && (
-                      <button
-                        type="button"
-                        onClick={onOpenLogin}
-                        className="text-xs text-white/80 hover:text-white underline underline-offset-4 ml-1"
-                      >
-                        Doesn&apos;t have an account? Register
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="relative z-10 hidden md:flex md:col-span-5 p-6 items-start justify-end">
-                  <button
-                    type="button"
-                    onClick={dismissWelcome}
-                    className="px-3.5 py-1.5 rounded-full bg-black/30 backdrop-blur-sm text-xs font-medium text-white/90 hover:text-white"
-                  >
-                    Skip
-                  </button>
-                </div>
-              </section>
-            )}
-
             {/* Screen 2: Collection Strip (48x48 12px-radius minimalist tiles) */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
