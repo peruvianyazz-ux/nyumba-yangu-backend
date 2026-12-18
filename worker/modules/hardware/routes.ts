@@ -396,6 +396,64 @@ async function assertHardwareSkuBranchIfExists(
   }
 }
 
+
+function chunkHardwareKeys(values: string[], size = 90): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < values.length; i += size) chunks.push(values.slice(i, i + size));
+  return chunks;
+}
+
+async function loadHardwareSkuBranches(
+  db: Env['DB'],
+  businessId: string,
+  skuIds: string[]
+): Promise<Map<string, Set<string>>> {
+  const uniqueIds = [...new Set(skuIds.filter(Boolean))];
+  const chunks = chunkHardwareKeys(uniqueIds);
+  const results = await Promise.all(chunks.map(async (chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    return db.prepare(
+      `SELECT sku_id, branch_id FROM hw_dimensional_items
+       WHERE business_id = ? AND sku_id IN (${placeholders})`
+    ).bind(businessId, ...chunk).all<{ sku_id: string; branch_id: string }>();
+  }));
+  const bySku = new Map<string, Set<string>>();
+  for (const result of results) {
+    for (const row of result.results || []) {
+      const branches = bySku.get(row.sku_id) || new Set<string>();
+      branches.add(row.branch_id);
+      bySku.set(row.sku_id, branches);
+    }
+  }
+  return bySku;
+}
+
+async function loadHardwareStockRows(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  warehouseId: string,
+  skuIds: string[]
+): Promise<Map<string, { qty: number; reserved_qty: number }>> {
+  const uniqueIds = [...new Set(skuIds.filter(Boolean))];
+  const chunks = chunkHardwareKeys(uniqueIds);
+  const results = await Promise.all(chunks.map(async (chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    return db.prepare(
+      `SELECT sku_id, qty, reserved_qty FROM vendor_stock_levels
+       WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+         AND sku_id IN (${placeholders})`
+    ).bind(businessId, branchId, warehouseId, ...chunk)
+      .all<{ sku_id: string; qty: number; reserved_qty: number }>()
+      .catch(() => ({ results: [] as Array<{ sku_id: string; qty: number; reserved_qty: number }> }));
+  }));
+  const bySku = new Map<string, { qty: number; reserved_qty: number }>();
+  for (const result of results) {
+    for (const row of result.results || []) bySku.set(row.sku_id, row);
+  }
+  return bySku;
+}
+
 async function checkHardwareBranchReplay(
   db: Env['DB'],
   businessId: string,
