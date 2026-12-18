@@ -36,7 +36,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { FloatingNav } from './ui/FloatingNav.tsx';
+import { PriceTag } from './ui/PriceTag.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
+import { getFocusableElements, handleFocusTrapKeyDown } from '../lib/focusTrap.ts';
+import { loadWishlistIds, saveWishlistIds, toggleWishlistId } from '../lib/wishlist.ts';
 import {
   clearMarketplaceCart,
   loadMarketplaceCart,
@@ -189,17 +193,6 @@ function loadSavedLoyaltyPoints(fallbackVoucherCount: number): number {
     // ignore storage issues
   }
   return Math.max(0, fallbackVoucherCount * 50);
-}
-
-function loadWishlistIds(): string[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(WISHLIST_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
 }
 
 function loadWelcomeDismissed(): boolean {
@@ -383,6 +376,27 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   // Bag & Checkout Drawer
   const [cart, setCart] = useState<MarketplaceCartEntry[]>(() => loadMarketplaceCart());
   const [bagOpen, setBagOpen] = useState(false);
+  const cartDrawerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!bagOpen || typeof document === 'undefined') return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const container = cartDrawerRef.current;
+    const focusables = getFocusableElements(container);
+    if (focusables.length > 0) {
+      focusables[0].focus();
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      handleFocusTrapKeyDown(e, cartDrawerRef.current, () => setBagOpen(false));
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        previousFocus.focus();
+      }
+    };
+  }, [bagOpen]);
   const [shopperName, setShopperName] = useState(defaultShopperName);
   const [shopperPhone, setShopperPhone] = useState(defaultShopperPhone);
   const [fulfillmentMode, setFulfillmentMode] = useState<MarketplaceFulfillmentMode>('CLICK_COLLECT');
@@ -419,11 +433,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   }, [cart]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistIds));
-    } catch {
-      // ignore
-    }
+    saveWishlistIds(wishlistIds);
   }, [wishlistIds]);
 
   useEffect(() => {
@@ -544,9 +554,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   const toggleWishlist = (listingId: string) => {
     setWishlistIds((prev) => {
-      const exists = prev.includes(listingId);
-      const next = exists ? prev.filter((id) => id !== listingId) : [listingId, ...prev];
-      onNotify?.(exists ? 'Removed from Wishlist' : 'Saved to Wishlist', 'ok');
+      const { next, added } = toggleWishlistId(prev, listingId);
+      onNotify?.(added ? 'Saved to Wishlist' : 'Removed from Wishlist', 'ok');
       return next;
     });
   };
@@ -1135,8 +1144,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   return (
     <div className="min-h-screen bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased">
       {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
-      <header className="sticky top-0 z-30 bg-[#F8F8F8]/95 dark:bg-black/95 backdrop-blur-md border-b border-black/5 dark:border-neutral-900">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-12 h-16 flex items-center justify-between gap-3">
+      <FloatingNav
+        ariaLabel="Storefront navigation"
+        barClassName="px-3 sm:px-5 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3"
+      >
           {/* Left: Back (optional) + Marketplace Wordmark + Delivery Area Pill */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {onBack && (
@@ -1153,7 +1164,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <button
               type="button"
               onClick={exitStoreToMall}
-              className="hidden sm:inline-flex items-center gap-1.5 text-left shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 text-left shrink-0"
             >
               <span className="text-lg font-bold tracking-tight text-[#141414] dark:text-white">
                 Maze<span className="text-[#7A7A7E] font-medium">.</span>
@@ -1376,7 +1387,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="hidden lg:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/10 dark:hover:bg-neutral-800 text-xs font-semibold text-[#141414] dark:text-white transition-colors"
+                className="hidden md:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/10 dark:hover:bg-neutral-800 text-xs font-semibold text-[#141414] dark:text-white transition-colors"
               >
                 <User className="w-3.5 h-3.5 text-[#7A7A7E]" />
                 <span className="max-w-[90px] truncate">
@@ -1385,8 +1396,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </button>
             )}
           </div>
-        </div>
-      </header>
+      </FloatingNav>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}
       <main className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8 space-y-8">
@@ -2558,8 +2568,19 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
       {/* ---------------- SLIDE-OVER CART & CHECKOUT DRAWER ---------------- */}
       {bagOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg bg-[#F8F8F8] dark:bg-black h-full flex flex-col border-l border-black/10 dark:border-neutral-900">
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBagOpen(false);
+          }}
+        >
+          <div
+            ref={cartDrawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Shopping cart"
+            className="w-full sm:max-w-lg bg-[#F8F8F8] dark:bg-black h-full flex flex-col border-l border-black/10 dark:border-neutral-900"
+          >
             <div className="px-6 py-4 bg-white dark:bg-[#0A0A0A] border-b border-black/5 dark:border-neutral-900 flex items-center justify-between gap-4">
               <div>
                 <h2 className="text-base font-bold text-[#141414] dark:text-white">
@@ -2882,7 +2903,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     <span>
                       Subtotal ({bagGroups.length} shop{bagGroups.length > 1 ? 's' : ''})
                     </span>
-                    <span>{formatKesAmount(bagTotals.itemsTotal)}</span>
+                    <PriceTag amount={bagTotals.itemsTotal} />
                   </div>
                   {fulfillmentMode === 'LOCAL_DELIVERY' && canOfferLocalDelivery && (
                     <div className="flex justify-between text-[#7A7A7E] dark:text-neutral-400">
