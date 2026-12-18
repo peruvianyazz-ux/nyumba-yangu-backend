@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
@@ -938,5 +939,25 @@ test('04B-2: prior-period adjustment journals are posted only to the authenticat
     (sqlite.prepare('SELECT COUNT(*) AS c FROM prior_period_adjustments WHERE business_id = ? AND description = ?')
       .get('biz_b', 'Foreign tenant correction') as { c: number }).c,
     0
+  );
+});
+
+
+test('accounting schedule release derives next pending line in its atomic schedule update', () => {
+  const source = readFileSync(
+    new URL('../worker/modules/accountingClose/routes.ts', import.meta.url),
+    'utf8'
+  );
+  const start = source.indexOf('export async function releaseDueAccountingSchedules');
+  const end = source.indexOf('\nexport const accountingCloseModule', start);
+  assert.ok(start >= 0 && end > start);
+  const implementation = source.slice(start, end);
+
+  assert.match(implementation, /UPDATE accounting_schedules[\s\S]*SELECT l\.release_date/);
+  assert.match(implementation, /status = CASE[\s\S]*EXISTS \([\s\S]*accounting_schedule_lines/);
+  assert.equal(
+    implementation.includes('SELECT release_date FROM accounting_schedule_lines'),
+    false,
+    'schedule release must not perform one next-line SELECT per posted line'
   );
 });
