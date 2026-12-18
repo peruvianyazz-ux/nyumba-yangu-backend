@@ -14,7 +14,6 @@ import {
   Home,
   HeartPulse,
   MapPin,
-  MoreHorizontal,
   MessageCircle,
   Minus,
   Plus,
@@ -41,7 +40,6 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useCollapsingHeader } from '../lib/useCollapsingHeader.ts';
-import { CategoryStrip } from './storefront/CategoryStrip.tsx';
 import { MallFilterBar } from './storefront/MallFilterBar.tsx';
 import { BusinessTypePickerModal } from './storefront/BusinessTypePickerModal.tsx';
 import { MallDealTiles } from './storefront/MallDealTiles.tsx';
@@ -62,7 +60,6 @@ import {
   type MarketplaceCartEntry,
 } from '../lib/localCache.ts';
 import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
-import { BUSINESS_VERTICALS } from '../shared/businessVerticals.ts';
 import { computePromoSavings } from '../shared/syncCore.ts';
 import type {
   AffiliateAttributionRecord,
@@ -78,7 +75,6 @@ import { ProductStudioImage, resolveProductThumbnailUrl } from './ProductThumbna
 import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
 import { SponsoredSlotStrip } from './adMarketplace/SponsoredSlotStrip.tsx';
 import { StoreAvatar } from './StoreIconPicker.tsx';
-import { BusinessCategoryIllustration } from './ui/BusinessCategoryIllustration.tsx';
 
 interface MarketplaceMallViewProps {
   initialStoreSlug?: string | null;
@@ -355,7 +351,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
   const [businessTypePickerOpen, setBusinessTypePickerOpen] = useState(false);
-  const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const headerCollapsed = useCollapsingHeader();
   const [storeSearchInput, setStoreSearchInput] = useState('');
   const [storeSearchApplied, setStoreSearchApplied] = useState('');
