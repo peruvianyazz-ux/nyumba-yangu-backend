@@ -676,3 +676,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Refined featured brand/event banners to appear inside a selected product batch after the first or second product row, leaving at least one product row before the paid promotion break.
 - Placement is day-rotated across batches with at least two rows; this prevents adjacency to the paid promotion row while allowing banners to appear throughout the product feed instead of only at the end.
 - The existing ad placement API still suppresses the strip entirely when there are no active campaigns.
+
+## UI Mall offers source completeness — batch 7 (2026-12-18)
+- Promos & Offers now requests the full storefront catalog and filters paid/sponsored listings plus ordinary price/promo offers locally. This avoids the server's deal-only query excluding sponsored listings that do not also carry a discount.
+- Paid listings are day-shuffled and interleaved at a two-paid-to-one-organic-offer ratio. Product cards retain their own offer labels; paid placements remain explicitly marked as sponsored.
