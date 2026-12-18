@@ -1364,21 +1364,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
               {storeDetail && (
                 <div className="flex flex-wrap items-center gap-2">
-              <CategoryStrip
-                items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map((col) => ({
-                  id: col.id,
-                  label: col.label,
-                  icon: col.icon,
-                }))}
-                activeId={wishlistOnly ? '' : activeAisleId}
-                onSelect={(id) => {
-                  const col = MALL_COLLECTIONS.find((c) => c.id === id);
-                  if (col) {
-                    setWishlistOnly(false);
-                    handleSelectCollection(col);
-                  }
-                }}
-              />
+
 
                   <button
                     type="button"
@@ -1641,6 +1627,21 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             {/* Toolbar Row: Verified Storefronts Dropdown + Category Pill + Deals + Sort */}
             <section className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-2">
+              <CategoryStrip
+                items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map((col) => ({
+                  id: col.id,
+                  label: col.label,
+                  icon: col.icon,
+                }))}
+                activeId={wishlistOnly ? '' : activeAisleId}
+                onSelect={(id) => {
+                  const col = MALL_COLLECTIONS.find((c) => c.id === id);
+                  if (col) {
+                    setWishlistOnly(false);
+                    handleSelectCollection(col);
+                  }
+                }}
+              />
                 {/* VERIFIED STOREFRONTS DROPDOWN BUTTON (scales cleanly to 1,000+ shops) */}
                 <div className="relative" ref={storesDropdownRef}>
                   <button
