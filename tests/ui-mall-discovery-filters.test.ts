@@ -204,6 +204,8 @@ test('OLED primary controls use a subtle specular rim without gradients and reta
   const tokens = fs.readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8');
   assert.ok(tokens.includes('.maze-oled-button {'));
   assert.ok(tokens.includes('inset 0 1px 0 rgba(255, 255, 255, 0.22)'));
+  assert.ok(tokens.includes('background-color: rgba(20, 20, 20, 0.94)'));
+  assert.ok(tokens.includes('background-color: rgba(0, 0, 0, 0.94)'));
   assert.ok(tokens.includes('backdrop-filter: blur(10px)'));
   assert.ok(tokens.includes('.maze-oled-button:focus-visible'));
   assert.ok(tokens.includes('prefers-reduced-transparency: reduce'));
@@ -219,4 +221,12 @@ test('business type picker uses distinct pictorial category drawings, not vendor
   assert.ok(illustrations.includes('ShoppingBasket'));
   assert.ok(illustrations.includes('strokeWidth={1.5}'));
   assert.ok(illustrations.includes('aria-hidden="true"'));
+});
+
+
+test('Maze brand guide exists and defers platform-specific visual authority to DESIGN.md', () => {
+  const brand = fs.readFileSync(new URL('../docs/brand-guidelines.md', import.meta.url), 'utf8');
+  assert.ok(brand.includes('Shop smarter. Live better.'));
+  assert.ok(brand.includes('DESIGN.md'));
+  assert.ok(brand.includes('Do not redraw, approximate, stretch, recolor'));
 });
