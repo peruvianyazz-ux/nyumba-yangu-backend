@@ -671,3 +671,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Retained the existing standalone Market Prices route as a compatibility entry point while the Mall Explore view is introduced.
 - Added Maze Mall wordmark/motto treatment using the existing public app mark; no new logo asset or remote image dependency.
 - Added regression coverage for navigation, Explore data/action wiring, and orange compact product cards. Full CI and viewport/browser validation remain pending.
+
+## UI Mall brand-banner placement refinement — batch 6 (2026-12-18)
+- Refined featured brand/event banners to appear inside a selected product batch after the first or second product row, leaving at least one product row before the paid promotion break.
+- Placement is day-rotated across batches with at least two rows; this prevents adjacency to the paid promotion row while allowing banners to appear throughout the product feed instead of only at the end.
+- The existing ad placement API still suppresses the strip entirely when there are no active campaigns.
