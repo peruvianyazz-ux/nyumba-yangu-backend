@@ -637,3 +637,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Tightened mobile card padding and vertical spacing. Desktop inventory table and its existing expansion behavior are unchanged.
 - Added `tests/ui-business-mobile-inventory.test.ts` for the collapsed default, accessible expansion, retained save action and new-SKU creation flow.
 - Validation: pending CI on this branch; no local lint, test, browser, or build result is claimed yet.
+
+## Maze Mall five-star product reviews — implementation batch (2026-12-18)
+- Added an additive D1 table for one rating/review per signed-in shopper per product listing, with a database constraint limiting ratings to integer values 1–5.
+- Added a public read endpoint and authenticated write endpoint in a dedicated Cloudflare Worker module. The API blocks vendors from reviewing their own listings; a shopper can update their existing rating rather than creating duplicate rows.
+- Added an accessible product-detail review panel with average score, five-star distribution, review list, optional written feedback, and sign-in gating. Reviews are presented as shopper feedback, not falsely marked as verified purchases.
+- Migration/API/UI regression tests added; validation pending.
