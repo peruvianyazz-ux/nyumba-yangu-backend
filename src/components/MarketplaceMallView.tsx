@@ -1264,7 +1264,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               title="Wishlist"
               className={`relative w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
                 wishlistOnly
-                  ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
+                  ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
                   : 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white hover:bg-black/10 dark:hover:bg-neutral-800'
               }`}
             >
@@ -1324,7 +1324,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       </FloatingNav>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8 space-y-8">
+      <main className="max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-12 py-4 sm:py-6 space-y-6">
         {activeStoreSlug ? (
           /* ---------------- STORE MINI-PAGE VIEW (/store/:slug) ---------------- */
           <section className="space-y-6">
@@ -1847,7 +1847,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
 
               {loading ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-3.5">
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                     <div
                       key={n}
