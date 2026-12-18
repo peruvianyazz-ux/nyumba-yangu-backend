@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, TrendingDown, TrendingUp } from 'lucide-react';
 import { evaluatePermission, type PermissionEvaluationContext } from '../../shared/orgRbac/permissions';
+import type { BusinessErpSummaryResponse } from '../../shared/types';
 import { ChartCard } from '../ui/ChartCard';
 import { EmptyState } from '../ui/EmptyState';
 import { Skeleton } from '../ui/Skeleton';
@@ -46,15 +47,99 @@ export interface FinanceInsightsScreenProps {
 }
 
 export function canViewFinanceInsights(ctx: PermissionEvaluationContext): boolean {
-  const role = String(ctx.assignments?.[0]?.role_id ?? '').toLowerCase();
+  const role = String(ctx.role || ctx.assignments?.[0]?.role_id || '').toLowerCase();
   if (role === 'cashier' || role === 'it_admin' || role === 'it_administrator') {
     return false;
   }
   const hasReports = evaluatePermission(ctx, 'reports.view').allowed;
   const hasFinance =
+    evaluatePermission(ctx, 'ledger.post').allowed ||
     evaluatePermission(ctx, 'accounting.read').allowed ||
     evaluatePermission(ctx, 'finance.read').allowed;
   return hasReports && hasFinance;
+}
+
+export function mapErpSummaryToFinanceInsights(
+  erp: BusinessErpSummaryResponse | null
+): FinanceInsightsData | null {
+  if (!erp || !erp.statements?.profit_and_loss) return null;
+  const pnl = erp.statements.profit_and_loss;
+  const taste = erp.starter_taste;
+  const totalExpenses = (pnl.total_cogs_kes || 0) + (pnl.total_operating_expenses_kes || 0);
+  const series = erp.runway_90d?.series ?? [];
+  const sampledSeries = series.filter((_, idx) => idx % Math.max(1, Math.floor(series.length / 8)) === 0).slice(0, 8);
+
+  const eclBuckets = erp.ecl_aging?.buckets ?? [];
+  const arRow: AgeingRow | null = eclBuckets.length
+    ? {
+        label: 'Receivables',
+        current: eclBuckets.find((b) => b.bucket === '0-30')?.gross_receivable_kes ?? 0,
+        days30: eclBuckets.find((b) => b.bucket === '31-60')?.gross_receivable_kes ?? 0,
+        days60: eclBuckets.find((b) => b.bucket === '61-90')?.gross_receivable_kes ?? 0,
+        days90Plus: eclBuckets.find((b) => b.bucket === '90+')?.gross_receivable_kes ?? 0,
+      }
+    : null;
+
+  return {
+    kpis: [
+      {
+        id: 'revenue',
+        label: 'Revenue',
+        amountKsh: Math.round(pnl.total_revenue_kes || 0),
+        changePct: 0,
+        sparkline: sampledSeries.length
+          ? sampledSeries.map((s) => Math.round(s.projected_cum_revenue_kes))
+          : [Math.round(taste?.rolling_7d_revenue_kes || 0), Math.round(pnl.total_revenue_kes || 0)],
+      },
+      {
+        id: 'gross_margin',
+        label: 'Gross Margin',
+        amountKsh: Math.round(pnl.gross_profit_kes || 0),
+        changePct: taste?.monthly_gross_margin_pct ?? 0,
+        sparkline: [Math.round(pnl.gross_profit_kes || 0)],
+      },
+      {
+        id: 'expenses',
+        label: 'Expenses',
+        amountKsh: Math.round(totalExpenses),
+        changePct: 0,
+        sparkline: [
+          Math.round(taste?.rolling_7d_cogs_and_expenses_kes || 0),
+          Math.round(totalExpenses),
+        ],
+      },
+      {
+        id: 'net',
+        label: 'Net Profit',
+        amountKsh: Math.round(pnl.net_profit_kes || 0),
+        changePct: 0,
+        sparkline: [Math.round(taste?.rolling_7d_net_profit_kes || 0), Math.round(pnl.net_profit_kes || 0)],
+      },
+      {
+        id: 'cash_position',
+        label: 'Cash Position',
+        amountKsh: Math.round(erp.runway_90d?.starting_cash_kes || 0),
+        changePct: 0,
+        sparkline: sampledSeries.length
+          ? sampledSeries.map((s) => Math.round(s.projected_cash_kes))
+          : [Math.round(erp.runway_90d?.starting_cash_kes || 0)],
+      },
+    ],
+    monthlyRevenueVsExpenses: [
+      {
+        label: erp.period_ym,
+        primary: Math.round(pnl.total_revenue_kes || 0),
+        secondary: Math.round(totalExpenses),
+      },
+    ],
+    cashFlowTrend: sampledSeries.map((s) => ({
+      label: s.date.slice(5),
+      value: Math.round(s.projected_cash_kes),
+    })),
+    marginByBranch: [],
+    ageing: arRow ? [arRow] : [],
+    tillVarianceAndShrinkage: [],
+  };
 }
 
 const PERIOD_OPTIONS: Array<{ id: FinanceInsightsPeriod; label: string }> = [
@@ -277,7 +362,14 @@ export function FinanceInsightsScreen({
             </table>
           }
         >
-          <BarChartSvg data={data.marginByBranch} primaryLabel="Margin" horizontal />
+          {data.marginByBranch.length > 0 ? (
+            <BarChartSvg data={data.marginByBranch} primaryLabel="Margin" horizontal />
+          ) : (
+            <EmptyState
+              icon={Info}
+              message="Branch-level margin breakdown is not available from the current ERP summary endpoint."
+            />
+          )}
         </ChartCard>
 
         {/* 3. Receivables and payables ageing */}
@@ -309,7 +401,14 @@ export function FinanceInsightsScreen({
             </table>
           }
         >
-          <StackedBarSvg rows={data.ageing} ariaLabel="Receivables and payables ageing" />
+          {data.ageing.length > 0 ? (
+            <StackedBarSvg rows={data.ageing} ariaLabel="Receivables and payables ageing" />
+          ) : (
+            <EmptyState
+              icon={Info}
+              message="No receivables or payables ageing data for this period."
+            />
+          )}
         </ChartCard>
       </div>
 
@@ -318,6 +417,12 @@ export function FinanceInsightsScreen({
         <h3 className="text-sm font-semibold text-[var(--maze-text)] mb-3">
           Till variance & shrinkage summary
         </h3>
+        {data.tillVarianceAndShrinkage.length === 0 ? (
+          <EmptyState
+            icon={Info}
+            message="Till variance and shrinkage summary is not available from the current ERP summary endpoint."
+          />
+        ) : (
         <table className="w-full text-left text-xs border-collapse">
           <thead>
             <tr className="border-b border-[var(--maze-border)] text-[var(--maze-text-muted)]">
@@ -361,6 +466,7 @@ export function FinanceInsightsScreen({
             ))}
           </tbody>
         </table>
+        )}
       </div>
     </div>
   );

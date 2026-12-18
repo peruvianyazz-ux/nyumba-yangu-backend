@@ -5,75 +5,59 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   FinanceInsightsScreen,
   canViewFinanceInsights,
+  mapErpSummaryToFinanceInsights,
   type FinanceInsightsData,
-} from '../src/components/erp/FinanceInsightsScreen';
-import type { PermissionEvaluationContext } from '../src/shared/orgRbac/permissions';
+} from '../src/components/erp/FinanceInsightsScreen.tsx';
+import {
+  CANONICAL_ROLE_PERMISSIONS,
+  type PermissionEvaluationContext,
+} from '../src/shared/orgRbac/permissions.ts';
+import type { BusinessErpSummaryResponse } from '../src/shared/types.ts';
 
-const ACCOUNTANT_CTX: PermissionEvaluationContext = {
-  uid: 'u-1',
-  business_id: 'biz-1',
-  organisation_id: 'org-1',
-  legal_entity_id: 'entity-1',
-  role: 'accountant',
-  branch_ids: ['main'],
-  assignments: [
-    {
-      id: 'a-1',
-      business_id: 'biz-1',
-      subject_uid: 'u-1',
-      subject_type: 'user',
-      staff_id: null,
-      role_id: 'accountant',
-      scope_type: 'business',
-      scope_id: 'biz-1',
-      active: true,
-      permissions: ['reports.view', 'accounting.read'],
-    },
-  ],
-};
+function makeContext(role: string): PermissionEvaluationContext {
+  const perms =
+    CANONICAL_ROLE_PERMISSIONS[role as keyof typeof CANONICAL_ROLE_PERMISSIONS] ?? [];
+  return {
+    uid: `u-${role}`,
+    business_id: 'biz-1',
+    organisation_id: '',
+    legal_entity_id: '',
+    branch_ids: ['main'],
+    role,
+    assignments: [
+      {
+        id: `a-${role}`,
+        business_id: 'biz-1',
+        subject_uid: `u-${role}`,
+        subject_type: 'user',
+        staff_id: null,
+        role_id: role,
+        scope_type: 'business',
+        scope_id: 'biz-1',
+        active: true,
+        permissions: [...perms],
+      },
+    ],
+  };
+}
 
-const CASHIER_CTX: PermissionEvaluationContext = {
-  uid: 'u-2',
-  business_id: 'biz-1',
-  organisation_id: 'org-1',
-  legal_entity_id: 'entity-1',
-  role: 'cashier',
-  branch_ids: ['main'],
-  assignments: [
-    {
-      id: 'a-2',
-      business_id: 'biz-1',
-      subject_uid: 'u-2',
-      subject_type: 'user',
-      staff_id: null,
-      role_id: 'cashier',
-      scope_type: 'business',
-      scope_id: 'biz-1',
-      active: true,
-      permissions: ['reports.view', 'accounting.read'],
-    },
-  ],
-};
-
+const OWNER_CTX = makeContext('owner');
+const ACCOUNTANT_CTX = makeContext('accountant');
+const CASHIER_CTX = makeContext('cashier');
 const IT_ADMIN_CTX: PermissionEvaluationContext = {
-  uid: 'u-3',
-  business_id: 'biz-1',
-  organisation_id: 'org-1',
-  legal_entity_id: 'entity-1',
-  role: 'it_admin',
-  branch_ids: ['main'],
+  ...makeContext('it_admin'),
   assignments: [
     {
-      id: 'a-3',
+      id: 'a-it',
       business_id: 'biz-1',
-      subject_uid: 'u-3',
+      subject_uid: 'u-it',
       subject_type: 'user',
       staff_id: null,
       role_id: 'it_admin',
       scope_type: 'business',
       scope_id: 'biz-1',
       active: true,
-      permissions: ['reports.view', 'accounting.read'],
+      permissions: ['reports.view', 'ledger.post'],
     },
   ],
 };
@@ -108,10 +92,27 @@ const SYNTHETIC_DATA: FinanceInsightsData = {
   ],
 };
 
-test('role gating allows reports.view + finance.read and blocks cashier and it_admin', () => {
+test('role gating allows owner and accountant, and blocks cashier and it_admin', () => {
+  assert.equal(canViewFinanceInsights(OWNER_CTX), true);
   assert.equal(canViewFinanceInsights(ACCOUNTANT_CTX), true);
   assert.equal(canViewFinanceInsights(CASHIER_CTX), false);
   assert.equal(canViewFinanceInsights(IT_ADMIN_CTX), false);
+
+  const cashierHtml = renderToStaticMarkup(
+    React.createElement(FinanceInsightsScreen, {
+      permissionContext: CASHIER_CTX,
+      data: SYNTHETIC_DATA,
+    })
+  );
+  assert.match(cashierHtml, /restricted to roles with reports\.view and finance permissions/);
+
+  const itAdminHtml = renderToStaticMarkup(
+    React.createElement(FinanceInsightsScreen, {
+      permissionContext: IT_ADMIN_CTX,
+      data: SYNTHETIC_DATA,
+    })
+  );
+  assert.match(itAdminHtml, /restricted to roles with reports\.view and finance permissions/);
 });
 
 test('FinanceInsightsScreen renders KPIs, charts, table fallbacks matching plotted numbers, and empty/error states', () => {
@@ -130,7 +131,7 @@ test('FinanceInsightsScreen renders KPIs, charts, table fallbacks matching plott
 
   const emptyHtml = renderToStaticMarkup(
     React.createElement(FinanceInsightsScreen, {
-      permissionContext: ACCOUNTANT_CTX,
+      permissionContext: OWNER_CTX,
       data: null,
     })
   );
@@ -138,9 +139,93 @@ test('FinanceInsightsScreen renders KPIs, charts, table fallbacks matching plott
 
   const errorHtml = renderToStaticMarkup(
     React.createElement(FinanceInsightsScreen, {
-      permissionContext: ACCOUNTANT_CTX,
+      permissionContext: OWNER_CTX,
       error: 'Failed to load reporting summary.',
     })
   );
   assert.match(errorHtml, /Failed to load reporting summary\./);
+});
+
+test('mapErpSummaryToFinanceInsights maps /api/business/erp/summary fields and leaves unsupported widgets empty', () => {
+  const erpStub = {
+    ok: true,
+    period_ym: '2026-12',
+    business_type: 'Shopping',
+    access_level: 'growth_statements',
+    coa: [],
+    balances: [],
+    starter_taste: {
+      rolling_7d_revenue_kes: 75000,
+      rolling_7d_cogs_and_expenses_kes: 40000,
+      rolling_7d_net_profit_kes: 35000,
+      rolling_7d_cash_in_kes: 70000,
+      rolling_7d_cash_out_kes: 35000,
+      rolling_7d_net_cash_flow_kes: 35000,
+      live_net_worth_kes: 500000,
+      monthly_fixed_overhead_kes: 20000,
+      monthly_gross_margin_pct: 42.5,
+      monthly_break_even_revenue_kes: 100000,
+      monthly_current_revenue_kes: 300000,
+      monthly_break_even_progress_pct: 100,
+    },
+    statements: {
+      period_ym: '2026-12',
+      profit_and_loss: {
+        revenue_lines: [],
+        cogs_lines: [],
+        expense_lines: [],
+        total_revenue_kes: 300000,
+        total_cogs_kes: 170000,
+        gross_profit_kes: 130000,
+        total_operating_expenses_kes: 50000,
+        net_profit_kes: 80000,
+      },
+      balance_sheet: {
+        asset_lines: [],
+        liability_lines: [],
+        equity_lines: [],
+        total_assets_kes: 0,
+        total_liabilities_kes: 0,
+        total_equity_kes: 0,
+      },
+      cash_flow: {
+        operating_cash_flow_kes: 0,
+        investing_cash_flow_kes: 0,
+        financing_cash_flow_kes: 0,
+        net_cash_change_kes: 0,
+        closing_cash_kes: 0,
+      },
+      trial_balance: [],
+    },
+    vertical_kpis: [],
+    ecl_aging: {
+      buckets: [
+        { bucket: '0-30', ecl_rate_pct: 1, invoice_count: 2, gross_receivable_kes: 40000, ecl_allowance_kes: 400, net_realizable_kes: 39600 },
+        { bucket: '31-60', ecl_rate_pct: 5, invoice_count: 1, gross_receivable_kes: 10000, ecl_allowance_kes: 500, net_realizable_kes: 9500 },
+      ],
+      total_gross_kes: 50000,
+      total_ecl_kes: 900,
+      total_net_kes: 49100,
+    },
+    fixed_assets: [],
+    runway_90d: {
+      starting_cash_kes: 250000,
+      avg_daily_inflow_kes: 10000,
+      avg_daily_outflow_kes: 6000,
+      runway_days: null,
+      break_even_days_to_target: null,
+      series: [
+        { day: 1, date: '2026-12-01', projected_cash_kes: 254000, projected_cum_revenue_kes: 10000, projected_cum_cost_kes: 6000 },
+      ],
+    },
+    recent_journals: [],
+  } as unknown as BusinessErpSummaryResponse;
+
+  const mapped = mapErpSummaryToFinanceInsights(erpStub);
+  assert.ok(mapped);
+  assert.equal(mapped.kpis.find((k) => k.id === 'revenue')?.amountKsh, 300000);
+  assert.equal(mapped.ageing[0]?.current, 40000);
+  assert.equal(mapped.ageing[0]?.days30, 10000);
+  assert.deepEqual(mapped.marginByBranch, []);
+  assert.deepEqual(mapped.tillVarianceAndShrinkage, []);
 });

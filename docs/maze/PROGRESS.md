@@ -586,3 +586,16 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added hand-built SVG charts (`SparklineSvg`, `BarChartSvg`, `LineChartSvg`, `StackedBarSvg`) in `src/components/charts/` using DS-1 tokens.
 - Added `FinanceInsightsScreen` in `src/components/erp/FinanceInsightsScreen.tsx` with `canViewFinanceInsights` role gating (`reports.view` + finance permission, excluding cashiers and IT administrators) and registered `finance_insights` under `Insights` in `erpNavCategories.ts`.
 - Added `tests/fin1-finance-insights.test.ts`.
+## ui/erp1b-erp-workspace-groups (2026-12-18)
+- Added `src/components/erp/erpWorkspaceGroups.ts` (`ERP_WORKSPACE_GROUPS`, 6 groups covering all 49 `ErpWorkspaceTab` ids) and `src/components/ui/SectionGroup.tsx`.
+- Updated `BusinessErpPanel.tsx` desktop workspace rail to render `ERP_WORKSPACE_GROUPS` as `SectionGroup` accordions with the active workspace group open and others collapsed.
+- Added `ERP_WORKSPACE_COMMANDS` and `searchErpWorkspaceCommands` in `src/lib/globalSearch.ts`, wired into `GlobalSearchPalette.tsx`, `App.tsx`, and `BusinessApp.tsx` so Ctrl/Cmd+K lists and opens all 49 ERP workspaces.
+- Added `tests/erp-workspace-inventory.test.ts` verifying 49/49 workspace ids before and after, exact 1-to-1 group coverage, Ctrl/Cmd+K entries, and `SectionGroup` accordion rendering.
+## ui/fin1b-wire-finance-insights (2026-12-18)
+- Copied `src/components/charts/*`, `src/components/erp/FinanceInsightsScreen.tsx`, `src/components/ui/{ChartCard,EmptyState,Skeleton}.tsx` from `ui/fin1-finance-insights`.
+- Wired `finance_insights` tab into `BusinessErpPanel.tsx` using `erpPermissionContext` (`ROLE_TEMPLATES` + `evaluatePermission`), hiding the tab when `canViewFinanceInsights` is false (`cashier`, `it_admin`) and feeding widgets from `/api/business/erp/summary` (`statements`, `starter_taste`, `runway_90d`, `ecl_aging`) with labelled empty states for unsupported widgets (`marginByBranch`, `tillVarianceAndShrinkage`).
+- Updated `tests/fin1-finance-insights.test.ts` to test `owner`, `accountant`, `cashier`, and `it_admin` role gating and `mapErpSummaryToFinanceInsights`.
+## ui/10b-replace-slang-in-ui (2026-12-18)
+- Added `vocab.*` English/Swahili keys to `src/lib/i18n.ts`.
+- Replaced all user-visible `Deni`, `Marikiti`, `Gikomba`, and `Sokoni` strings across `CustomerLedgerConsole.tsx`, `FoodCafeConsole.tsx`, `VerticalIntakeWorkspace.tsx`, `BusinessApp.tsx`, `BusinessErpPanel.tsx`, `erpExports.ts`, `appDocumentation.ts`, `statementsAndRatios.ts`, `businessVerticals.ts`, `kenyaCatalog500k.ts`, `pitchSeedData.ts`, `syncCore.ts`, and `calendarCore.test.ts` while leaving stored data/identifiers/place names and `worker/` untouched.
+- Added `tests/ui10b-slang-guard.test.ts`.

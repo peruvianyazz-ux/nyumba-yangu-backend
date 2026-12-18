@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionButton } from './ui/ActionButton';
 import { ERP_NAV_CATEGORIES } from './erp/erpNavCategories';
+import { t } from '../lib/i18n';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -401,7 +402,7 @@ interface BusinessAppProps {
   onOpenChat: (target?: { uid: string; username: string; topic?: string }) => void;
   onOpenAccount: (tab?: 'account' | 'help' | 'admin') => void;
   onOpenGlobalSearch?: () => void;
-  requestedSearchTab?: { tab: MazeBusinessTab; nonce: number } | null;
+  requestedSearchTab?: { tab: MazeBusinessTab; erpTab?: string; nonce: number } | null;
   onBusinessSearchTabHandled?: (nonce: number) => void;
   onBusinessSearchAccessChange?: (access: 'business' | 'business-finance' | 'business-cashier') => void;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
@@ -1072,6 +1073,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       requestedSearchTab.tab === 'summary';
     if (allowedForCashier && allowedForFinance) {
       selectTab(requestedSearchTab.tab);
+      if (requestedSearchTab.tab === 'erp' && requestedSearchTab.erpTab) {
+        const targetErpTab = requestedSearchTab.erpTab as VerticalErpModuleId;
+        setVerticalDeskLink((prev) => ({
+          erpTab: targetErpTab,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
     }
     onBusinessSearchTabHandled?.(requestedSearchTab.nonce);
   }, [
@@ -8301,7 +8309,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </p>
                       <p className="text-[11px] opacity-90">
                         {effectiveEntitlements.downgrade_stage === 'downgraded'
-                          ? `Existing SKUs remain sellable & editable and customer Deni repayments remain open. Adding new SKUs past ${effectiveEntitlements.max_skus ?? 120}, extra staff tills, new credit, KRA eTIMS, and Shop Daraja STK Push are paused.${
+                          ? `${t('vocab.downgradedDebtNote')} Adding new SKUs past ${effectiveEntitlements.max_skus ?? 120}, extra staff tills, new credit, KRA eTIMS, and Shop Daraja STK Push are paused.${
                               isStoreApp
                                 ? ' Manage your subscription in your Maze® Web account.'
                                 : ''
@@ -14598,7 +14606,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             <div className="space-y-2.5 text-xs">
                               {effectiveEntitlements.feature_gates?.credit_ledger_mode === 'read_only' && (
                                 <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-950">
-                                  Credit / Deni ledger is in read-only mode on the Free tier. You can still collect repayments on existing debts under Credit Accounts; new unpaid credit sales require Starter plan or higher{isStoreApp ? ' (managed via your Maze® Web account)' : ''}.
+                                  {t('vocab.debtLedgerReadOnly')}{isStoreApp ? ' (managed via your Maze® Web account)' : ''}.
                                 </div>
                               )}
                               {savedCreditCustomers.length > 0 && (

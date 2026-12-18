@@ -1,4 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { SectionGroup } from './ui/SectionGroup';
+import {
+  ERP_WORKSPACE_GROUPS,
+  findGroupForWorkspace,
+  type ErpWorkspaceGroupId,
+} from './erp/erpWorkspaceGroups';
+import {
+  FinanceInsightsScreen,
+  canViewFinanceInsights,
+  mapErpSummaryToFinanceInsights,
+} from './erp/FinanceInsightsScreen';
+import {
+  CANONICAL_ROLE_PERMISSIONS,
+  type PermissionEvaluationContext,
+} from '../shared/orgRbac/permissions';
+import { t } from '../lib/i18n';
 import {
   Building2,
   Camera,
@@ -174,8 +190,9 @@ interface BusinessErpPanelProps {
 }
 
 type StatementTab = 'pnl' | 'balance_sheet' | 'cash_flow' | 'trial_balance';
-type ErpWorkspaceTab =
+export type ErpWorkspaceTab =
   | 'statements'
+  | 'finance_insights'
   | 'close'
   | 'receivables'
   | 'crm_sales'
@@ -247,7 +264,7 @@ const ERP_CATEGORIES: ReadonlyArray<{ id: ErpCategoryId; label: string }> = [
   { id: 'planning', label: 'Budgets & FX' },
 ];
 
-const WORKSPACE_TABS: ReadonlyArray<{
+export const WORKSPACE_TABS: ReadonlyArray<{
   id: ErpWorkspaceTab;
   label: string;
   shortLabel: string;
@@ -260,6 +277,13 @@ const WORKSPACE_TABS: ReadonlyArray<{
     shortLabel: 'Statements',
     category: 'overview',
     description: 'Financial statements, KPIs, tax jar & custom widgets',
+  },
+  {
+    id: 'finance_insights',
+    label: 'Finance insights',
+    shortLabel: 'Finance insights',
+    category: 'overview',
+    description: 'Read-only KPIs, cash flow, margins, ageing & till variance',
   },
   {
     id: 'reporting_ratios',
@@ -280,7 +304,7 @@ const WORKSPACE_TABS: ReadonlyArray<{
     label: 'Customer Ledger (AR)',
     shortLabel: 'Receivables',
     category: 'ledgers',
-    description: 'Customer invoices, credit balances & Deni collections',
+    description: t('vocab.debtCollectionsDesc'),
   },
   {
     id: 'crm_sales',
@@ -611,7 +635,7 @@ const ERP_WIDGET_CATALOG: ReadonlyArray<{
   { id: 'statements', label: 'Financial Statements', description: 'P&L, Balance Sheet, Cash Flow & Trial Balance', tier: 'growth' },
   { id: 'mpesa_recon', label: 'M-Pesa CSV Reconciler', description: 'Compare Till/Paybill CSV against POS sales', tier: 'growth' },
   { id: 'cash_runway', label: '90-Day Cash Runway', description: 'Cash forecast, sensitivity slider & loan dossier', tier: 'enterprise' },
-  { id: 'ecl_aging', label: 'Deni ECL Aging', description: 'Customer credit loss buckets & net receivables', tier: 'enterprise' },
+  { id: 'ecl_aging', label: t('vocab.receivablesEclAging'), description: 'Customer credit loss buckets & net receivables', tier: 'enterprise' },
   { id: 'fixed_assets', label: 'Fixed Asset Register', description: 'Equipment cost, depreciation & book value', tier: 'enterprise' },
   { id: 'coa', label: 'Chart of Accounts', description: 'Ledger accounts, hierarchy & system roles', tier: 'starter' },
   { id: 'storefront_roi', label: 'Mall Storefront & Affiliate ROI', description: 'Store link, local delivery & promo attribution', tier: 'starter' },
@@ -955,9 +979,50 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     }
   }, [requestedVerticalLink]);
 
+  const erpPermissionContext = useMemo<PermissionEvaluationContext>(() => {
+    const normalizedRole = String(actorRole || 'owner').toLowerCase();
+    const templatePerms =
+      CANONICAL_ROLE_PERMISSIONS[normalizedRole as keyof typeof CANONICAL_ROLE_PERMISSIONS] ?? [];
+    return {
+      uid: businessUid,
+      business_id: businessUid,
+      organisation_id: '',
+      legal_entity_id: '',
+      branch_ids: [],
+      role: normalizedRole,
+      assignments: [
+        {
+          id: `erp-${normalizedRole}`,
+          business_id: businessUid,
+          subject_uid: businessUid,
+          subject_type: 'user',
+          staff_id: null,
+          role_id: normalizedRole,
+          scope_type: 'business',
+          scope_id: businessUid,
+          active: true,
+          permissions: [...templatePerms],
+        },
+      ],
+    };
+  }, [actorRole, businessUid]);
+
+  const canSeeFinanceInsights = useMemo(
+    () => canViewFinanceInsights(erpPermissionContext),
+    [erpPermissionContext]
+  );
+
+  const visibleWorkspaceTabs = useMemo(
+    () =>
+      WORKSPACE_TABS.filter((t) =>
+        t.id === 'finance_insights' ? canSeeFinanceInsights : true
+      ),
+    [canSeeFinanceInsights]
+  );
+
   const activeModuleMeta = useMemo(
-    () => WORKSPACE_TABS.find((t) => t.id === workspaceTab) || WORKSPACE_TABS[0],
-    [workspaceTab]
+    () => visibleWorkspaceTabs.find((t) => t.id === workspaceTab) || visibleWorkspaceTabs[0],
+    [visibleWorkspaceTabs, workspaceTab]
   );
   const [activeCategory, setActiveCategory] = useState<ErpCategoryId>(
     () => activeModuleMeta.category
@@ -966,6 +1031,14 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
   useEffect(() => {
     setActiveCategory(activeModuleMeta.category);
   }, [activeModuleMeta.category]);
+
+  const [openWorkspaceGroupId, setOpenWorkspaceGroupId] = useState<ErpWorkspaceGroupId | null>(
+    () => findGroupForWorkspace(workspaceTab)
+  );
+
+  useEffect(() => {
+    setOpenWorkspaceGroupId(findGroupForWorkspace(workspaceTab));
+  }, [workspaceTab]);
 
   const selectWorkspaceModule = useCallback(
     (nextTab: ErpWorkspaceTab, categoryOverride?: ErpCategoryId) => {
@@ -1397,7 +1470,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
       },
       {
         figure_key: `erp_ecl_aging_net_${periodYm}`,
-        figure_label: 'Deni Net Realizable Receivables (ECL Aging)',
+        figure_label: t('vocab.receivablesNetRealizable'),
         domain: 'risk',
         branch_id: '__consolidated__',
         point_value_text: fmtMoneyCur(erp.ecl_aging.total_net_kes, currency),
@@ -1411,7 +1484,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         training_window_start: winStart,
         training_window_end: calcDate,
         validation_metrics: { bucket_count: erp.ecl_aging.buckets.length },
-        known_limitations: ['Provision matrix uses ageing bucket rates applied to open Deni invoices.'],
+        known_limitations: [t('vocab.receivablesProvisionNote')],
         inputs: erp.ecl_aging.buckets.map((b) => ({
           name: `${b.bucket}d (${b.ecl_rate_pct}%)`,
           value_text: `Gross ${fmtMoneyCur(b.gross_receivable_kes, currency)} · ECL ${fmtMoneyCur(b.ecl_allowance_kes, currency)}`,
@@ -1466,7 +1539,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     typeof window !== 'undefined' ? `${window.location.origin}/store/${storeSlug}` : `/store/${storeSlug}`;
 
   const categoryModules = useMemo(() => {
-    const filtered = WORKSPACE_TABS.filter((t) => t.category === activeCategory);
+    const filtered = visibleWorkspaceTabs.filter((t) => t.category === activeCategory);
     const preferred = verticalBlueprint.primaryErpTab;
     return [...filtered].sort((a, b) => (a.id === preferred ? -1 : b.id === preferred ? 1 : 0));
   }, [activeCategory, verticalBlueprint.primaryErpTab]);
@@ -1497,8 +1570,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
 
   const filteredDrawerModules = useMemo(() => {
     const q = moduleFilterQuery.trim().toLowerCase();
-    if (!q) return WORKSPACE_TABS;
-    return WORKSPACE_TABS.filter(
+    if (!q) return visibleWorkspaceTabs;
+    return visibleWorkspaceTabs.filter(
       (m) =>
         m.label.toLowerCase().includes(q) ||
         m.description.toLowerCase().includes(q) ||
@@ -1728,13 +1801,19 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             );
           })()}
 
-          {ERP_CATEGORIES.map((cat) => {
-            const mods = WORKSPACE_TABS.filter((t) => t.category === cat.id);
+          {ERP_WORKSPACE_GROUPS.map((group) => {
+            const mods = group.workspaces
+              .map((id) => visibleWorkspaceTabs.find((t) => t.id === id))
+              .filter((t): t is (typeof WORKSPACE_TABS)[number] => Boolean(t));
             return (
-              <div key={cat.id} className="space-y-1">
-                <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                  {cat.label}
-                </p>
+              <SectionGroup
+                key={group.id}
+                id={`erp-group-${group.id}`}
+                title={group.label}
+                count={mods.length}
+                open={openWorkspaceGroupId === group.id}
+                onOpenChange={(next) => setOpenWorkspaceGroupId(next ? group.id : null)}
+              >
                 <div className="space-y-0.5">
                   {mods.map((mod) => {
                     const active = workspaceTab === mod.id;
@@ -1742,7 +1821,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                       <button
                         key={mod.id}
                         type="button"
-                        onClick={() => selectWorkspaceModule(mod.id, cat.id)}
+                        onClick={() => selectWorkspaceModule(mod.id, mod.category)}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[7px] text-xs font-semibold text-left transition-colors ${
                           active
                             ? 'bg-[#ECFDF5] text-[#0F5132] font-bold'
@@ -1757,12 +1836,21 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     );
                   })}
                 </div>
-              </div>
+              </SectionGroup>
             );
           })}
         </aside>
 
         <div id="erp-workspace-stage" className="min-w-0 space-y-4 sm:space-y-5">
+      {workspaceTab === 'finance_insights' && (
+        <FinanceInsightsScreen
+          permissionContext={erpPermissionContext}
+          data={mapErpSummaryToFinanceInsights(erp)}
+          loading={loading}
+          error={error || null}
+          onRetry={() => void loadErp(true)}
+        />
+      )}
       {workspaceTab === 'close' && (
         <AccountingCloseConsole
           sessionToken={sessionToken}
@@ -2404,8 +2492,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     Unlock Live IFRS Double-Entry Accounting &amp; Cash Flow
                   </h3>
                   <p className="text-sm text-slate-600 max-w-2xl">
-                    Every POS sale, restock, Deni repayment, and KRA eTIMS credit note is already
-                    posting automatically to your ledger. Upgrade to Starter for 7-day rolling P&amp;L
+                    {t('vocab.erpUnlockSubtext')} Upgrade to Starter for 7-day rolling P&amp;L
                     and break-even tracking, or Growth/Business for full statutory statements, M-Pesa
                     CSV auto-reconciliation, and Bank Loan Dossiers.
                   </p>
@@ -3201,7 +3288,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-bold text-slate-900">
-                        Deni Expected Credit Loss (ECL Aging)
+                        {t('vocab.receivablesEclTitle')}
                       </h3>
                       <AboutNumberTrigger
                         compact

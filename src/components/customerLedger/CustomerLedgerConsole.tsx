@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { t } from '../../lib/i18n';
 import {
   Check,
   CheckCircle2,
@@ -212,7 +213,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
     return filtered.length > 0
       ? filtered
       : ([
-          { account_code: '1100', name: 'Accounts Receivable (Deni)' },
+          { account_code: '1100', name: t('vocab.accountsReceivable') },
           { account_code: '1120', name: 'Trade Debtors Control' },
         ] as Array<{ account_code: string; name: string }>);
   }, [coa]);

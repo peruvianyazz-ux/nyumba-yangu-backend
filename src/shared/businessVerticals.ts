@@ -538,7 +538,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
     ],
     quickActions: [
       { id: 'gro_add', label: 'Publish Fresh Produce', subtitle: 'Eggs, greens, fruits & cereals', kind: 'quick_sku', accent: 'primary', prefill: { category: 'Groceries', unit: 'kg' } },
-      { id: 'gro_crate', label: 'Log Farm / Marikiti Intake', subtitle: 'Record crates & sacks', kind: 'quick_expense', accent: 'amber', prefill: { category: 'Groceries', unit: 'crate', expense_mode: 'resale_stock' } },
+      { id: 'gro_crate', label: 'Log Farm / Wholesale Market Intake', subtitle: 'Record crates & sacks', kind: 'quick_expense', accent: 'amber', prefill: { category: 'Groceries', unit: 'crate', expense_mode: 'resale_stock' } },
       { id: 'gro_pos', label: 'Stall Quick Checkout', subtitle: 'Sell by tray, bunch or kg', kind: 'pos_checkout', accent: 'slate' },
     ],
     theme: {
@@ -580,7 +580,7 @@ export const BUSINESS_VERTICALS: readonly BusinessVerticalConfig[] = [
         'Tap fast-moving produce trays, bunches, or kg bags to ring up M-Pesa & Cash customers.',
       restockHeading: 'Market Crate, Sack & Farm Arrival Log',
       restockSubheading:
-        'Record Marikiti/Wakulima crate arrivals, farm deliveries, and daily stall adjustments.',
+        'Record Wholesale Market/Wakulima crate arrivals, farm deliveries, and daily stall adjustments.',
       purchaseSupplierLabel: 'Farm / Wholesale Market',
       purchaseItemLabel: 'Produce Crate / Cereal Sack',
       purchaseDefaultAddToSkus: true,
