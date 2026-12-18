@@ -691,3 +691,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall Explore entry-point refinement — batch 10 (2026-12-18)
 - The existing Market Prices shortcut now opens Maze Mall directly on Explore, rather than opening a separate top-level page. The existing standalone route remains available for backward compatibility.
+
+## UI Mall image fidelity — batch 11 (2026-12-18)
+- Product photography now uses the repository's crisp image utility, asynchronous decode, lazy loading and `no-referrer` policy. This improves rendering quality where source assets support it without claiming to upscale low-resolution source images.
