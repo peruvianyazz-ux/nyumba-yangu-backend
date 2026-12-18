@@ -5,11 +5,11 @@ import {
   CreditCard,
   Edit3,
   Plus,
-  Search,
   Share2,
   Trash2,
   X,
 } from 'lucide-react';
+import { SearchWidget } from './ui/SearchWidget.tsx';
 import {
   formatDisplayDate,
   formatMoney,
@@ -595,25 +595,16 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             ))}
           </div>
 
-          <div className="relative sm:w-72">
-            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter purchases or subscriptions..."
-              className="w-full min-h-[40px] rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] pl-9 pr-8 py-1.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#0F5132] focus:outline-none"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
+          <SearchWidget
+            variant="storefront"
+            mode="inline"
+            value={search}
+            onChange={setSearch}
+            placeholder="Filter purchases or subscriptions..."
+            label="Filter purchases"
+            ariaLabel="Filter purchases or subscriptions"
+            className="w-full sm:w-auto sm:min-w-[260px]"
+          />
         </div>
 
       {/* Subscriptions Section */}

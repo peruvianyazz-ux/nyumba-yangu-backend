@@ -11,7 +11,6 @@ import {
   LogOut,
   Paperclip,
   RefreshCw,
-  Search,
   Shield,
   Trash2,
   Upload,
@@ -19,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { SearchWidget } from './ui/SearchWidget.tsx';
 import { UiPreferencesPanel } from './UiPreferencesPanel.tsx';
 import {
   compressImageToWebpMax2Mb,
@@ -1277,26 +1277,19 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
               {/* Search & Section Filter */}
               <div className="space-y-2.5">
-                <div className="relative flex items-center">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={helpQuery}
-                    onChange={(e) => setHelpQuery(e.target.value)}
-                    placeholder="Search setup, GPS permissions, eTIMS, POS, or any business type..."
-                    aria-label="Search User Documentation"
-                    className="w-full min-h-[40px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] pl-9 pr-14 py-2 text-xs text-[#141414] dark:text-white placeholder:text-[#7A7A7E] focus:outline-none focus:border-[#141414] dark:focus:border-white"
-                  />
-                  {helpQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setHelpQuery('')}
-                      className="absolute right-2.5 text-[11px] font-semibold text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
+                <SearchWidget
+                  variant="storefront"
+                  mode="inline"
+                  prioritizeCtrlK
+                  shortcutPriority={30}
+                  value={helpQuery}
+                  onChange={setHelpQuery}
+                  placeholder="Search setup, GPS permissions, eTIMS, POS, or any business type..."
+                  label="Search documentation"
+                  ariaLabel="Search User Documentation"
+                  clearButtonLabel="Clear"
+                  className="w-full"
+                />
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap items-stretch gap-1.5">
                   {(

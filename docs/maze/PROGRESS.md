@@ -548,3 +548,22 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
   - Applied `FloatingNav` to the consumer app top navigation (`src/App.tsx`) and ERP shell top navigation (`src/components/BusinessApp.tsx`) while preserving every navigation item, keyboard focus order, and `aria-label`, and updating inactive/subtitle/accent text tokens so WCAG contrast is `>= 4.5:1` in both light and dark themes over both light (`#FFFFFF`) and dark (`#000000`) backgrounds.
   - Added `src/components/ui/GlassFloatingNav.test.ts` verifying layering/sentinel/spacer/reduced-transparency CSS rules, WCAG `>= 4.5:1` contrast ratios across themes and backdrops, and preserved consumer/ERP nav items.
 - Notes: Workspace has no `.git` directory so branch `ui/02-glass-floating-nav` could not be created locally; `grep -c '"packageManager"' package.json` prints `0` in this container.
+
+## UI-03 — Per-Screen SearchWidget & Top-10 Search Migrations (2026-12-17)
+- Task: `ui/03-search-widget` (reused existing `Ctrl/Cmd+K` global command palette in `src/lib/globalSearch.ts` / `src/components/GlobalSearchPalette.tsx`; added reusable per-screen `SearchWidget` and migrated 10 high-visibility search bars without deleting any underlying search state or filters).
+- Done:
+  - Created `src/lib/searchWidget.ts` (scoped active-widget registry, modal layer isolation so `Ctrl+F` only calls `preventDefault()` while a visible `SearchWidget` is in scope and preserves native browser find elsewhere, pointer-fine hint helper, and focus restoration target resolver).
+  - Created `src/components/ui/SearchWidget.tsx` (compact icon/pill trigger expanding inline or into a viewport-clamped popover on click, `Ctrl+F`, or `Ctrl/Cmd+K`; `Esc` closes and returns focus without clearing existing filters; PC-only `"Ctrl+F"` `<kbd>` hidden on touch via `@media (hover: hover) and (pointer: fine)`; `storefront` & `merchant` DESIGN.md tokens with `1.5px` stroke icons and zero purple/gradients).
+  - Migrated 10 visible search bars while keeping existing state, debounces, and pagination intact:
+    1. `BusinessApp.tsx` (`skuFilter` — ERP inventory/SKU list)
+    2. `RiskEngineConsole.tsx` (`custQuery` — Customers ECL table)
+    3. `BusinessApp.tsx` (`marketSearch` — Wholesale suppliers & depots)
+    4. `AdminFullConsole.tsx` (`payQuery` — Subscription invoices & payments)
+    5. `MarketplaceMallView.tsx` (`query` — Maze Mall desktop + mobile header search)
+    6. `MarketPricesView.tsx` (`vendorSearch` — Market Prices live shelf/duka search desktop + mobile)
+    7. `PurchasesView.tsx` (`search` — Purchases & subscriptions filter; POS/restock orders list has no search input)
+    8. `AdminFullConsole.tsx` (`accountsQuery` — Accounts & staff directory; `BranchStaffRoleManager` has no search input)
+    9. `BusinessErpPanel.tsx` (`moduleFilterQuery` — ERP modules & reports drawer; `ReportingPolicyRatiosConsole` has no search input)
+    10. `AccountAndHelpModal.tsx` (`helpQuery` — User Documentation help search)
+  - Added `src/components/ui/SearchWidget.test.ts` (6 tests passing) covering `Ctrl/Cmd+F`/`K` detection, unmigrated-screen native find preservation, modal isolation, focus return, PC-only hint CSS, and all 10 migrations.
+- Notes: Workspace has no `.git` directory so branch `ui/03-search-widget` could not be created locally; `tsconfig.json` and `tests/helpers/sqliteMigrations.ts` / worker modules are absent in this container (`npm run lint` exits 1 printing `tsc` help, while `npx tsc --noEmit` with explicit compiler flags + `--types node,vite/client` across all 11 touched/created files passes with 0 errors; `grep -c '"packageManager"' package.json` prints `0`). Browser widths (`320`, `375`, `768`, `1280` px) were not run interactively because no headless Chromium binary is installed in the container.

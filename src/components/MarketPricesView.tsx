@@ -32,6 +32,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { SearchWidget } from './ui/SearchWidget.tsx';
 import {
   canShopperSeeFullPrice,
   formatDisplayDate,
@@ -1692,25 +1693,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </select>
               </div>
 
-              <div className="relative flex-1 min-w-0">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
+              <div className="flex-1 min-w-0">
+                <SearchWidget
+                  variant="storefront"
+                  mode="inline"
                   value={vendorSearch}
-                  onChange={(e) => setVendorSearch(e.target.value)}
+                  onChange={setVendorSearch}
                   placeholder="Search live shelf prices, brands, promos, or dukas..."
-                  className="w-full h-10 rounded-lg bg-white text-gray-900 placeholder:text-gray-400 pl-9 pr-9 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-white/60"
+                  label="Search shelf prices"
+                  ariaLabel="Search live shelf prices, brands, promos, or dukas"
+                  clearButtonLabel="Clear vendor search"
+                  className="w-full"
+                  triggerClassName="!bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
+                  expandedClassName="!bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
                 />
-                {vendorSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setVendorSearch('')}
-                    aria-label="Clear vendor search"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-700"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
               </div>
 
               <button
@@ -1735,26 +1731,19 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
             {/* Mobile (<768px): Stacked Search Input + Horizontal-Scrolling Location/Filter Pills */}
             <div className="md:hidden space-y-2">
-              <div className="relative w-full">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={vendorSearch}
-                  onChange={(e) => setVendorSearch(e.target.value)}
-                  placeholder="Search products, stores, or towns..."
-                  className="w-full h-10 rounded-lg bg-white text-gray-900 placeholder:text-gray-400 pl-9 pr-9 text-sm font-medium focus:outline-none"
-                />
-                {vendorSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setVendorSearch('')}
-                    aria-label="Clear vendor search"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-gray-400 hover:text-gray-700"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+              <SearchWidget
+                variant="storefront"
+                mode="inline"
+                value={vendorSearch}
+                onChange={setVendorSearch}
+                placeholder="Search products, stores, or towns..."
+                label="Search products, stores, or towns"
+                ariaLabel="Search products, stores, or towns"
+                clearButtonLabel="Clear vendor search"
+                className="w-full"
+                triggerClassName="w-full justify-start !bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
+                expandedClassName="!bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
+              />
 
               <div className="flex overflow-x-auto whitespace-nowrap gap-1.5 pb-0.5 no-scrollbar items-center">
                 <button

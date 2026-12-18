@@ -12,7 +12,6 @@ import {
   Lock,
   Plus,
   RefreshCw,
-  Search,
   SlidersHorizontal,
   Store,
   Trash2,
@@ -21,6 +20,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { scrollToTarget } from '../lib/scrollToTarget.ts';
+import { SearchWidget } from './ui/SearchWidget.tsx';
 import { ChartOfAccountsPanel } from './accounting/ChartOfAccountsPanel.tsx';
 import { AccountingCloseConsole } from './accountingClose/AccountingCloseConsole.tsx';
 import { BankReconciliationConsole } from './bankReconciliation/BankReconciliationConsole.tsx';
@@ -3583,25 +3583,18 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             </div>
 
             <div className="p-3.5 border-b border-[#E2E8F0] space-y-2.5 bg-[#F5F5F4]">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={moduleFilterQuery}
-                  onChange={(e) => setModuleFilterQuery(e.target.value)}
-                  placeholder="Filter modules (e.g. VAT, Payroll, Stock)..."
-                  className="w-full pl-8 pr-8 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-xs text-[#0F172A] focus:outline-none focus:border-[#0F5132]"
-                />
-                {moduleFilterQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setModuleFilterQuery('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A]"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+              <SearchWidget
+                variant="merchant"
+                mode="inline"
+                prioritizeCtrlK
+                shortcutPriority={30}
+                value={moduleFilterQuery}
+                onChange={setModuleFilterQuery}
+                placeholder="Filter modules (e.g. VAT, Payroll, Stock)..."
+                label="Filter modules"
+                ariaLabel="Filter ERP modules and reports"
+                className="w-full"
+              />
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(ERP_ROLE_PRESETS).map(([key, preset]) => {
                   const active = roleView === key;

@@ -1,7 +1,7 @@
 import type { PostingJournalInput } from '../accounting/posting.ts';
 import { buildBalancedJournalEntry } from '../erpAccounting.ts';
 import { MAX_VARIANTS_PER_SKU } from '../inventory/itemModel.ts';
-import type { JournalEntryRecord } from '../types.ts';
+import type { JournalEntryRecord, JournalLineInput } from '../types.ts';
 import type {
   ApparelSellThroughReport,
   ExtendedVariantStockRow,
@@ -579,7 +579,7 @@ export function buildCustomOrderCompletionJournal(opts: {
   if (totalMinor <= 0) {
     throw new ApparelFashionDomainError('INVALID_ORDER_TOTAL', 'Custom order total must be positive.');
   }
-  const lines = [];
+  const lines: JournalLineInput[] = [];
   if (depositMinor > 0) {
     lines.push({
       account_code: '2320',

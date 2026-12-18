@@ -24,6 +24,7 @@ import {
   upsertRiskRule,
 } from '../../lib/riskApi.ts';
 import { RiskWorkerClient } from '../../risk/client.ts';
+import { SearchWidget } from '../ui/SearchWidget.tsx';
 import {
   AboutNumberTrigger,
   AboutThisNumberDrawer,
@@ -956,12 +957,15 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                       {result.ecl.estimate_disclaimer}
                     </p>
                   </div>
-                  <input
-                    type="search"
+                  <SearchWidget
+                    variant="merchant"
+                    mode="inline"
                     value={custQuery}
-                    onChange={(e) => setCustQuery(e.target.value)}
+                    onChange={setCustQuery}
                     placeholder="Filter customer or tier..."
-                    className="px-3 py-1.5 rounded-[7px] border border-[#E2E8F0] bg-[#F8FAFC] text-xs min-w-[200px]"
+                    label="Filter customer"
+                    ariaLabel="Filter customer or tier"
+                    className="w-full sm:w-auto sm:min-w-[220px]"
                   />
                 </div>
                 {filteredCustomers.length === 0 ? (

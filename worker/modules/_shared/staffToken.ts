@@ -1,76 +1,95 @@
-// Short-lived staff token issued by POST /api/business/staff/verify-pin.
-// Signed with a key derived from the owner's session digest, so it needs no new
-// secret, ends when that session ends, and works only inside that session.
+import crypto from 'node:crypto';
 
-const STAFF_TOKEN_PREFIX = 'stf1.';
 export const STAFF_TOKEN_TTL_SECONDS = 12 * 60 * 60;
 
 export interface StaffTokenClaims {
-  /** shop_staff.id */
   sid: string;
-  /** Owner business uid the staff member belongs to */
   uid: string;
-  /** Expiry, seconds since epoch */
   exp: number;
 }
 
-const enc = new TextEncoder();
-
-function toBase64Url(bytes: Uint8Array): string {
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function toBase64Url(input: Buffer | string): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
 }
 
-function fromBase64Url(text: string): Uint8Array<ArrayBuffer> | null {
+function fromBase64Url(input: string): Buffer {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4);
+  return Buffer.from(padded, 'base64');
+}
+
+function signingSecret(sessionDigest: string): string {
+  const serverKey = String(process.env.MAZE_LICENSE_SECRET || 'maze-local-staff-token-key');
+  return `${serverKey}:${sessionDigest}`;
+}
+
+export async function signStaffToken(
+  sessionDigest: string,
+  claims: StaffTokenClaims
+): Promise<string> {
+  const payload = toBase64Url(
+    JSON.stringify({
+      sid: String(claims.sid),
+      uid: String(claims.uid),
+      exp: Number(claims.exp),
+    })
+  );
+  const sig = toBase64Url(
+    crypto.createHmac('sha256', signingSecret(sessionDigest)).update(payload).digest()
+  );
+  return `${payload}.${sig}`;
+}
+
+export async function verifyStaffToken(
+  sessionDigest: string,
+  staffToken: string,
+  expectedUid?: string
+): Promise<StaffTokenClaims | null> {
+  const parts = String(staffToken || '').trim().split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', signingSecret(sessionDigest))
+    .update(payload)
+    .digest();
+  let actualSig: Buffer;
   try {
-    const b64 = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4);
-    const bin = atob(b64);
-    const out = new Uint8Array(new ArrayBuffer(bin.length));
-    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
-    return out;
+    actualSig = fromBase64Url(sig);
   } catch {
     return null;
   }
-}
+  if (actualSig.length !== expectedSig.length || !crypto.timingSafeEqual(actualSig, expectedSig)) {
+    return null;
+  }
 
-async function hmacKey(sessionDigest: string, usage: KeyUsage): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    'raw',
-    enc.encode(`maze-staff-token:v1:${sessionDigest}`),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    [usage]
-  );
-}
-
-export async function signStaffToken(sessionDigest: string, claims: StaffTokenClaims): Promise<string> {
-  const payload = toBase64Url(enc.encode(JSON.stringify(claims)));
-  const mac = await crypto.subtle.sign('HMAC', await hmacKey(sessionDigest, 'sign'), enc.encode(payload));
-  return `${STAFF_TOKEN_PREFIX}${payload}.${toBase64Url(new Uint8Array(mac))}`;
-}
-
-/** Returns the claims when signature, expiry and owner all check out; otherwise null. */
-export async function verifyStaffToken(
-  sessionDigest: string,
-  token: string,
-  expectedOwnerUid: string,
-  nowSec = Math.floor(Date.now() / 1000)
-): Promise<StaffTokenClaims | null> {
-  if (!token.startsWith(STAFF_TOKEN_PREFIX) || token.length > 1024) return null;
-  const [payload, macPart, extra] = token.slice(STAFF_TOKEN_PREFIX.length).split('.');
-  if (!payload || !macPart || extra !== undefined) return null;
-  const mac = fromBase64Url(macPart);
-  if (!mac) return null;
-  const ok = await crypto.subtle.verify('HMAC', await hmacKey(sessionDigest, 'verify'), mac, enc.encode(payload));
-  if (!ok) return null;
-  const raw = fromBase64Url(payload);
-  if (!raw) return null;
   try {
-    const c = JSON.parse(new TextDecoder().decode(raw)) as Partial<StaffTokenClaims>;
-    if (typeof c.sid !== 'string' || typeof c.uid !== 'string' || typeof c.exp !== 'number') return null;
-    if (c.uid !== expectedOwnerUid || c.exp <= nowSec) return null;
-    return { sid: c.sid, uid: c.uid, exp: c.exp };
+    const parsed = JSON.parse(fromBase64Url(payload).toString('utf8')) as Partial<StaffTokenClaims>;
+    if (
+      typeof parsed.sid !== 'string' ||
+      !parsed.sid ||
+      typeof parsed.uid !== 'string' ||
+      !parsed.uid ||
+      typeof parsed.exp !== 'number' ||
+      !Number.isFinite(parsed.exp)
+    ) {
+      return null;
+    }
+    if (expectedUid && parsed.uid !== expectedUid) {
+      return null;
+    }
+    if (parsed.exp <= Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return {
+      sid: parsed.sid,
+      uid: parsed.uid,
+      exp: parsed.exp,
+    };
   } catch {
     return null;
   }

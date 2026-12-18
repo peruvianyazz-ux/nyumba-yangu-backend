@@ -1167,7 +1167,7 @@ app.post(
   '/api/consumer/basket-optimize',
   wrap(async (req, res) => {
     const store = getStore();
-    let user = null;
+    let user: StoredUserRecord | null = null;
     try {
       const auth = await requireSession(req);
       user = auth.user;

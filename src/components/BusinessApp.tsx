@@ -64,6 +64,7 @@ import {
   X,
   CalendarDays,
 } from 'lucide-react';
+import { SearchWidget } from './ui/SearchWidget.tsx';
 import {
   ApiHttpError,
   api,
@@ -10869,16 +10870,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                   <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
-                      <div className="relative w-full min-w-0 sm:flex-1">
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={skuFilter}
-                          onChange={(e) => setSkuFilter(e.target.value)}
-                          placeholder={`Filter ${vertical.fields.nameLabel.toLowerCase()} by name, code, details...`}
-                          className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm min-h-[40px]"
-                        />
-                      </div>
+                      <SearchWidget
+                        variant="merchant"
+                        mode="inline"
+                        value={skuFilter}
+                        onChange={setSkuFilter}
+                        placeholder={`Filter ${vertical.fields.nameLabel.toLowerCase()} by name, code, details...`}
+                        label={`Filter ${vertical.fields.nameLabel.toLowerCase()}`}
+                        ariaLabel={`Filter ${vertical.fields.nameLabel.toLowerCase()}`}
+                        className="w-full min-w-0 sm:flex-1"
+                      />
                       <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
                         <input
                           type="checkbox"
@@ -15458,14 +15459,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <div className="sm:col-span-2 relative">
-                        <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
+                      <div className="sm:col-span-2 min-w-0">
+                        <SearchWidget
+                          variant="merchant"
+                          mode="inline"
                           value={marketSearch}
-                          onChange={(e) => setMarketSearch(e.target.value)}
+                          onChange={setMarketSearch}
                           placeholder="Search bulk product, wholesaler depot, town, or street..."
-                          className="w-full rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] pl-9 pr-3 py-2 text-sm min-h-[40px]"
+                          label="Search wholesale suppliers"
+                          ariaLabel="Search bulk product, wholesaler depot, town, or street"
+                          className="w-full"
                         />
                       </div>
                       <select

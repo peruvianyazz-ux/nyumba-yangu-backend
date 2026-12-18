@@ -31,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { SearchWidget } from './ui/SearchWidget.tsx';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
 import { AdminSaasErpPanel } from './AdminSaasErpPanel.tsx';
 import { AdminFailedJobsPanel } from './jobs/AdminFailedJobsPanel.tsx';
@@ -2202,12 +2203,15 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       <option value="bank_transfer">Bank Transfer</option>
                       <option value="card">Card</option>
                     </select>
-                    <input
-                      type="search"
+                    <SearchWidget
+                      variant="merchant"
+                      mode="inline"
                       value={payQuery}
-                      onChange={(e) => setPayQuery(e.target.value)}
+                      onChange={setPayQuery}
                       placeholder="Filter shop, @username, ref..."
-                      className="sm:w-56 min-h-[34px] rounded-xl border border-slate-300 bg-white px-3 py-1 text-xs"
+                      label="Filter invoices"
+                      ariaLabel="Filter subscription invoices"
+                      className="w-full sm:w-auto sm:min-w-[220px]"
                     />
                   </div>
                 </div>
@@ -3589,12 +3593,15 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                         </button>
                       ))}
                     </div>
-                    <input
-                      type="search"
+                    <SearchWidget
+                      variant="merchant"
+                      mode="inline"
                       value={accountsQuery}
-                      onChange={(e) => setAccountsQuery(e.target.value)}
+                      onChange={setAccountsQuery}
                       placeholder="Search username, email, shop..."
-                      className="flex-1 min-w-[200px] min-h-[34px] rounded-xl border border-slate-300 bg-white px-3 py-1 text-xs"
+                      label="Search accounts"
+                      ariaLabel="Search accounts and staff"
+                      className="flex-1 min-w-[200px]"
                     />
                   </div>
                 </div>

@@ -36,6 +36,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { SearchWidget } from './ui/SearchWidget.tsx';
 import {
   clearMarketplaceCart,
   loadMarketplaceCart,
@@ -1260,56 +1261,62 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
           {/* Center: Desktop/Tablet Pill-Shaped Global Search Bar (>= 768px) */}
           <div className="hidden md:flex flex-1 max-w-[480px] mx-2">
-            <div className="relative flex items-center w-full">
-              <Search className="w-4 h-4 text-[#7A7A7E] absolute left-3.5 pointer-events-none" />
-              <input
-                type="text"
-                inputMode="search"
-                enterKeyHint="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  if (activeStoreSlug) exitStoreToMall();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void loadDirectory();
-                  }
-                }}
-                placeholder="Search products, brands, or stores..."
-                className="w-full h-10 pl-10 pr-20 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs sm:text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-neutral-500 focus:outline-none focus:ring-1 focus:ring-[#141414]/20 dark:focus:ring-neutral-700"
-              />
-              {query && (
+            <SearchWidget
+              variant="storefront"
+              mode="inline"
+              value={query}
+              onChange={(next) => {
+                setQuery(next);
+                if (activeStoreSlug) exitStoreToMall();
+              }}
+              onSubmit={() => void loadDirectory()}
+              placeholder="Search products, brands, or stores..."
+              label="Search products, brands, stores"
+              ariaLabel="Search products, brands, or stores"
+              clearButtonLabel="Clear search"
+              className="w-full"
+              trailingAction={
                 <button
                   type="button"
-                  onClick={() => setQuery('')}
-                  className="absolute right-14 p-1 rounded-full text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
-                  aria-label="Clear search"
+                  onClick={() => void loadDirectory()}
+                  className="px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[11px] font-semibold shrink-0"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  Search
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void loadDirectory()}
-                className="absolute right-1.5 px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[11px] font-semibold"
-              >
-                Search
-              </button>
-            </div>
+              }
+            />
           </div>
 
           {/* Right: Search (mobile), Wishlist, Vouchers, Cart trigger, Account */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setMobileSearchOpen((o) => !o)}
-              aria-label="Toggle search"
-              className="md:hidden w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
-            >
-              {mobileSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
-            </button>
+            <SearchWidget
+              variant="storefront"
+              mode="popover"
+              compactTrigger
+              popoverAlign="right"
+              open={mobileSearchOpen}
+              onOpenChange={setMobileSearchOpen}
+              value={query}
+              onChange={(next) => {
+                setQuery(next);
+                if (activeStoreSlug) exitStoreToMall();
+              }}
+              onSubmit={() => void loadDirectory()}
+              placeholder="Search products, brands, or stores..."
+              label="Search"
+              ariaLabel="Toggle search"
+              clearButtonLabel="Clear search"
+              className="md:hidden"
+              trailingAction={
+                <button
+                  type="button"
+                  onClick={() => void loadDirectory()}
+                  className="px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold shrink-0"
+                >
+                  Search
+                </button>
+              }
+            />
 
             <button
               type="button"
@@ -1379,40 +1386,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             )}
           </div>
         </div>
-
-        {/* Mobile Expandable Search Bar (< 768px) */}
-        {mobileSearchOpen && (
-          <div className="md:hidden px-4 pb-3 border-t border-black/5 dark:border-neutral-900 pt-2.5">
-            <div className="relative flex items-center w-full">
-              <Search className="w-4 h-4 text-[#7A7A7E] absolute left-3.5 pointer-events-none" />
-              <input
-                type="text"
-                inputMode="search"
-                enterKeyHint="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  if (activeStoreSlug) exitStoreToMall();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void loadDirectory();
-                  }
-                }}
-                placeholder="Search products, brands, or stores..."
-                className="w-full h-10 pl-10 pr-20 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => void loadDirectory()}
-                className="absolute right-1.5 px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
-              >
-                Search
-              </button>
-            </div>
-          </div>
-        )}
       </header>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}

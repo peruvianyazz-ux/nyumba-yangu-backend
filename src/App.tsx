@@ -709,7 +709,7 @@ export default function App() {
           }
         }
 
-        const threadsRes = await api.listThreads(s.token).catch(() => ({ threads: [] }));
+        const threadsRes = await api.listThreads(s.token).catch(() => ({ threads: [] as ChatThreadSummary[] }));
         const threads = threadsRes.threads || [];
         let chosenTid =
           targetThreadOverride ||
