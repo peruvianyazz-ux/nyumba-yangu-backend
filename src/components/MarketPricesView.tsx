@@ -1775,12 +1775,16 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 expandedClassName="!bg-white !text-[#141414] !border-white/80 dark:!bg-[#141414] dark:!text-white dark:!border-[#2C2C2E]"
               />
 
-              <div className="flex overflow-x-auto whitespace-nowrap gap-1.5 pb-0.5 no-scrollbar items-center">
+              <details className="rounded-xl border border-white/25 bg-white/10 p-2">
+  <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-2 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+    <span>Location &amp; filters</span><ChevronDown className="h-4 w-4" aria-hidden="true" />
+  </summary>
+  <div className="grid grid-cols-2 items-center gap-2 pt-2">
                 <button
                   type="button"
                   onClick={handleUseGpsLocation}
                   disabled={gpsLoading}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white text-gray-900 text-xs font-semibold shrink-0 disabled:opacity-60"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white text-gray-900 text-xs font-semibold min-w-0 disabled:opacity-60"
                 >
                   <Navigation className="w-3 h-3 text-[#C94F03]" />
                   <span>
@@ -1792,8 +1796,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </span>
                 </button>
 
-                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/95 text-gray-900 text-xs font-semibold shrink-0">
-                  <MapPin className="w-3 h-3 text-[#C94F03] shrink-0" />
+                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/95 text-gray-900 text-xs font-semibold min-w-0">
+                  <MapPin className="w-3 h-3 text-[#C94F03] min-w-0" />
                   <select
                     value={countyFilter}
                     onChange={(e) => {
@@ -1811,7 +1815,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </select>
                 </label>
 
-                <label className="inline-flex items-center px-2.5 py-1.5 rounded-full bg-white/95 text-gray-900 text-xs font-semibold shrink-0">
+                <label className="inline-flex items-center px-2.5 py-1.5 rounded-full bg-white/95 text-gray-900 text-xs font-semibold min-w-0">
                   <select
                     value={townFilter}
                     onChange={(e) => setTownFilter(e.target.value)}
@@ -1831,7 +1835,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   type="button"
                   aria-pressed={vendorDealsOnly}
                   onClick={() => setVendorDealsOnly((prev) => !prev)}
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold shrink-0 transition-colors ${
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold min-w-0 transition-colors ${
                     vendorDealsOnly
                       ? 'bg-[#C94F03] text-white border border-[#FDBA74]'
                       : 'bg-white/20 text-white border border-white/40'
@@ -1844,7 +1848,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setManualLocOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/20 text-white border border-white/40 text-xs font-semibold shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/20 text-white border border-white/40 text-xs font-semibold min-w-0"
                 >
                   <Pencil className="w-3 h-3" />
                   <span>{consumerLocation ? 'Area' : 'Set Area'}</span>
@@ -1856,12 +1860,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     setBasketOptimizerOpen(true);
                     void handleRunBasketOptimizer();
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/20 text-white border border-white/40 text-xs font-semibold shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/20 text-white border border-white/40 text-xs font-semibold min-w-0"
                 >
                   <Calculator className="w-3 h-3" />
                   <span>Optimize</span>
                 </button>
               </div>
+</details>
             </div>
           </div>
 
