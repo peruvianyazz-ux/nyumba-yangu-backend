@@ -611,3 +611,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Created `src/components/storefront/PriceTag.tsx` (`formatKshFromMinor`, tabular-nums, optional old price and unit) and `src/components/storefront/PriceTag.test.ts`.
 - Created `src/components/storefront/listingModel.ts` (`toStorefrontListing` pure mapper) and `src/components/storefront/listingModel.test.ts`.
 - Checks: `npx tsx --test src/components/storefront/PriceTag.test.ts src/components/storefront/listingModel.test.ts` (7/7 pass), `npm run lint` (pass), `npm run build` (pass).
+
+
+## UI-12 — Storefront Grid compatibility integration (2026-12-18)
+- Retained the authorized `CategoryStrip` and `ProductCard` implementation and integrated them additively on the latest `main`; kept the responsive 2/3/4/5-column grid, compact collection heading/count/sort treatment, category tiles, product imagery, KSh price display, and quick-add affordance.
+- Preserved the `main` versions of `PriceTag` and `listingModel`, including whole-KSh to minor-unit conversion and partner/external-stock ownership rules; no rollback of PR #50 compatibility fixes.
+- Preserved per-listing wishlist toggles and store messaging in the new card. Product opening is exposed through explicit image/title buttons rather than a clickable article containing nested buttons.
+- No API, Worker, database, migration, dependency, or checkout-flow changes. Validation is performed by the PR CI workflow before merge.
