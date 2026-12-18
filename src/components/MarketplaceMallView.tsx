@@ -2023,7 +2023,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
       <nav
         aria-label="Maze Mall bottom navigation"
-        className="fixed inset-x-0 bottom-0 z-[70] border-t border-[#E5E5E7] bg-white/95 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] backdrop-blur-sm dark:border-[#2C2C2E] dark:bg-[#0A0A0A]/95"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E5E5E7] bg-white/95 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] backdrop-blur-sm dark:border-[#2C2C2E] dark:bg-[#0A0A0A]/95"
       >
         <div className="mx-auto grid max-w-[620px] grid-cols-5 gap-1">
           {([
