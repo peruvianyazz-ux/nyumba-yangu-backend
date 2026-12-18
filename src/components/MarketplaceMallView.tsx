@@ -1269,7 +1269,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               label="Search"
               ariaLabel="Toggle search"
               clearButtonLabel="Clear search"
-              className="md:hidden"\n              triggerClassName="!h-11 !min-h-11 !w-11 !min-w-11 !p-0 shrink-0"\n              expandedClassName="min-h-11"
+              className="md:hidden"
+              triggerClassName="!h-11 !min-h-11 !w-11 !min-w-11 !p-0 shrink-0"
+              expandedClassName="min-h-11"
               trailingAction={
                 <button
                   type="button"
