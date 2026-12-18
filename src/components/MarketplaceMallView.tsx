@@ -1762,32 +1762,42 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   )}
                 </div>
 
-                {/* Department Selector */}
-                {categories.length > 0 && (
-                  <select
-                    aria-label="Filter by business type"
-                    value={selectedCategory}
-                    onChange={(e) => {
-                      setSelectedCategory(e.target.value);
+                {/* Business-type selector */}
+                <select
+                  aria-label="Filter by business type"
+                  value={MALL_COLLECTIONS.some((col) => col.id === activeAisleId) ? activeAisleId : selectedCategory}
+                  onChange={(e) => {
+                    const aisle = MALL_COLLECTIONS.find((col) => col.id === e.target.value);
+                    if (aisle) {
+                      handleSelectCollection(aisle);
+                    } else {
                       setActiveAisleId('all');
-                    }}
-                    className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
-                  >
-                    <option value="All">All business types</option>
-                    {categories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
+                      setSelectedCategory(e.target.value);
+                      setQuery('');
+                      setDealsOnly(false);
+                    }
+                  }}
+                  className="h-9 max-w-[190px] px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
+                >
+                  <option value="all">All business types</option>
+                  {MALL_COLLECTIONS.filter((col) => col.id !== 'all' && !col.dealsOnly).map((col) => (
+                    <option key={col.id} value={col.id}>{col.label}</option>
+                  ))}
+                  {categories
+                    .filter((category) => !MALL_COLLECTIONS.some((col) =>
+                      col.categoryFilter === category || col.searchHint === category
+                    ))
+                    .map((category) => (
+                      <option key={category} value={category}>{category}</option>
                     ))}
-                  </select>
-                )}
+                </select>
 
                 <button
                   type="button"
                   onClick={() => setDealsOnly((d) => !d)}
                   className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
                     dealsOnly
-                      ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
+                      ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
                       : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
                   }`}
                 >
