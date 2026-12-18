@@ -657,3 +657,5 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Reused the existing MarketPricesView instance/panel and its full props/callbacks rather than rebuilding its market radar, vendor listings, crowd prices, alerts, basket optimizer, events, and admin moderation capabilities.
 - The standalone Prices tab now renders the same extracted panel, avoiding duplicated market-price business logic.
 - Added source regression coverage. Full typecheck and build validation pending.
+
+- Added fixed, safe-area-aware five-item Mall navigation: Home, Explore, Chats, Saved, Cart. Chats hands off to the existing app chat surface; Cart opens the existing accessible cart drawer; Saved reuses the existing wishlist state.
