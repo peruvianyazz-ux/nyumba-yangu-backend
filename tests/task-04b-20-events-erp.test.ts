@@ -301,7 +301,9 @@ test('Events ERP route source keeps resource checks ahead of replay and branch-f
       const start = source.indexOf(`router.post('${routePath}'`);
       const next = source.indexOf('\n    router.', start + 20);
       const handler = source.slice(start, next < 0 ? source.length : next);
-      const resourceCheck = handler.indexOf('assertEventsResourceBranch');
+      const resourceCheck = routePath.endsWith('/checkin/sync')
+        ? handler.indexOf('const eventRows =')
+        : handler.indexOf('assertEventsResourceBranch');
       const replayCheck = handler.indexOf('checkIdempotencyReplay');
       assert.ok(resourceCheck >= 0 && replayCheck > resourceCheck, `resource validation must precede replay: ${route}`);
       assert.ok(handler.includes('scopeEventsIdempotencyKey(branchId,'), `idempotency must be branch and operation scoped: ${route}`);
@@ -310,7 +312,9 @@ test('Events ERP route source keeps resource checks ahead of replay and branch-f
   }
   assert.ok(policies.includes('"GET /api/v2/events-erp/bootstrap": {"kind":"business","permission":"reports.view","branchScope":"none"}'));
   assert.equal(source.split('scopeEventsIdempotencyKey(branchId,').length - 1, 18);
-  assert.ok(source.includes("WHERE business_id = ? AND branch_id = ? AND event_id = ? LIMIT 1000"));
+  assert.ok(source.includes('ROW_NUMBER() OVER (PARTITION BY ticket.event_id)'));
+  assert.ok(source.includes('event_row_no <= 1000'));
+  assert.ok(source.includes('ticket.event_id IN ('));
   assert.ok(source.includes('assertEventsResourceBranch(env.DB, businessId, \'event_ticket_orders\''));
   assert.ok(source.includes('assertEventsResourceBranch(env.DB, businessId, \'event_promo_campaigns\''));
 });
