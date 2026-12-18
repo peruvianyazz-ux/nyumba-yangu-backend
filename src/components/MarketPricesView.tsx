@@ -1868,27 +1868,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           {/* Horizontal Category Strip + Storefront Tools Bar */}
           <div className="bg-white border-b border-gray-200 px-3 sm:px-5 pt-1.5 pb-2.5 space-y-2">
             {/* Single-Row Horizontal Category Strip (never wraps on touch devices) */}
-            <div className="flex overflow-x-auto whitespace-nowrap gap-2 py-2 no-scrollbar items-center">
-              {MARKETPLACE_DEPARTMENTS.map((dept) => {
-                const active = department === dept.id;
-                return (
-                  <button
-                    key={dept.id}
-                    type="button"
-                    onClick={() => {
-                      setDepartment(dept.id);
-                      setPage(1);
-                    }}
-                    className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                      active
-                        ? 'bg-[#C94F03] border-[#C94F03] text-white shadow-xs'
-                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-gray-300'
-                    }`}
-                  >
-                    {dept.label}
-                  </button>
-                );
-              })}
+            <div className="flex min-w-0 items-center justify-between gap-3 py-2">
+              <CategoryPickerButton department={department} departmentCounts={departmentCounts} accentTone="orange" onSelect={(nextDept) => { setDepartment(nextDept); setPage(1); }} />
+              <span className="text-xs font-semibold text-[var(--maze-text-muted)] tabular-nums">{department === 'All' ? 'All categories' : department}</span>
             </div>
 
             {/* Sub-Tabs & Desktop Utility Controls */}
@@ -2593,35 +2575,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     setPage(1);
                   }}
                 />
-                <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                  {MARKETPLACE_DEPARTMENTS.map((dept) => {
-                    const active = department === dept.id;
-                    const countLabel =
-                      dept.id === 'All'
-                        ? `${Math.max(1075, departmentCounts.All).toLocaleString()}+`
-                        : departmentCounts[dept.id].toLocaleString();
-                    return (
-                      <button
-                        key={dept.id}
-                        type="button"
-                        onClick={() => {
-                          setDepartment(dept.id);
-                          setPage(1);
-                        }}
-                        className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                          active
-                            ? 'bg-[#C94F03] border-[#C94F03] text-white'
-                            : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
-                        }`}
-                      >
-                        {dept.label}{' '}
-                        <span className={`font-mono tabular-nums ${active ? 'text-[#A7F3D0]' : 'text-[#6B7280]'}`}>
-                          ({countLabel})
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                
               </div>
             </div>
           )}
