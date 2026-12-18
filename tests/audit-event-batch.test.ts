@@ -62,6 +62,36 @@ test('appendAuditEventsD1 batches events while preserving each business hash cha
     assert.equal((await verifyAuditEventChain(rowsA)).valid, true);
     assert.equal((await verifyAuditEventChain(rowsB)).valid, true);
     assert.equal(rowsA[1].prev_hash, rowsA[0].event_hash);
+
+    // Concurrent appenders may observe the same tail; the losing batch must retry
+    // from the winner's new tail rather than fork the per-business sequence.
+    await Promise.all([
+      appendAuditEventsD1(db, [{
+        businessId: 'biz_a',
+        branchId: 'branch_a',
+        eventType: 'TEST_CONCURRENT_A',
+        entityType: 'test',
+        entityId: 'a3',
+        actorUid: 'test',
+        payload: { ordinal: 3 },
+        createdAt: '2026-12-19T00:00:03.000Z',
+      }]),
+      appendAuditEventsD1(db, [{
+        businessId: 'biz_a',
+        branchId: 'branch_a',
+        eventType: 'TEST_CONCURRENT_B',
+        entityType: 'test',
+        entityId: 'a4',
+        actorUid: 'test',
+        payload: { ordinal: 4 },
+        createdAt: '2026-12-19T00:00:04.000Z',
+      }]),
+    ]);
+    const concurrentRows = sqlite.prepare(
+      'SELECT * FROM audit_events WHERE business_id = ? ORDER BY seq ASC'
+    ).all('biz_a') as unknown as AuditEventRecord[];
+    assert.deepEqual(concurrentRows.map((row) => row.seq), [1, 2, 3, 4]);
+    assert.equal((await verifyAuditEventChain(concurrentRows)).valid, true);
   } finally {
     sqlite.close();
   }
