@@ -2030,7 +2030,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               onSelectStoreSlug={openStore}
             />
           </>
-        )}
+        )
         )}
 </main>
 
