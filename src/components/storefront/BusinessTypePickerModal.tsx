@@ -1,83 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Armchair,
-  BookOpen,
-  Briefcase,
-  Calendar,
-  Check,
-  ChefHat,
-  Cpu,
-  Hammer,
-  Home,
-  Package,
-  Pill,
-  Search,
-  Shirt,
-  ShoppingBag,
-  Sprout,
-  Store,
-  Truck,
-  Utensils,
-  Wifi,
-  Wrench,
-  X,
-  Zap,
-} from 'lucide-react';
+import { Check, Search, Store, X } from 'lucide-react';
+import { BusinessCategoryIllustration } from '../ui/BusinessCategoryIllustration.tsx';
 import {
   filterBusinessVerticals,
   getBusinessVerticalOptions,
   MALL_LABELS,
   type BusinessVerticalOption,
 } from '../../lib/mallFilters.ts';
-
-function renderVerticalIcon(id: string) {
-  const cls = 'w-4 h-4 shrink-0';
-  const props = { className: cls, strokeWidth: 1.5 };
-  switch (id) {
-    case 'Shopping':
-      return <ShoppingBag {...props} />;
-    case 'Services':
-      return <Briefcase {...props} />;
-    case 'Travelling & Transport':
-      return <Truck {...props} />;
-    case 'Food':
-      return <Utensils {...props} />;
-    case 'Groceries':
-      return <ShoppingBag {...props} />;
-    case 'Building & Construction':
-      return <Hammer {...props} />;
-    case 'Electronics':
-      return <Cpu {...props} />;
-    case 'Clothes & Shoes':
-    case 'Fashion':
-      return <Shirt {...props} />;
-    case 'Furniture':
-      return <Armchair {...props} />;
-    case 'Home Accessories':
-    case 'Real Estate':
-      return <Home {...props} />;
-    case 'Kitchen':
-      return <ChefHat {...props} />;
-    case 'School':
-      return <BookOpen {...props} />;
-    case 'Events & Planners':
-      return <Calendar {...props} />;
-    case 'Utilities & Tools':
-      return <Wrench {...props} />;
-    case 'ISPs':
-      return <Wifi {...props} />;
-    case 'Energy':
-      return <Zap {...props} />;
-    case 'Wholesalers & Distributors':
-      return <Package {...props} />;
-    case 'Agrovet & Farm':
-      return <Sprout {...props} />;
-    case 'Pharmacy & Chemists':
-      return <Pill {...props} />;
-    default:
-      return <Store {...props} />;
-  }
-}
 
 export interface BusinessTypePickerModalProps {
   open: boolean;
@@ -209,15 +138,7 @@ export const BusinessTypePickerModal: React.FC<BusinessTypePickerModalProps> = (
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 ${
-                        isSelected
-                          ? 'bg-white/20 text-white dark:bg-black/15 dark:text-[#141414]'
-                          : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#1C1C1E] dark:text-white'
-                      }`}
-                    >
-                      {renderVerticalIcon(item.id)}
-                    </span>
+                    <BusinessCategoryIllustration verticalId={item.id} size="sm" />
                     <span className="text-xs font-medium truncate whitespace-nowrap">
                       {item.label}
                     </span>
