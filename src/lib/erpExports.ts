@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { t } from './i18n';
 import * as XLSX from 'xlsx';
 import type {
   AdminSaasErpResponse,
@@ -259,7 +260,7 @@ export function exportBankLoanReadinessDossierPdf(opts: {
   ]);
 
   block('3. Receivables Quality & Expected Credit Loss (IFRS 9 Aging)', [
-    ['Gross Credit Book (Deni)', fmtCur(ecl.total_gross_kes)],
+    [t('vocab.grossCreditBook'), fmtCur(ecl.total_gross_kes)],
     ['Expected Credit Loss Provision', fmtCur(ecl.total_ecl_kes)],
     ['Net Realizable Receivables', fmtCur(ecl.total_net_kes)],
     ...ecl.buckets.map((b) => [

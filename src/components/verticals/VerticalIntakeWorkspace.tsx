@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { t } from '../../lib/i18n';
 import {
   Activity,
   AlertTriangle,
@@ -767,7 +768,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
             id: 'gr_farm',
             title: 'Farm Intake Batches & Quality Grades',
             badge: 'Fresh Supply',
-            description: 'Receive crates and sacks from farmers or Wakulima/Marikiti brokers by Grade 1/2, harvest batch, and freshness window.',
+            description: t('vocab.intakeMarketDesc'),
             actionLabel: 'Open Produce & Scale Desk',
             icon: Scale,
             onAction: () => onOpenErpModule('produce'),
