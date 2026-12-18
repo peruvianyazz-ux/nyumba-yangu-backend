@@ -8,7 +8,7 @@ test('Mall discovery keeps All separate from business-type selection', () => {
   assert.ok(mall.includes("id: 'all',\n    label: 'All',\n    icon: <LayoutGrid"));
   assert.ok(mall.includes("items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map"));
   assert.ok(mall.includes('aria-label="Filter by business type"'));
-  assert.ok(mall.includes('<option value="All">All business types</option>'));
+  assert.ok(mall.includes('<option value="all">All business types</option>'));
 });
 
 test('Mall discovery uses requested verified-store, offers and section labels', () => {
@@ -38,7 +38,7 @@ test('unpaid listing offers are not re-labelled as sponsored in the interstitial
 
 test('Promos & Offers keeps paid placements ahead while mixing organic offers', () => {
   assert.ok(mall.includes('if (!dealsOnly) return ordered;'));
-  assert.ok(mall.includes('const paid = stableShuffle(ordered.filter((item) => item.is_sponsored));'));
+  assert.ok(mall.includes('const paid = stableShuffle(eligible.filter((item) => item.is_sponsored));'));
   assert.ok(mall.includes('for (let slot = 0; slot < 2 && paidIndex < paid.length; slot += 1)'));
   assert.ok(mall.includes('if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);'));
 });
@@ -59,7 +59,7 @@ test('optional featured brand and event campaigns render as compact placements o
   assert.ok(slot.includes('compact?: boolean'));
   assert.ok(slot.includes('additionalSlots?: readonly AdPlacementSlot[]'));
   assert.ok(mall.includes("additionalSlots={['featured_store_row']}"));
-  assert.ok(slot.includes('if (slot === \'hero_banner\' || items.length === 0)'));
+  assert.ok(slot.includes("if ((slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0)"));
   assert.ok(slot.includes('data-sponsored-slot={slot}'));
 });
 test('Mall no longer renders the oversized welcome hero introduction', () => {
