@@ -251,6 +251,16 @@ function effectiveListingUnitPrice(listing: VendorListing): {
   };
 }
 
+function dailyPromotionShuffleKey(id: string, day: string): number {
+  let hash = 2166136261;
+  const value = `${day}:${id}`;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 function chunkMallRows<T>(items: T[], size = 12): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
@@ -966,10 +976,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     });
   }, [listings, flashDeals, sortMallItems]);
   const visibleListings = dealsOnly ? promoListings : sortedListings;
-  const livePaidAds = useMemo(
-    () => sortLiveAds(ads.filter((ad) => isAdLive(ad) && Number(ad.amount_kes || 0) > 0)),
-    [ads]
-  );
+  const livePaidAds = useMemo(() => {
+    const dayKey = new Date().toISOString().slice(0, 10);
+    return sortLiveAds(ads.filter((ad) => isAdLive(ad) && Number(ad.amount_kes || 0) > 0)).sort(
+      (a, b) => {
+        const tierPriority = (b.priority_rank || 1) - (a.priority_rank || 1);
+        if (tierPriority !== 0) return tierPriority;
+        return dailyPromotionShuffleKey(a.id, dayKey) - dailyPromotionShuffleKey(b.id, dayKey);
+      }
+    );
+  }, [ads]);
   const premiumPaidAds = useMemo(
     () => livePaidAds.filter((ad) => ad.ad_tier === 'featured'),
     [livePaidAds]
