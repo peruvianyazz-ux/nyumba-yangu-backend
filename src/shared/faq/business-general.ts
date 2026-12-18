@@ -46,9 +46,9 @@ export const BUSINESS_GENERAL_FAQ: FaqEntry[] = [
       'Will my products be deleted if I downgrade to Free?',
     ],
     answer:
-      'Each new business starts with a 30-day Growth Trial. Compare Free, Starter, Growth, Business and Enterprise under More, Plans and Billing. If a paid plan expires you get a 7-day grace period. After that the account returns to Free, and any products above the Free limit become read-only. They are not deleted.',
+      'Each new business starts with a 30-day Growth Trial. Compare Free, Starter, Growth, Business and Enterprise under More, Plans and Billing. If a paid plan expires, the current default grace period is 3 days. After that the account returns to Free and Free-plan limits apply. Existing products are not automatically deleted; check Plans and Billing for the limits that apply to your workspace.',
     answerSw:
-      'Kila biashara mpya huanza na Jaribio la Growth la siku 30. Linganisha mipango ya Free, Starter, Growth, Business na Enterprise chini ya Zaidi, Mipango na Malipo. Mpango uliolipiwa ukiisha unapata kipindi cha neema cha siku 7. Baada ya hapo akaunti hurudi Free, na bidhaa zilizozidi kikomo cha Free huwa za kusoma tu. Hazifutwi.',
+      'Kila biashara mpya huanza na Jaribio la Growth la siku 30. Linganisha mipango ya Free, Starter, Growth, Business na Enterprise chini ya Zaidi, Mipango na Malipo. Mpango uliolipiwa ukiisha, kipindi cha kawaida cha neema ni siku 3. Baada ya hapo akaunti hurudi Free na vikomo vya mpango wa Free hutumika. Bidhaa zilizopo hazifutwi moja kwa moja; angalia Mipango na Malipo ili kuona vikomo vinavyotumika kwenye sehemu yako ya biashara.',
     related: ['inventory-add-product'],
     links: ['business:more'],
   },
