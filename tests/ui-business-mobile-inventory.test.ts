@@ -13,15 +13,14 @@ test('mobile inventory SKU details are collapsed by default and remain expandabl
   assert.notEqual(mobileStart, -1, 'mobile SKU card section exists');
   assert.ok(desktopStart > mobileStart, 'desktop SKU table remains a separate responsive view');
   const mobileCards = businessApp.slice(mobileStart, desktopStart);
-  assert.match(mobileCards, /expandedMobileSkuIds\\[row\\.id\\] && \\(/);
-  assert.match(mobileCards, /aria-expanded=\\{Boolean\\(expandedMobileSkuIds/);
-  assert.match(mobileCards, /aria-controls=/);
-  assert.match(mobileCards, /Show SKU details/);
-  assert.match(mobileCards, /Hide SKU details/);
-  assert.match(mobileCards, /handleSaveSingleSku\\(row\\.id\\)/);
+  assert.ok(mobileCards.includes('expandedMobileSkuIds[row.id] && ('));
+  assert.ok(mobileCards.includes('aria-expanded={Boolean(expandedMobileSkuIds[row.id])}'));
+  assert.ok(mobileCards.includes('aria-controls={'));
+  assert.ok(mobileCards.includes('Show SKU details'));
+  assert.ok(mobileCards.includes('Hide SKU details'));
+  assert.ok(mobileCards.includes('handleSaveSingleSku(row.id)'));
 });
 
 test('new mobile SKU drafts open their detail editor so the creation flow remains usable', () => {
-  assert.match(businessApp, /setExpandedMobileSkuIds/);
-  assert.match(businessApp, /\\[newId\\]: true/);
+  assert.ok(businessApp.includes('setExpandedMobileSkuIds((prev) => ({ ...prev, [newId]: true }))'));
 });
