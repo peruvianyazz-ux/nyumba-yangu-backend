@@ -2620,6 +2620,48 @@ export const api = {
       ads: SponsoredAd[];
     }>('GET', `/api/marketplace/store/${encodeURIComponent(slug)}`),
 
+  fetchMarketplaceProductReviews: (listingId: string) =>
+    requestJson<{
+      listing_id: string;
+      review_count: number;
+      average_rating: number;
+      rating_distribution: Record<'1' | '2' | '3' | '4' | '5', number>;
+      reviews: Array<{
+        id: string;
+        rating: number;
+        review_text: string;
+        created_at: string;
+        updated_at: string;
+        reviewer_label: string;
+      }>;
+    }>('GET', `/api/marketplace/listings/${encodeURIComponent(listingId)}/reviews`),
+
+  submitMarketplaceProductReview: (
+    token: string | null,
+    listingId: string,
+    payload: { rating: number; review_text?: string }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      listing_id: string;
+      review_count: number;
+      average_rating: number;
+      rating_distribution: Record<'1' | '2' | '3' | '4' | '5', number>;
+      reviews: Array<{
+        id: string;
+        rating: number;
+        review_text: string;
+        created_at: string;
+        updated_at: string;
+        reviewer_label: string;
+      }>;
+    }>(
+      'POST',
+      `/api/marketplace/listings/${encodeURIComponent(listingId)}/reviews`,
+      payload,
+      token
+    ),
+
   createMarketplaceOrders: (payload: {
     shopper_name?: string;
     shopper_phone: string;
