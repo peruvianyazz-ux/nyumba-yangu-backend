@@ -55,6 +55,8 @@ test('optional featured brand and event campaigns render as compact placements o
   const slot = fs.readFileSync(new URL('../src/components/adMarketplace/SponsoredSlotStrip.tsx', import.meta.url), 'utf8');
   assert.ok(mall.includes('slot="featured_event_slot"'));
   assert.ok(mall.includes('heading="Featured Brands & Events"'));
+  assert.ok(mall.includes('const productRows = chunkMallRows(batchItems, mallGridColumns);'));
+  assert.ok(mall.includes('rowIdx === brandBannerRowIndex'));
   assert.ok(mall.includes('compact'));
   assert.ok(slot.includes('compact?: boolean'));
   assert.ok(slot.includes('if (slot === \'hero_banner\' || items.length === 0)'));
