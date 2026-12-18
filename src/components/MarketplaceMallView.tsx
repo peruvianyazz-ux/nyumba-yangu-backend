@@ -10,6 +10,8 @@ import {
   Copy,
   Download,
   Heart,
+  Home,
+  Compass,
   HeartPulse,
   MapPin,
   MessageCircle,
@@ -82,6 +84,7 @@ interface MarketplaceMallViewProps {
   onOpenDownloads?: () => void;
   onMessageStore?: (listing: VendorListing) => void;
   onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
+  onOpenChats?: () => void;
   exploreContent?: React.ReactNode;
 }
 
@@ -331,6 +334,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   onOpenDownloads,
   onMessageStore,
   onNotify,
+  onOpenChats,
   exploreContent,
 }) => {
   const [showExplore, setShowExplore] = useState(false);
@@ -1090,6 +1094,38 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     );
   };
 
+
+  const renderMallBottomNav = (active: 'home' | 'explore' = 'home') => (
+    <nav
+      aria-label="Maze Mall navigation"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 shadow-[0_-6px_24px_rgba(0,0,0,0.06)] backdrop-blur-xl dark:border-white/10 dark:bg-[#090909]/95"
+    >
+      <div className="mx-auto grid max-w-xl grid-cols-5 gap-1">
+        <button type="button" onClick={() => { setShowExplore(false); setWishlistOnly(false); setDealsOnly(false); setActiveAisleId('all'); setSelectedCategory('All'); }} className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold transition-colors ${active === 'home' ? 'text-[#E85D04]' : 'text-[#77777D] dark:text-[#B4B4BA']}`}>
+          <Home className="h-[18px] w-[18px]" strokeWidth={1.8} />
+          Home
+        </button>
+        <button type="button" onClick={() => setShowExplore(true)} className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold transition-colors ${active === 'explore' ? 'text-[#E85D04]' : 'text-[#77777D] dark:text-[#B4B4BA']}`}>
+          <Compass className="h-[18px] w-[18px]" strokeWidth={1.8} />
+          Explore
+        </button>
+        <button type="button" onClick={() => onOpenChats?.()} className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold text-[#77777D] transition-colors dark:text-[#B4B4BA]">
+          <MessageCircle className="h-[18px] w-[18px]" strokeWidth={1.8} />
+          Chats
+        </button>
+        <button type="button" onClick={() => { setShowExplore(false); setWishlistOnly(true); }} className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold transition-colors ${wishlistOnly ? 'text-[#E85D04]' : 'text-[#77777D] dark:text-[#B4B4BA']}`}>
+          <Heart className="h-[18px] w-[18px]" strokeWidth={1.8} />
+          Saved
+        </button>
+        <button type="button" onClick={() => { setShowExplore(false); setPlacedOrders(null); setBagOpen(true); }} className="relative flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold text-[#77777D] transition-colors dark:text-[#B4B4BA]">
+          <ShoppingBag className="h-[18px] w-[18px]" strokeWidth={1.8} />
+          Cart
+          {totalBagCount > 0 && <span className="absolute right-4 top-0.5 min-w-4 rounded-full bg-[#E85D04] px-1 text-[9px] font-bold leading-4 text-white">{totalBagCount}</span>}
+        </button>
+      </div>
+    </nav>
+  );
+
   if (showExplore && exploreContent) {
     return (
       <div className="min-h-screen bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100">
@@ -1106,9 +1142,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <span className="text-sm font-bold tracking-tight">Explore</span>
           </div>
         </header>
-        <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-6">
+        <main className="mx-auto max-w-[1440px] px-3 py-4 pb-24 sm:px-6 sm:py-6 sm:pb-24">
           {exploreContent}
         </main>
+        {renderMallBottomNav('explore')}
       </div>
     );
   }
@@ -1383,7 +1420,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       </FloatingNav>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8 space-y-8">
+      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-12 py-6 pb-24 sm:py-8 sm:pb-24 space-y-8">
         {activeStoreSlug ? (
           /* ---------------- STORE MINI-PAGE VIEW (/store/:slug) ---------------- */
           <section className="space-y-6">
@@ -2699,6 +2736,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           </div>
         </div>
       )}
-    </div>
+    
+      {renderMallBottomNav(showExplore ? 'explore' : 'home')}
+</div>
   );
 };
