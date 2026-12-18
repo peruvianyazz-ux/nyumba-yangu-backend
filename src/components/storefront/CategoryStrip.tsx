@@ -45,7 +45,7 @@ export const CategoryStrip: React.FC<CategoryStripProps> = ({
             <span
               className={`w-12 h-12 rounded-[12px] flex items-center justify-center transition-colors motion-reduce:transition-none ${
                 isActive
-                  ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]'
+                  ? 'bg-[#E85D04] text-white border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] dark:bg-[#E85D04] dark:text-white'
                   : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200 [@media(hover:hover)]:group-hover:bg-black/10 dark:[@media(hover:hover)]:group-hover:bg-neutral-800'
               }`}
             >
@@ -54,7 +54,7 @@ export const CategoryStrip: React.FC<CategoryStripProps> = ({
             <span
               className={`hidden sm:block text-[11px] whitespace-nowrap max-w-[72px] truncate ${
                 isActive
-                  ? 'text-[#141414] dark:text-white font-semibold'
+                  ? 'text-[#C94F03] dark:text-[#FDBA74] font-semibold'
                   : 'text-[#7A7A7E] dark:text-[#B4B4BA] font-medium'
               }`}
             >
