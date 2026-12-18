@@ -167,22 +167,22 @@ export async function appendAuditEventsD1(
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const businessIds = [...new Set(inputs.map((input) => input.businessId))];
-    const tails = await Promise.all(
-      businessIds.map(async (businessId) => {
-        const tail = await db.prepare(
-          `SELECT seq, event_hash
-           FROM audit_events
-           WHERE business_id = ?
-           ORDER BY seq DESC
-           LIMIT 1`
-        ).bind(businessId).first<{ seq: number; event_hash: string }>();
-        return [businessId, {
-          seq: Number(tail?.seq || 0),
-          hash: tail?.event_hash || GENESIS_AUDIT_HASH,
-        }] as const;
-      })
-    );
-    const chainState = new Map(tails);
+    const tailRes = await db.prepare(
+      `SELECT event.business_id, event.seq, event.event_hash
+       FROM audit_events event
+       JOIN (
+         SELECT business_id, MAX(seq) AS seq
+         FROM audit_events
+         WHERE business_id IN (${businessIds.map(() => '?').join(', ')})
+         GROUP BY business_id
+       ) latest
+         ON latest.business_id = event.business_id
+        AND latest.seq = event.seq`
+    ).bind(...businessIds).all<{ business_id: string; seq: number; event_hash: string }>();
+    const chainState = new Map<string, { seq: number; hash: string }>();
+    for (const tail of tailRes.results || []) {
+      chainState.set(tail.business_id, { seq: Number(tail.seq || 0), hash: tail.event_hash });
+    }
     const events: AuditEventRecord[] = [];
     for (const input of inputs) {
       const state = chainState.get(input.businessId) || { seq: 0, hash: GENESIS_AUDIT_HASH };
