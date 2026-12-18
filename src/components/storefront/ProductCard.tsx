@@ -97,7 +97,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   return (
     <article
-      className={`group rounded-[20px] bg-[#F0F0F2] dark:bg-[#141414] border border-transparent p-2.5 sm:p-3 shadow-none flex flex-col justify-between cursor-pointer transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-[#141414]/20 dark:[@media(hover:hover)]:hover:border-white/20 motion-reduce:hover:translate-y-0 min-w-0 ${className}`.trim()}
+      className={`group rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] p-2.5 sm:p-3 shadow-none flex flex-col justify-between cursor-pointer transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-[#141414]/20 dark:[@media(hover:hover)]:hover:border-white/20 motion-reduce:hover:translate-y-0 min-w-0 ${className}`.trim()}
     >
       <div className="space-y-2 min-w-0">
         {/* Top row: optional discount micro-badge top-left + optional offer tag top-right */}
