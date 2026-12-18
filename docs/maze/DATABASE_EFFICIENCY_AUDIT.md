@@ -116,3 +116,48 @@ Every optimization in WP02+ **MUST** obey these database engineering rules witho
 8. **Strict Idempotency & Single-Trip Job Claiming**:
    - Use `UPDATE ... WHERE id IN (SELECT id FROM jobs WHERE status IN ('pending','failed') AND next_run_at <= ? ORDER BY next_run_at ASC LIMIT ?) AND status IN ('pending','failed') RETURNING *` (or bounded atomic claim) + `INSERT ... RETURNING *` on enqueue.
    - Coarse-bucket cron idempotency checks (e.g., hourly `price_alert_sweep`, nightly `gl_integrity_check`) should skip enqueue work when the bucket already ran or let `INSERT OR IGNORE` run without redundant pre-scans.
+
+
+---
+
+## 4. 2026-12-19 Source Revalidation & Implementation Checkpoint
+
+This section supersedes earlier findings where the current source has changed. The audit above remains historical evidence for the earlier baseline; do not treat every P0/P1 item as still open.
+
+### 4.1 Findings verified as already remediated in current source
+
+| Earlier finding | Current source evidence | Current assessment |
+|---|---|---|
+| E-01 / E-02: production runtime DDL replay and destructive forecast table rebuild | `verifyOrBootstrapV2Schema()` calls `verifyV2SchemaReady()`; strict environments throw `SchemaNotReadyError` when required schema objects are missing. Local/test bootstrap is the only path to `runV2BootstrapLocalTest()`. Forecast evolution uses `ensureForecastsSchemaSafe()` and explicitly avoids dropping/renaming the live table. `ensureExtendedTables()` follows the same strict verify/fail-closed pattern. | **Production DDL replay is no longer supported by these paths.** A cold-isolate V2 check currently performs 9 parallel metadata reads (one sentinel-table catalog query, one jobs-table definition query and seven `PRAGMA table_info` checks); the legacy extended-schema check similarly performs 9 (one catalog query plus eight column checks). These are source-counted checks, not measured latency. Local/test bootstrap code remains intentionally available. |
+| E-03: missing indexes on recurring templates, active businesses, fixed assets, leases, price alerts and partner sync | Migration `0087_scheduled_jobs_and_cron_indexes.sql` defines `idx_recurring_templates_sched_due`, `idx_businesses_status_sched`, `idx_fixed_assets_dep_sched`, `idx_re_leases_rent_sched`, `idx_price_alerts_status_updated`, `idx_partners_sync_sched`, and `idx_jobs_running_lease`. | **Index definitions exist and CI migration checks pass.** Production application of every pending D1 migration was not independently confirmed during this source audit. |
+| E-03: price-alert active scan uses `COUNT(*)` | Current `enqueuePeriodicPriceAlertEvalJobs()` uses `SELECT 1 ... LIMIT 1`; migration 0087 adds the supporting status index. A same-hour existing-sweep check prevents unnecessary duplicate inserts. | **Earlier COUNT(*) finding is stale.** Do not remove the idempotency pre-check without measuring read-versus-write cost and preserving idle-cron zero-write behaviour. |
+| E-03: job claiming uses SELECT plus up to ten sequential updates | `D1JobBus.claimDueJobs()` recovers expired leases in one update, then claims due jobs with one guarded `UPDATE ... RETURNING *`. | **Claim N+1 is remediated in current source.** |
+| E-08: analytics backfill and businessSync parent lookups are N+1 | `analytics/aggregateJob.ts` loads order and sale lines using bounded `IN` chunks of 50; `businessSync/routes.ts` loads missing sale/restock/B2B parents in bounded chunks of 50. Legacy SKU bulk sync batches normalized `vendor_skus` updates in chunks of 50. | **Earlier N+1 claims are stale for these paths.** Continue to review new code for regressions. |
+
+### 4.2 Optimisations implemented in the current programme
+
+| Area | Change | Verification |
+|---|---|---|
+| Workflow escalation | Two bounded set-based reads replace per-instance approval and step reads; workflow state, step events and hash-chained audit events commit in one atomic D1 batch. | PR #68 and #71 merged after full CI success. |
+| Fraud alert ingestion | Existing fingerprint/branch lookups are resolved with bounded `IN` queries rather than one SELECT per alert. | PR #68 merged after full CI success. |
+| Consolidated supplier-score recomputation | Four grouped aggregate reads replace up to 400 per-supplier aggregate reads for 100 suppliers; score snapshots are written through bounded D1 batches. The shared scoring engine and single-supplier transactional flows remain in place. | PR #70 merged after full CI success. |
+| Supplier match aggregate index | Additive migration 0089 adds `(business_id, supplier_id)` index for the grouped three-way-match aggregate; `EXPLAIN QUERY PLAN` regression test added. | PR #73 merged after full CI success; production migration application remains unverified because the post-merge workflow used the Cloudflare Dashboard Git Integration handoff and skipped the Wrangler D1 migration step. |
+| Item serial registration | Five bounded, tenant-explicit lookup groups replace up to 400 per-serial reads; global ID collision checks and per-record branch/SKU validation remain. | PR #74 merged after full CI success. |
+| ABC allocation target validation | Four grouped tenant-scoped reads replace up to 50 sequential target lookups, preserving missing-resource and branch-validation semantics. | PR #75 merged after full CI success. |
+| Events ERP offline check-in | One event lookup and one per-event-capped ticket query replace up to 11 sequential preflight reads. | PR #76 merged after full CI success. |
+| Hardware quotations and stock reservations | Bulk SKU branch and stock lookups replace up to 80–100 per-line reads; duplicate-SKU demand is aggregated before availability checks. | PR #77 merged after full CI success. |
+| Workflow escalation audit chain | One set-based tail query, sequential per-business SHA-256 link construction, and one atomic D1 batch containing workflow state, step-event and audit-chain writes; retries sequence uniqueness races. | PR #71 merged after full CI success. |
+
+### 4.3 Remaining priority areas — not yet cleared
+
+1. **Cold-isolate schema verification cost:** production schema checks are read-only, but sentinel table/column verification still issues metadata reads. Measure the exact query count and latency per isolate before reducing coverage.
+2. **Auth/RBAC read amplification:** inspect the live `requireBusiness` path and duplicate authorisation resolution. Preserve session revocation, staff status, tenant and branch checks; do not cache security-sensitive state across requests.
+3. **Legacy POS state mutation path:** inspect duplicate `vendor_states` reads/decompression, repeated policy/period checks, normalized dual writes and FTS rebuild conditions. Any changes must preserve sale idempotency, stock consistency, eTIMS and balanced GL posting.
+4. **Route-wide SQL review:** continue classifying each registered route by JOIN, grouped aggregate, bounded batch lookup, single-row indexed lookup or justified sequential dependency. Record query counts and bind limits; do not replace necessary sequential state transitions with unsafe concurrency.
+5. **Production measurement:** repository tests and static query-count analysis do not establish live D1 latency or rows-read reduction. Production p50/p95, rows read/written, Worker CPU and cold-start metadata-query telemetry remain required before claiming measured runtime speedups.
+6. **Hardware stock reservation concurrency:** PR #77 aggregates duplicate SKU demand within a single quotation, but stock availability is still read before the D1 write batch. Two concurrent requests can both pass the preflight. A future fix must make reservation updates conditional and all-or-nothing without losing per-line reservation records or revision semantics.
+7. **Shared inventory valuation issue path:** `issueSkuStockForOperation()` calls `loadSkuValuationState()` per SKU; each load currently performs six reads (SKU, stock, policy, standard costs, active cost layers and max sequence). Several verticals call it inside line loops, including hardware, fulfillment, projects, food, salon, produce, commerce and warranty. A bulk valuation-state loader should fetch each dataset set-wise, then apply issues sequentially in memory per SKU before one bounded write batch. Preserve FIFO/FEFO ordering, valuation policy effective dates, lot/serial constraints, cost-layer sequence and duplicate-SKU ordering; do not parallelise same-SKU state transitions.
+
+### 4.4 Measurement and safety rule
+
+All query-count reductions in this programme are source-level round-trip reductions unless explicitly labelled as runtime measurements. No heavy caching is introduced. Use JOINs and grouped reads for relational access, bounded `IN` chunks for parent/child sets, and D1 batches for writes. Preserve tenant/branch predicates, financial transaction atomicity, idempotency and append-only audit-chain integrity.
