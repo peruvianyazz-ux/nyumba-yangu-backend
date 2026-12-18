@@ -624,3 +624,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added accessible cart drawer semantics, backdrop dismissal, focus restoration/trapping, and Escape-to-close handling; extracted resilient wishlist persistence with a bounded 200-item in-memory fallback.
 - Reused the established `src/components/storefront/PriceTag.tsx` and explicitly converted the existing whole-KSh cart subtotal to minor units; did not add a competing `src/components/ui/PriceTag.tsx` implementation.
 - No Worker, API, database, migration, dependency, or package-manager changes. Full CI/build/Worker dry-run validation is required before merge.
+
+## ui/mall1-filters-and-labels (2026-12-19)
+- Added `src/lib/mallFilters.ts`, `src/components/storefront/MallFilterBar.tsx`, `src/components/storefront/BusinessTypePickerModal.tsx`, `src/components/storefront/MallDealTiles.tsx`, `src/components/storefront/StorefrontSelect.tsx`, and `src/components/storefront/MallFilters.test.tsx`.
+- Updated `src/components/MarketplaceMallView.tsx`: replaced `Collection` with `Maze Mall`, removed `Showroom Offers`, replaced all `<select>` elements with `StorefrontSelect`, wired `MallFilterBar`, `MallDealTiles` (`Explore deals`), and `BusinessTypePickerModal` (generated from `BUSINESS_VERTICALS`).
+- `npx tsx --test src/components/storefront/MallFilters.test.tsx`: PASS (4/4).
+- `npm run lint`: PASS.
+- `npm run build`: PASS.

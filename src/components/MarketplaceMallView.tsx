@@ -36,7 +36,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { CategoryStrip } from './storefront/CategoryStrip.tsx';
+import { BusinessTypePickerModal } from './storefront/BusinessTypePickerModal.tsx';
+import { MallDealTiles } from './storefront/MallDealTiles.tsx';
+import { MallFilterBar } from './storefront/MallFilterBar.tsx';
+import { StorefrontSelect } from './storefront/StorefrontSelect.tsx';
+import { MALL_LABELS, MALL_SORT_OPTIONS, type MallSortValue } from '../lib/mallFilters.ts';
 import { ProductCard } from './storefront/ProductCard.tsx';
 import { FloatingNav } from './ui/FloatingNav.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
@@ -352,6 +356,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
+  const [businessTypePickerOpen, setBusinessTypePickerOpen] = useState(false);
   const [storeSearchInput, setStoreSearchInput] = useState('');
   const [storeSearchApplied, setStoreSearchApplied] = useState('');
 
@@ -1098,46 +1103,40 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                         County
                       </label>
-                      <select
-                        aria-label="Select County"
+                      <StorefrontSelect
+                        ariaLabel="Select County"
                         value={selectedCounty}
-                        onChange={(e) => {
-                          setSelectedCounty(e.target.value);
+                        options={[
+                          { value: 'All', label: 'All Counties' },
+                          ...Array.from(
+                            new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
+                          ).map((c) => ({ value: c, label: c })),
+                        ]}
+                        onChange={(val) => {
+                          setSelectedCounty(val);
                           setSelectedTown('');
                           if (activeStoreSlug) exitStoreToMall();
                         }}
-                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
-                      >
-                        <option value="All">All Counties</option>
-                        {Array.from(
-                          new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
-                        ).map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
+                        className="w-full"
+                      />
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                         Town / Estate
                       </label>
-                      <select
-                        aria-label="Select Town"
+                      <StorefrontSelect
+                        ariaLabel="Select Town"
                         value={selectedTown}
-                        onChange={(e) => {
-                          setSelectedTown(e.target.value);
+                        options={[
+                          { value: '', label: 'All Towns' },
+                          ...townOptions.map((t) => ({ value: t, label: t })),
+                        ]}
+                        onChange={(val) => {
+                          setSelectedTown(val);
                           if (activeStoreSlug) exitStoreToMall();
                         }}
-                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
-                      >
-                        <option value="">All Towns</option>
-                        {townOptions.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
+                        className="w-full"
+                      />
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
@@ -1462,25 +1461,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       Catalog ({sortedStoreListings.length})
                     </h2>
                     <div className="flex items-center gap-2.5">
-                      <select
+                      <StorefrontSelect
+                        ariaLabel="Sort store catalog"
                         value={mallSortBy}
-                        onChange={(e) =>
-                          setMallSortBy(
-                            e.target.value as
-                              | 'recommended'
-                              | 'lowest_price'
-                              | 'biggest_discount'
-                              | 'nearest_store'
-                          )
-                        }
-                        aria-label="Sort store catalog"
-                        className="rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-3.5 py-2 text-xs font-semibold text-[#141414] dark:text-white focus:outline-none cursor-pointer"
-                      >
-                        <option value="recommended">Recommended</option>
-                        <option value="lowest_price">Lowest Price</option>
-                        <option value="biggest_discount">Biggest Discount</option>
-                        <option value="nearest_store">Nearest Store</option>
-                      </select>
+                        options={MALL_SORT_OPTIONS}
+                        onChange={(val) => setMallSortBy(val as MallSortValue)}
+                      />
                     </div>
                   </div>
 
@@ -1585,10 +1571,19 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     {selectedCategory !== 'All' ? selectedCategory : 'Marketplace'}
                   </p>
                   <div className="flex items-baseline gap-2 min-w-0">
-                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white truncate">
+                    <h2
+                      className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white truncate"
+                      title={
+                        activeAisleId !== 'all'
+                          ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label ||
+                            MALL_LABELS.mallTitle
+                          : MALL_LABELS.mallTitle
+                      }
+                    >
                       {activeAisleId !== 'all'
-                        ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label || 'Collection'
-                        : 'Collection'}
+                        ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label ||
+                          MALL_LABELS.mallTitle
+                        : MALL_LABELS.mallTitle}
                     </h2>
                     <span className="text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums shrink-0">
                       {sortedListings.length} {sortedListings.length === 1 ? 'item' : 'items'}
@@ -1596,25 +1591,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <select
-                    aria-label="Sort listings"
+                  <StorefrontSelect
+                    ariaLabel="Sort listings"
                     value={mallSortBy}
-                    onChange={(e) =>
-                      setMallSortBy(
-                        e.target.value as
-                          | 'recommended'
-                          | 'lowest_price'
-                          | 'biggest_discount'
-                          | 'nearest_store'
-                      )
-                    }
-                    className="h-8 px-2.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white cursor-pointer"
-                  >
-                    <option value="biggest_discount">Biggest savings</option>
-                    <option value="lowest_price">Price low to high</option>
-                    <option value="recommended">Price high to low</option>
-                    <option value="nearest_store">Newest</option>
-                  </select>
+                    options={MALL_SORT_OPTIONS}
+                    onChange={(val) => setMallSortBy(val as MallSortValue)}
+                  />
                   {onOpenDownloads && (
                     <button
                       type="button"
@@ -1641,51 +1623,33 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               </div>
 
-              <CategoryStrip
-                items={MALL_COLLECTIONS.map((col) => ({
-                  id: col.id,
-                  label: col.label,
-                  icon: col.icon,
-                }))}
-                activeId={wishlistOnly ? '' : activeAisleId}
-                onSelect={(id) => {
-                  const col = MALL_COLLECTIONS.find((c) => c.id === id);
-                  if (col) {
-                    setWishlistOnly(false);
-                    handleSelectCollection(col);
-                  }
+              <MallDealTiles
+                onExploreDeals={() => {
+                  setWishlistOnly(false);
+                  setDealsOnly(true);
                 }}
               />
             </section>
 
-            {/* Toolbar Row: Verified Storefronts Dropdown + Category Pill + Deals + Sort */}
-            <section className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-2">
-                {/* VERIFIED STOREFRONTS DROPDOWN BUTTON (scales cleanly to 1,000+ shops) */}
-                <div className="relative" ref={storesDropdownRef}>
-                  <button
-                    type="button"
-                    onClick={() => setStoresDropdownOpen((o) => !o)}
-                    aria-expanded={storesDropdownOpen}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${
-                      storesDropdownOpen
-                        ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                        : 'bg-[#F0F0F2] text-[#141414] hover:bg-black/10 dark:bg-[#141414] dark:text-white dark:hover:bg-neutral-800'
-                    }`}
-                  >
-                    <Store className="w-3.5 h-3.5" />
-                    <span>Verified Storefronts</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/15 text-[10px] font-semibold tabular-nums">
-                      {stores.length}
-                    </span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        storesDropdownOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {storesDropdownOpen && (
+            {/* Filter Bar: [All] [Business type] [Verified stores] / [Promos & Offers] + Sort / Item count */}
+            <section className="pt-1" ref={storesDropdownRef}>
+              <MallFilterBar
+                selectedCategory={selectedCategory}
+                onSelectCategory={(cat) => {
+                  setSelectedCategory(cat);
+                  setActiveAisleId('all');
+                }}
+                onOpenBusinessTypePicker={() => setBusinessTypePickerOpen(true)}
+                storesCount={stores.length}
+                storesDropdownOpen={storesDropdownOpen}
+                onToggleStoresDropdown={() => setStoresDropdownOpen((o) => !o)}
+                dealsOnly={dealsOnly}
+                onToggleDealsOnly={() => setDealsOnly((d) => !d)}
+                sortBy={mallSortBy}
+                onChangeSortBy={setMallSortBy}
+                itemCount={sortedListings.length}
+                verifiedStoresDropdown={
+                  storesDropdownOpen ? (
                     <div className="absolute left-0 mt-2 w-[min(92vw,420px)] rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-black/10 dark:border-neutral-800 p-4 z-40 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div>
@@ -1782,70 +1746,19 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         )}
                       </div>
                     </div>
-                  )}
-                </div>
-
-                {/* Department Selector */}
-                {categories.length > 0 && (
-                  <select
-                    aria-label="Filter by department"
-                    value={selectedCategory}
-                    onChange={(e) => {
-                      setSelectedCategory(e.target.value);
-                      setActiveAisleId('all');
-                    }}
-                    className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
-                  >
-                    <option value="All">All Departments</option>
-                    {categories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setDealsOnly((d) => !d)}
-                  className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
-                    dealsOnly
-                      ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#BE123C]/25 dark:text-[#FDA4AF]'
-                      : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
-                  }`}
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                  <span>Showroom Offers</span>
-                </button>
-              </div>
-
-              {/* Sort & Count */}
-              <div className="flex items-center gap-3 text-xs">
-                <span className="text-[#7A7A7E] dark:text-neutral-400 tabular-nums">
-                  <strong className="text-[#141414] dark:text-white">{sortedListings.length}</strong>{' '}
-                  items
-                </span>
-                <select
-                  value={mallSortBy}
-                  onChange={(e) =>
-                    setMallSortBy(
-                      e.target.value as
-                        | 'recommended'
-                        | 'lowest_price'
-                        | 'biggest_discount'
-                        | 'nearest_store'
-                    )
-                  }
-                  aria-label="Sort marketplace items"
-                  className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
-                >
-                  <option value="recommended">Recommended</option>
-                  <option value="lowest_price">Lowest Price</option>
-                  <option value="biggest_discount">Biggest Discount</option>
-                  <option value="nearest_store">Nearest Store</option>
-                </select>
-              </div>
+                  ) : null
+                }
+              />
             </section>
+            <BusinessTypePickerModal
+              open={businessTypePickerOpen}
+              selectedCategory={selectedCategory}
+              onSelect={(cat) => {
+                setSelectedCategory(cat);
+                setActiveAisleId('all');
+              }}
+              onClose={() => setBusinessTypePickerOpen(false)}
+            />
 
             <SponsoredSlotStrip
               slot="hero_banner"
@@ -1865,7 +1778,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     : query.trim()
                       ? `Results for "${query.trim()}"`
                       : dealsOnly
-                        ? 'Showroom Offers'
+                        ? MALL_LABELS.promosAndOffers
                         : 'Discover Products'}
                 </h2>
                 {(query.trim() ||
