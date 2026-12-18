@@ -25,6 +25,7 @@ import {
   Smartphone,
   Sparkles,
   Store,
+  LayoutGrid,
   Tag,
   Ticket,
   Trash2,
@@ -95,7 +96,7 @@ const MALL_COLLECTIONS: MallCollectionCategory[] = [
   {
     id: 'all',
     label: 'All',
-    icon: <Sparkles className="w-4 h-4" strokeWidth={1.9} />,
+    icon: <LayoutGrid className="w-4 h-4" strokeWidth={1.5} />,
   },
   {
     id: 'groceries',
@@ -358,6 +359,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   const storesDropdownRef = useRef<HTMLDivElement | null>(null);
   const locationPickerRef = useRef<HTMLDivElement | null>(null);
+
+  const [mallGridColumns, setMallGridColumns] = useState(2);
+  useEffect(() => {
+    const updateColumns = () => {
+      const width = window.innerWidth;
+      setMallGridColumns(width >= 1280 ? 5 : width >= 1024 ? 4 : width >= 768 ? 3 : 2);
+    };
+    updateColumns();
+    window.addEventListener('resize', updateColumns, { passive: true });
+    return () => window.removeEventListener('resize', updateColumns);
+  }, []);
 
   // Storefront data
   const [loading, setLoading] = useState(true);
@@ -1588,8 +1600,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <div className="flex items-baseline gap-2 min-w-0">
                     <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white truncate">
                       {activeAisleId !== 'all'
-                        ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label || 'Collection'
-                        : 'Collection'}
+                        ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label || 'Maze Mall'
+                        : 'Maze Mall'}
                     </h2>
                     <span className="text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums shrink-0">
                       {sortedListings.length} {sortedListings.length === 1 ? 'item' : 'items'}
@@ -1643,7 +1655,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
 
               <CategoryStrip
-                items={MALL_COLLECTIONS.map((col) => ({
+                items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map((col) => ({
                   id: col.id,
                   label: col.label,
                   icon: col.icon,
@@ -1675,7 +1687,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     }`}
                   >
                     <Store className="w-3.5 h-3.5" />
-                    <span>Verified Storefronts</span>
+                    <span>Verified Stores</span>
                     <span className="px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/15 text-[10px] font-semibold tabular-nums">
                       {stores.length}
                     </span>
@@ -1691,7 +1703,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <p className="text-xs font-bold text-[#141414] dark:text-white">
-                            Verified Storefronts ({stores.length})
+                            Verified Stores ({stores.length})
                           </p>
                           <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
                             Search a shop to view its items or message directly
@@ -1789,7 +1801,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 {/* Department Selector */}
                 {categories.length > 0 && (
                   <select
-                    aria-label="Filter by department"
+                    aria-label="Filter by business type"
                     value={selectedCategory}
                     onChange={(e) => {
                       setSelectedCategory(e.target.value);
@@ -1797,7 +1809,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     }}
                     className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
                   >
-                    <option value="All">All Departments</option>
+                    <option value="All">All business types</option>
                     {categories.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
@@ -1816,7 +1828,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   }`}
                 >
                   <Tag className="w-3.5 h-3.5" />
-                  <span>Showroom Offers</span>
+                  <span>Promos &amp; Offers</span>
                 </button>
               </div>
 
@@ -1866,7 +1878,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     : query.trim()
                       ? `Results for "${query.trim()}"`
                       : dealsOnly
-                        ? 'Showroom Offers'
+                        ? 'Promos & Offers'
                         : 'Discover Products'}
                 </h2>
                 {(query.trim() ||
@@ -1938,31 +1950,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               ) : (
                 <div className="space-y-6">
-                  {chunkMallRows(sortedListings, 15).map((batchItems, batchIdx, allBatches) => {
+                  {chunkMallRows(sortedListings, mallGridColumns * 3).map((batchItems, batchIdx, allBatches) => {
                     const rotatedAds =
                       ads.length > 0
                         ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
                             ads[(batchIdx * 2 + offset) % ads.length]
                           )
                         : [];
-                    const promoPool =
-                      flashDeals.length > 0
-                        ? flashDeals
-                        : sortedListings.filter(
-                            (l) =>
-                              effectiveListingUnitPrice(l).hasDeal ||
-                              Boolean(l.promo_label && l.promo_label.trim())
-                          );
-                    const rotatedPromoListings =
-                      promoPool.length > 0
-                        ? Array.from({ length: Math.min(4, promoPool.length) }, (_, offset) =>
-                            promoPool[(batchIdx * 2 + offset) % promoPool.length]
-                          )
-                        : [];
                     const showPromoBand =
-                      (rotatedAds.length > 0 || rotatedPromoListings.length > 0) &&
+                      rotatedAds.length > 0 &&
                       (batchIdx < allBatches.length - 1 ||
-                        (allBatches.length === 1 && sortedListings.length >= 6));
+                        (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
 
                     return (
                       <React.Fragment key={`mall-batch-${batchIdx}`}>
@@ -1972,8 +1970,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         {showPromoBand && (
                           <SponsoredAdBanner
                             ads={rotatedAds}
-                            promoListings={rotatedPromoListings}
-                            variant="row_break"
+                            promoListings={[]}
+                            variant="compact_row"
                             themeIndex={batchIdx}
                             onMessageUser={handlePromoAdMessage}
                             onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
