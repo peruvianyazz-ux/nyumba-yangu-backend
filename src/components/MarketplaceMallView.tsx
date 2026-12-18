@@ -1995,6 +1995,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             ads[(batchIdx * 2 + offset) % ads.length]
                           )
                         : [];
+                    const featuredAds = rotatedAds.filter((ad) => ad.ad_tier === 'featured');
+                    const compactAds = rotatedAds.filter((ad) => ad.ad_tier !== 'featured');
                     const showPromoBand =
                       rotatedAds.length > 0 &&
                       (batchIdx < allBatches.length - 1 ||
@@ -2006,15 +2008,31 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           {batchItems.map((item) => renderProductCard(item))}
                         </div>
                         {showPromoBand && (
-                          <SponsoredAdBanner
-                            ads={rotatedAds}
-                            promoListings={[]}
-                            variant="compact_row"
-                            themeIndex={batchIdx}
-                            onMessageUser={handlePromoAdMessage}
-                            onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
-                            onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
-                          />
+                          <div className="space-y-3">
+                            {featuredAds.length > 0 && (
+                              <SponsoredAdBanner
+                                ads={featuredAds}
+                                promoListings={[]}
+                                variant="row_break"
+                                heading="Featured promotion"
+                                themeIndex={batchIdx}
+                                onMessageUser={handlePromoAdMessage}
+                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
+                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
+                              />
+                            )}
+                            {compactAds.length > 0 && (
+                              <SponsoredAdBanner
+                                ads={compactAds}
+                                promoListings={[]}
+                                variant="compact_row"
+                                themeIndex={batchIdx}
+                                onMessageUser={handlePromoAdMessage}
+                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
+                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
+                              />
+                            )}
+                          </div>
                         )}
                       </React.Fragment>
                     );
