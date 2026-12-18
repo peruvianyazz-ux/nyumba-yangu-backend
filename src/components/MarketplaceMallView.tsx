@@ -39,6 +39,7 @@ import { api } from '../lib/api.ts';
 import { CategoryStrip } from './storefront/CategoryStrip.tsx';
 import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
 import { ProductDetailView } from './storefront/ProductDetailView.tsx';
+import { ProductReviewsPanel } from './storefront/ProductReviewsPanel.tsx';
 import { FloatingNav } from './ui/FloatingNav.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { getFocusableElements, handleFocusTrapKeyDown } from '../lib/focusTrap.ts';
@@ -73,6 +74,7 @@ interface MarketplaceMallViewProps {
   defaultShopperName?: string;
   defaultShopperPhone?: string;
   isSignedIn?: boolean;
+  sessionToken?: string | null;
   shopperUsername?: string;
   onNavigateStore?: (slug: string | null) => void;
   onBack?: () => void;
@@ -2058,6 +2060,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               setClaimTarget(null);
               setBagOpen(true);
             }}
+            reviewsContent={
+              <ProductReviewsPanel
+                listingId={claimTarget.id}
+                token={sessionToken}
+                onRequireLogin={onOpenLogin}
+              />
+            }
             extraContent={
               <div className="pt-2 space-y-3">
                 <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414]">
