@@ -730,3 +730,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall discovery filter hierarchy refinement — batch 22 (2026-12-18)
 - Aligned the toolbar hierarchy with the requested order: All, Verified Stores and business-type selector share the discovery row; Promos & Offers is now a distinct row immediately below. Sorting/count remain on the right side of the discovery row.
+
+## UI Mall orange contrast refinement — batch 15 (2026-12-18)
+- Darkened primary orange fills and text accents from `#E85D04` to `#C94F03` where white/surface text needs readable contrast; the selected action, quick-add, checkout, product-detail and Market Prices buttons retain the directional specular border.
+- `#C94F03` provides 4.56:1 contrast with white text; hover darkens to `#B84300`.
+- Preserved the warm orange art direction while meeting the consumer UI contrast requirement. Regression assertions updated; full CI pending.
