@@ -96,6 +96,9 @@ test('Mall product cards use tighter media spacing and the requested orange dire
   assert.ok(card.includes('h-[100px] sm:h-[132px]'));
   assert.ok(card.includes('bg-[#E85D04] text-white border border-[#FDBA74]'));
   assert.ok(card.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
+  assert.ok(card.includes('crisp-studio-img'));
+  assert.ok(card.includes('referrerPolicy="no-referrer"'));
+  assert.ok(card.includes('decoding="async"'));
 });
 
 test('Mall visual system uses the responsive six-column storefront grid and flat brand-safe promotion surfaces', () => {
