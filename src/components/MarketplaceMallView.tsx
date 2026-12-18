@@ -360,6 +360,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const storesDropdownRef = useRef<HTMLDivElement | null>(null);
   const locationPickerRef = useRef<HTMLDivElement | null>(null);
 
+  const [mallGridColumns, setMallGridColumns] = useState(2);
+  useEffect(() => {
+    const updateColumns = () => {
+      const width = window.innerWidth;
+      setMallGridColumns(width >= 1280 ? 5 : width >= 1024 ? 4 : width >= 768 ? 3 : 2);
+    };
+    updateColumns();
+    window.addEventListener('resize', updateColumns, { passive: true });
+    return () => window.removeEventListener('resize', updateColumns);
+  }, []);
+
   // Storefront data
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -1939,31 +1950,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               ) : (
                 <div className="space-y-6">
-                  {chunkMallRows(sortedListings, 15).map((batchItems, batchIdx, allBatches) => {
+                  {chunkMallRows(sortedListings, mallGridColumns * 3).map((batchItems, batchIdx, allBatches) => {
                     const rotatedAds =
                       ads.length > 0
                         ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
                             ads[(batchIdx * 2 + offset) % ads.length]
                           )
                         : [];
-                    const promoPool =
-                      flashDeals.length > 0
-                        ? flashDeals
-                        : sortedListings.filter(
-                            (l) =>
-                              effectiveListingUnitPrice(l).hasDeal ||
-                              Boolean(l.promo_label && l.promo_label.trim())
-                          );
-                    const rotatedPromoListings =
-                      promoPool.length > 0
-                        ? Array.from({ length: Math.min(4, promoPool.length) }, (_, offset) =>
-                            promoPool[(batchIdx * 2 + offset) % promoPool.length]
-                          )
-                        : [];
                     const showPromoBand =
-                      (rotatedAds.length > 0 || rotatedPromoListings.length > 0) &&
+                      rotatedAds.length > 0 &&
                       (batchIdx < allBatches.length - 1 ||
-                        (allBatches.length === 1 && sortedListings.length >= 6));
+                        (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
 
                     return (
                       <React.Fragment key={`mall-batch-${batchIdx}`}>
@@ -1973,8 +1970,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         {showPromoBand && (
                           <SponsoredAdBanner
                             ads={rotatedAds}
-                            promoListings={rotatedPromoListings}
-                            variant="row_break"
+                            promoListings={[]}
+                            variant="compact_row"
                             themeIndex={batchIdx}
                             onMessageUser={handlePromoAdMessage}
                             onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
