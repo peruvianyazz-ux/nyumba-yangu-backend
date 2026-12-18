@@ -256,7 +256,8 @@ test('04A-1: token module signs, verifies, and rejects tampering, expiry and oth
   const [pre, payload, mac] = good.split('.');
   const forgedClaims = Buffer.from(JSON.stringify({ sid: 'stf_owner', uid: 'biz_1', exp })).toString('base64url');
   assert.equal(await verifyStaffToken(digest, `${pre}.${forgedClaims}.${mac}`, 'biz_1'), null, 'forged payload');
-  assert.equal(await verifyStaffToken(digest, `${pre}.${payload}.${mac.slice(0, -2)}AA`, 'biz_1'), null, 'bad mac');
+  const forgedMac = `${mac.startsWith('A') ? 'B' : 'A'}${mac.slice(1)}`;
+  assert.equal(await verifyStaffToken(digest, `${pre}.${payload}.${forgedMac}`, 'biz_1'), null, 'bad mac');
   const expired = await signStaffToken(digest, { sid: 'stf_1', uid: 'biz_1', exp: Math.floor(Date.now() / 1000) - 5 });
   assert.equal(await verifyStaffToken(digest, expired, 'biz_1'), null, 'expired');
   assert.equal(await verifyStaffToken(digest, 'garbage', 'biz_1'), null);
