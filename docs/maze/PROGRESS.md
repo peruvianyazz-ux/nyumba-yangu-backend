@@ -591,3 +591,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Updated `BusinessErpPanel.tsx` desktop workspace rail to render `ERP_WORKSPACE_GROUPS` as `SectionGroup` accordions with the active workspace group open and others collapsed.
 - Added `ERP_WORKSPACE_COMMANDS` and `searchErpWorkspaceCommands` in `src/lib/globalSearch.ts`, wired into `GlobalSearchPalette.tsx`, `App.tsx`, and `BusinessApp.tsx` so Ctrl/Cmd+K lists and opens all 49 ERP workspaces.
 - Added `tests/erp-workspace-inventory.test.ts` verifying 49/49 workspace ids before and after, exact 1-to-1 group coverage, Ctrl/Cmd+K entries, and `SectionGroup` accordion rendering.
+## ui/fin1b-wire-finance-insights (2026-12-18)
+- Copied `src/components/charts/*`, `src/components/erp/FinanceInsightsScreen.tsx`, `src/components/ui/{ChartCard,EmptyState,Skeleton}.tsx` from `ui/fin1-finance-insights`.
+- Wired `finance_insights` tab into `BusinessErpPanel.tsx` using `erpPermissionContext` (`ROLE_TEMPLATES` + `evaluatePermission`), hiding the tab when `canViewFinanceInsights` is false (`cashier`, `it_admin`) and feeding widgets from `/api/business/erp/summary` (`statements`, `starter_taste`, `runway_90d`, `ecl_aging`) with labelled empty states for unsupported widgets (`marginByBranch`, `tillVarianceAndShrinkage`).
+- Updated `tests/fin1-finance-insights.test.ts` to test `owner`, `accountant`, `cashier`, and `it_admin` role gating and `mapErpSummaryToFinanceInsights`.

@@ -95,6 +95,7 @@ export const ERP_WORKSPACE_GROUPS: readonly ErpWorkspaceGroup[] = [
     workspaces: [
       'analytics',
       'business_health',
+      'finance_insights',
       'simulation_lab',
     ],
   },
