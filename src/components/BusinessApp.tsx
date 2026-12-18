@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionButton } from './ui/ActionButton';
+import { ERP_NAV_CATEGORIES } from './erp/erpNavCategories';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -7562,7 +7563,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   return (
     <div className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
       {/* Top Bar: Crisp 3-Zone Floating Navigation */}
-      <FloatingNav barClassName="maze-header-shell" spacerClassName="h-[70px]">
+      <FloatingNav barClassName="maze-header-shell maze-glass" spacerClassName="h-[70px]">
         <div className="maze-header-inner">
           {/* Zone 1: Brand Left */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">

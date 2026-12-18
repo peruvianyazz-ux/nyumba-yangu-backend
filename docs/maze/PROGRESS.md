@@ -577,3 +577,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added `SectionGroup`, `ActionButton`, `EmptyState`, `Skeleton`, and `ChartCard` in `src/components/ui/` using DS-1 tokens and `src/lib/scrollToTarget.ts`.
 - Wrapped 25 high-frequency buttons across `src/App.tsx` and `src/components/BusinessApp.tsx` with `ActionButton` (handlers unchanged).
 - Added `tests/ds2-primitives.test.ts`.
+
+## ui/erp1-navigation (2026-12-18)
+- Added `tests/erp-navigation-inventory.test.ts` recording all reachable tab ids per role-visible set in `BusinessApp.tsx`.
+- Added `src/components/erp/erpNavCategories.ts` (`ERP_NAV_CATEGORIES`) and applied `.maze-glass` to `FloatingNav` in `BusinessApp.tsx` without removing any tab or changing permission checks.
