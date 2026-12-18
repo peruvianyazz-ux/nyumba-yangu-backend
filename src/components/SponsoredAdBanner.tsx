@@ -39,26 +39,8 @@ interface SponsoredAdBannerProps {
 
 const ROW_BREAK_CARD_ACCENTS = [
   {
-    border: 'border-[#FED7AA] hover:border-[#E03A26]',
-    headerBg: 'bg-[#FFF1E6]',
-    badge: 'bg-[#E03A26] text-white',
-    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
-  },
-  {
-    border: 'border-[#BAE6FD] hover:border-[#0284C7]',
-    headerBg: 'bg-[#EFF6FF]',
-    badge: 'bg-[#0284C7] text-white',
-    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
-  },
-  {
-    border: 'border-[#BBF7D0] hover:border-[#15803D]',
-    headerBg: 'bg-[#F0FDF4]',
-    badge: 'bg-[#15803D] text-white',
-    cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
-  },
-  {
-    border: 'border-[#FED7AA] hover:border-[#C94F03]',
-    headerBg: 'bg-[#FFF7ED]',
+    border: 'border-[#FED7AA] hover:border-[#C94F03] dark:border-[#7C2D12] dark:hover:border-[#FDBA74]',
+    headerBg: 'bg-[#FFF1E6] dark:bg-[#3A1D0B]',
     badge: 'bg-[#C94F03] text-white',
     cta: 'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white',
   },
