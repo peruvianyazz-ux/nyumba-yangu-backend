@@ -31,7 +31,7 @@ test('ErpWorkspaceTab type ids and rendered WORKSPACE_TABS ids match exactly', (
   const typeIds = extractTypeIds(source);
   const tabIds = extractWorkspaceTabIds(source);
 
-  assert.equal(typeIds.length, 49, `Expected 49 ErpWorkspaceTab ids, got ${typeIds.length}`);
+  assert.equal(typeIds.length, 50, `Expected 50 ErpWorkspaceTab ids, got ${typeIds.length}`);
   assert.deepEqual(
     new Set(tabIds),
     new Set(typeIds),
