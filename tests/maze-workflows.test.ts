@@ -5815,7 +5815,7 @@ test('Maze Mall 4K storefront & crisp WebP compression constants are properly co
   assert.equal(mallSrc.includes('#BE123C'), true);
   assert.equal(mallSrc.includes('#22C55E'), true);
   assert.equal(mallSrc.includes('dark:bg-black'), true);
-  assert.equal(mallSrc.includes('Verified Storefronts'), true);
+  assert.equal(mallSrc.includes('Verified Stores'), true);
   assert.equal(mallSrc.includes('canOfferLocalDelivery'), true);
   assert.equal(mallSrc.includes('KSh '), true);
   assert.equal(mallSrc.includes('tabular-nums'), true);
@@ -5834,7 +5834,7 @@ test('Consumer Vendor Prices uses Crisp Supermarket header, 6-col/2-col grid, an
   );
 
   // Warm Vermilion Supermarket Header + Sub-bar
-  assert.equal(viewSrc.includes('bg-[#E03A26]'), true);
+  assert.equal(viewSrc.includes('bg-[#E85D04]'), true);
   assert.equal(viewSrc.includes('Search products, stores, or towns...'), true);
   assert.equal(viewSrc.includes('Active Deals Only'), true);
   assert.equal(viewSrc.includes('Sort by:'), true);
@@ -6339,7 +6339,7 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
 
   // Adaptive Scandinavian responsive grid (2-col mobile, 3-col tablet, 4/5-col desktop)
   assert.equal(
-    mallSrc.includes('grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5'),
+    mallSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5'),
     true
   );
   assert.equal(mallSrc.includes('rounded-[20px]'), true);
