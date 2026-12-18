@@ -58,6 +58,20 @@ export const UI_VOCABULARY_EN = {
   'store.promo': 'Promo',
   'store.price': 'Price',
   'store.store': 'Store',
+
+  // UI-10 Vocabulary replacements (EN)
+  'vocab.accountsReceivable': 'Accounts Receivable (Debt)',
+  'vocab.creditDebt': 'Credit (Debt)',
+  'vocab.debtRepayment': 'Debt repayment',
+  'vocab.receivablesEclAging': 'Receivables ECL Aging',
+  'vocab.receivablesEclTitle': 'Receivables Expected Credit Loss (ECL Aging)',
+  'vocab.receivablesNetRealizable': 'Net Realizable Receivables (ECL Aging)',
+  'vocab.grossCreditBook': 'Gross Credit Book (Debt)',
+  'vocab.debtCollectionsDesc': 'Customer invoices, credit balances & Debt collections',
+  'vocab.debtLedgerReadOnly': 'Credit / Debt ledger is in read-only mode on this device.',
+  'vocab.wholesaleMarket': 'Wholesale market',
+  'vocab.usedGoodsMarket': 'Used-goods market',
+  'vocab.market': 'Market',
   'store.location': 'Location',
 
   'action.save': 'Save',
@@ -120,6 +134,20 @@ export const UI_VOCABULARY_SW: Partial<Record<I18nKey, string>> = {
   'store.promo': 'Ofa',
   'store.price': 'Bei',
   'store.store': 'Duka',
+
+  // UI-10 Vocabulary replacements (SW)
+  'vocab.accountsReceivable': 'Accounts Receivable (Deni)',
+  'vocab.creditDebt': 'Mkopo (Deni)',
+  'vocab.debtRepayment': 'Malipo ya Deni',
+  'vocab.receivablesEclAging': 'Deni ECL Aging',
+  'vocab.receivablesEclTitle': 'Deni Expected Credit Loss (ECL Aging)',
+  'vocab.receivablesNetRealizable': 'Deni Net Realizable Receivables (ECL Aging)',
+  'vocab.grossCreditBook': 'Gross Credit Book (Deni)',
+  'vocab.debtCollectionsDesc': 'Ankara za wateja, salio la mkopo na ukusanyaji wa Deni',
+  'vocab.debtLedgerReadOnly': 'Daftari la Mkopo / Deni liko katika hali ya kusoma pekee kwenye kifaa hiki.',
+  'vocab.wholesaleMarket': 'Soko la jumla',
+  'vocab.usedGoodsMarket': 'Soko la bidhaa zilizotumika',
+  'vocab.market': 'Soko',
   'store.location': 'Eneo',
 
   'action.save': 'Hifadhi',
