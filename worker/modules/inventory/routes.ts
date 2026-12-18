@@ -375,6 +375,199 @@ async function loadSkuValuationState(
   };
 }
 
+
+async function loadSkuValuationStates(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    skuIds: string[];
+    asOfDate: string;
+  }
+): Promise<Map<string, LoadedSkuValuationContext>> {
+  const skuIds = [...new Set(opts.skuIds.map((id) => id.trim()).filter(Boolean))];
+  const loadedBySku = new Map<string, LoadedSkuValuationContext>();
+  if (skuIds.length === 0) return loadedBySku;
+
+  // Landed-cost allocations are capped at 50 lines. Keep this helper bounded
+  // for future callers as well, without exceeding D1's 100 bind parameters.
+  const chunks: string[][] = [];
+  for (let i = 0; i < skuIds.length; i += 80) chunks.push(skuIds.slice(i, i + 80));
+
+  const [policyRes, skuResults, stockResults, standardResults, layerResults, maxSeqResults] =
+    await Promise.all([
+      db
+        .prepare(
+          `SELECT id, business_id, category, method, effective_from, effective_to,
+                  verification_status, reason, created_by, created_at, updated_at
+           FROM inventory_valuation_policies
+           WHERE business_id = ?
+           ORDER BY effective_from DESC, updated_at DESC
+           LIMIT 100`
+        )
+        .bind(opts.businessId)
+        .all<InventoryValuationPolicyRecord>(),
+      Promise.all(chunks.map((chunk) =>
+        db.prepare(
+          `SELECT id, category, cost_price_minor
+           FROM vendor_skus
+           WHERE business_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`
+        ).bind(opts.businessId, ...chunk)
+          .all<{ id: string; category: string; cost_price_minor: number }>()
+          .catch(() => ({ results: [] as Array<{ id: string; category: string; cost_price_minor: number }> }))
+      )),
+      Promise.all(chunks.map((chunk) =>
+        db.prepare(
+          `SELECT sku_id, qty, reorder_level
+           FROM vendor_stock_levels
+           WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+             AND sku_id IN (${chunk.map(() => '?').join(', ')})`
+        ).bind(opts.businessId, opts.branchId, opts.warehouseId, ...chunk)
+          .all<{ sku_id: string; qty: number; reorder_level: number }>()
+          .catch(() => ({ results: [] as Array<{ sku_id: string; qty: number; reorder_level: number }> }))
+      )),
+      Promise.all(chunks.map((chunk) =>
+        db.prepare(
+          `SELECT id, business_id, sku_id, standard_cost_minor, effective_from, effective_to,
+                  verification_status, reason, created_by, created_at
+           FROM (
+             SELECT id, business_id, sku_id, standard_cost_minor, effective_from, effective_to,
+                    verification_status, reason, created_by, created_at,
+                    ROW_NUMBER() OVER (PARTITION BY sku_id ORDER BY effective_from DESC) AS sku_row_no
+             FROM inventory_standard_costs
+             WHERE business_id = ? AND sku_id IN (${chunk.map(() => '?').join(', ')})
+           )
+           WHERE sku_row_no <= 50
+           ORDER BY sku_id, effective_from DESC`
+        ).bind(opts.businessId, ...chunk)
+          .all<StandardCostRuleRecord>()
+      )),
+      Promise.all(chunks.map((chunk) =>
+        db.prepare(
+          `SELECT id, business_id, branch_id, warehouse_id, sku_id, category, layer_type,
+                  lot_or_serial, batch_no, expiry_date, source_type, source_id, receipt_date,
+                  seq, unit_cost_minor, landed_addon_minor, original_qty, remaining_qty,
+                  remaining_value_minor, status, created_at, updated_at
+           FROM (
+             SELECT id, business_id, branch_id, warehouse_id, sku_id, category, layer_type,
+                    lot_or_serial, batch_no, expiry_date, source_type, source_id, receipt_date,
+                    seq, unit_cost_minor, landed_addon_minor, original_qty, remaining_qty,
+                    remaining_value_minor, status, created_at, updated_at,
+                    ROW_NUMBER() OVER (PARTITION BY sku_id ORDER BY receipt_date ASC, seq ASC) AS sku_row_no
+             FROM inventory_cost_layers
+             WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+               AND status != 'EXHAUSTED' AND sku_id IN (${chunk.map(() => '?').join(', ')})
+           )
+           WHERE sku_row_no <= 500
+           ORDER BY sku_id, receipt_date ASC, seq ASC`
+        ).bind(opts.businessId, opts.branchId, opts.warehouseId, ...chunk)
+          .all<InventoryCostLayer>()
+      )),
+      Promise.all(chunks.map((chunk) =>
+        db.prepare(
+          `SELECT sku_id, COALESCE(MAX(seq), 0) AS max_seq
+           FROM inventory_cost_layers
+           WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+             AND sku_id IN (${chunk.map(() => '?').join(', ')})
+           GROUP BY sku_id`
+        ).bind(opts.businessId, opts.branchId, opts.warehouseId, ...chunk)
+          .all<{ sku_id: string; max_seq: number }>()
+          .catch(() => ({ results: [] as Array<{ sku_id: string; max_seq: number }> }))
+      )),
+    ]);
+
+  const skuById = new Map(skuResults.flatMap((result) => result.results || []).map((row) => [row.id, row]));
+  const stockBySku = new Map(stockResults.flatMap((result) => result.results || []).map((row) => [row.sku_id, row]));
+  const standardBySku = new Map<string, StandardCostRuleRecord[]>();
+  for (const row of standardResults.flatMap((result) => result.results || [])) {
+    const rows = standardBySku.get(row.sku_id) || [];
+    rows.push(row);
+    standardBySku.set(row.sku_id, rows);
+  }
+  const layersBySku = new Map<string, InventoryCostLayer[]>();
+  for (const row of layerResults.flatMap((result) => result.results || [])) {
+    const rows = layersBySku.get(row.sku_id) || [];
+    rows.push(row);
+    layersBySku.set(row.sku_id, rows);
+  }
+  const maxSeqBySku = new Map(
+    maxSeqResults.flatMap((result) => result.results || []).map((row) => [row.sku_id, row.max_seq])
+  );
+
+  for (const skuId of skuIds) {
+    const skuRow = skuById.get(skuId);
+    if (!skuRow) {
+      throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+    }
+
+    const category = cleanText(skuRow.category, 64) || 'General';
+    const policyResolution = resolveEffectiveValuationPolicy(policyRes.results || [], {
+      business_id: opts.businessId,
+      category,
+      as_of_date: opts.asOfDate,
+    });
+    const standardCostRule = resolveEffectiveStandardCost(standardBySku.get(skuId) || [], {
+      business_id: opts.businessId,
+      sku_id: skuId,
+      as_of_date: opts.asOfDate,
+    });
+    const baseState = createEmptySkuValuationState({
+      business_id: opts.businessId,
+      branch_id: opts.branchId,
+      warehouse_id: opts.warehouseId,
+      sku_id: skuId,
+      category,
+      method: policyResolution.method,
+      standard_cost_minor: standardCostRule
+        ? Number(standardCostRule.standard_cost_minor)
+        : null,
+    });
+    const activeLayers = (layersBySku.get(skuId) || []).map((layer) => ({
+      ...layer,
+      seq: Number(layer.seq || 1),
+      unit_cost_minor: Number(layer.unit_cost_minor || 0),
+      landed_addon_minor: Number(layer.landed_addon_minor || 0),
+      original_qty: Number(layer.original_qty || 0),
+      remaining_qty: Number(layer.remaining_qty || 0),
+      remaining_value_minor: Number(layer.remaining_value_minor || 0),
+    }));
+
+    baseState.next_seq = Number(maxSeqBySku.get(skuId) || 0) + 1;
+    if (activeLayers.length > 0) {
+      baseState.layers = activeLayers.map((layer) => ({ ...layer }));
+      baseState.qty_on_hand = activeLayers.reduce((sum, layer) => sum + Number(layer.remaining_qty || 0), 0);
+      baseState.total_value_minor = activeLayers.reduce((sum, layer) => sum + Number(layer.remaining_value_minor || 0), 0);
+      baseState.avg_unit_cost_minor =
+        baseState.method === 'STANDARD_COST' && baseState.standard_cost_minor !== null
+          ? baseState.standard_cost_minor
+          : baseState.qty_on_hand > 0
+            ? Math.round(baseState.total_value_minor / baseState.qty_on_hand)
+            : 0;
+    } else {
+      const stockRow = stockBySku.get(skuId);
+      if (stockRow && Number(stockRow.qty || 0) > 0) {
+        const legacyQty = Number(stockRow.qty);
+        const legacyUnitCost =
+          baseState.method === 'STANDARD_COST' && baseState.standard_cost_minor !== null
+            ? baseState.standard_cost_minor
+            : Math.max(0, Number(skuRow.cost_price_minor || 0));
+        baseState.qty_on_hand = legacyQty;
+        baseState.avg_unit_cost_minor = legacyUnitCost;
+        baseState.total_value_minor = Math.round(legacyQty * legacyUnitCost);
+      }
+    }
+
+    loadedBySku.set(skuId, {
+      state: baseState,
+      prevLayers: activeLayers,
+      policyResolution,
+      standardCostRule,
+    });
+  }
+  return loadedBySku;
+}
+
 function buildLayerSyncStatements(
   db: Env['DB'],
   prevLayers: readonly InventoryCostLayer[],
