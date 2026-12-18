@@ -2052,6 +2052,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   if (id === 'home') {
                     setActiveMallTab('home');
                     setWishlistOnly(false);
+                    setQuery('');
+                    setSelectedCategory('All');
+                    setActiveAisleId('all');
+                    setDealsOnly(false);
                     if (activeStoreSlug) exitStoreToMall();
                     return;
                   }
