@@ -64,3 +64,29 @@ test('Mall no longer renders the oversized welcome hero introduction', () => {
   assert.ok(!mall.includes('Collapsible Scandinavian Welcome Experience'));
   assert.ok(!mall.includes('CONSUMER_GALLERY_BANNERS'));
 });
+
+test('Maze Mall bottom navigation exposes Home, Explore, Chats, Saved and Cart', () => {
+  for (const label of ["label: 'Home'", "label: 'Explore'", "label: 'Chats'", "label: 'Saved'", "label: 'Cart'"]) {
+    assert.ok(mall.includes(label), `missing Mall navigation item: ${label}`);
+  }
+  assert.ok(mall.includes('aria-label="Maze Mall bottom navigation"'));
+  assert.ok(mall.includes('pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]'));
+  assert.ok(mall.includes('exploreContent'));
+  assert.ok(mall.includes('onOpenChats'));
+});
+
+test('Market Prices is embedded as Maze Mall Explore content and reuses its existing data/actions', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes('const mallExploreContent = session ? ('));
+  assert.ok(app.includes('exploreContent={mallExploreContent}'));
+  assert.ok(app.includes('onOpenChats={() => {'));
+  assert.ok(app.includes('{activeTab === \'prices\' && mallExploreContent}'));
+  assert.ok(app.includes('onUpdatePrice={handleUpdateMarketPrice}'));
+  assert.ok(app.includes('onReportPrice={handleReportMarketPrice}'));
+});
+test('Mall product cards use tighter media spacing and the requested orange directional action finish', () => {
+  const card = fs.readFileSync(new URL('../src/components/storefront/ProductCard.tsx', import.meta.url), 'utf8');
+  assert.ok(card.includes('h-[100px] sm:h-[132px]'));
+  assert.ok(card.includes('bg-[#E85D04] text-white border border-[#FDBA74]'));
+  assert.ok(card.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
+});
