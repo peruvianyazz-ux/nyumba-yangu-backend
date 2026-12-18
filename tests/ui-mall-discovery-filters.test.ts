@@ -115,3 +115,13 @@ test('Product detail primary action uses the orange directional finish', () => {
   assert.ok(detail.includes('crisp-studio-img'));
   assert.ok(detail.includes('referrerPolicy="no-referrer"'));
 });
+
+test('Mall discovery row places All, Verified Stores and business type above Promos & Offers', () => {
+  const allIndex = mall.indexOf('<CategoryStrip');
+  const verifiedIndex = mall.indexOf('<span>Verified Stores</span>');
+  const businessTypeIndex = mall.indexOf('aria-label="Filter by business type"');
+  const offersIndex = mall.indexOf('<span>Promos &amp; Offers</span>');
+  assert.ok(allIndex >= 0 && allIndex < verifiedIndex);
+  assert.ok(verifiedIndex < businessTypeIndex);
+  assert.ok(businessTypeIndex < offersIndex);
+});
