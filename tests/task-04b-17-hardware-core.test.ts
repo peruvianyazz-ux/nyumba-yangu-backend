@@ -545,6 +545,70 @@ test('Hardware delivery creation rejects foreign-branch resources stored on othe
   }
 });
 
+test('Hardware quotation reservation aggregates duplicate SKU quantities before reserving', async () => {
+  const { sqlite, env } = setup();
+  try {
+    seedHardwareBusiness(sqlite, 'biz_hw_bulk_reserve', 'token_hw_bulk_reserve');
+    seedBranchManager(sqlite, 'biz_hw_bulk_reserve', 'staff_hw_bulk_reserve');
+    seedProjectQuote(sqlite, 'biz_hw_bulk_reserve', 'quote_insufficient', 'main');
+    seedProjectQuote(sqlite, 'biz_hw_bulk_reserve', 'quote_sufficient', 'main');
+    const now = new Date().toISOString();
+    sqlite.prepare(
+      `INSERT INTO vendor_stock_levels (
+        business_id, sku_id, branch_id, warehouse_id, qty, initial_qty,
+        safety_buffer, reorder_level, reserved_qty, rev, updated_at
+      ) VALUES (?, ?, 'main', 'main', 1, 1, 0, 0, 0, 1, ?)`
+    ).run('biz_hw_bulk_reserve', 'SKU-INSUFFICIENT', now);
+    sqlite.prepare(
+      `INSERT INTO vendor_stock_levels (
+        business_id, sku_id, branch_id, warehouse_id, qty, initial_qty,
+        safety_buffer, reorder_level, reserved_qty, rev, updated_at
+      ) VALUES (?, ?, 'main', 'main', 1, 1, 0, 0, 0, 1, ?)`
+    ).run('biz_hw_bulk_reserve', 'SKU-SUFFICIENT', now);
+
+    const insertLine = sqlite.prepare(
+      `INSERT INTO hw_quotation_lines (
+        id, business_id, quotation_id, line_no, sku_id, item_name, qty_milli, created_at
+      ) VALUES (?, ?, ?, ?, ?, 'Test material', ?, ?)`
+    );
+    insertLine.run('line_insufficient_1', 'biz_hw_bulk_reserve', 'quote_insufficient', 1, 'SKU-INSUFFICIENT', 700, now);
+    insertLine.run('line_insufficient_2', 'biz_hw_bulk_reserve', 'quote_insufficient', 2, 'SKU-INSUFFICIENT', 700, now);
+    insertLine.run('line_sufficient_1', 'biz_hw_bulk_reserve', 'quote_sufficient', 1, 'SKU-SUFFICIENT', 300, now);
+    insertLine.run('line_sufficient_2', 'biz_hw_bulk_reserve', 'quote_sufficient', 2, 'SKU-SUFFICIENT', 400, now);
+
+    const insufficient = await call(
+      env, 'token_hw_bulk_reserve', 'POST',
+      '/api/v2/hardware/quotations/quote_insufficient/reserve',
+      { branch_id: 'main', idempotency_key: 'bulk-insufficient-reserve' },
+      'staff_hw_bulk_reserve'
+    );
+    assert.equal(insufficient.status, 400);
+    assert.equal((sqlite.prepare(
+      'SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = ? AND quotation_id = ?'
+    ).get('biz_hw_bulk_reserve', 'quote_insufficient') as { n: number }).n, 0);
+    assert.equal((sqlite.prepare(
+      'SELECT reserved_qty FROM vendor_stock_levels WHERE business_id = ? AND sku_id = ?'
+    ).get('biz_hw_bulk_reserve', 'SKU-INSUFFICIENT') as { reserved_qty: number }).reserved_qty, 0);
+
+    const sufficient = await call(
+      env, 'token_hw_bulk_reserve', 'POST',
+      '/api/v2/hardware/quotations/quote_sufficient/reserve',
+      { branch_id: 'main', idempotency_key: 'bulk-sufficient-reserve' },
+      'staff_hw_bulk_reserve'
+    );
+    assert.equal(sufficient.status, 200);
+    assert.equal(sufficient.data.reserved_lines, 2);
+    assert.equal((sqlite.prepare(
+      'SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = ? AND quotation_id = ?'
+    ).get('biz_hw_bulk_reserve', 'quote_sufficient') as { n: number }).n, 2);
+    assert.equal((sqlite.prepare(
+      'SELECT reserved_qty FROM vendor_stock_levels WHERE business_id = ? AND sku_id = ?'
+    ).get('biz_hw_bulk_reserve', 'SKU-SUFFICIENT') as { reserved_qty: number }).reserved_qty, 0.7);
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('Hardware core routes keep branch-scoped policies, queries, and idempotency checks', () => {
   const source = readFileSync('worker/modules/hardware/routes.ts', 'utf8');
   const policies = readFileSync('worker/modules/_shared/routePolicies.ts', 'utf8');

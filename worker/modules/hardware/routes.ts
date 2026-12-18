@@ -396,6 +396,64 @@ async function assertHardwareSkuBranchIfExists(
   }
 }
 
+
+function chunkHardwareKeys(values: string[], size = 90): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < values.length; i += size) chunks.push(values.slice(i, i + size));
+  return chunks;
+}
+
+async function loadHardwareSkuBranches(
+  db: Env['DB'],
+  businessId: string,
+  skuIds: string[]
+): Promise<Map<string, Set<string>>> {
+  const uniqueIds = [...new Set(skuIds.filter(Boolean))];
+  const chunks = chunkHardwareKeys(uniqueIds);
+  const results = await Promise.all(chunks.map(async (chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    return db.prepare(
+      `SELECT sku_id, branch_id FROM hw_dimensional_items
+       WHERE business_id = ? AND sku_id IN (${placeholders})`
+    ).bind(businessId, ...chunk).all<{ sku_id: string; branch_id: string }>();
+  }));
+  const bySku = new Map<string, Set<string>>();
+  for (const result of results) {
+    for (const row of result.results || []) {
+      const branches = bySku.get(row.sku_id) || new Set<string>();
+      branches.add(row.branch_id);
+      bySku.set(row.sku_id, branches);
+    }
+  }
+  return bySku;
+}
+
+async function loadHardwareStockRows(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  warehouseId: string,
+  skuIds: string[]
+): Promise<Map<string, { qty: number; reserved_qty: number }>> {
+  const uniqueIds = [...new Set(skuIds.filter(Boolean))];
+  const chunks = chunkHardwareKeys(uniqueIds);
+  const results = await Promise.all(chunks.map(async (chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    return db.prepare(
+      `SELECT sku_id, qty, reserved_qty FROM vendor_stock_levels
+       WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+         AND sku_id IN (${placeholders})`
+    ).bind(businessId, branchId, warehouseId, ...chunk)
+      .all<{ sku_id: string; qty: number; reserved_qty: number }>()
+      .catch(() => ({ results: [] as Array<{ sku_id: string; qty: number; reserved_qty: number }> }));
+  }));
+  const bySku = new Map<string, { qty: number; reserved_qty: number }>();
+  for (const result of results) {
+    for (const row of result.results || []) bySku.set(row.sku_id, row);
+  }
+  return bySku;
+}
+
 async function checkHardwareBranchReplay(
   db: Env['DB'],
   businessId: string,
@@ -1730,6 +1788,34 @@ export const hardwareModule: WorkerModule = {
       let totalMinor = 0;
       let reservedLines = 0;
 
+      const stockSkuIds = opts.reserveStock
+        ? [...new Set(opts.lines.map((line) => line.sku_id).filter((skuId): skuId is string => Boolean(skuId)))]
+        : [];
+      const stockBySku = opts.reserveStock
+        ? await loadHardwareStockRows(opts.db, opts.businessId, opts.branchId, opts.warehouseId, stockSkuIds)
+        : new Map<string, { qty: number; reserved_qty: number }>();
+      const requestedBySku = new Map<string, { qty: number; itemName: string }>();
+      for (const line of opts.lines) {
+        if (!opts.reserveStock || !line.sku_id) continue;
+        const current = requestedBySku.get(line.sku_id);
+        requestedBySku.set(line.sku_id, {
+          qty: (current?.qty || 0) + line.qty_milli / 1000,
+          itemName: current?.itemName || line.item_name,
+        });
+      }
+      for (const [skuId, requested] of requestedBySku) {
+        const stockRow = stockBySku.get(skuId);
+        if (!stockRow) continue;
+        const available = Math.max(0, Number(stockRow.qty || 0) - Number(stockRow.reserved_qty || 0));
+        if (available + 1e-6 < requested.qty) {
+          throw new GuardError(
+            400,
+            'INSUFFICIENT_AVAILABLE_STOCK',
+            `Insufficient unreserved stock for ${requested.itemName} (available ${available.toFixed(2)}, requested ${requested.qty.toFixed(2)}).`
+          );
+        }
+      }
+
       for (let i = 0; i < opts.lines.length; i += 1) {
         const l = opts.lines[i];
         const grossMinor = Math.round((l.qty_milli * l.unit_price_minor) / 1000);
@@ -1751,26 +1837,9 @@ export const hardwareModule: WorkerModule = {
 
         let reservedQtyMilli = 0;
         if (opts.reserveStock && l.sku_id) {
-          // Check stock availability if SKU exists in vendor_stock_levels
-          const stockRow = await opts.db
-            .prepare(
-              `SELECT qty, reserved_qty FROM vendor_stock_levels
-               WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? LIMIT 1`
-            )
-            .bind(opts.businessId, l.sku_id, opts.branchId, opts.warehouseId)
-            .first<{ qty: number; reserved_qty: number }>()
-            .catch(() => null);
-
+          const stockRow = stockBySku.get(l.sku_id);
           const requestedQty = l.qty_milli / 1000;
           if (stockRow) {
-            const avail = Math.max(0, Number(stockRow.qty || 0) - Number(stockRow.reserved_qty || 0));
-            if (avail + 1e-6 < requestedQty) {
-              throw new GuardError(
-                400,
-                'INSUFFICIENT_AVAILABLE_STOCK',
-                `Insufficient unreserved stock for ${l.item_name} (available ${avail.toFixed(2)}, requested ${requestedQty.toFixed(2)}).`
-              );
-            }
             stmts.push(
               opts.db
                 .prepare(
@@ -2003,9 +2072,15 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(404, 'CONTRACTOR_NOT_FOUND', 'Contractor does not match the selected BOQ.');
       }
       const rawLines = Array.isArray(body.lines) ? body.lines : [];
-      for (const raw of rawLines.slice(0, 80)) {
-        const skuId = cleanText((raw as Record<string, unknown>).sku_id, 64);
-        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      const requestedSkuIds = [...new Set(rawLines.slice(0, 80)
+        .map((raw) => cleanText((raw as Record<string, unknown>).sku_id, 64))
+        .filter((skuId): skuId is string => Boolean(skuId)))];
+      const skuBranches = await loadHardwareSkuBranches(env.DB, businessId, requestedSkuIds);
+      for (const skuId of requestedSkuIds) {
+        const branches = skuBranches.get(skuId);
+        if (branches && !branches.has(branchId)) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+        }
       }
       const requestKey = requireIdempotencyKey(request, body);
       const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-create');
@@ -2141,27 +2216,40 @@ export const hardwareModule: WorkerModule = {
       const stmts: D1Statement[] = [];
       let reservedCount = 0;
 
-      for (const l of linesRes.results || []) {
-        if (!l.sku_id) continue;
-        const stockRow = await env.DB
-          .prepare(
-            `SELECT qty, reserved_qty FROM vendor_stock_levels
-             WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? LIMIT 1`
-          )
-          .bind(businessId, l.sku_id, quote.branch_id, quote.warehouse_id)
-          .first<{ qty: number; reserved_qty: number }>()
-          .catch(() => null);
+      const quoteLines = linesRes.results || [];
+      const stockSkuIds = [...new Set(quoteLines
+        .map((line) => line.sku_id)
+        .filter((skuId): skuId is string => Boolean(skuId)))];
+      const stockBySku = await loadHardwareStockRows(
+        env.DB, businessId, quote.branch_id, quote.warehouse_id, stockSkuIds
+      );
+      const requestedBySku = new Map<string, { qty: number; itemName: string }>();
+      for (const line of quoteLines) {
+        if (!line.sku_id) continue;
+        const current = requestedBySku.get(line.sku_id);
+        requestedBySku.set(line.sku_id, {
+          qty: (current?.qty || 0) + line.qty_milli / 1000,
+          itemName: current?.itemName || line.item_name,
+        });
+      }
+      for (const [skuId, requested] of requestedBySku) {
+        const stockRow = stockBySku.get(skuId);
+        if (!stockRow) continue;
+        const available = Math.max(0, Number(stockRow.qty || 0) - Number(stockRow.reserved_qty || 0));
+        if (available + 1e-6 < requested.qty) {
+          throw new GuardError(
+            400,
+            'INSUFFICIENT_AVAILABLE_STOCK',
+            `Insufficient unreserved stock for ${requested.itemName} (available ${available.toFixed(2)}, requested ${requested.qty.toFixed(2)}).`
+          );
+        }
+      }
 
+      for (const l of quoteLines) {
+        if (!l.sku_id) continue;
+        const stockRow = stockBySku.get(l.sku_id);
         const reqQty = l.qty_milli / 1000;
         if (stockRow) {
-          const avail = Math.max(0, Number(stockRow.qty || 0) - Number(stockRow.reserved_qty || 0));
-          if (avail + 1e-6 < reqQty) {
-            throw new GuardError(
-              400,
-              'INSUFFICIENT_AVAILABLE_STOCK',
-              `Insufficient unreserved stock for ${l.item_name} (available ${avail.toFixed(2)}, requested ${reqQty.toFixed(2)}).`
-            );
-          }
           stmts.push(
             env.DB
               .prepare(
