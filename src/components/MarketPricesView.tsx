@@ -1683,7 +1683,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       {subTab === 'vendors' && (
         <section
           aria-label="Maze Supermarket Vendor Prices"
-          className="rounded-xl bg-white border border-gray-200 overflow-x-clip shadow-xs"
+          className="rounded-xl bg-[var(--maze-surface)] text-[var(--maze-text)] border border-[var(--maze-border)] overflow-x-clip shadow-xs"
         >
           {/* Tier 2 Search + Location Controls: Desktop 1-row bar (>=768px) & Mobile stacked search + scroll pills (<768px) */}
           <div className="bg-[#C94F03] text-white px-3 sm:px-5 py-2.5 sm:py-3 rounded-t-xl space-y-2">
@@ -1872,7 +1872,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           </div>
 
           {/* Horizontal Category Strip + Storefront Tools Bar */}
-          <div className="bg-white border-b border-gray-200 px-3 sm:px-5 pt-1.5 pb-2.5 space-y-2">
+          <div className="bg-[var(--maze-surface)] border-b border-[var(--maze-border)] px-3 sm:px-5 pt-1.5 pb-2.5 space-y-2">
             {/* Single-Row Horizontal Category Strip (never wraps on touch devices) */}
             <div className="flex min-w-0 items-center justify-between gap-3 py-2">
               <CategoryPickerButton department={department} departmentCounts={departmentCounts} accentTone="orange" onSelect={(nextDept) => { setDepartment(nextDept); setPage(1); }} />
@@ -2273,7 +2273,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           ads={rotatedAds}
                           promoListings={rotatedPromoListings}
                           variant="row_break"
-                          themeIndex={batchIdx}
+                          themeIndex={0}
                           onMessageUser={onMessageUser}
                           onSelectPromoListing={(lst) => setQuickViewListing(lst)}
                           onQuickAddPromoListing={
@@ -3553,7 +3553,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 ads={rotatedAds}
                                 promoListings={rotatedPromoListings}
                                 variant="row_break"
-                                themeIndex={rowIdx + 1}
+                                themeIndex={0}
                                 onMessageUser={onMessageUser}
                                 onSelectPromoListing={(lst) => setQuickViewListing(lst)}
                                 onQuickAddPromoListing={
