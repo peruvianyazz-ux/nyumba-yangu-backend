@@ -2061,9 +2061,15 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(404, 'CONTRACTOR_NOT_FOUND', 'Contractor does not match the selected BOQ.');
       }
       const rawLines = Array.isArray(body.lines) ? body.lines : [];
-      for (const raw of rawLines.slice(0, 80)) {
-        const skuId = cleanText((raw as Record<string, unknown>).sku_id, 64);
-        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
+      const requestedSkuIds = [...new Set(rawLines.slice(0, 80)
+        .map((raw) => cleanText((raw as Record<string, unknown>).sku_id, 64))
+        .filter((skuId): skuId is string => Boolean(skuId)))];
+      const skuBranches = await loadHardwareSkuBranches(env.DB, businessId, requestedSkuIds);
+      for (const skuId of requestedSkuIds) {
+        const branches = skuBranches.get(skuId);
+        if (branches && !branches.has(branchId)) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+        }
       }
       const requestKey = requireIdempotencyKey(request, body);
       const idempotencyKey = scopedHardwareIdempotencyKey(branchId, requestKey, 'quotation-create');
