@@ -282,7 +282,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 <img
                   src={activeImage}
                   alt={listing.product}
-                  className="w-full h-full object-contain p-6 md:p-10"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="crisp-studio-img w-full h-full object-contain p-6 md:p-10"
                 />
               ) : (
                 <div className="flex flex-col items-center justify-center text-[#7A7A7E] dark:text-[#B4B4BA] p-8">
@@ -307,7 +309,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                         : 'border-[#E5E5E7] dark:border-[#2C2C2E]'
                     }`}
                   >
-                    <img src={src} alt="" className="w-full h-full object-contain p-1.5" />
+                    <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="crisp-studio-img w-full h-full object-contain p-1.5" />
                   </button>
                 ))}
               </div>
