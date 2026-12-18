@@ -743,3 +743,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Integrated accessible five-star selection, average and distribution, review list, optional text and sign-in gating into the current product detail view.
 - Reused existing session identity, D1, API client and Worker module registry. No new dependency or payment/stock/accounting changes.
 - Regression coverage: `tests/marketplace-product-reviews.test.ts`. The original review PR #59 passed full CI before compatibility integration; this integration branch requires its own full CI run.
+
+## MALL-1 integration on current main (2026-12-19)
+- Integrated the latest Mall discovery filter, business-type picker, deal tiles and custom storefront selects onto the current `main` implementation.
+- Preserved the current `main` product-review and collapsing-header integrations; no backend/API or database changes.
+- Removed the duplicate `All` filter row and kept the listing sort control in the Mall heading.
+- Reused Maze's existing category-specific vector illustrations in the business-type picker instead of generic category glyphs.
+- CI and responsive visual validation remain required before merge.
