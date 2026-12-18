@@ -11592,7 +11592,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </label>
                                 </div>
 
-                                <div className="inline-flex items-center rounded-xl border border-slate-300 bg-[var(--maze-surface-muted)] overflow-hidden shrink-0">
+                                <div className="inline-flex items-center rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] overflow-hidden shrink-0">
                                   <button
                                     type="button"
                                     aria-label={`Decrease stock for ${row.name || row.sku_code}`}
