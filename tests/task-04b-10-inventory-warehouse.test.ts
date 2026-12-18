@@ -271,6 +271,7 @@ test('bulk inventory valuation issues share one loaded state per SKU and preserv
     assert.equal(batch.results[1].total_cost_minor, 300);
     assert.equal(batch.results[2].total_cost_minor, 400);
     assert.ok(batch.results[3].error, 'the second same-SKU issue must see the first issue’s reduced quantity');
+    assert.ok(env.DB.batch, 'D1 batch support is required for valuation persistence');
     await env.DB.batch(batch.persist_statements);
 
     assert.equal((sqlite.prepare(
