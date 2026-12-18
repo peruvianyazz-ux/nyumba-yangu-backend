@@ -401,7 +401,7 @@ interface BusinessAppProps {
   onOpenChat: (target?: { uid: string; username: string; topic?: string }) => void;
   onOpenAccount: (tab?: 'account' | 'help' | 'admin') => void;
   onOpenGlobalSearch?: () => void;
-  requestedSearchTab?: { tab: MazeBusinessTab; nonce: number } | null;
+  requestedSearchTab?: { tab: MazeBusinessTab; erpTab?: string; nonce: number } | null;
   onBusinessSearchTabHandled?: (nonce: number) => void;
   onBusinessSearchAccessChange?: (access: 'business' | 'business-finance' | 'business-cashier') => void;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
@@ -1072,6 +1072,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       requestedSearchTab.tab === 'summary';
     if (allowedForCashier && allowedForFinance) {
       selectTab(requestedSearchTab.tab);
+      if (requestedSearchTab.tab === 'erp' && requestedSearchTab.erpTab) {
+        const targetErpTab = requestedSearchTab.erpTab as VerticalErpModuleId;
+        setVerticalDeskLink((prev) => ({
+          erpTab: targetErpTab,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
     }
     onBusinessSearchTabHandled?.(requestedSearchTab.nonce);
   }, [

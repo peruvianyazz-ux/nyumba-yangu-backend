@@ -586,3 +586,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added hand-built SVG charts (`SparklineSvg`, `BarChartSvg`, `LineChartSvg`, `StackedBarSvg`) in `src/components/charts/` using DS-1 tokens.
 - Added `FinanceInsightsScreen` in `src/components/erp/FinanceInsightsScreen.tsx` with `canViewFinanceInsights` role gating (`reports.view` + finance permission, excluding cashiers and IT administrators) and registered `finance_insights` under `Insights` in `erpNavCategories.ts`.
 - Added `tests/fin1-finance-insights.test.ts`.
+## ui/erp1b-erp-workspace-groups (2026-12-18)
+- Added `src/components/erp/erpWorkspaceGroups.ts` (`ERP_WORKSPACE_GROUPS`, 6 groups covering all 49 `ErpWorkspaceTab` ids) and `src/components/ui/SectionGroup.tsx`.
+- Updated `BusinessErpPanel.tsx` desktop workspace rail to render `ERP_WORKSPACE_GROUPS` as `SectionGroup` accordions with the active workspace group open and others collapsed.
+- Added `ERP_WORKSPACE_COMMANDS` and `searchErpWorkspaceCommands` in `src/lib/globalSearch.ts`, wired into `GlobalSearchPalette.tsx`, `App.tsx`, and `BusinessApp.tsx` so Ctrl/Cmd+K lists and opens all 49 ERP workspaces.
+- Added `tests/erp-workspace-inventory.test.ts` verifying 49/49 workspace ids before and after, exact 1-to-1 group coverage, Ctrl/Cmd+K entries, and `SectionGroup` accordion rendering.
