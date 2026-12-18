@@ -487,7 +487,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 type="button"
                 disabled={!inStock && actionKind === 'bag'}
                 onClick={() => onPrimaryAction(listing, qty, activeVariant)}
-                className="flex-1 h-12 rounded-full bg-[#141414] dark:bg-white text-white dark:text-[#141414] text-sm font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414]"
+                className="flex-1 h-12 rounded-full bg-[#E85D04] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#C94F03] disabled:opacity-50 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04]"
               >
                 {primaryLabel}
               </button>
