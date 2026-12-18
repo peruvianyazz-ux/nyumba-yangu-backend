@@ -47,3 +47,10 @@ test('Promos & Offers combines live paid ads with ordinary discounted listings',
   assert.ok(mall.includes('variant="compact_row"'));
   assert.ok(mall.includes('!dealsOnly && rotatedAds.length > 0'));
 });
+
+test('equal-tier paid promotions rotate deterministically by day without losing tier priority', () => {
+  assert.ok(mall.includes('function dailyPromotionShuffleKey(id: string, day: string): number'));
+  assert.ok(mall.includes('const dayKey = new Date().toISOString().slice(0, 10)'));
+  assert.ok(mall.includes('const tierPriority = (b.priority_rank || 1) - (a.priority_rank || 1)'));
+  assert.ok(mall.includes('dailyPromotionShuffleKey(a.id, dayKey) - dailyPromotionShuffleKey(b.id, dayKey)'));
+});
