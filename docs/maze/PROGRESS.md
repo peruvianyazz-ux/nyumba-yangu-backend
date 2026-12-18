@@ -599,3 +599,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added `vocab.*` English/Swahili keys to `src/lib/i18n.ts`.
 - Replaced all user-visible `Deni`, `Marikiti`, `Gikomba`, and `Sokoni` strings across `CustomerLedgerConsole.tsx`, `FoodCafeConsole.tsx`, `VerticalIntakeWorkspace.tsx`, `BusinessApp.tsx`, `BusinessErpPanel.tsx`, `erpExports.ts`, `appDocumentation.ts`, `statementsAndRatios.ts`, `businessVerticals.ts`, `kenyaCatalog500k.ts`, `pitchSeedData.ts`, `syncCore.ts`, and `calendarCore.test.ts` while leaving stored data/identifiers/place names and `worker/` untouched.
 - Added `tests/ui10b-slang-guard.test.ts`.
+## ui/faq1-static-faq (2026-12-18)
+- Added `src/shared/faq/` (types, index, and one file per portal: consumer, business-general, pos, inventory, accounting-tax, payroll, ads-events, builders) with English and Kiswahili answers written from the existing screens and `appDocumentation.ts`. Links use the global-search navigation targets.
+- Added `src/lib/faqMatch.ts`: normalise, token and phrase scoring, top 3 with confidence, `FAQ_CONFIDENCE_THRESHOLD` (0.6). No network call.
+- Added `src/components/HelpFaqPanel.tsx` inside Help: instant local answer above the threshold, otherwise suggestions and an Ask support button; searchable topic list by portal. Wired through two optional props on `AccountAndHelpModal` and `App.tsx`.
+- Tests: `src/lib/faqMatch.test.ts`, `src/shared/faq/faq.test.ts`.
+- Open: no AI assistant UI exists in the repo, so the fallback opens the existing Messages and Support thread with the question prefilled. Widths 320/375/768/1280 NOT RUN (no browser).

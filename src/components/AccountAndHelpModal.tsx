@@ -20,6 +20,7 @@ import {
 import { api } from '../lib/api.ts';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { UiPreferencesPanel } from './UiPreferencesPanel.tsx';
+import { HelpFaqPanel } from './HelpFaqPanel.tsx';
 import {
   compressImageToWebpMax2Mb,
   decryptBinaryFile,
@@ -91,6 +92,10 @@ interface AccountAndHelpModalProps {
   onSavePolicies: (next: Partial<Policies>) => Promise<void>;
   onPricingUpdated?: (nextPricing: PlatformPricingConfig) => void;
   onOpenDownloads?: () => void;
+  /** Opens a screen by navigation target (for example `business:sales`) from a Help answer. */
+  onHelpNavigate?: (target: string) => void;
+  /** Sends a question the local FAQ could not answer to support. */
+  onHelpAskSupport?: (question: string) => void;
   onDataMutated?: () => void;
   vaultDek?: Uint8Array | null;
   vaultVersion?: number;
@@ -119,6 +124,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   onSavePolicies,
   onPricingUpdated,
   onOpenDownloads,
+  onHelpNavigate,
+  onHelpAskSupport,
   onDataMutated,
   vaultDek = null,
   vaultVersion = 1,
@@ -1274,6 +1281,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   )}
                 </div>
               </div>
+
+              <HelpFaqPanel onNavigate={onHelpNavigate} onAskFallback={onHelpAskSupport} />
 
               {/* Search & Section Filter */}
               <div className="space-y-2.5">

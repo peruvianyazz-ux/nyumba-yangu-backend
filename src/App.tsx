@@ -2414,6 +2414,16 @@ export default function App() {
         conflicts={cache.conflicts}
         policies={policies}
         onSyncNow={() => syncNow(false)}
+        onHelpNavigate={(target) => {
+          setAccountModal((s) => ({ ...s, open: false }));
+          handleGlobalSearchSelect(target);
+        }}
+        onHelpAskSupport={(question) => {
+          setAccountModal((s) => ({ ...s, open: false }));
+          setChatInitialTopic(question);
+          setChatOpen(true);
+          refreshChat();
+        }}
         onResolveConflict={(conflict: SyncConflict, keep: 'mine' | 'theirs') => {
           updateCache((cur) => {
             const resolved = resolveConflict(cur.base, cur.local, conflict, keep);
