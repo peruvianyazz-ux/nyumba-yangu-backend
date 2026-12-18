@@ -95,6 +95,7 @@ import { getProductVisual } from '../lib/productVisuals.ts';
 import { BarcodeComparisonSheet } from './BarcodeComparisonSheet.tsx';
 import { BarcodeScannerModal } from './BarcodeScannerModal.tsx';
 import { CategoryPickerButton } from './CategoryPickerButton.tsx';
+import { BusinessCategoryIllustration } from './ui/BusinessCategoryIllustration.tsx';
 import { EventsSection } from './EventsSection.tsx';
 import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { ProductSearchPicker } from './ProductSearchPicker.tsx';
@@ -1669,7 +1670,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           {businessTypeMenuOpen && <div id="market-prices-business-types-panel" role="group" aria-label="Market Prices business types" className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
             <div className="mb-2 flex items-center justify-between"><p className="text-sm font-bold text-[var(--maze-text)]">Choose a business type</p><button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-11 w-11 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" /></button></div>
             <div className="grid max-h-[min(60vh,440px)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
-              {BUSINESS_VERTICALS.map((vertical) => <button key={vertical.id} type="button" aria-pressed={department === vertical.id} onClick={() => { setDepartment(vertical.id as MarketplaceDepartment); setSubTab("market"); setBusinessTypeMenuOpen(false); }} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--maze-border)] p-2 text-left hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><img src={vertical.heroImage} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-lg bg-[var(--maze-surface-muted)] object-cover" /><span className="min-w-0 text-xs font-semibold leading-tight text-[var(--maze-text)] line-clamp-2">{vertical.shortLabel}</span></button>)}
+              {BUSINESS_VERTICALS.map((vertical) => <button key={vertical.id} type="button" aria-pressed={department === vertical.id} onClick={() => { setDepartment(vertical.id as MarketplaceDepartment); setSubTab("market"); setBusinessTypeMenuOpen(false); }} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--maze-border)] p-2 text-left hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><BusinessCategoryIllustration verticalId={vertical.id} size="sm" /><span className="min-w-0 text-xs font-semibold leading-tight text-[var(--maze-text)] line-clamp-2">{vertical.shortLabel}</span></button>)}
             </div>
           </div>}
         </div>
