@@ -1115,7 +1115,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               className="inline-flex items-center gap-2 text-left shrink-0"
               aria-label="Maze Mall home"
             >
-              <img src="/icon.png" alt="Maze logo" className="h-9 w-9 shrink-0 rounded-xl border border-[#E5E5E7] object-cover dark:border-[#2C2C2E]" />
+              <img src="/icon.png" alt="Maze logo" className="h-9 w-9 shrink-0 rounded-xl border border-[#E5E5E7] object-contain dark:border-[#2C2C2E]" />
               <span className="min-w-0">
                 <span className="block whitespace-nowrap text-sm font-extrabold tracking-tight text-[#141414] dark:text-white leading-tight">Maze Mall</span>
                 <span className="block whitespace-nowrap text-[10px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA] leading-tight">Shop smarter. Live better.</span>
