@@ -38,6 +38,8 @@ test('unpaid listing offers are not re-labelled as sponsored in the interstitial
 
 test('Promos & Offers keeps paid placements ahead while mixing organic offers', () => {
   assert.ok(mall.includes('if (!dealsOnly) return ordered;'));
+  assert.ok(mall.includes('const eligible = ordered.filter((item) =>'));
+  assert.ok(!mall.includes('dealsOnly: dealsOnly || undefined'));
   assert.ok(mall.includes('const paid = stableShuffle(ordered.filter((item) => item.is_sponsored));'));
   assert.ok(mall.includes('for (let slot = 0; slot < 2 && paidIndex < paid.length; slot += 1)'));
   assert.ok(mall.includes('if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);'));
