@@ -850,6 +850,26 @@ export const fraudDetectionModule: WorkerModule = {
       const stmts: D1Statement[] = [];
       let alertsUpserted = 0;
 
+      // Resolve existing fingerprints in one bounded read instead of one read per alert.
+      const fingerprints = [...new Set(
+        incomingAlerts
+          .filter((a) => a && VALID_DETECTORS.has(a.detector_key) && VALID_SEVERITIES.has(a.severity) && a.fingerprint && a.title)
+          .map((a) => String(a.fingerprint).slice(0, 180))
+      )];
+      const existingAlertsByFingerprint = new Map<string, { branch_id: string }>();
+      if (fingerprints.length > 0) {
+        const existingRes = await env.DB.prepare(
+          `SELECT fingerprint, branch_id
+           FROM fraud_alerts
+           WHERE business_id = ? AND fingerprint IN (${fingerprints.map(() => '?').join(', ')})`
+        )
+          .bind(businessId, ...fingerprints)
+          .all<{ fingerprint: string; branch_id: string }>();
+        for (const row of existingRes.results || []) {
+          existingAlertsByFingerprint.set(row.fingerprint, { branch_id: row.branch_id });
+        }
+      }
+
       for (const a of incomingAlerts) {
         if (
           !a ||
@@ -877,11 +897,7 @@ export const fraudDetectionModule: WorkerModule = {
             throw new GuardError(403, 'FORBIDDEN', 'Fraud alert branch is outside the requested branch scope.');
           }
         }
-        const existingAlert = await env.DB.prepare(
-          'SELECT branch_id FROM fraud_alerts WHERE business_id = ? AND fingerprint = ? LIMIT 1'
-        )
-          .bind(businessId, fingerprint)
-          .first<{ branch_id: string }>();
+        const existingAlert = existingAlertsByFingerprint.get(fingerprint);
         if (
           existingAlert &&
           branchScope !== '__consolidated__' &&
