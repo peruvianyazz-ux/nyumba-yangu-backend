@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActionButton } from './ui/ActionButton';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -7604,9 +7605,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 {DESKTOP_NAV_ITEMS.map((item) => {
                   const active = tab === item.id;
                   return (
-                    <button
+                    <ActionButton
                       key={item.id}
                       type="button"
+                      hint={`Open ${item.label} workspace.`}
                       onClick={() => selectTab(item.id)}
                       style={
                         active
@@ -7626,7 +7628,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           {item.badge}
                         </span>
                       )}
-                    </button>
+                    </ActionButton>
                   );
                 })}
               </nav>
@@ -7636,8 +7638,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           {/* Zone 3: Crisp Action Buttons */}
           <div className="maze-header-right">
             {onOpenGlobalSearch && (
-              <button
+              <ActionButton
                 type="button"
+                hint="Search across Maze products, orders, and tools."
+                shortcut="Ctrl+K"
                 onClick={onOpenGlobalSearch}
                 aria-label="Search Maze"
                 title="Search Maze (Ctrl+K)"
@@ -7646,7 +7650,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               >
                 <Search className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden 2xl:inline">Search</span>
-              </button>
+              </ActionButton>
             )}
             <SyncBadge
               status={syncStatus}
@@ -7662,8 +7666,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             />
 
             {isCashierLocked || isReadOnlyFinanceRole ? (
-              <button
+              <ActionButton
                 type="button"
+                hint="Unlock or switch the active cashier PIN."
                 onClick={() => setPinModalOpen(true)}
                 className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] hover:bg-[#D1FAE5] font-semibold min-h-[36px] transition-colors max-w-[165px] sm:max-w-none"
               >
@@ -7672,11 +7677,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   {isReadOnlyFinanceRole ? `${activeCashier?.role.toUpperCase()}: ` : 'Till: '}
                   {activeCashier?.name}
                 </span>
-              </button>
+              </ActionButton>
             ) : (
               <>
-                <button
+                <ActionButton
                   type="button"
+                  hint="Lock the POS counter to a cashier PIN."
                   onClick={() => setPinModalOpen(true)}
                   aria-label="Lock Counter to Cashier PIN"
                   title="Lock Counter to Cashier PIN"
@@ -7689,10 +7695,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 >
                   <KeyRound className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden xl:inline">Till Lock</span>
-                </button>
+                </ActionButton>
 
-                <button
+                <ActionButton
                   type="button"
+                  hint="Sync POS inventory and CSV data."
                   onClick={() => setPosModalOpen(true)}
                   aria-label="POS Sync"
                   title="POS & CSV Sync"
@@ -7700,10 +7707,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 >
                   <Database className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                   <span className="hidden 2xl:inline">POS Sync</span>
-                </button>
+                </ActionButton>
 
-                <button
+                <ActionButton
                   type="button"
+                  hint="Open customer and support messages."
                   onClick={() => onOpenChat()}
                   aria-label="Messages"
                   title="Customer & Support Messages"
@@ -7712,22 +7720,24 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <MessageSquare className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                   <span className="hidden 2xl:inline">Messages</span>
                   {unreadChat && <span className="w-2 h-2 rounded-[2px] bg-[#DC2626] shrink-0" />}
-                </button>
+                </ActionButton>
 
                 {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
-                  <button
+                  <ActionButton
                     type="button"
+                    hint="Switch back to the Maze Household portal."
                     onClick={onSwitchToHousehold}
                     title="Switch to Maze® Household"
                     className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#141414] font-medium text-[#0F172A] dark:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
                   >
                     <Home className="w-3.5 h-3.5 text-[#0F5132] dark:text-[#86EFAC] shrink-0" />
                     <span className="hidden xl:inline">Household</span>
-                  </button>
+                  </ActionButton>
                 )}
 
-                <button
+                <ActionButton
                   type="button"
+                  hint="Open account and admin settings."
                   onClick={() => onOpenAccount('account')}
                   title={session.admin ? 'Admin & Account Settings' : 'Account Settings'}
                   className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#141414] dark:bg-white text-white dark:text-[#141414] font-medium hover:opacity-90 min-h-[36px] transition-colors"
@@ -7738,7 +7748,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <User className="w-3.5 h-3.5 shrink-0" />
                   )}
                   <span className="max-w-[56px] sm:max-w-[96px] truncate">{session.username}</span>
-                </button>
+                </ActionButton>
               </>
             )}
           </div>
@@ -7777,17 +7787,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           {!isCashierLocked && (
             <div className="flex items-center justify-end gap-1.5 ml-auto shrink-0">
               {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
-                <button
+                <ActionButton
                   type="button"
+                  hint="Switch back to the Maze Household portal."
                   onClick={onSwitchToHousehold}
                   className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[11px] font-semibold text-[#334155] whitespace-nowrap"
                 >
                   <ArrowLeftRight className="w-3 h-3" />
                   Home
-                </button>
+                </ActionButton>
               )}
-              <button
+              <ActionButton
                 type="button"
+                hint="Change your business vertical type."
                 onClick={() => selectTab('more')}
                 className="px-2.5 py-1 rounded-[6px] border bg-[#FFFFFF] hover:bg-[#F8FAFC] font-semibold text-[11px] whitespace-nowrap transition-colors"
                 style={{
@@ -7796,15 +7808,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 }}
               >
                 Type
-              </button>
-              <button
+              </ActionButton>
+              <ActionButton
                 type="button"
+                hint="Edit your shop name and storefront location."
                 onClick={() => setEditingLocation((v) => !v)}
                 style={{ background: vertical.theme.primaryHex }}
                 className="px-2.5 py-1 rounded-[6px] hover:opacity-90 text-white font-semibold text-[11px] whitespace-nowrap transition-opacity"
               >
                 {editingLocation ? 'Close' : locationComplete ? 'Edit Shop' : 'Set Location'}
-              </button>
+              </ActionButton>
             </div>
           )}
         </div>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActionButton } from './components/ui/ActionButton';
 import {
   AlertCircle,
   BarChart3,
@@ -1490,31 +1491,34 @@ export default function App() {
                 })}
 
                 {!IS_BUSINESS_FLAVOR && (
-                  <button
+                  <ActionButton
                     type="button"
+                    hint="Browse stores and listings in Maze Mall."
                     onClick={() => openMarketplaceMall(null)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white whitespace-nowrap transition-colors"
                   >
                     <ShoppingBag className="w-4 h-4 text-[#141414] dark:text-white" strokeWidth={1.75} />
                     <span>Mall</span>
-                  </button>
+                  </ActionButton>
                 )}
 
                 {IS_UNIFIED_FLAVOR && (
-                  <button
+                  <ActionButton
                     type="button"
+                    hint="Switch to the Maze Business merchant portal."
                     onClick={() => navigatePortal('vendor')}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold text-[#4A4A4E] dark:text-[#D4D4D8] hover:bg-[#F0F0F2] dark:hover:bg-[#141414] hover:text-[#141414] dark:hover:text-white whitespace-nowrap transition-colors"
                   >
                     <Briefcase className="w-4 h-4 text-[#0F5132] dark:text-[#86EFAC]" strokeWidth={1.75} />
                     <span>Business</span>
-                  </button>
+                  </ActionButton>
                 )}
 
                 {/* Desktop More ▾ Dropdown */}
                 <div className="relative" ref={moreMenuRef}>
-                  <button
+                  <ActionButton
                     type="button"
+                    hint="Open more consumer tools, reports, and settings."
                     onClick={() => setDesktopMoreOpen((prev) => !prev)}
                     aria-expanded={desktopMoreOpen}
                     className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs lg:text-sm font-semibold whitespace-nowrap transition-colors ${
@@ -1531,12 +1535,13 @@ export default function App() {
                           : 'More'}
                     </span>
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform ${desktopMoreOpen ? 'rotate-180' : ''}`} />
-                  </button>
+                  </ActionButton>
 
                   {desktopMoreOpen && (
                     <div className="absolute right-0 mt-1.5 w-56 rounded-2xl bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] py-1.5 z-50">
-                      <button
+                      <ActionButton
                         type="button"
+                        hint="Compare live market prices across stores."
                         onClick={() => selectMainTab('prices')}
                         className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                           activeTab === 'prices'
@@ -1546,9 +1551,10 @@ export default function App() {
                       >
                         <Store className="w-4 h-4 shrink-0" />
                         <span>Market Prices</span>
-                      </button>
-                      <button
+                      </ActionButton>
+                      <ActionButton
                         type="button"
+                        hint="View spending summaries and financial reports."
                         onClick={() => selectMainTab('summary')}
                         className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                           activeTab === 'summary'
@@ -1558,9 +1564,10 @@ export default function App() {
                       >
                         <BarChart3 className="w-4 h-4 shrink-0" />
                         <span>Summary &amp; Reports</span>
-                      </button>
-                      <button
+                      </ActionButton>
+                      <ActionButton
                         type="button"
+                        hint="Open household shortcuts and utility tools."
                         onClick={() => selectMainTab('more')}
                         className={`w-full px-3.5 py-2 text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                           activeTab === 'more'
@@ -1570,10 +1577,11 @@ export default function App() {
                       >
                         <LayoutGrid className="w-4 h-4 shrink-0" />
                         <span>Shortcuts &amp; Tools</span>
-                      </button>
+                      </ActionButton>
                       <div className="my-1 border-t border-[#E5E5E7] dark:border-[#2C2C2E]" />
-                      <button
+                      <ActionButton
                         type="button"
+                        hint="Review and manage app permissions."
                         onClick={() => {
                           setDesktopMoreOpen(false);
                           setPermissionsModalOpen(true);
@@ -1582,9 +1590,10 @@ export default function App() {
                       >
                         <Shield className="w-4 h-4 shrink-0" />
                         <span>Permissions</span>
-                      </button>
-                      <button
+                      </ActionButton>
+                      <ActionButton
                         type="button"
+                        hint="Download Maze desktop and mobile apps."
                         onClick={() => {
                           setDesktopMoreOpen(false);
                           openDownloads();
@@ -1593,9 +1602,10 @@ export default function App() {
                       >
                         <Download className="w-4 h-4 shrink-0" />
                         <span>Get Apps</span>
-                      </button>
-                      <button
+                      </ActionButton>
+                      <ActionButton
                         type="button"
+                        hint="Open Maze help guides and support."
                         onClick={() => {
                           setDesktopMoreOpen(false);
                           setAccountModal({ open: true, tab: 'help' });
@@ -1604,10 +1614,11 @@ export default function App() {
                       >
                         <HelpCircle className="w-4 h-4 shrink-0" />
                         <span>Help &amp; Guides</span>
-                      </button>
+                      </ActionButton>
                       {session.admin && (
-                        <button
+                        <ActionButton
                           type="button"
+                          hint="Open the executive admin console."
                           onClick={() => {
                             setDesktopMoreOpen(false);
                             setAccountModal({ open: true, tab: 'admin' });
@@ -1616,7 +1627,7 @@ export default function App() {
                         >
                           <Shield className="w-4 h-4 shrink-0" />
                           <span>Admin Console</span>
-                        </button>
+                        </ActionButton>
                       )}
                     </div>
                   )}
@@ -1625,8 +1636,10 @@ export default function App() {
 
               {/* Right Utility Strip: Search, Quick Mall (mobile), Sync, Messages, Account */}
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
+                <ActionButton
                   type="button"
+                  hint="Search across Maze products, stores, and tools."
+                  shortcut="Ctrl+K"
                   onClick={() => setGlobalSearchOpen(true)}
                   aria-label="Search Maze"
                   title="Search Maze (Ctrl+K)"
@@ -1634,7 +1647,7 @@ export default function App() {
                   className="maze-tooltip-trigger inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white transition-colors hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141414]"
                 >
                   <Search className="h-4 w-4" strokeWidth={1.9} />
-                </button>
+                </ActionButton>
                 {!isOnline && (
                   <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#BE123C] bg-[#FFE4E6] rounded-xl">
                     <WifiOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
@@ -1643,20 +1656,22 @@ export default function App() {
                 )}
 
                 {!IS_BUSINESS_FLAVOR && (
-                  <button
+                  <ActionButton
                     type="button"
+                    hint="Browse stores and listings in Maze Mall."
                     onClick={() => openMarketplaceMall(null)}
                     aria-label="Open Mall"
                     className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white text-xs font-semibold hover:opacity-85 transition-colors"
                   >
                     <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
                     <span>Mall</span>
-                  </button>
+                  </ActionButton>
                 )}
 
                 {/* Sync button */}
-                <button
+                <ActionButton
                   type="button"
+                  hint="Sync pending offline changes and refresh market data."
                   onClick={() => {
                     syncNow(false);
                     refreshMarket(false);
@@ -1678,7 +1693,7 @@ export default function App() {
                   <span className="hidden xl:inline">
                     {syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
                   </span>
-                </button>
+                </ActionButton>
 
                 <button
                   type="button"
