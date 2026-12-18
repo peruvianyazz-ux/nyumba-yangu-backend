@@ -659,7 +659,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added regression assertions for mixed ordering and premium-tier template selection.
 
 ## UI Mall optional brand/event banner — batch 4 (2026-12-18)
-- Reused the existing ad campaign system's `banner` / `featured_event_slot` campaign capability rather than introducing a parallel campaign or admin system.
+- Reused the existing `featured_store_row` / `featured_event_slot` campaign placements rather than introducing a parallel campaign or admin system.
 - Added a compact SponsoredSlotStrip presentation with small image/title/CTA treatment. It returns no markup when no approved active campaign is returned.
 - The Mall places the optional strip at one day-rotated eligible product-batch position, avoiding batches already containing a paid promotion row. The campaign slot can be populated by the existing campaign manager.
 - Removed the oversized Mall welcome/hero introduction as requested; sign-in remains accessible through the compact header.
