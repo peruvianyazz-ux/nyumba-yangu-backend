@@ -133,6 +133,7 @@ test('Mall cart and store primary actions use the orange directional specular fi
   assert.ok(mall.includes('Confirm Order'));
   assert.ok(mall.includes('Message Shop'));
   assert.ok(mall.includes('Shop smarter. Live better.'));
+  assert.ok(mall.includes('className="block text-[9px] font-medium'));
   assert.ok(mall.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
 });
 
@@ -150,6 +151,8 @@ test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explor
   assert.ok(prices.includes('aria-label="More business types"'));
   assert.ok(prices.includes('{BUSINESS_VERTICALS.map((vertical) => <button'));
   assert.ok(prices.includes('vertical.heroImage'));
+  assert.ok(prices.includes('<details className="rounded-xl border border-white/25'));
+  assert.ok(!prices.includes('overflow-x-auto'));
   assert.ok(prices.includes('Market Prices</span>'));
   assert.ok(prices.includes('Events</span>'));
   assert.ok(prices.includes('Food</span>'));
@@ -162,6 +165,7 @@ test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explor
 test('compact local event cards use a reduced vertical footprint', () => {
   const events = fs.readFileSync(new URL('../src/components/EventsSection.tsx', import.meta.url), 'utf8');
   assert.ok(events.includes("compact ? 'min-h-[176px]' : 'min-h-[264px]'"));
+  assert.ok(events.includes("accent?: 'blue' | 'green' | 'orange'"));
 });
 
 test('leaving Maze Mall returns through browser history when the Mall entry was pushed', () => {
