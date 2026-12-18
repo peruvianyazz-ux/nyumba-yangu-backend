@@ -124,3 +124,57 @@ html[data-maze-theme="dark"] {
     --maze-dur-slow: 0ms;
   }
 }
+
+
+/* Subtle OLED glass finish: a quiet specular rim, not a decorative gradient. */
+.maze-oled-button {
+  color: #FFFFFF;
+  background-color: #141414;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 3px rgba(0, 0, 0, 0.18);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition:
+    border-color var(--maze-dur-fast) ease,
+    box-shadow var(--maze-dur-fast) ease,
+    opacity var(--maze-dur-fast) ease;
+  touch-action: manipulation;
+}
+
+.maze-oled-button:hover {
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 2px 7px rgba(0, 0, 0, 0.22);
+}
+
+.maze-oled-button:active {
+  box-shadow:
+    inset 0 1px 1px rgba(0, 0, 0, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.maze-oled-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+html[data-maze-theme="dark"] .maze-oled-button {
+  background-color: #000000;
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 1px rgba(255, 255, 255, 0.025);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .maze-oled-button {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
