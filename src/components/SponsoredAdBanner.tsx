@@ -25,7 +25,7 @@ interface SponsoredAdBannerProps {
   promoListings?: VendorListing[];
   heading?: string;
   accent?: 'blue' | 'green';
-  variant?: 'default' | 'row_break';
+  variant?: 'default' | 'row_break' | 'compact_row';
   themeIndex?: number;
   onMessageUser?: (
     targetUid: string,
@@ -94,6 +94,73 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
   const accentTextClass = 'text-[#0F5132]';
   const selectedImg = selectedAd ? resolveRenderableMediaUrl(selectedAd.image_url) : null;
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
+
+  if (variant === 'compact_row') {
+    return (
+      <section className="w-full min-w-0" aria-label={heading || 'Sponsored promotions'}>
+        <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+          {liveAds.map((ad) => {
+            const savings = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
+            const tier = getAdTierSpec(ad.ad_tier);
+            const location = [ad.town, ad.county].filter(Boolean).join(', ');
+            return (
+              <article
+                key={ad.id}
+                className="flex min-w-[260px] max-w-[340px] flex-1 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-white dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
+              >
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex items-center justify-between gap-2 bg-[#FFF1E6] px-2.5 py-1.5 dark:bg-[#3A1D0B]">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0 rounded-[4px] bg-[#E85D04] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                        Sponsored
+                      </span>
+                      <span className="truncate text-[10px] font-semibold text-[#9A3412] dark:text-[#FDBA74]">
+                        {ad.promo_badge || (savings.hasDiscount ? `${savings.discountPct}% OFF` : tier.label)}
+                      </span>
+                    </div>
+                    {location ? <span className="max-w-[110px] truncate text-[9px] text-[#7A7A7E] dark:text-[#B4B4BA]">{location}</span> : null}
+                  </div>
+                  <div className="flex min-h-[76px] min-w-0 flex-1 items-center gap-2.5 p-2.5">
+                    <div className="h-[58px] w-[58px] shrink-0 overflow-hidden rounded-[8px] bg-[#F0F0F2] dark:bg-[#141414]">
+                      <ProductStudioImage
+                        title={ad.title}
+                        department={ad.department}
+                        imageUrl={ad.image_url}
+                        className="h-full w-full bg-transparent p-1"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h4 className="line-clamp-1 text-[11px] font-bold text-[#141414] dark:text-white">{ad.title}</h4>
+                      <p className="mt-0.5 line-clamp-1 text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">{ad.description}</p>
+                      <p className="mt-1 truncate text-[10px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">{ad.shop_name || ad.sponsor}</p>
+                      <div className="mt-0.5 flex items-baseline gap-1.5 tabular-nums">
+                        {savings.hasPromo ? (
+                          <>
+                            <span className="text-[12px] font-bold text-[#141414] dark:text-white">{formatKes(savings.current)}</span>
+                            {savings.hasDiscount ? <span className="text-[10px] text-[#7A7A7E] line-through dark:text-[#B4B4BA]">{formatKes(savings.original)}</span> : null}
+                          </>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]">{tier.label}</span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAd(ad)}
+                      className="shrink-0 self-center rounded-[8px] bg-[#141414] px-2.5 py-2 text-[10px] font-semibold text-white transition-colors hover:bg-[#333333] dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+                    >
+                      View
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    );
+  }
+
 
   type CombinedPromoCard =
     | { kind: 'ad'; key: string; ad: SponsoredAd }
