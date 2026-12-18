@@ -2310,11 +2310,23 @@ export const eventsErpModule: WorkerModule = {
       if (eventIds.length > 5) {
         throw new GuardError(400, 'TOO_MANY_EVENTS', 'A check-in batch may contain at most five events.');
       }
-      const firstEventBranch = await getEventsResourceBranchId(env.DB, businessId, 'erp_events', eventIds[0], 'Event');
+      const eventPlaceholders = eventIds.map(() => '?').join(', ');
+      const eventRows = await env.DB.prepare(
+        `SELECT id, branch_id FROM erp_events
+         WHERE business_id = ? AND id IN (${eventPlaceholders})`
+      ).bind(businessId, ...eventIds).all<{ id: string; branch_id: string | null }>();
+      const eventsById = new Map((eventRows.results || []).map((row) => [row.id, row]));
+      const firstEvent = eventsById.get(eventIds[0]);
+      if (!firstEvent) throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Event not found.');
+      const firstEventBranch = String(firstEvent.branch_id || 'main');
       const branchId = resolveEventsBranchId(ctx, firstEventBranch, body.branch_id);
       requirePermission(ctx, 'sales.create', branchId);
       for (const evtId of eventIds) {
-        await assertEventsResourceBranch(env.DB, businessId, 'erp_events', evtId, branchId, 'Event', new Set(), true);
+        const event = eventsById.get(evtId);
+        if (!event) throw new GuardError(404, 'RESOURCE_NOT_FOUND', 'Event not found.');
+        if (String(event.branch_id || 'main') !== branchId) {
+          throw new GuardError(403, 'FORBIDDEN', 'Event belongs to another branch.');
+        }
       }
       const batchIdemKey = scopeEventsIdempotencyKey(branchId, 'checkin-sync', rawIdempotencyKey);
       const rawScans: OfflineCheckInScanItem[] = parsedScans.map((scan) => ({
@@ -2326,16 +2338,18 @@ export const eventsErpModule: WorkerModule = {
       if (replay) return jsonResponse(replay);
       const nowIso = new Date().toISOString();
       const actorUid = effectiveActorUid(ctx);
-      const allTickets: EventQrTicketRecord[] = [];
-
-      for (const evtId of eventIds.slice(0, 5)) {
-        const res = await env.DB.prepare(
-          'SELECT * FROM event_qr_tickets WHERE business_id = ? AND branch_id = ? AND event_id = ? LIMIT 1000'
-        )
-          .bind(businessId, branchId, evtId)
-          .all<EventQrTicketRecord>();
-        allTickets.push(...(res.results || []));
-      }
+      const ticketRes = await env.DB.prepare(
+        `SELECT * FROM (
+           SELECT ticket.*,
+                  ROW_NUMBER() OVER (PARTITION BY ticket.event_id) AS event_row_no
+           FROM event_qr_tickets ticket
+           WHERE ticket.business_id = ?
+             AND ticket.branch_id = ?
+             AND ticket.event_id IN (${eventPlaceholders})
+         )
+         WHERE event_row_no <= 1000`
+      ).bind(businessId, branchId, ...eventIds).all<EventQrTicketRecord>();
+      const allTickets = ticketRes.results || [];
 
       const evaluated = evaluateOfflineQrCheckIns(allTickets, rawScans);
       const stmts: D1Statement[] = [];
