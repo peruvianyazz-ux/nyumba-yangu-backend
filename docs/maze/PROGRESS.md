@@ -649,3 +649,5 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Paid placements are filtered to currently live, non-unpaid ads with a positive recorded amount and sorted using the existing priority-rank ordering.
 - Featured-tier paid promotions use the existing larger sponsored template; other paid tiers use compact sponsored cards. Ordinary offers remain in the normal product grid and do not receive a Sponsored label.
 - Existing normal All-filter placement remains compact and interstitial. No new campaign payment, ranking, or backend rules introduced.
+
+- Paid promotions with equal priority are deterministically rotated by day, while the existing priority rank remains the primary sort key. This provides changing exposure without unstable reshuffling on every render.
