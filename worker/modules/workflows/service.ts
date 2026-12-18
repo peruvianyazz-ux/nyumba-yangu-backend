@@ -752,10 +752,7 @@ export async function escalateDueWorkflowsD1(opts: {
     auditEvents.push({ instance: inst, approval, transition });
   }
 
-  // Keep each bounded batch below the shared 50-statement cap without splitting an instance's three writes.
-  for (let i = 0; i < writeGroups.length; i += 15) {
-    await runBatches(opts.db, writeGroups.slice(i, i + 15).flat());
-  }
+  // All workflow state, step-event and hash-chained audit writes commit atomically.
   await appendAuditEventsD1(opts.db, auditEvents.map(({ instance: inst, approval, transition }) => ({
     businessId: inst.business_id,
     branchId: inst.branch_id,
@@ -773,7 +770,7 @@ export async function escalateDueWorkflowsD1(opts: {
       assigned_uid: transition.nextAssignedUid,
     },
     createdAt: nowIso,
-  })));
+  })), writeGroups.flat());
   for (const { instance: inst, approval, transition } of auditEvents) {
     escalated.push({
       instance_id: inst.id,
