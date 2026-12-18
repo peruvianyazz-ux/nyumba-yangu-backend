@@ -1574,17 +1574,13 @@ export const inventoryValuationModule: WorkerModule = {
             rawLines.map((l) => String((l as Record<string, unknown>).sku_id || '').trim()).filter(Boolean)
           )
         );
-        const loadedMap = new Map<string, LoadedSkuValuationContext>();
-        for (const skuId of uniqueSkuIds) {
-          const loaded = await loadSkuValuationState(env.DB, {
-            businessId,
-            branchId,
-            warehouseId,
-            skuId,
-            asOfDate: allocationDate,
-          });
-          loadedMap.set(skuId, loaded);
-        }
+        const loadedMap = await loadSkuValuationStates(env.DB, {
+          businessId,
+          branchId,
+          warehouseId,
+          skuIds: uniqueSkuIds,
+          asOfDate: allocationDate,
+        });
 
         const linesInput: LandedCostLineInput[] = rawLines.map((raw, idx) => {
           const r = raw as Record<string, unknown>;
