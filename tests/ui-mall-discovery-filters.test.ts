@@ -64,6 +64,8 @@ test('optional featured brand and event campaigns render as compact placements o
   assert.ok(slot.includes('compact?: boolean'));
   assert.ok(slot.includes('if (slot === \'hero_banner\' || items.length === 0)'));
   assert.ok(slot.includes('data-sponsored-slot={slot}'));
+  assert.ok(slot.includes('Sponsored'));
+  assert.ok(slot.includes('bg-[#C94F03]'));
 });
 test('Mall no longer renders the oversized welcome hero introduction', () => {
   assert.ok(!mall.includes('Collapsible Scandinavian Welcome Experience'));
