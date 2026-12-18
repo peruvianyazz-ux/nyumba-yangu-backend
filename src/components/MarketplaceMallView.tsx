@@ -363,7 +363,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   useEffect(() => {
     const updateColumns = () => {
       const width = window.innerWidth;
-      setMallGridColumns(width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
+      setMallGridColumns(width >= 1800 ? 8 : width >= 1536 ? 7 : width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
     };
     updateColumns();
     window.addEventListener('resize', updateColumns, { passive: true });
@@ -1556,7 +1556,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       This shop has not published items yet.
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-[12px] sm:gap-[18px] lg:gap-[20px] xl:gap-[24px]">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 min-[1800px]:grid-cols-7 gap-[12px] sm:gap-[18px] lg:gap-[20px] xl:gap-[24px]">
                       {sortedStoreListings.map((item) =>
                         renderProductCard(item, storeDetail.shop_name)
                       )}
@@ -1898,7 +1898,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
 
               {loading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 min-[1800px]:grid-cols-8 gap-2.5 sm:gap-3.5">
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                     <div
                       key={n}
