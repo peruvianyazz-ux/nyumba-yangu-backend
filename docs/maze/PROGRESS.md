@@ -700,3 +700,14 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall global offers filter — batch 13 (2026-12-18)
 - Activating Promos & Offers clears any selected business type/category and search term so the filter can show paid placements and organic offers across the full catalog, as specified.
+
+## UI Mall Market Prices theme alignment — batch 14 (2026-12-18)
+- Applied the requested orange action treatment to Market Prices Explore: active department/subtab controls, GPS/location actions, basket optimization, scanning, save/publish actions and vendor-deal controls now use Maze orange instead of the previous green/red primary fills.
+- Updated the 21-vertical category picker with an orange All-category treatment while retaining each vertical's own color identity when selected.
+- Flattened the Market Prices promotions header and removed its gradient; green remains reserved for positive/verified states and status indicators.
+
+## UI Mall product detail action styling — batch 15 (2026-12-18)
+- Applied the orange directional specular finish to the product-detail primary action while preserving its stock guard, quantity handling, booking/enquiry variants and existing action callback.
+
+## UI Mall product detail media refinement — batch 16 (2026-12-18)
+- Product-detail gallery and thumbnails now use the crisp storefront image utility, async decoding and no-referrer policy while preserving existing image source, aspect ratio, zoom-free object-fit and fallback behavior.
