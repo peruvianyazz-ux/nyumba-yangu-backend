@@ -8,6 +8,7 @@ test('Mall discovery keeps All separate from business-type selection', () => {
   assert.ok(mall.includes("id: 'all',\n    label: 'All',\n    icon: <LayoutGrid"));
   assert.ok(mall.includes("items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map"));
   assert.ok(mall.includes('aria-label="Filter by business type"'));
+  assert.ok(mall.includes('MALL_COLLECTIONS.filter((col) => col.id !== \'all\' && !col.dealsOnly)'));
   assert.ok(mall.includes('<option value="All">All business types</option>'));
 });
 
