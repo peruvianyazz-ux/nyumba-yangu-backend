@@ -672,3 +672,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall product detail action styling — batch 15 (2026-12-18)
 - Applied the orange directional specular finish to the product-detail primary action while preserving its stock guard, quantity handling, booking/enquiry variants and existing action callback.
+
+## UI Mall product detail media refinement — batch 16 (2026-12-18)
+- Product-detail gallery and thumbnails now use the crisp storefront image utility, async decoding and no-referrer policy while preserving existing image source, aspect ratio, zoom-free object-fit and fallback behavior.
