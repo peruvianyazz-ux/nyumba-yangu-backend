@@ -2521,7 +2521,7 @@ export const hardwareModule: WorkerModule = {
         let lineCostMinor = Math.round((l.qty_milli * l.unit_cost_minor) / 1000);
         if (issueStock && l.sku_id) {
           const issued = issueResultsById.get(`${invoiceId}_${l.id}`);
-          if (!issued?.error && Number(issued?.total_cost_minor || 0) > 0) {
+          if (issued && !issued.error && Number(issued.total_cost_minor || 0) > 0) {
             lineCostMinor = Number(issued.total_cost_minor);
           }
         }
