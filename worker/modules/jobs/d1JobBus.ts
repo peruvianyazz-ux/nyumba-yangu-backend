@@ -190,7 +190,8 @@ export class D1JobBus implements JobBus {
     });
 
     const out: EnqueueJobResult[] = new Array(prepared.length);
-    const LOOKUP_CHUNK_SIZE = 30;
+    // 24 tenant tuples keep even a cross-business batch below D1's 100-bind limit.
+    const LOOKUP_CHUNK_SIZE = 24;
     for (let offset = 0; offset < prepared.length; offset += LOOKUP_CHUNK_SIZE) {
       const chunk = prepared.slice(offset, offset + LOOKUP_CHUNK_SIZE);
       const lookupKeys = chunk.map((item) =>
