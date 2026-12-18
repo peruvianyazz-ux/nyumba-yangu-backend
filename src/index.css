@@ -834,3 +834,20 @@ html[data-theme="dark"] .bento-glass {
   background-color: #ffffff !important;
   color: #000000 !important;
 }
+
+/* Storefront foundation tokens — retained from ui/11-storefront-foundation. */
+:root {
+  --radius-card: 20px; --radius-pill: 9999px; --radius-tile: 12px; --radius-hero: 24px;
+  --container-max: 1440px;
+  --pill-in-stock-bg: #dcfce7; --pill-in-stock-text: #15803d;
+  --pill-few-left-bg: #fef3c7; --pill-few-left-text: #b45309;
+  --pill-depleted-bg: #ffe4e6; --pill-depleted-text: #be123c;
+}
+:is(html[data-maze-theme="dark"], html[data-theme="dark"]) {
+  --pill-in-stock-bg: #052e16; --pill-in-stock-text: #86efac;
+  --pill-few-left-bg: #451a03; --pill-few-left-text: #fcd34d;
+  --pill-depleted-bg: #4c0519; --pill-depleted-text: #fda4af;
+}
+.storefront-container { width:100%; max-width:var(--container-max,1440px); margin-inline:auto; padding-inline:16px; }
+@media (min-width:768px) { .storefront-container { padding-inline:32px; } }
+@media (min-width:1024px) { .storefront-container { padding-inline:48px; } }
