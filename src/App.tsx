@@ -167,6 +167,7 @@ export default function App() {
     parseMarketplaceRoute()
   );
   const [mallInitialTab, setMallInitialTab] = useState<'home' | 'explore'>('home');
+  const mallReturnPathRef = useRef<string | null>(null);
   const [portal, setPortal] = useState<PortalKind>(() => {
     if (IS_BUSINESS_FLAVOR) return 'vendor';
     if (IS_CONSUMER_FLAVOR) return 'consumer';
@@ -406,18 +407,29 @@ export default function App() {
     setMallInitialTab(initialTab);
     setMallRoute({ open: true, storeSlug: slug || null });
     if (typeof window !== 'undefined') {
+      const currentPath = window.location.pathname;
+      const alreadyInMall = currentPath === '/marketplace' || currentPath.startsWith('/store/');
+      if (!alreadyInMall) mallReturnPathRef.current = currentPath;
       const targetPath = slug ? `/store/${encodeURIComponent(slug)}` : '/marketplace';
-      if (window.location.pathname !== targetPath) {
-        window.history.pushState({}, '', targetPath);
+      if (currentPath !== targetPath) {
+        window.history.pushState({ ...(window.history.state || {}), mazeMallEntry: true }, '', targetPath);
       }
     }
   }, []);
 
   const closeMarketplaceMall = useCallback(() => {
+    if (typeof window === 'undefined') {
+      setMallRoute({ open: false, storeSlug: null });
+      return;
+    }
+    const fallbackPath = mallReturnPathRef.current || (portal === 'vendor' ? '/business' : '/');
     setMallRoute({ open: false, storeSlug: null });
-    if (typeof window !== 'undefined') {
-      const target = portal === 'vendor' ? '/business' : '/';
-      window.history.pushState({}, '', target);
+    if (window.history.state?.mazeMallEntry && window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    if (window.location.pathname !== fallbackPath) {
+      window.history.replaceState({}, '', fallbackPath);
     }
   }, [portal]);
 
