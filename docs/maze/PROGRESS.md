@@ -644,3 +644,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - The compact interstitial now receives live paid ad records only. Unpaid listings remain in the normal product grid with their existing offer indicators and are no longer inserted into the sponsored band or falsely labelled Sponsored.
 - Existing sponsored-ad modal, store messaging, product detail, quick-add, and the older row-break variant remain available to their existing callers.
 - Added focused source regression coverage. Full CI pending.
+
+## UI Mall mixed offers and premium placements — batch 3 (2026-12-18)
+- Promos & Offers now applies a stable day-seeded mix: two paid/sponsored listings followed by one ordinary offer, with paid listings prioritized while preventing the feed from splitting into two isolated blocks.
+- Featured-tier paid ad campaigns retain the larger existing Promotions Spotlight template. Other paid campaigns use the compact row after three responsive product rows.
+- The stable daily ordering avoids reshuffling during React renders or scroll; organic offer indicators remain rendered by the existing product cards.
+- Added regression assertions for mixed ordering and premium-tier template selection.
