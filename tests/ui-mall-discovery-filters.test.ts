@@ -90,3 +90,13 @@ test('Mall product cards use tighter media spacing and the requested orange dire
   assert.ok(card.includes('bg-[#E85D04] text-white border border-[#FDBA74]'));
   assert.ok(card.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
 });
+
+test('Market Prices Explore uses the Mall orange treatment without decorative gradients', () => {
+  const prices = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
+  const picker = fs.readFileSync(new URL('../src/components/CategoryPickerButton.tsx', import.meta.url), 'utf8');
+  assert.ok(prices.includes('accentTone="orange"'));
+  assert.ok(prices.includes('bg-[#E85D04]'));
+  assert.ok(!prices.includes('bg-gradient'));
+  assert.ok(picker.includes("accentTone?: 'blue' | 'emerald' | 'orange'"));
+  assert.ok(picker.includes("accentTone === 'orange'"));
+});
