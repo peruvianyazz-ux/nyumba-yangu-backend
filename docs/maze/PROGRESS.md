@@ -748,4 +748,5 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Integrated the latest Mall discovery filter, business-type picker, deal tiles and custom storefront selects onto the current `main` implementation.
 - Preserved the current `main` product-review and collapsing-header integrations; no backend/API or database changes.
 - Removed the duplicate `All` filter row and kept the listing sort control in the Mall heading.
+- Reused Maze's existing category-specific vector illustrations in the business-type picker instead of generic category glyphs.
 - CI and responsive visual validation remain required before merge.
