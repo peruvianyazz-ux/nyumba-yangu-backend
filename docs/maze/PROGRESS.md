@@ -724,3 +724,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall Market Prices category accent — batch 20 (2026-12-18)
 - The 21-vertical Market Prices category picker now uses Maze orange for selected states instead of applying each vertical's raw primary color. This keeps the new Mall/Explore theme consistent and avoids purple/violet selection states while preserving category names and imagery.
+
+## UI Mall Home navigation behavior — batch 21 (2026-12-18)
+- The Home dock action now clears search, category/business-type and offers filters before returning to the full Mall catalog; location preference is retained.
