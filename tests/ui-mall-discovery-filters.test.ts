@@ -95,3 +95,14 @@ test('Mall product cards use tighter media spacing and the requested orange dire
   assert.ok(card.includes('bg-[#E85D04] text-white border border-[#FDBA74]'));
   assert.ok(card.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
 });
+
+test('Mall visual system uses the responsive six-column storefront grid and flat brand-safe promotion surfaces', () => {
+  const banner = fs.readFileSync(new URL('../src/components/SponsoredAdBanner.tsx', import.meta.url), 'utf8');
+  const card = fs.readFileSync(new URL('../src/components/storefront/ProductCard.tsx', import.meta.url), 'utf8');
+  assert.ok(mall.includes('width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2'));
+  assert.ok(mall.includes('grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'));
+  assert.ok(card.includes('bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E]'));
+  assert.ok(!banner.includes('bg-gradient'));
+  assert.ok(!banner.includes('#7E22CE'));
+  assert.ok(!banner.includes('#E9D5FF'));
+});
