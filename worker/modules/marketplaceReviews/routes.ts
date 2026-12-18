@@ -7,6 +7,17 @@ export function normalizeProductReviewRating(value: unknown): number | null {
   return Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : null;
 }
 
+interface ReviewD1Statement {
+  bind(...values: unknown[]): ReviewD1Statement;
+  first<T>(): Promise<T | null>;
+  all<T>(): Promise<{ results?: T[] }>;
+  run(): Promise<unknown>;
+}
+
+interface ReviewD1Database {
+  prepare(sql: string): ReviewD1Statement;
+}
+
 interface ListingReviewTarget {
   id: string;
   vendor_uid: string;
@@ -31,7 +42,7 @@ interface ProductReviewRow {
 }
 
 async function findReviewTarget(
-  db: D1Database,
+  db: ReviewD1Database,
   listingId: string
 ): Promise<ListingReviewTarget | null> {
   return db
