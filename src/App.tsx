@@ -1443,6 +1443,7 @@ export default function App() {
           defaultShopperName={session?.username || ''}
           defaultShopperPhone={session?.phone_number || ''}
           isSignedIn={Boolean(session)}
+          sessionToken={session?.token || null}
           shopperUsername={session?.username || ''}
           onNavigateStore={(slug) => openMarketplaceMall(slug)}
           onBack={closeMarketplaceMall}

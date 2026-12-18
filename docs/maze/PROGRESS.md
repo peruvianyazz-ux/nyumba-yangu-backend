@@ -735,3 +735,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Darkened primary orange fills and text accents from `#E85D04` to `#C94F03` where white/surface text needs readable contrast; the selected action, quick-add, checkout, product-detail and Market Prices buttons retain the directional specular border.
 - `#C94F03` provides 4.56:1 contrast with white text; hover darkens to `#B84300`.
 - Preserved the warm orange art direction while meeting the consumer UI contrast requirement. Regression assertions updated; full CI pending.
+
+## Maze Mall five-star product reviews — compatibility integration (2026-12-18)
+- Rebased the already validated review feature onto the merged Mall redesign without overwriting its updated `MarketplaceMallView`, orange `ProductDetailView`, or Explore integration.
+- Added additive D1 migration `0088_marketplace_product_reviews.sql`, one review per signed-in shopper/listing, integer rating constraint 1–5, public review summaries and authenticated submissions/updates.
+- Added dedicated Worker module and explicit route policies; vendors cannot review their own listings and public responses do not expose reviewer IDs. Reviews are presented as shopper feedback, not verified purchases.
+- Integrated accessible five-star selection, average and distribution, review list, optional text and sign-in gating into the current product detail view.
+- Reused existing session identity, D1, API client and Worker module registry. No new dependency or payment/stock/accounting changes.
+- Regression coverage: `tests/marketplace-product-reviews.test.ts`. The original review PR #59 passed full CI before compatibility integration; this integration branch requires its own full CI run.
