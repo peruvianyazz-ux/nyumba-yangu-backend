@@ -1558,7 +1558,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            {/* Screen 2: Collection Strip (48x48 12px-radius minimalist tiles) */}
+            {/* Mall section heading */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div className="min-w-0">
@@ -1621,8 +1621,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </button>
                 </div>
               </div>
-
-
+            </section>
 
             {/* Discovery row: All, verified stores and business type; sort remains on the right */}
             <section className="flex flex-wrap items-center justify-between gap-3 pt-1">
