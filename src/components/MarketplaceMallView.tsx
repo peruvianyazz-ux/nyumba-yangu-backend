@@ -1364,6 +1364,22 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
               {storeDetail && (
                 <div className="flex flex-wrap items-center gap-2">
+              <CategoryStrip
+                items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map((col) => ({
+                  id: col.id,
+                  label: col.label,
+                  icon: col.icon,
+                }))}
+                activeId={wishlistOnly ? '' : activeAisleId}
+                onSelect={(id) => {
+                  const col = MALL_COLLECTIONS.find((c) => c.id === id);
+                  if (col) {
+                    setWishlistOnly(false);
+                    handleSelectCollection(col);
+                  }
+                }}
+              />
+
                   <button
                     type="button"
                     onClick={() => handleMessageSpecificStore(storeDetail)}
@@ -1620,22 +1636,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               </div>
 
-              <CategoryStrip
-                items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map((col) => ({
-                  id: col.id,
-                  label: col.label,
-                  icon: col.icon,
-                }))}
-                activeId={wishlistOnly ? '' : activeAisleId}
-                onSelect={(id) => {
-                  const col = MALL_COLLECTIONS.find((c) => c.id === id);
-                  if (col) {
-                    setWishlistOnly(false);
-                    handleSelectCollection(col);
-                  }
-                }}
-              />
-            </section>
+
 
             {/* Toolbar Row: Verified Storefronts Dropdown + Category Pill + Deals + Sort */}
             <section className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -1794,26 +1795,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     ))}
                 </select>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !dealsOnly;
-                    setDealsOnly(next);
-                    if (next) {
-                      setSelectedCategory('All');
-                      setActiveAisleId('all');
-                      setQuery('');
-                    }
-                  }}
-                  className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
-                    dealsOnly
-                      ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
-                      : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
-                  }`}
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                  <span>Promos &amp; Offers</span>
-                </button>
+
               </div>
 
               {/* Sort & Count */}
@@ -1842,6 +1824,29 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <option value="nearest_store">Nearest Store</option>
                 </select>
               </div>
+            </section>
+
+            <section className="flex items-center justify-start pt-1">
+              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = !dealsOnly;
+                                  setDealsOnly(next);
+                                  if (next) {
+                                    setSelectedCategory('All');
+                                    setActiveAisleId('all');
+                                    setQuery('');
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
+                                  dealsOnly
+                                    ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
+                                    : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
+                                }`}
+                              >
+                                <Tag className="w-3.5 h-3.5" />
+                                <span>Promos &amp; Offers</span>
+                              </button>
             </section>
 
             <SponsoredSlotStrip
