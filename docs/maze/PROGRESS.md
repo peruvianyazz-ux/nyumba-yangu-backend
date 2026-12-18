@@ -637,3 +637,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Kept existing category IDs, filter state, offer filter behavior, store search, listing sort, and data sources intact; no promotion, payment, pricing, inventory, or backend logic changed.
 - Added source regression coverage in `tests/ui-mall-discovery-filters.test.ts`.
 - Validation pending PR CI; no local lint/test/build or browser result claimed.
+
+## UI Mall paid promotion placement — batch 2 (2026-12-18)
+- Replaced the Mall's fixed 15-item promotion break with a responsive product-row calculation: one interstitial placement after each three actual grid rows (2/3/4/5 columns by viewport).
+- Added a compact horizontal paid-promotion presentation. It retains the sponsored marker, creative badge/tier, image, description, store/location, current price, crossed-out original price, and view action.
+- The compact interstitial now receives live paid ad records only. Unpaid listings remain in the normal product grid with their existing offer indicators and are no longer inserted into the sponsored band or falsely labelled Sponsored.
+- Existing sponsored-ad modal, store messaging, product detail, quick-add, and the older row-break variant remain available to their existing callers.
+- Added focused source regression coverage. Full CI pending.
