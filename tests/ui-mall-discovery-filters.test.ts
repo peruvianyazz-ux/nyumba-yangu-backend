@@ -57,6 +57,8 @@ test('optional featured brand and event campaigns render as compact placements o
   assert.ok(mall.includes('heading="Featured Brands & Events"'));
   assert.ok(mall.includes('compact'));
   assert.ok(slot.includes('compact?: boolean'));
+  assert.ok(slot.includes('additionalSlots?: readonly AdPlacementSlot[]'));
+  assert.ok(mall.includes("additionalSlots={['featured_store_row']}"));
   assert.ok(slot.includes('if (slot === \'hero_banner\' || items.length === 0)'));
   assert.ok(slot.includes('data-sponsored-slot={slot}'));
 });
