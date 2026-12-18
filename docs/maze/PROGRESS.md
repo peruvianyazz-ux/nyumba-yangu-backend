@@ -669,3 +669,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Applied the requested orange action treatment to Market Prices Explore: active department/subtab controls, GPS/location actions, basket optimization, scanning, save/publish actions and vendor-deal controls now use Maze orange instead of the previous green/red primary fills.
 - Updated the 21-vertical category picker with an orange All-category treatment while retaining each vertical's own color identity when selected.
 - Flattened the Market Prices promotions header and removed its gradient; green remains reserved for positive/verified states and status indicators.
+
+## UI Mall product detail action styling — batch 15 (2026-12-18)
+- Applied the orange directional specular finish to the product-detail primary action while preserving its stock guard, quantity handling, booking/enquiry variants and existing action callback.
