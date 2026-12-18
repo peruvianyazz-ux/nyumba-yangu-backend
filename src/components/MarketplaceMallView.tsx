@@ -42,13 +42,14 @@ import {
 import { api } from '../lib/api.ts';
 import { useCollapsingHeader } from '../lib/useCollapsingHeader.ts';
 import { CategoryStrip } from './storefront/CategoryStrip.tsx';
-import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
 import { MallFilterBar } from './storefront/MallFilterBar.tsx';
 import { BusinessTypePickerModal } from './storefront/BusinessTypePickerModal.tsx';
 import { MallDealTiles } from './storefront/MallDealTiles.tsx';
 import { StorefrontSelect } from './storefront/StorefrontSelect.tsx';
 import { MALL_SORT_OPTIONS, type MallSortValue } from '../lib/mallFilters.ts';
+import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
 import { ProductDetailView } from './storefront/ProductDetailView.tsx';
+import { ProductReviewsPanel } from './storefront/ProductReviewsPanel.tsx';
 import { FloatingNav } from './ui/FloatingNav.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { getFocusableElements, handleFocusTrapKeyDown } from '../lib/focusTrap.ts';
@@ -84,6 +85,7 @@ interface MarketplaceMallViewProps {
   defaultShopperName?: string;
   defaultShopperPhone?: string;
   isSignedIn?: boolean;
+  sessionToken?: string | null;
   shopperUsername?: string;
   onNavigateStore?: (slug: string | null) => void;
   onBack?: () => void;
@@ -316,6 +318,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   defaultShopperName = '',
   defaultShopperPhone = '',
   isSignedIn = false,
+  sessionToken = null,
   shopperUsername = '',
   onNavigateStore,
   onBack,
@@ -1155,40 +1158,46 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                         County
                       </label>
-                      <StorefrontSelect
-                        ariaLabel="Select County"
+                      <select
+                        aria-label="Select County"
                         value={selectedCounty}
-                        options={[
-                          { value: 'All', label: 'All Counties' },
-                          ...Array.from(
-                            new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
-                          ).map((c) => ({ value: c, label: c })),
-                        ]}
-                        onChange={(val) => {
-                          setSelectedCounty(val);
+                        onChange={(e) => {
+                          setSelectedCounty(e.target.value);
                           setSelectedTown('');
                           if (activeStoreSlug) exitStoreToMall();
                         }}
-                        className="w-full"
-                      />
+                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
+                      >
+                        <option value="All">All Counties</option>
+                        {Array.from(
+                          new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
+                        ).map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                         Town / Estate
                       </label>
-                      <StorefrontSelect
-                        ariaLabel="Select Town"
+                      <select
+                        aria-label="Select Town"
                         value={selectedTown}
-                        options={[
-                          { value: '', label: 'All Towns' },
-                          ...townOptions.map((t) => ({ value: t, label: t })),
-                        ]}
-                        onChange={(val) => {
-                          setSelectedTown(val);
+                        onChange={(e) => {
+                          setSelectedTown(e.target.value);
                           if (activeStoreSlug) exitStoreToMall();
                         }}
-                        className="w-full"
-                      />
+                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
+                      >
+                        <option value="">All Towns</option>
+                        {townOptions.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
@@ -1525,12 +1534,25 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       Catalog ({sortedStoreListings.length})
                     </h2>
                     <div className="flex items-center gap-2.5">
-                      <StorefrontSelect
-                        ariaLabel="Sort store catalog"
+                      <select
                         value={mallSortBy}
-                        options={MALL_SORT_OPTIONS}
-                        onChange={(val) => setMallSortBy(val as MallSortValue)}
-                      />
+                        onChange={(e) =>
+                          setMallSortBy(
+                            e.target.value as
+                              | 'recommended'
+                              | 'lowest_price'
+                              | 'biggest_discount'
+                              | 'nearest_store'
+                          )
+                        }
+                        aria-label="Sort store catalog"
+                        className="rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-3.5 py-2 text-xs font-semibold text-[#141414] dark:text-white focus:outline-none cursor-pointer"
+                      >
+                        <option value="recommended">Recommended</option>
+                        <option value="lowest_price">Lowest Price</option>
+                        <option value="biggest_discount">Biggest Discount</option>
+                        <option value="nearest_store">Nearest Store</option>
+                      </select>
                     </div>
                   </div>
 
@@ -1552,7 +1574,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            <MallDealTiles onExploreDeals={() => { setDealsOnly(true); }} />
+            <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
 
             {/* Mall section heading */}
             <section className="space-y-3">
@@ -1573,12 +1595,25 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <StorefrontSelect
-                    ariaLabel="Sort listings"
+                  <select
+                    aria-label="Sort listings"
                     value={mallSortBy}
-                    options={MALL_SORT_OPTIONS}
-                    onChange={(val) => setMallSortBy(val as MallSortValue)}
-                  />
+                    onChange={(e) =>
+                      setMallSortBy(
+                        e.target.value as
+                          | 'recommended'
+                          | 'lowest_price'
+                          | 'biggest_discount'
+                          | 'nearest_store'
+                      )
+                    }
+                    className="h-8 px-2.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white cursor-pointer"
+                  >
+                    <option value="biggest_discount">Biggest savings</option>
+                    <option value="lowest_price">Price low to high</option>
+                    <option value="recommended">Price high to low</option>
+                    <option value="nearest_store">Newest</option>
+                  </select>
                   {onOpenDownloads && (
                     <button
                       type="button"
@@ -1629,8 +1664,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   setQuery('');
                 }
               }}
-              sortBy={mallSortBy}
-              onChangeSortBy={(sort) => setMallSortBy(sort)}
               itemCount={sortedListings.length}
               verifiedStoresDropdown={
                 storesDropdownOpen && (
@@ -2065,6 +2098,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               setClaimTarget(null);
               setBagOpen(true);
             }}
+            reviewsContent={
+              <ProductReviewsPanel
+                listingId={claimTarget.id}
+                token={sessionToken}
+                onRequireLogin={onOpenLogin}
+              />
+            }
             extraContent={
               <div className="pt-2 space-y-3">
                 <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414]">
