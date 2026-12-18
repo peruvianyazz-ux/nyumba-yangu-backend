@@ -567,3 +567,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
     10. `AccountAndHelpModal.tsx` (`helpQuery` — User Documentation help search)
   - Added `src/components/ui/SearchWidget.test.ts` (6 tests passing) covering `Ctrl/Cmd+F`/`K` detection, unmigrated-screen native find preservation, modal isolation, focus return, PC-only hint CSS, and all 10 migrations.
 - Notes: Workspace has no `.git` directory so branch `ui/03-search-widget` could not be created locally; `tsconfig.json` and `tests/helpers/sqliteMigrations.ts` / worker modules are absent in this container (`npm run lint` exits 1 printing `tsc` help, while `npx tsc --noEmit` with explicit compiler flags + `--types node,vite/client` across all 11 touched/created files passes with 0 errors; `grep -c '"packageManager"' package.json` prints `0`). Browser widths (`320`, `375`, `768`, `1280` px) were not run interactively because no headless Chromium binary is installed in the container.
+
+## ui/10b-replace-slang-in-ui (2026-12-18)
+- Added `vocab.*` English/Swahili keys to `src/lib/i18n.ts`.
+- Replaced all user-visible `Deni`, `Marikiti`, `Gikomba`, and `Sokoni` strings across `CustomerLedgerConsole.tsx`, `FoodCafeConsole.tsx`, `VerticalIntakeWorkspace.tsx`, `BusinessApp.tsx`, `BusinessErpPanel.tsx`, `erpExports.ts`, `appDocumentation.ts`, `statementsAndRatios.ts`, `businessVerticals.ts`, `kenyaCatalog500k.ts`, `pitchSeedData.ts`, `syncCore.ts`, and `calendarCore.test.ts` while leaving stored data/identifiers/place names and `worker/` untouched.
+- Added `tests/ui10b-slang-guard.test.ts`.

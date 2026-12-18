@@ -125,10 +125,10 @@ export const PLATFORM_AND_GENERAL_DOCS: DocSectionItem[] = [
     category: 'business',
     title: 'Business POS: Multi-Payment Checkout, Cart Queue, Credit Ledger & KRA eTIMS',
     summary:
-      'Queue scanned barcodes or manual codes into one customer cart, settle across Cash, M-Pesa, Card, QR, or Bank Transfer, manage credit customers (Deni), close Z-Reports, and stay KRA eTIMS ready.',
+      'Queue scanned barcodes or manual codes into one customer cart, settle across Cash, M-Pesa, Card, QR, or Bank Transfer, manage credit customers, close Z-Reports, and stay KRA eTIMS ready.',
     steps: [
       'Queue to Customer Cart: Scan barcodes via USB scanner or camera, search SKUs, or type the SKU/reference code. Items queue into a single multi-line cart for one combined receipt.',
-      'Accept All Kenyan Payment Rails: Choose Cash (auto change calculator), M-Pesa Express STK Push or match Unclaimed C2B Till payments, Card / PDQ ECR terminal, Mobile Wallet QR, Direct Bank Transfer (PesaLink / EFT / RTGS with Pending vs Verified settlement tracking), Split Payment across multiple rails, or Customer Credit (Deni) with phone number & due date.',
+      'Accept All Kenyan Payment Rails: Choose Cash (auto change calculator), M-Pesa Express STK Push or match Unclaimed C2B Till payments, Card / PDQ ECR terminal, Mobile Wallet QR, Direct Bank Transfer (PesaLink / EFT / RTGS with Pending vs Verified settlement tracking), Split Payment across multiple rails, or Customer Credit (Amount owed) with phone number & due date.',
       'KRA eTIMS OSCU / VSCU & Tax Bands: Open Tax & eTIMS Settings to choose OSCU (continuous online) or VSCU (virtual store unit), enter your Business KRA PIN / Branch ID / Device Serial, and apply Finance Act Tax Bands (A Exempt, B 16% VAT, C 0% Zero-Rated, D Non-VAT, E 8% Reduced) automatically by category or per-SKU override.',
       'Shifts, Z-Reports & Staff Till Lock: Open/close cashier shifts, record petty-cash movements, print A4 or 80mm thermal Z-Reports, and create 4-digit Cashier Lock PINs so counter attendants check out customers cleanly without seeing private profit margins or wholesale costs.',
     ],
@@ -242,16 +242,16 @@ export const BUSINESS_VERTICAL_GUIDES: Record<BusinessVerticalId, BusinessVertic
   Groceries: {
     id: 'Groceries',
     title: 'Fresh Groceries, Mama Mboga, Eggs & Cereals',
-    idealFor: 'Marikiti stalls, green grocers, dairy/egg depots, cereal shops, and butcheries.',
+    idealFor: 'Wholesale market stalls, green grocers, dairy/egg depots, cereal shops, and butcheries.',
     inventorySetup: [
       'Add produce by Crate / Batch Code and Produce / Cereal Name.',
       'Fill custom fields: Farm Origin (e.g. Kinangop, Mwea, Kiambu), Grade / Harvest, and Tray / Bag Pack using kg, tray, bunch, debe, or sack.',
       'Publish daily stall prices to Household shoppers nearby.',
     ],
     purchasesAndExpenses:
-      'Operates in Fresh Market Intake mode: choose whether a wholesale Marikiti/farm purchase replenishes public shelf weight (default for produce & grains) or records spoilage/ice/packaging supplies.',
+      'Operates in Fresh Market Intake mode: choose whether a wholesale market/farm purchase replenishes public shelf weight (default for produce & grains) or records spoilage/ice/packaging supplies.',
     posAndOperations:
-      'Use Stall Quick Checkout for fast weighted (kg/debe) or tray billing, log Deni credit for regular neighbours, and update morning farm prices in seconds.',
+      'Use Stall Quick Checkout for fast weighted (kg/debe) or tray billing, log customer credit for regular neighbours, and update morning farm prices in seconds.',
     taxAndComplianceTip:
       'Unprocessed agricultural produce, raw cereals, milk, and fresh eggs carry automatic Exempt (A) or Zero-Rated (C) defaults under Kenya Finance Act templates.',
   },
@@ -266,7 +266,7 @@ export const BUSINESS_VERTICAL_GUIDES: Record<BusinessVerticalId, BusinessVertic
     purchasesAndExpenses:
       'Resale Depot Intake: log lorry deliveries (bags of cement, tonnes of steel, bundles of iron sheets) to replenish yard stock and update weighted unit costs.',
     posAndOperations:
-      'Contractor Dispatch POS supports bulk quotes, PesaLink/EFT Bank Transfer verification (Pending -> Verified clearing), contractor Credit/Deni ledgers with due dates, and safety buffers for reserved site orders.',
+      'Contractor Dispatch POS supports bulk quotes, PesaLink/EFT Bank Transfer verification (Pending -> Verified clearing), contractor Credit ledgers with due dates, and safety buffers for reserved site orders.',
     taxAndComplianceTip:
       'Hardware and construction materials default to Band B (16% VAT) with full KRA eTIMS buyer PIN capture on contractor invoices.',
   },
@@ -326,7 +326,7 @@ export const BUSINESS_VERTICAL_GUIDES: Record<BusinessVerticalId, BusinessVertic
     purchasesAndExpenses:
       'Logs finished showroom pieces OR workshop raw inputs (timber, high-density foam, velvet fabric, varnish) by choosing Resale vs Workshop Supplies.',
     posAndOperations:
-      'Showroom / Deposit POS lets you record customer deposits via Credit/Deni or Bank PesaLink transfers and settle remaining balances upon delivery.',
+      'Showroom / Deposit POS lets you record customer deposits via Credit or Bank PesaLink transfers and settle remaining balances upon delivery.',
     taxAndComplianceTip:
       'Manufactured furniture defaults to Band B (16% VAT); deposit/balance receipts remain linked to the customer ledger.',
   },
@@ -446,7 +446,7 @@ export const BUSINESS_VERTICAL_GUIDES: Record<BusinessVerticalId, BusinessVertic
     purchasesAndExpenses:
       'Fuel Tanker / Solar Container Restock tracks landed per-litre or per-kit cost and updates forecourt/depot stock.',
     posAndOperations:
-      'Forecourt / Depot POS handles litre/cylinder checkouts, fleet credit (Deni) accounts for matatu/corporate fuel cards, Bank/M-Pesa settlements, and live pump price updates.',
+      'Forecourt / Depot POS handles litre/cylinder checkouts, fleet credit accounts for matatu/corporate fuel cards, Bank/M-Pesa settlements, and live pump price updates.',
     taxAndComplianceTip:
       'LPG & petroleum vs specialized solar equipment carry distinct Kenyan Finance Act treatments (B 16%, E 8% where applicable, A/C exempt solar components) — apply per-SKU tax overrides accurately.',
   },
@@ -476,7 +476,7 @@ export const BUSINESS_VERTICAL_GUIDES: Record<BusinessVerticalId, BusinessVertic
     purchasesAndExpenses:
       'Distributor / Mill Stock Intake tracks batch arrivals (50kg bags, 2kg packs, 500ml acaricide bottles) with expiry traceability.',
     posAndOperations:
-      'Agrovet Counter POS includes barcode sack/pack scanning, farmer Deni/harvest credit ledgers, and clear dosage/withdrawal reminders on receipts.',
+      'Agrovet Counter POS includes barcode sack/pack scanning, farmer harvest credit ledgers, and clear dosage/withdrawal reminders on receipts.',
     taxAndComplianceTip:
       'Kenya Finance Act templates default agricultural inputs, certified seeds, fertilizers, and pest-control agro-inputs appropriately to Exempt (A) / Zero-Rated (C), with Band B (16%) for general farm tools/hardware.',
   },

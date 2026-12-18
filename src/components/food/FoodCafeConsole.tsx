@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { t } from '../../lib/i18n';
 import {
   CalendarClock,
   ChefHat,
@@ -913,7 +914,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                       <option value="mpesa">M-Pesa</option>
                       <option value="cash">Cash</option>
                       <option value="bank">Bank / Card</option>
-                      <option value="credit">Credit (Deni)</option>
+                      <option value="credit">{t('vocab.creditDebt')}</option>
                     </select>
                   )}
                 </div>

@@ -45,7 +45,7 @@ test('buildMonthCalendarSummary groups bought, depleted, trip/plan, subscription
     trips: [
       {
         id: 't1',
-        title: 'Gikomba Market Run',
+        title: 'Used-goods Market Run',
         date: '2026-11-21',
         notes: '',
         done: false,

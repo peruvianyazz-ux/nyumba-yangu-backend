@@ -752,7 +752,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierId, SubscriptionTierSpec
     offline_grace_days: 3,
     features: [
       'Dynamic per-vertical SKU cap · 3 Tills · 5 Users · 1 Branch',
-      'Low-Stock Alerts, Full Deni Ledger, Cashier Shift Audit Logs & Basic Reports',
+      'Low-Stock Alerts, Full Credit Ledger, Cashier Shift Audit Logs & Basic Reports',
       'Optional KRA eTIMS OSCU/VSCU Add-on (+KES 1,000/mo)',
     ],
   },
@@ -1208,7 +1208,7 @@ export const DEFAULT_SETUP_GUIDE =
   '- Plan Shopping Trips with Kenyan Matatu/Bus fare estimates, compare Verified live store prices vs. unverified community benchmarks, browse Promotions & Offers, run Single-Store or 2-Store Basket Optimization, log Habits & Events, and export A4 PDF statements.\n\n' +
   '4. Maze® Business (21 Workspaces), POS & KRA eTIMS Highlights\n' +
   '- Open More -> Business Type Grid to switch across 21 custom industry workspaces (Retail Shopping, Services/Salons, Travelling & Transport/SACCO, Food & Cafes, Fresh Groceries, Building & Hardware, Electronics, Clothes & Shoes, Fashion, Furniture, Home Accessories, Kitchen, School/Bookshop, Events & Planners, Utilities & Tools, Real Estate, ISPs & Fiber, Energy/Fuel/Solar, Wholesalers & Distributors, Agrovet & Farm, Pharmacy & Chemists).\n' +
-  '- Queue barcode or manual SKU lookups into a unified Customer Cart, settle Cash, M-Pesa Express STK/C2B Till, Card ECR, Wallet QR, Split Payments, Customer Credit (Deni), or PesaLink/EFT/RTGS Bank Transfers, lock counter tills with 4-digit Cashier PINs, configure KRA eTIMS OSCU/VSCU Tax Bands, protect margins with Stock Safety Buffers & Price Visibility Shields, connect Read-Only ERP batch sync, and publish M-Pesa Express Promotions.';
+  '- Queue barcode or manual SKU lookups into a unified Customer Cart, settle Cash, M-Pesa Express STK/C2B Till, Card ECR, Wallet QR, Split Payments, Customer Credit, or PesaLink/EFT/RTGS Bank Transfers, lock counter tills with 4-digit Cashier PINs, configure KRA eTIMS OSCU/VSCU Tax Bands, protect margins with Stock Safety Buffers & Price Visibility Shields, connect Read-Only ERP batch sync, and publish M-Pesa Express Promotions.';
 
 export const DEFAULT_PRIVACY_POLICY =
   'Maze® (Nyumba Yangu & Maze® Business), operated by Maze Technologies (Sole Proprietorship, P.O. Box 00100, Nairobi, Kenya), respects your privacy and complies with the Kenya Data Protection Act, 2019, Google Play Data Safety, and Microsoft Store privacy standards.\n\n' +
@@ -1225,7 +1225,7 @@ export const DEFAULT_PRIVACY_POLICY =
   '- Commercial Firewall & Consumer Privacy: Private household purchases, pantry stock, calendar logs, habits, subscriptions, and shopping trip budgets are completely isolated from Maze® Business merchants and sponsored ads. Vendors cannot inspect private consumer budgets or initiate unsolicited messages — all vendor chats start strictly when the consumer reaches out.\n\n' +
   '4. Public Vendor Storefronts, Commercial Safeguards & Community Safety\n' +
   '- Only Business SKUs explicitly marked "Public" appear on Vendor Prices alongside Shop Name, Category, Kenyan County/Town/Exact Location, your chosen Stock Display Badge (exact count or relative availability with Stock Safety Buffer), your chosen Price Visibility Shield scope, and vendor-compressed WebP images.\n' +
-  '- Wholesale cost prices, supplier KRA PINs, profit margins, SACCO fuel/commission/maintenance entries, 4-digit Cashier PIN hashes, Deni credit ledgers, and POS till receipts remain private to the business owner and authorized staff.\n' +
+  '- Wholesale cost prices, supplier KRA PINs, profit margins, SACCO fuel/commission/maintenance entries, 4-digit Cashier PIN hashes, Customer Credit ledgers, and POS till receipts remain private to the business owner and authorized staff.\n' +
   '- Community Market Prices & Events: Do not post private individuals\' phone numbers, personal names, or unauthorized photos. Public listings and events include a Report button for review.\n\n' +
   '5. Your Rights, Portable Exports & Permanent Deletion\n' +
   '- Export A4 PDF statements, CSV reports, or password-encrypted .mazebackup archives anytime, or permanently delete your account, public listings, messages, encrypted files, and cloud records via Settings & Account -> Delete Account.';
@@ -1246,7 +1246,7 @@ export const DEFAULT_TERMS_OF_SERVICE =
   '- Tax & KRA eTIMS: Tax band mappings (A/B/C/D/E), OSCU/VSCU invoice queuing, and Business Summary estimates are workflow tools; each business remains responsible for verifying its KRA PIN, item classification codes, and statutory tax filings.\n\n' +
   '4. Subscriptions, Trials, Grace Periods, Paid Promotions & ERP Batch Connectors\n' +
   '- Business Plans & Trials: New merchant workspaces start on a 30-day Growth Trial and may select Free, Starter, Growth, Business, or Enterprise billing (monthly or discounted annual), plus an optional KRA eTIMS add-on on Free/Starter (included free on Growth and above). If a paid subscription lapses, a 3-day grace period preserves editing before transitioning cleanly to the Free plan; SKUs exceeding Free vertical limits remain sellable in POS while new SKU additions above the cap require upgrading.\n' +
-  '- Payment & Settlement Recording: Cash, M-Pesa Express STK, Card ECR, Wallet QR, Bank Transfer clearing statuses (Pending/Verified), and Customer Credit (Deni) ledgers accurately track business records; M-Pesa Express subscription or promotion payments activate upon verified payment confirmation.\n' +
+  '- Payment & Settlement Recording: Cash, M-Pesa Express STK, Card ECR, Wallet QR, Bank Transfer clearing statuses (Pending/Verified), and Customer Credit ledgers accurately track business records; M-Pesa Express subscription or promotion payments activate upon verified payment confirmation.\n' +
   '- Read-Only ERP Batch Sync: Optional Odoo, ERPNext, Microsoft Dynamics, or CSV batch schedules sync catalog counts without giving third parties access to private consumer data.\n\n' +
   '5. Security, Account Termination & Governing Law\n' +
   '- Safeguard your Email OTP codes, Google account, password, 4-digit Cashier Till PINs, Store Sync keys, and optional E2EE 26-character Recovery Key (lost passwords without an E2EE Recovery Key cannot unlock zero-knowledge encrypted records).\n' +
