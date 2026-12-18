@@ -685,3 +685,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Matched the repository's responsive storefront grid: 2 columns on narrow phones, then 3/4/5/6 columns at the established breakpoints. Promotion cadence uses the same active column count.
 - Product cards now use the documented white/dark surface and hairline border, with the existing neutral photo stage and 20px radius.
 - Flattened sponsored spotlight surfaces and removed purple accents to comply with Maze's no-decorative-gradient / no-purple guardrails while retaining distinct colored campaign headers and badges. Orange is used for the Mall's requested action treatment.
+
+## UI Mall sponsored disclosure refinement — batch 9 (2026-12-18)
+- Kept a compact Sponsored label on optional brand/event banners so the slimmer presentation does not hide paid-placement disclosure.
