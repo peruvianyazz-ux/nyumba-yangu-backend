@@ -697,3 +697,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall overlay stacking — batch 12 (2026-12-18)
 - Set the fixed Mall dock below product-detail and cart dialogs in the stacking order so it remains available on catalog views without obscuring modal controls.
+
+## UI Mall global offers filter — batch 13 (2026-12-18)
+- Activating Promos & Offers clears any selected business type/category and search term so the filter can show paid placements and organic offers across the full catalog, as specified.
