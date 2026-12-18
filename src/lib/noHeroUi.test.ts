@@ -29,7 +29,7 @@ test('Maze page headers stay compact and do not render hero/banner imagery', () 
   assert.match(businessErp, /Existing cover-image data is preserved/);
 
   const sponsoredSlot = read('src/components/adMarketplace/SponsoredSlotStrip.tsx');
-  assert.match(sponsoredSlot, /slot === 'hero_banner' \|\| items\.length === 0/);
+  assert.match(sponsoredSlot, /slot === 'hero_banner' && additionalSlotKey\.length === 0/);
   const adConsole = read('src/components/adMarketplace/AdMarketplaceConsole.tsx');
   assert.doesNotMatch(adConsole, /value: 'banner'|value: 'hero_banner'/);
 
