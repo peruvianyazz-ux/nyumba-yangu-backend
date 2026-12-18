@@ -9,7 +9,7 @@ import {
   type WorkflowStepRecord,
 } from '../../../src/shared/workflows/engine.ts';
 import type { Env } from '../../index.ts';
-import { appendAuditEventD1 } from '../governance/enforce.ts';
+import { appendAuditEventD1, appendAuditEventsD1 } from '../governance/enforce.ts';
 import {
   nextId,
   runBatches,
@@ -752,18 +752,34 @@ export async function escalateDueWorkflowsD1(opts: {
     auditEvents.push({ instance: inst, approval, transition });
   }
 
-  // Keep each bounded batch below the shared 50-statement cap without splitting an instance's three writes.
-  for (let i = 0; i < writeGroups.length; i += 15) {
-    await runBatches(opts.db, writeGroups.slice(i, i + 15).flat());
-  }
+  // All workflow state, step-event and hash-chained audit writes commit atomically.
+  await appendAuditEventsD1(opts.db, auditEvents.map(({ instance: inst, approval, transition }) => ({
+    businessId: inst.business_id,
+    branchId: inst.branch_id,
+    eventType: 'WORKFLOW_ESCALATED',
+    entityType: inst.entity_type,
+    entityId: inst.entity_id,
+    actorUid: opts.actorUid,
+    actorRole: opts.actorRole,
+    payload: {
+      workflow_instance_id: inst.id,
+      approval_id: approval.id,
+      step_no: inst.current_step_no,
+      escalation_level: transition.nextEscalationLevel,
+      assigned_role: transition.nextAssignedRole,
+      assigned_uid: transition.nextAssignedUid,
+    },
+    createdAt: nowIso,
+  })), writeGroups.flat());
   for (const { instance: inst, approval, transition } of auditEvents) {
-    await appendAuditEventD1(opts.db, {
-      businessId: inst.business_id, branchId: inst.branch_id, eventType: 'WORKFLOW_ESCALATED',
-      entityType: inst.entity_type, entityId: inst.entity_id, actorUid: opts.actorUid, actorRole: opts.actorRole,
-      payload: { workflow_instance_id: inst.id, approval_id: approval.id, step_no: inst.current_step_no, escalation_level: transition.nextEscalationLevel, assigned_role: transition.nextAssignedRole, assigned_uid: transition.nextAssignedUid },
-      createdAt: nowIso,
+    escalated.push({
+      instance_id: inst.id,
+      approval_id: approval.id,
+      step_no: inst.current_step_no,
+      assigned_role: transition.nextAssignedRole,
+      assigned_uid: transition.nextAssignedUid,
+      escalation_level: transition.nextEscalationLevel,
     });
-    escalated.push({ instance_id: inst.id, approval_id: approval.id, step_no: inst.current_step_no, assigned_role: transition.nextAssignedRole, assigned_uid: transition.nextAssignedUid, escalation_level: transition.nextEscalationLevel });
   }
   return { checked_count: dueInstances.length, escalated_count: escalated.length, escalated };
 }

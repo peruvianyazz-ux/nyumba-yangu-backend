@@ -137,6 +137,117 @@ export async function ensureGovernanceTables(
   });
 }
 
+
+export interface AuditEventAppendInput {
+  businessId: string;
+  branchId?: string;
+  eventType: string;
+  entityType: string;
+  entityId: string;
+  actorUid: string;
+  actorRole?: string | null;
+  payload: unknown;
+  createdAt?: string;
+}
+
+/**
+ * Append a bounded set of hash-chained events with one tail read per business
+ * and one atomic D1 batch. A UNIQUE(business_id, seq) race retries the whole
+ * chain from the newly observed tail; no partial chain is committed.
+ */
+export async function appendAuditEventsD1(
+  db: Env['DB'],
+  inputs: AuditEventAppendInput[],
+  extraStatements: ReturnType<Env['DB']['prepare']>[] = []
+): Promise<AuditEventRecord[]> {
+  if (inputs.length === 0) {
+    if (extraStatements.length === 0) return [];
+    if (extraStatements.length > 100) {
+      throw new Error('Audit event batch exceeds the D1 atomic batch limit.');
+    }
+    if (typeof db.batch === 'function') await db.batch(extraStatements);
+    else for (const statement of extraStatements) await statement.run();
+    return [];
+  }
+  if (inputs.length + extraStatements.length > 100) {
+    throw new Error('Audit event batch exceeds the D1 atomic batch limit.');
+  }
+  if (extraStatements.length > 0 && typeof db.batch !== 'function') {
+    throw new Error('Atomic D1 batch support is required when appending audit events with domain writes.');
+  }
+  await ensureGovernanceTables(db);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const businessIds = [...new Set(inputs.map((input) => input.businessId))];
+    const tailRes = await db.prepare(
+      `SELECT audit_row.business_id, audit_row.seq, audit_row.event_hash
+       FROM audit_events audit_row
+       JOIN (
+         SELECT business_id, MAX(seq) AS seq
+         FROM audit_events
+         WHERE business_id IN (${businessIds.map(() => '?').join(', ')})
+         GROUP BY business_id
+       ) latest
+         ON latest.business_id = audit_row.business_id
+        AND latest.seq = audit_row.seq`
+    ).bind(...businessIds).all<{ business_id: string; seq: number; event_hash: string }>();
+    const chainState = new Map<string, { seq: number; hash: string }>();
+    for (const tail of tailRes.results || []) {
+      chainState.set(tail.business_id, { seq: Number(tail.seq || 0), hash: tail.event_hash });
+    }
+    const events: AuditEventRecord[] = [];
+    for (const input of inputs) {
+      const state = chainState.get(input.businessId) || { seq: 0, hash: GENESIS_AUDIT_HASH };
+      const event = await buildChainedAuditEvent({
+        id: nextGovId('aud'),
+        business_id: input.businessId,
+        branch_id: input.branchId,
+        seq: state.seq + 1,
+        event_type: input.eventType,
+        entity_type: input.entityType,
+        entity_id: input.entityId,
+        actor_uid: input.actorUid,
+        actor_role: input.actorRole,
+        payload: input.payload,
+        prev_hash: state.hash,
+        created_at: input.createdAt,
+      });
+      chainState.set(input.businessId, { seq: event.seq, hash: event.event_hash });
+      events.push(event);
+    }
+
+    const statements = [
+      ...extraStatements,
+      ...events.map((event) =>
+        db.prepare(
+          `INSERT INTO audit_events (
+            id, business_id, branch_id, seq, event_type, entity_type, entity_id,
+            actor_uid, actor_role, payload_json, prev_hash, event_hash, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          event.id, event.business_id, event.branch_id, event.seq, event.event_type,
+          event.entity_type, event.entity_id, event.actor_uid, event.actor_role ?? null,
+          event.payload_json, event.prev_hash, event.event_hash, event.created_at
+        )
+      ),
+    ];
+
+    try {
+      if (typeof db.batch === 'function') {
+        await db.batch(statements);
+      } else {
+        for (const statement of statements) await statement.run();
+      }
+      return events;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (attempt < 2 && /UNIQUE constraint failed/i.test(message)) continue;
+      throw err;
+    }
+  }
+  throw new Error('Failed to append audit event batch after retry');
+}
+
 export async function appendAuditEventD1(
   db: Env['DB'],
   opts: {
