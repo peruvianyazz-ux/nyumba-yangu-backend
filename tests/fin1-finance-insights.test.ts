@@ -10,7 +10,11 @@ import {
 import type { PermissionEvaluationContext } from '../src/shared/orgRbac/permissions';
 
 const ACCOUNTANT_CTX: PermissionEvaluationContext = {
+  uid: 'u-1',
   business_id: 'biz-1',
+  organisation_id: 'org-1',
+  legal_entity_id: 'entity-1',
+  role: 'accountant',
   branch_ids: ['main'],
   assignments: [
     {
@@ -29,7 +33,11 @@ const ACCOUNTANT_CTX: PermissionEvaluationContext = {
 };
 
 const CASHIER_CTX: PermissionEvaluationContext = {
+  uid: 'u-2',
   business_id: 'biz-1',
+  organisation_id: 'org-1',
+  legal_entity_id: 'entity-1',
+  role: 'cashier',
   branch_ids: ['main'],
   assignments: [
     {
@@ -48,7 +56,11 @@ const CASHIER_CTX: PermissionEvaluationContext = {
 };
 
 const IT_ADMIN_CTX: PermissionEvaluationContext = {
+  uid: 'u-3',
   business_id: 'biz-1',
+  organisation_id: 'org-1',
+  legal_entity_id: 'entity-1',
+  role: 'it_admin',
   branch_ids: ['main'],
   assignments: [
     {
