@@ -89,7 +89,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
 
   const primaryBtnClass =
     'bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] hover:bg-[#B84300] text-white';
-  const accentTextClass = 'text-[#0F5132]';
+  const accentTextClass = 'text-[#C94F03] dark:text-[#FDBA74]';
   const selectedImg = selectedAd ? resolveRenderableMediaUrl(selectedAd.image_url) : null;
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
 
