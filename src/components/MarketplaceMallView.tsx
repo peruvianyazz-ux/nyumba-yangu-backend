@@ -2029,8 +2029,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     return;
                   }
                   if (id === 'chats') {
-                    if (onOpenChats) onOpenChats();
-                    else if (!isSignedIn) onOpenLogin?.();
+                    if (!isSignedIn) onOpenLogin?.();
+                    else if (onOpenChats) onOpenChats();
                     else onNotify?.('Open a store to start a conversation.');
                     return;
                   }
