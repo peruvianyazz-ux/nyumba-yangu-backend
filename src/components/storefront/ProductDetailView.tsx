@@ -33,6 +33,7 @@ export interface ProductDetailViewProps {
   onPrimaryAction: (listing: VendorListing, qty: number, activeVariant: string | null) => void;
   /** Optional extra tabs/content (e.g. Voucher / Message Shop) rendered below the main details. */
   extraContent?: React.ReactNode;
+  reviewsContent?: React.ReactNode;
 }
 
 function resolveVerticalCustomFields(listing: VendorListing): readonly VerticalCustomField[] {
@@ -120,6 +121,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   onMessageStore,
   onPrimaryAction,
   extraContent,
+  reviewsContent,
 }) => {
   const images = extractRealImages(listing);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
@@ -596,6 +598,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             </div>
 
             {extraContent}
+            {reviewsContent}
           </div>
         </div>
       </main>
