@@ -273,9 +273,9 @@ test('bulk inventory valuation issues share one loaded state per SKU and preserv
       actorUid: businessId,
       nowIso: now,
       issues: [
-        { skuId: 'sku_shared', qty: 3, issueId: 'issue_shared_1' },
+        { skuId: 'sku_shared', qty: 4, issueId: 'issue_shared_1' },
         { skuId: 'sku_second', qty: 3, issueId: 'issue_second_1' },
-        { skuId: 'sku_shared', qty: 4, issueId: 'issue_shared_2' },
+        { skuId: 'sku_shared', qty: 3, issueId: 'issue_shared_2' },
         { skuId: 'sku_second', qty: 8, issueId: 'issue_second_2' },
       ],
     });
