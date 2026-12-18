@@ -1795,22 +1795,48 @@ export const costAccountingModule: WorkerModule = {
         };
       });
 
+      const targetIdsByType = {
+        JOB: [...new Set(targets.filter((t) => t.target_type === 'JOB').map((t) => t.target_id))],
+        PRODUCT: [...new Set(targets.filter((t) => t.target_type === 'PRODUCT').map((t) => t.target_id))],
+        CUSTOMER: [...new Set(targets.filter((t) => t.target_type === 'CUSTOMER').map((t) => t.target_id))],
+        DEPARTMENT: [...new Set(targets.filter((t) => t.target_type === 'DEPARTMENT').map((t) => t.target_id))],
+      };
+      const loadTargetRows = async <T>(
+        table: string,
+        ids: string[]
+      ): Promise<T[]> => {
+        if (ids.length === 0) return [];
+        const placeholders = ids.map(() => '?').join(', ');
+        const res = await env.DB.prepare(
+          `SELECT id, branch_id FROM ${table} WHERE business_id = ? AND id IN (${placeholders})`
+        ).bind(businessId, ...ids).all<T>();
+        return res.results || [];
+      };
+      const [jobRows, productRows, customerRows, departmentRows] = await Promise.all([
+        loadTargetRows<{ id: string; branch_id: string }>('cost_jobs', targetIdsByType.JOB),
+        loadTargetRows<{ id: string; branch_id: string | null }>('vendor_skus', targetIdsByType.PRODUCT),
+        loadTargetRows<{ id: string; branch_id: string | null }>('ar_customers', targetIdsByType.CUSTOMER),
+        loadTargetRows<{ id: string; branch_id: string | null }>('departments', targetIdsByType.DEPARTMENT),
+      ]);
+      const jobsById = new Map(jobRows.map((row) => [row.id, row]));
+      const productsById = new Map(productRows.map((row) => [row.id, row]));
+      const customersById = new Map(customerRows.map((row) => [row.id, row]));
+      const departmentsById = new Map(departmentRows.map((row) => [row.id, row]));
+
       for (const target of targets) {
         if (target.target_type === 'JOB') {
-          const job = await env.DB.prepare('SELECT branch_id FROM cost_jobs WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, target.target_id).first<{ branch_id: string }>();
+          const job = jobsById.get(target.target_id);
           if (!job) throw new GuardError(404, 'JOB_NOT_FOUND', 'ABC allocation job target not found.');
           assertResourceBranch(branchId, job.branch_id, 'ABC allocation job target');
         } else if (target.target_type === 'PRODUCT') {
-          await assertCostAccountingSkuBranch(env.DB, businessId, target.target_id, branchId);
+          const product = productsById.get(target.target_id);
+          if (product) assertResourceBranch(branchId, product.branch_id, 'SKU');
         } else if (target.target_type === 'CUSTOMER') {
-          const customer = await env.DB.prepare('SELECT branch_id FROM ar_customers WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, target.target_id).first<{ branch_id: string | null }>();
+          const customer = customersById.get(target.target_id);
           if (!customer) throw new GuardError(404, 'CUSTOMER_NOT_FOUND', 'ABC allocation customer target not found.');
           assertResourceBranch(branchId, customer.branch_id, 'ABC allocation customer target');
         } else if (target.target_type === 'DEPARTMENT') {
-          const department = await env.DB.prepare('SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1')
-            .bind(businessId, target.target_id).first<{ branch_id: string | null }>();
+          const department = departmentsById.get(target.target_id);
           if (!department) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'ABC allocation department target not found.');
           if (department.branch_id) assertResourceBranch(branchId, department.branch_id, 'ABC allocation department target');
         }
