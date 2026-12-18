@@ -10961,8 +10961,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
 
                   {selectedSkuIds.length > 0 && (
-                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-bold text-indigo-950">
+                    <div className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-[var(--maze-text)]">
                         {selectedSkuIds.length} SKU(s) selected for bulk KRA tax action
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
@@ -10970,7 +10970,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           value={bulkTaxBand}
                           onChange={(e) => setBulkTaxBand(e.target.value as KraTaxTypeCode)}
                           aria-label="Bulk KRA Tax Band"
-                          className="rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                          className="rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 py-1.5 text-xs font-semibold"
                         >
                           {Object.values(ETIMS_TAX_TYPE_LABELS).map((t) => (
                             <option key={t.code} value={t.code}>
@@ -10982,7 +10982,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           type="button"
                           disabled={saving}
                           onClick={() => void handleApplyBulkTax('override', bulkTaxBand)}
-                          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+                          className="px-3 py-1.5 rounded-lg bg-[#0F5132] hover:bg-[#0B3D26] text-white font-semibold"
                         >
                           Apply Band {bulkTaxBand} Override
                         </button>
@@ -10990,14 +10990,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           type="button"
                           disabled={saving}
                           onClick={() => void handleApplyBulkTax('inherit')}
-                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                          className="px-3 py-1.5 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] font-semibold hover:bg-[var(--maze-surface-muted)]"
                         >
                           Reset to Inherited Rule
                         </button>
                         <button
                           type="button"
                           onClick={() => setSelectedSkuIds([])}
-                          className="px-2 py-1 text-slate-500 hover:text-slate-900 font-medium"
+                          className="px-2 py-1 text-[var(--maze-text-muted)] hover:text-[var(--maze-text)] font-medium"
                         >
                           Clear
                         </button>
@@ -11006,7 +11006,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   )}
 
                   {filteredSkus.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+                    <div className="rounded-xl border border-dashed border-[var(--maze-border)] p-8 text-center text-sm text-[var(--maze-text-muted)]">
                       {vertical.fields.emptyStateCopy}
                     </div>
                   ) : (
