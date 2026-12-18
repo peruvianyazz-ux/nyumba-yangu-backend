@@ -50,14 +50,12 @@ const CATEGORY_ILLUSTRATIONS: Record<string, LucideIcon> = {
 
 interface BusinessCategoryIllustrationProps {
   verticalId: string;
-  label: string;
   size?: 'sm' | 'md';
 }
 
 /** A category-specific vector drawing, not a vendor logo or generic selector glyph. */
 export const BusinessCategoryIllustration: React.FC<BusinessCategoryIllustrationProps> = ({
   verticalId,
-  label,
   size = 'sm',
 }) => {
   const Icon = CATEGORY_ILLUSTRATIONS[verticalId] || ShoppingBasket;
@@ -66,8 +64,7 @@ export const BusinessCategoryIllustration: React.FC<BusinessCategoryIllustration
 
   return (
     <span
-      role="img"
-      aria-label={label}
+      aria-hidden="true"
       className={`inline-flex shrink-0 items-center justify-center border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] text-[var(--maze-text)] ${dimensions}`}
     >
       <Icon className={iconSize} strokeWidth={1.5} aria-hidden="true" />
