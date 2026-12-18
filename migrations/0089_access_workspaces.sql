@@ -1,4 +1,4 @@
--- 0088: access, workspaces, ad edit windows, event promotion and tenant usage metering.
+-- 0089: access, workspaces, ad edit windows, event promotion and tenant usage metering.
 -- Additive only: CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS and ALTER TABLE ADD COLUMN.
 -- No drops, no data rewrites. Owner approved this scope (docs/maze/ACCESS_PLAN.md section 5).
 

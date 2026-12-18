@@ -48,7 +48,7 @@ Adjusted for your Free plan:
 - Queue-based workload isolation is a Paid-plan feature. On Free, the equivalent is hard per-request caps in code and chunked jobs.
 - Turso stays a test environment only. It must never receive production writes.
 
-## 5. Migration 0088 (one file)
+## 5. Migration 0089 (one file)
 All `CREATE TABLE IF NOT EXISTS` or `ALTER TABLE ADD COLUMN`. Every new business table has the owner's business id and, where it holds shared ids, a composite key with `business_id`.
 - `business_profile_pages`: dashboard content and theme the business controls (public fields flagged).
 - `staff_role_assignments_v2` is **not** created. Extend the existing `role_assignments` with department and approval-limit fields instead.
@@ -65,7 +65,7 @@ Follows the paste's WP numbering, adjusted to your repo.
 | Step | Package | Needs migration | Depends on |
 |---|---|---|---|
 | A1 | Permission registry and matrix document (21 verticals, Essential/Professional/Enterprise), no behaviour change | no | none |
-| A2 | Migration 0088 and server role model (roles, bundles, separation-of-duty checks, licences) | yes | A1 |
+| A2 | Migration 0089 and server role model (roles, bundles, separation-of-duty checks, licences) | yes | A1 |
 | A3 | Business dashboard (server fields and public endpoint) plus role sign-in flow and scoped session | yes | A2 |
 | A4 | Supervisor approvals and till flows (no manager visit to unlock) | yes | A3 |
 | A5 | Role-specific workspaces (navigation per role; replaces UI-4 plan) | no | A3 |
@@ -83,7 +83,7 @@ The 04B authorization batches and A2 to A4 edit the same gateway files, so run o
 RULES (non-negotiable)
 1. New branch with the name given. Never commit to main. Do not merge, deploy or touch infrastructure.
 2. Do NOT edit package.json, bun.lock, wrangler.toml, any .github/workflows file. Do not add dependencies.
-3. Migrations: only the one file named in the task, number 0088, `IF NOT EXISTS` / `ADD COLUMN` only, no drops, no data rewrites. If 0088 already exists on main, stop and report. Never set PROD_MIGRATIONS_RECONCILED. Never add or change any *_KEK_SECRET. Never set REQUIRE_STAFF_TOKEN=true.
+3. Migrations: only the one file named in the task, number 0089, `IF NOT EXISTS` / `ADD COLUMN` only, no drops, no data rewrites. If 0088 already exists on main, stop and report. Never set PROD_MIGRATIONS_RECONCILED. Never add or change any *_KEK_SECRET. Never set REQUIRE_STAFF_TOKEN=true.
 4. Never read, print or log secret values. Synthetic data only.
 5. Every new query on a business table filters by business_id AND the row id. Add tests that place the SAME id in two businesses and prove a write in one never changes the other.
 6. The server decides roles and permissions. Never trust a role, business id or branch sent by the client.
@@ -108,10 +108,10 @@ No runtime behaviour, route or UI changes in this task.
 [Paste the 21 role lists here]
 ```
 
-### A2: Migration 0088 and server role model
+### A2: Migration 0089 and server role model
 Branch: `acc/a2-server-roles` (needs A1 merged)
 ```
-Add migrations/0088_access_workspaces.sql exactly as the owner approved in the plan section 5 (read docs/maze/ACCESS_PLAN.md, which you create by copying the plan file). Then:
+Add migrations/0089_access_workspaces.sql exactly as the owner approved in the plan section 5 (read docs/maze/ACCESS_PLAN.md, which you create by copying the plan file). Then:
 - Server: resolve a staff member's effective permissions from role_assignments + the registry (union, then subtract separation-of-duty conflicts), scoped by organisation/entity/business/branch. Expose a function used by the existing authorizeRoute gateway so routePolicies keep working unchanged.
 - Role changes and offboarding invalidate sessions: add a `credentials_version` check to the staff token so old tokens stop working.
 - Professional licences: a record, with expiry; a role flagged "licence required" grants nothing while the licence is missing or expired.
