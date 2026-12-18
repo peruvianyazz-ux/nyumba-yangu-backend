@@ -1905,6 +1905,19 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       rotatedAds.length > 0 &&
                       (batchIdx < allBatches.length - 1 ||
                         (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
+                    const brandBannerCandidates = allBatches
+                      .map((_, index) => index)
+                      .filter((index) => {
+                        const hasPaidRow =
+                          ads.length > 0 &&
+                          (index < allBatches.length - 1 ||
+                            (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
+                        return !hasPaidRow;
+                      });
+                    const brandBannerIndex = brandBannerCandidates.length > 0
+                      ? brandBannerCandidates[new Date().getDate() % brandBannerCandidates.length]
+                      : -1;
+                    const showBrandBanner = batchIdx === brandBannerIndex;
 
                     return (
                       <React.Fragment key={`mall-batch-${batchIdx}`}>
@@ -1937,6 +1950,15 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                               />
                             )}
                           </div>
+                        )}
+                        {showBrandBanner && (
+                          <SponsoredSlotStrip
+                            slot="featured_event_slot"
+                            surface="maze_mall_brand_events"
+                            heading="Featured Brands & Events"
+                            compact
+                            limit={4}
+                          />
                         )}
                       </React.Fragment>
                     );
