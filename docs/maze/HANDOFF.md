@@ -142,3 +142,6 @@ Classified by reading the code around each statement.
 - 19 jobs and bootstrap statements (`v2SchemaBootstrap.ts`, analytics and price-alert jobs, ad payment callbacks): global maintenance, run without a tenant.
 - 4 payment-callback lookups by provider checkout id.
 Remaining risk is regression only: the tests do not seed a second business, so these relationships are guarded by code review and by this lint, not by behaviour tests. Next: two-business tests for tax, eTIMS, compliance, fraud and vault (G-4 mutation sample: 75 of 78 filters survived the module tests).
+
+## A-1: organisation registry (Claude)
+Added src/shared/orgRegistry (permissions, 12 core roles, 3 business sizes, duty conflicts, 21 vertical presets) with tests/org-registry.test.ts and generated docs/maze/permission-matrix.md and permissions-existing.md. No runtime, route, UI or migration change. 17 enforced keys (16 canonical plus admin.catalog) and 36 planned finer keys. Vertical role lists for 19 of 21 verticals are pending the owner (ROLE_PRESETS_INPUT.md).
