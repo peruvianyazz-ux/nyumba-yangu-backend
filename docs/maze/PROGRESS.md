@@ -605,3 +605,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added `src/components/HelpFaqPanel.tsx` inside Help: instant local answer above the threshold, otherwise suggestions and an Ask support button; searchable topic list by portal. Wired through two optional props on `AccountAndHelpModal` and `App.tsx`.
 - Tests: `src/lib/faqMatch.test.ts`, `src/shared/faq/faq.test.ts`.
 - Open: no AI assistant UI exists in the repo, so the fallback opens the existing Messages and Support thread with the question prefilled. Widths 320/375/768/1280 NOT RUN (no browser).
+
+## ui/11-storefront-foundation (2026-12-18)
+- Added storefront radii (`--radius-card: 20px`, `--radius-pill: 9999px`, `--radius-tile: 12px`, `--radius-hero: 24px`), `--container-max: 1440px`, `.storefront-container` (16/32/48px padding), and status pill tokens (light + dark twins) in `src/index.css`.
+- Created `src/components/storefront/PriceTag.tsx` (`formatKshFromMinor`, tabular-nums, optional old price and unit) and `src/components/storefront/PriceTag.test.ts`.
+- Created `src/components/storefront/listingModel.ts` (`toStorefrontListing` pure mapper) and `src/components/storefront/listingModel.test.ts`.
+- Checks: `npx tsx --test src/components/storefront/PriceTag.test.ts src/components/storefront/listingModel.test.ts` (7/7 pass), `npm run lint` (pass), `npm run build` (pass).
