@@ -313,6 +313,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   defaultShopperName = '',
   defaultShopperPhone = '',
   isSignedIn = false,
+  sessionToken = null,
   shopperUsername = '',
   onNavigateStore,
   onBack,
