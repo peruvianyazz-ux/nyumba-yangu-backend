@@ -1919,7 +1919,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     No matching products found
                   </p>
                   <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
-                    Try clearing your search or selecting a different area or collection.
+                    Try clearing your search or selecting a different area or browsing Maze Mall.
                   </p>
                   <button
                     type="button"
