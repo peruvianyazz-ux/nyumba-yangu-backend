@@ -931,7 +931,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
 
               <div className="p-5 overflow-y-auto space-y-4 text-xs text-[var(--maze-text)]">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="rounded-xl border border-[var(--maze-border)] bg-slate-50 px-3 py-2.5 flex items-start gap-2">
+                  <div className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-3 py-2.5 flex items-start gap-2">
                     <CalendarDays className="w-4 h-4 text-[#1F5FCF] shrink-0 mt-0.5" />
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--maze-text-muted)]">
@@ -942,7 +942,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                       </p>
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[var(--maze-border)] bg-slate-50 px-3 py-2.5 flex items-start gap-2">
+                  <div className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-3 py-2.5 flex items-start gap-2">
                     <MapPin className="w-4 h-4 text-[#2EAB48] shrink-0 mt-0.5" />
                     <div className="min-w-0">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--maze-text-muted)]">
@@ -956,7 +956,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                 </div>
 
                 {ev.dress_code && (
-                  <div className="rounded-xl border border-[var(--maze-border)] bg-slate-50 px-3 py-2.5">
+                  <div className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-3 py-2.5">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--maze-text-muted)] block">
                       Dress Code
                     </span>
@@ -1008,7 +1008,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                 </div>
               </div>
 
-              <div className="px-5 py-3.5 border-t border-[var(--maze-border)] bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="px-5 py-3.5 border-t border-[var(--maze-border)] bg-[var(--maze-surface-muted)] flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2">
                   {canManage && hasSeats && (
                     <button
@@ -1041,7 +1041,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => setDetailEvent(null)}
-                  className="px-4 py-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] text-xs font-semibold text-[var(--maze-text)] hover:bg-slate-100 ml-auto"
+                  className="px-4 py-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] text-xs font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)] ml-auto"
                 >
                   Close
                 </button>
