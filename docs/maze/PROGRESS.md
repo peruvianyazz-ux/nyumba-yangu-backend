@@ -657,3 +657,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - The Mall places the optional strip at one day-rotated eligible product-batch position, avoiding batches already containing a paid promotion row. The campaign slot can be populated by the existing campaign manager.
 - Removed the oversized Mall welcome/hero introduction as requested; sign-in remains accessible through the compact header.
 - Added regression coverage for optional empty behavior and removal of the hero.
+
+## UI Mall Explore and five-item navigation — batch 5 (2026-12-18)
+- Added fixed, safe-area-aware Mall navigation for Home, Explore, Chats, Saved and Cart. Chats returns to the existing encrypted chat modal; Saved reuses the existing wishlist filter; Cart opens the existing cart drawer.
+- Embedded the existing MarketPricesView inside the Mall Explore view. Reused the current price data, events, alerts, reporting, admin moderation, share, planner and trip actions; no duplicate market-pricing data or APIs were introduced.
+- Retained the existing standalone Market Prices route as a compatibility entry point while the Mall Explore view is introduced.
+- Added Maze Mall wordmark/motto treatment using the existing public app mark; no new logo asset or remote image dependency.
+- Added regression coverage for navigation, Explore data/action wiring, and orange compact product cards. Full CI and viewport/browser validation remain pending.
