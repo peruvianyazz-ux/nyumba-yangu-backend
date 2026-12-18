@@ -137,6 +137,102 @@ export async function ensureGovernanceTables(
   });
 }
 
+
+export interface AuditEventAppendInput {
+  businessId: string;
+  branchId?: string;
+  eventType: string;
+  entityType: string;
+  entityId: string;
+  actorUid: string;
+  actorRole?: string | null;
+  payload: unknown;
+  createdAt?: string;
+}
+
+/**
+ * Append a bounded set of hash-chained events with one tail read per business
+ * and one atomic D1 batch. A UNIQUE(business_id, seq) race retries the whole
+ * chain from the newly observed tail; no partial chain is committed.
+ */
+export async function appendAuditEventsD1(
+  db: Env['DB'],
+  inputs: AuditEventAppendInput[]
+): Promise<AuditEventRecord[]> {
+  if (inputs.length === 0) return [];
+  if (inputs.length > 100) {
+    throw new Error('Audit event batch exceeds the D1 atomic batch limit.');
+  }
+  await ensureGovernanceTables(db);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const businessIds = [...new Set(inputs.map((input) => input.businessId))];
+    const tails = await Promise.all(
+      businessIds.map(async (businessId) => {
+        const tail = await db.prepare(
+          `SELECT seq, event_hash
+           FROM audit_events
+           WHERE business_id = ?
+           ORDER BY seq DESC
+           LIMIT 1`
+        ).bind(businessId).first<{ seq: number; event_hash: string }>();
+        return [businessId, {
+          seq: Number(tail?.seq || 0),
+          hash: tail?.event_hash || GENESIS_AUDIT_HASH,
+        }] as const;
+      })
+    );
+    const chainState = new Map(tails);
+    const events: AuditEventRecord[] = [];
+    for (const input of inputs) {
+      const state = chainState.get(input.businessId) || { seq: 0, hash: GENESIS_AUDIT_HASH };
+      const event = await buildChainedAuditEvent({
+        id: nextGovId('aud'),
+        business_id: input.businessId,
+        branch_id: input.branchId,
+        seq: state.seq + 1,
+        event_type: input.eventType,
+        entity_type: input.entityType,
+        entity_id: input.entityId,
+        actor_uid: input.actorUid,
+        actor_role: input.actorRole,
+        payload: input.payload,
+        prev_hash: state.hash,
+        created_at: input.createdAt,
+      });
+      chainState.set(input.businessId, { seq: event.seq, hash: event.event_hash });
+      events.push(event);
+    }
+
+    const statements = events.map((event) =>
+      db.prepare(
+        `INSERT INTO audit_events (
+          id, business_id, branch_id, seq, event_type, entity_type, entity_id,
+          actor_uid, actor_role, payload_json, prev_hash, event_hash, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        event.id, event.business_id, event.branch_id, event.seq, event.event_type,
+        event.entity_type, event.entity_id, event.actor_uid, event.actor_role ?? null,
+        event.payload_json, event.prev_hash, event.event_hash, event.created_at
+      )
+    );
+
+    try {
+      if (typeof db.batch === 'function') {
+        await db.batch(statements);
+      } else {
+        for (const statement of statements) await statement.run();
+      }
+      return events;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (attempt < 2 && /UNIQUE constraint failed/i.test(message)) continue;
+      throw err;
+    }
+  }
+  throw new Error('Failed to append audit event batch after retry');
+}
+
 export async function appendAuditEventD1(
   db: Env['DB'],
   opts: {
