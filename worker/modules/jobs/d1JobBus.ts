@@ -193,16 +193,21 @@ export class D1JobBus implements JobBus {
     const LOOKUP_CHUNK_SIZE = 30;
     for (let offset = 0; offset < prepared.length; offset += LOOKUP_CHUNK_SIZE) {
       const chunk = prepared.slice(offset, offset + LOOKUP_CHUNK_SIZE);
+      const lookupKeys = chunk.map((item) =>
+        JSON.parse(item.key) as [string, JobRecord['type'], string]
+      );
+      const lookupBusinessIds = [...new Set(lookupKeys.map(([businessId]) => businessId))];
       const lookupClauses = chunk.map(() =>
         '(business_id = ? AND type = ? AND idempotency_key = ?)'
       );
-      const lookupBindings = chunk.flatMap((item) => {
-        const [businessId, type, idempotencyKey] = JSON.parse(item.key) as [string, JobRecord['type'], string];
-        return [businessId, type, idempotencyKey];
-      });
+      const lookupBindings = lookupKeys.flatMap(([businessId, type, idempotencyKey]) => [
+        businessId, type, idempotencyKey,
+      ]);
       const lookupStatement = this.db.prepare(
-        `SELECT * FROM jobs WHERE ${lookupClauses.join(' OR ')}`
-      ).bind(...lookupBindings);
+        `SELECT * FROM jobs
+         WHERE business_id IN (${lookupBusinessIds.map(() => '?').join(', ')})
+           AND (${lookupClauses.join(' OR ')})`
+      ).bind(...lookupBusinessIds, ...lookupBindings);
 
       let rows: JobRecord[];
       if (typeof this.db.batch === 'function') {
