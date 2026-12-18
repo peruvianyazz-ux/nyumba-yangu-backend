@@ -100,3 +100,9 @@ test('Market Prices Explore uses the Mall orange treatment without decorative gr
   assert.ok(picker.includes("accentTone?: 'blue' | 'emerald' | 'orange'"));
   assert.ok(picker.includes("accentTone === 'orange'"));
 });
+
+test('Product detail primary action uses the orange directional finish', () => {
+  const detail = fs.readFileSync(new URL('../src/components/storefront/ProductDetailView.tsx', import.meta.url), 'utf8');
+  assert.ok(detail.includes('bg-[#E85D04] border border-[#FDBA74]'));
+  assert.ok(detail.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
+});
