@@ -715,6 +715,129 @@ async function computeAndPersistSupplierScore(
   return snapshot;
 }
 
+
+/**
+ * Recompute supplier scores with a fixed number of grouped reads and bounded writes.
+ * The single-supplier helper above remains in use by transactional GRN/match flows.
+ */
+async function recomputeSupplierScoresInBulk(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    suppliers: Array<{ id: string; name: string }>;
+    asOfDate: string;
+    policy: ProcurementPolicyBundle;
+  }
+): Promise<SupplierScoreSnapshot[]> {
+  if (opts.suppliers.length === 0) return [];
+  const [grnRes, matchRes, priceRes, benchmarkRes] = await Promise.all([
+    db.prepare(
+      `SELECT supplier_id,
+              COUNT(*) AS grn_count,
+              SUM(CASE WHEN promised_date IS NOT NULL AND received_date <= promised_date THEN 1 ELSE 0 END) AS on_time_count,
+              COALESCE(SUM(total_received_qty), 0) AS total_delivered_qty,
+              COALESCE(SUM(total_accepted_qty), 0) AS total_accepted_qty
+       FROM goods_received_notes
+       WHERE business_id = ? AND status != 'VOID'
+       GROUP BY supplier_id`
+    ).bind(opts.businessId).all<{
+      supplier_id: string; grn_count: number; on_time_count: number;
+      total_delivered_qty: number; total_accepted_qty: number;
+    }>(),
+    db.prepare(
+      `SELECT supplier_id,
+              COUNT(*) AS match_count,
+              SUM(CASE WHEN match_status IN ('MATCHED', 'VARIANCE_WITHIN_TOLERANCE') THEN 1 ELSE 0 END) AS clean_match_count
+       FROM procurement_three_way_matches
+       WHERE business_id = ?
+       GROUP BY supplier_id`
+    ).bind(opts.businessId).all<{
+      supplier_id: string; match_count: number; clean_match_count: number;
+    }>(),
+    db.prepare(
+      `SELECT supplier_id, COALESCE(AVG(unit_cost_minor), 0) AS avg_unit_cost_minor
+       FROM supplier_price_history
+       WHERE business_id = ?
+       GROUP BY supplier_id`
+    ).bind(opts.businessId).all<{ supplier_id: string; avg_unit_cost_minor: number }>(),
+    db.prepare(
+      `SELECT supplier.supplier_id,
+              COALESCE(AVG(price.unit_cost_minor), 0) AS market_avg_minor
+       FROM (
+         SELECT DISTINCT supplier_id
+         FROM supplier_price_history
+         WHERE business_id = ?
+       ) supplier
+       LEFT JOIN supplier_price_history price
+         ON price.business_id = ?
+        AND price.sku_id IN (
+          SELECT DISTINCT own.sku_id
+          FROM supplier_price_history own
+          WHERE own.business_id = ?
+            AND own.supplier_id = supplier.supplier_id
+          LIMIT 100
+        )
+       GROUP BY supplier.supplier_id`
+    ).bind(opts.businessId, opts.businessId, opts.businessId)
+      .all<{ supplier_id: string; market_avg_minor: number }>(),
+  ]);
+
+  const grnBySupplier = new Map((grnRes.results || []).map((row) => [row.supplier_id, row]));
+  const matchBySupplier = new Map((matchRes.results || []).map((row) => [row.supplier_id, row]));
+  const priceBySupplier = new Map((priceRes.results || []).map((row) => [row.supplier_id, row]));
+  const benchmarkBySupplier = new Map((benchmarkRes.results || []).map((row) => [row.supplier_id, row]));
+  const snapshots = opts.suppliers.map((supplier) => {
+    const grn = grnBySupplier.get(supplier.id);
+    const match = matchBySupplier.get(supplier.id);
+    const price = priceBySupplier.get(supplier.id);
+    const benchmark = benchmarkBySupplier.get(supplier.id);
+    return computeSupplierEvaluationScore({
+      business_id: opts.businessId,
+      as_of_date: opts.asOfDate,
+      policy: opts.policy,
+      metrics: {
+        supplier_id: supplier.id,
+        supplier_name: supplier.name,
+        grn_count: Number(grn?.grn_count || 0),
+        on_time_count: Number(grn?.on_time_count || 0),
+        total_delivered_qty: Number(grn?.total_delivered_qty || 0),
+        total_accepted_qty: Number(grn?.total_accepted_qty || 0),
+        match_count: Number(match?.match_count || 0),
+        clean_match_count: Number(match?.clean_match_count || 0),
+        avg_quoted_or_po_unit_cost_minor: Math.round(Number(price?.avg_unit_cost_minor || 0)),
+        benchmark_avg_unit_cost_minor: Math.round(Number(benchmark?.market_avg_minor || 0)),
+      },
+    });
+  });
+
+  const statements = snapshots.map((snapshot) =>
+    db.prepare(
+      `INSERT INTO supplier_score_snapshots (
+        id, business_id, supplier_id, supplier_name, as_of_date,
+        grn_count, on_time_count, total_delivered_qty, total_accepted_qty,
+        match_count, clean_match_count, delivery_score_bps, accuracy_score_bps,
+        price_score_bps, composite_score_bps, weights_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(business_id, supplier_id) DO UPDATE SET
+        supplier_name = excluded.supplier_name, as_of_date = excluded.as_of_date,
+        grn_count = excluded.grn_count, on_time_count = excluded.on_time_count,
+        total_delivered_qty = excluded.total_delivered_qty, total_accepted_qty = excluded.total_accepted_qty,
+        match_count = excluded.match_count, clean_match_count = excluded.clean_match_count,
+        delivery_score_bps = excluded.delivery_score_bps, accuracy_score_bps = excluded.accuracy_score_bps,
+        price_score_bps = excluded.price_score_bps, composite_score_bps = excluded.composite_score_bps,
+        weights_json = excluded.weights_json, updated_at = excluded.updated_at`
+    ).bind(
+      snapshot.id, snapshot.business_id, snapshot.supplier_id, snapshot.supplier_name,
+      snapshot.as_of_date, snapshot.grn_count, snapshot.on_time_count,
+      snapshot.total_delivered_qty, snapshot.total_accepted_qty, snapshot.match_count,
+      snapshot.clean_match_count, snapshot.delivery_score_bps, snapshot.accuracy_score_bps,
+      snapshot.price_score_bps, snapshot.composite_score_bps, snapshot.weights_json, snapshot.updated_at
+    )
+  );
+  await runBatches(db, statements);
+  return snapshots;
+}
+
 export const procurementModule: WorkerModule = {
   name: 'procurement',
   register(router) {
@@ -3065,18 +3188,12 @@ export const procurementModule: WorkerModule = {
           .bind(businessId)
           .all<{ id: string; name: string }>();
 
-        const snapshots: SupplierScoreSnapshot[] = [];
-        for (const s of supRes.results || []) {
-          snapshots.push(
-            await computeAndPersistSupplierScore(env.DB, {
-              businessId,
-              supplierId: s.id,
-              supplierName: s.name,
-              asOfDate,
-              policy,
-            })
-          );
-        }
+        const snapshots = await recomputeSupplierScoresInBulk(env.DB, {
+          businessId,
+          suppliers: supRes.results || [],
+          asOfDate,
+          policy,
+        });
         snapshots.sort((a, b) => b.composite_score_bps - a.composite_score_bps);
 
         const nowIso = new Date().toISOString();
