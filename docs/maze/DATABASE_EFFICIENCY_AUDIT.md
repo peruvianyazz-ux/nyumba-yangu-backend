@@ -141,7 +141,8 @@ This section supersedes earlier findings where the current source has changed. T
 | Workflow escalation | Two bounded set-based reads replace per-instance approval and step reads; three state/event writes per escalation are grouped into bounded D1 batches. | PR #68 merged after full CI success. |
 | Fraud alert ingestion | Existing fingerprint/branch lookups are resolved with bounded `IN` queries rather than one SELECT per alert. | PR #68 merged after full CI success. |
 | Consolidated supplier-score recomputation | Four grouped aggregate reads replace up to 400 per-supplier aggregate reads for 100 suppliers; score snapshots are written through bounded D1 batches. The shared scoring engine and single-supplier transactional flows remain in place. | PR #70 merged after full CI success. |
-| Workflow escalation audit chain | A follow-up helper reads chain tails set-wise, builds per-business SHA-256 links in sequence and inserts them in one atomic D1 batch, retrying on sequence uniqueness races. | PR #71 is under validation; do not count it as merged until confirmed. |
+| Supplier match aggregate index | Additive migration 0089 adds `(business_id, supplier_id)` index for the grouped three-way-match aggregate; `EXPLAIN QUERY PLAN` regression test added. | PR #73 merged after full CI success; production migration application remains unverified. |
+| Workflow escalation audit chain | One set-based tail query, sequential per-business SHA-256 link construction, and one atomic D1 batch containing workflow state, step-event and audit-chain writes; retries sequence uniqueness races. | PR #71 merged after full CI success. |
 
 ### 4.3 Remaining priority areas — not yet cleared
 
