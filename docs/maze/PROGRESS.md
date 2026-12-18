@@ -721,3 +721,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall sponsored promotion action consistency — batch 19 (2026-12-18)
 - Standardized sponsored spotlight and compact paid-promotion CTAs to the same orange directional button finish used by product cards and Market Prices. Existing campaign header color variants remain distinct; no purple or gradient treatments were reintroduced.
+
+## UI Mall Market Prices category accent — batch 20 (2026-12-18)
+- The 21-vertical Market Prices category picker now uses Maze orange for selected states instead of applying each vertical's raw primary color. This keeps the new Mall/Explore theme consistent and avoids purple/violet selection states while preserving category names and imagery.
