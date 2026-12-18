@@ -230,3 +230,18 @@ test('Maze brand guide exists and defers platform-specific visual authority to D
   assert.ok(brand.includes('DESIGN.md'));
   assert.ok(brand.includes('Do not redraw, approximate, stretch, recolor'));
 });
+
+
+test('Business SKU bulk controls and event publishing surfaces remain legible in both themes', () => {
+  const business = fs.readFileSync(new URL('../src/components/BusinessApp.tsx', import.meta.url), 'utf8');
+  const start = business.indexOf('{selectedSkuIds.length > 0 && (');
+  const end = business.indexOf('/* Desktop Inventory', start);
+  const skuControls = business.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.ok(skuControls.includes('bg-[var(--maze-surface)]'));
+  assert.ok(skuControls.includes('text-[var(--maze-text)]'));
+  assert.ok(!skuControls.includes('bg-indigo-'));
+  const events = fs.readFileSync(new URL('../src/components/EventsSection.tsx', import.meta.url), 'utf8');
+  assert.ok(events.includes('bg-[var(--maze-surface)]'));
+  assert.ok(events.includes('text-[var(--maze-text-muted)]'));
+});
