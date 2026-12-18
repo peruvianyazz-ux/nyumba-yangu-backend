@@ -711,3 +711,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## UI Mall product detail media refinement — batch 16 (2026-12-18)
 - Product-detail gallery and thumbnails now use the crisp storefront image utility, async decoding and no-referrer policy while preserving existing image source, aspect ratio, zoom-free object-fit and fallback behavior.
+
+## UI Mall Market Prices primary actions — batch 17 (2026-12-18)
+- Finished the orange directional treatment on the Market Prices Basket action and active sub-tabs/deal controls. Green remains on verification/success indicators rather than primary navigation and actions.
