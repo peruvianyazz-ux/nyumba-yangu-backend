@@ -43,8 +43,12 @@ import { api } from '../lib/api.ts';
 import { useCollapsingHeader } from '../lib/useCollapsingHeader.ts';
 import { CategoryStrip } from './storefront/CategoryStrip.tsx';
 import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
+import { MallFilterBar } from './storefront/MallFilterBar.tsx';
+import { BusinessTypePickerModal } from './storefront/BusinessTypePickerModal.tsx';
+import { MallDealTiles } from './storefront/MallDealTiles.tsx';
+import { StorefrontSelect } from './storefront/StorefrontSelect.tsx';
+import { MALL_SORT_OPTIONS, type MallSortValue } from '../lib/mallFilters.ts';
 import { ProductDetailView } from './storefront/ProductDetailView.tsx';
-import { ProductReviewsPanel } from './storefront/ProductReviewsPanel.tsx';
 import { FloatingNav } from './ui/FloatingNav.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { getFocusableElements, handleFocusTrapKeyDown } from '../lib/focusTrap.ts';
@@ -80,7 +84,6 @@ interface MarketplaceMallViewProps {
   defaultShopperName?: string;
   defaultShopperPhone?: string;
   isSignedIn?: boolean;
-  sessionToken?: string | null;
   shopperUsername?: string;
   onNavigateStore?: (slug: string | null) => void;
   onBack?: () => void;
@@ -313,7 +316,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   defaultShopperName = '',
   defaultShopperPhone = '',
   isSignedIn = false,
-  sessionToken = null,
   shopperUsername = '',
   onNavigateStore,
   onBack,
@@ -349,7 +351,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
-  const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
+  const [businessTypePickerOpen, setBusinessTypePickerOpen] = useState(false);
   const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const headerCollapsed = useCollapsingHeader();
   const [storeSearchInput, setStoreSearchInput] = useState('');
@@ -1153,46 +1155,40 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                         County
                       </label>
-                      <select
-                        aria-label="Select County"
+                      <StorefrontSelect
+                        ariaLabel="Select County"
                         value={selectedCounty}
-                        onChange={(e) => {
-                          setSelectedCounty(e.target.value);
+                        options={[
+                          { value: 'All', label: 'All Counties' },
+                          ...Array.from(
+                            new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
+                          ).map((c) => ({ value: c, label: c })),
+                        ]}
+                        onChange={(val) => {
+                          setSelectedCounty(val);
                           setSelectedTown('');
                           if (activeStoreSlug) exitStoreToMall();
                         }}
-                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
-                      >
-                        <option value="All">All Counties</option>
-                        {Array.from(
-                          new Set([...counties, ...KENYA_COUNTIES.map((k) => k.name)])
-                        ).map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
+                        className="w-full"
+                      />
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
                         Town / Estate
                       </label>
-                      <select
-                        aria-label="Select Town"
+                      <StorefrontSelect
+                        ariaLabel="Select Town"
                         value={selectedTown}
-                        onChange={(e) => {
-                          setSelectedTown(e.target.value);
+                        options={[
+                          { value: '', label: 'All Towns' },
+                          ...townOptions.map((t) => ({ value: t, label: t })),
+                        ]}
+                        onChange={(val) => {
+                          setSelectedTown(val);
                           if (activeStoreSlug) exitStoreToMall();
                         }}
-                        className="w-full px-3 py-2 rounded-[12px] bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-white focus:outline-none"
-                      >
-                        <option value="">All Towns</option>
-                        {townOptions.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
+                        className="w-full"
+                      />
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
@@ -1529,25 +1525,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       Catalog ({sortedStoreListings.length})
                     </h2>
                     <div className="flex items-center gap-2.5">
-                      <select
+                      <StorefrontSelect
+                        ariaLabel="Sort store catalog"
                         value={mallSortBy}
-                        onChange={(e) =>
-                          setMallSortBy(
-                            e.target.value as
-                              | 'recommended'
-                              | 'lowest_price'
-                              | 'biggest_discount'
-                              | 'nearest_store'
-                          )
-                        }
-                        aria-label="Sort store catalog"
-                        className="rounded-full bg-[#F0F0F2] dark:bg-[#141414] px-3.5 py-2 text-xs font-semibold text-[#141414] dark:text-white focus:outline-none cursor-pointer"
-                      >
-                        <option value="recommended">Recommended</option>
-                        <option value="lowest_price">Lowest Price</option>
-                        <option value="biggest_discount">Biggest Discount</option>
-                        <option value="nearest_store">Nearest Store</option>
-                      </select>
+                        options={MALL_SORT_OPTIONS}
+                        onChange={(val) => setMallSortBy(val as MallSortValue)}
+                      />
                     </div>
                   </div>
 
@@ -1569,6 +1552,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
+            <MallDealTiles onExploreDeals={() => { setDealsOnly(true); }} />
+
             {/* Mall section heading */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
@@ -1588,25 +1573,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <select
-                    aria-label="Sort listings"
+                  <StorefrontSelect
+                    ariaLabel="Sort listings"
                     value={mallSortBy}
-                    onChange={(e) =>
-                      setMallSortBy(
-                        e.target.value as
-                          | 'recommended'
-                          | 'lowest_price'
-                          | 'biggest_discount'
-                          | 'nearest_store'
-                      )
-                    }
-                    className="h-8 px-2.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white cursor-pointer"
-                  >
-                    <option value="biggest_discount">Biggest savings</option>
-                    <option value="lowest_price">Price low to high</option>
-                    <option value="recommended">Price high to low</option>
-                    <option value="nearest_store">Newest</option>
-                  </select>
+                    options={MALL_SORT_OPTIONS}
+                    onChange={(val) => setMallSortBy(val as MallSortValue)}
+                  />
                   {onOpenDownloads && (
                     <button
                       type="button"
@@ -1634,49 +1606,35 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
             </section>
 
-            {/* Discovery row: All, verified stores and business type; sort remains on the right */}
-            <section className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-2">
-              <CategoryStrip
-                items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map((col) => ({
-                  id: col.id,
-                  label: col.label,
-                  icon: col.icon,
-                }))}
-                activeId={wishlistOnly ? '' : activeAisleId}
-                onSelect={(id) => {
-                  const col = MALL_COLLECTIONS.find((c) => c.id === id);
-                  if (col) {
-                    setWishlistOnly(false);
-                    handleSelectCollection(col);
-                  }
-                }}
-              />
-                {/* VERIFIED STOREFRONTS DROPDOWN BUTTON (scales cleanly to 1,000+ shops) */}
-                <div className="relative" ref={storesDropdownRef}>
-                  <button
-                    type="button"
-                    onClick={() => setStoresDropdownOpen((o) => !o)}
-                    aria-expanded={storesDropdownOpen}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${
-                      storesDropdownOpen
-                        ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                        : 'bg-[#F0F0F2] text-[#141414] hover:bg-black/10 dark:bg-[#141414] dark:text-white dark:hover:bg-neutral-800'
-                    }`}
-                  >
-                    <Store className="w-3.5 h-3.5" />
-                    <span>Verified Stores</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/15 text-[10px] font-semibold tabular-nums">
-                      {stores.length}
-                    </span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        storesDropdownOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {storesDropdownOpen && (
+            <MallFilterBar
+              selectedCategory={selectedCategory}
+              onSelectCategory={(category) => {
+                setActiveAisleId('all');
+                setSelectedCategory(category);
+                setQuery('');
+                setDealsOnly(false);
+                setWishlistOnly(false);
+              }}
+              onOpenBusinessTypePicker={() => setBusinessTypePickerOpen(true)}
+              storesCount={stores.length}
+              storesDropdownOpen={storesDropdownOpen}
+              onToggleStoresDropdown={() => setStoresDropdownOpen((o) => !o)}
+              dealsOnly={dealsOnly}
+              onToggleDealsOnly={() => {
+                const next = !dealsOnly;
+                setDealsOnly(next);
+                if (next) {
+                  setSelectedCategory('All');
+                  setActiveAisleId('all');
+                  setQuery('');
+                }
+              }}
+              sortBy={mallSortBy}
+              onChangeSortBy={(sort) => setMallSortBy(sort)}
+              itemCount={sortedListings.length}
+              verifiedStoresDropdown={
+                storesDropdownOpen && (
+                  <div ref={storesDropdownRef}>
                     <div className="absolute left-0 mt-2 w-[min(92vw,420px)] rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-black/10 dark:border-neutral-800 p-4 z-40 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div>
@@ -1773,85 +1731,23 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         )}
                       </div>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )
+              }
+            />
 
-                {/* Business types stay tucked into an accessible pictorial disclosure. */}
-                <div className="relative" onKeyDown={(event) => { if (event.key === "Escape") { setBusinessTypeMenuOpen(false); businessTypeTriggerRef.current?.focus(); } }}>
-                  <button ref={businessTypeTriggerRef} type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} aria-controls="mall-business-types-panel" onClick={() => setBusinessTypeMenuOpen((open) => !open)} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-4 text-sm font-semibold text-[var(--maze-text)] transition-colors hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
-                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" /><span>More</span><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  {businessTypeMenuOpen && (
-                    <div id="mall-business-types-panel" role="group" aria-label="Mall business types" className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
-                      <div className="mb-2 flex items-center justify-between gap-3 px-1">
-                        <div className="min-w-0"><p className="text-sm font-bold text-[var(--maze-text)]">Browse business types</p><p className="text-xs text-[var(--maze-text-muted)]">Choose a category to filter the Mall.</p></div>
-                        <button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" aria-hidden="true" /></button>
-                      </div>
-                      <div className="grid max-h-[min(60vh,440px)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
-                        {BUSINESS_VERTICALS.map((vertical) => (
-                          <button key={vertical.id} type="button" aria-pressed={selectedCategory === vertical.id} onClick={() => { setActiveAisleId("all"); setSelectedCategory(vertical.id); setQuery(""); setDealsOnly(false); setWishlistOnly(false); setBusinessTypeMenuOpen(false); }} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--maze-border)] p-2 text-left transition-colors hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
-                            <BusinessCategoryIllustration verticalId={vertical.id} size="sm" />
-                            <span className="min-w-0 text-xs font-semibold leading-tight text-[var(--maze-text)] line-clamp-2">{vertical.shortLabel}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-
-              </div>
-
-              {/* Sort & Count */}
-              <div className="flex items-center gap-3 text-xs">
-                <span className="text-[#7A7A7E] dark:text-neutral-400 tabular-nums">
-                  <strong className="text-[#141414] dark:text-white">{sortedListings.length}</strong>{' '}
-                  items
-                </span>
-                <select
-                  value={mallSortBy}
-                  onChange={(e) =>
-                    setMallSortBy(
-                      e.target.value as
-                        | 'recommended'
-                        | 'lowest_price'
-                        | 'biggest_discount'
-                        | 'nearest_store'
-                    )
-                  }
-                  aria-label="Sort marketplace items"
-                  className="h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 focus:outline-none cursor-pointer"
-                >
-                  <option value="recommended">Recommended</option>
-                  <option value="lowest_price">Lowest Price</option>
-                  <option value="biggest_discount">Biggest Discount</option>
-                  <option value="nearest_store">Nearest Store</option>
-                </select>
-              </div>
-            </section>
-
-            <section className="flex items-center justify-start pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !dealsOnly;
-                  setDealsOnly(next);
-                  if (next) {
-                    setSelectedCategory('All');
-                    setActiveAisleId('all');
-                    setQuery('');
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
-                  dealsOnly
-                    ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
-                    : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
-                }`}
-              >
-                <Tag className="w-3.5 h-3.5" />
-                <span>Promos &amp; Offers</span>
-              </button>
-            </section>
+            <BusinessTypePickerModal
+              open={businessTypePickerOpen}
+              selectedCategory={selectedCategory}
+              onSelect={(category) => {
+                setActiveAisleId('all');
+                setSelectedCategory(category);
+                setQuery('');
+                setDealsOnly(false);
+                setWishlistOnly(false);
+              }}
+              onClose={() => setBusinessTypePickerOpen(false)}
+            />
 
             <SponsoredSlotStrip
               slot="hero_banner"
@@ -2169,13 +2065,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               setClaimTarget(null);
               setBagOpen(true);
             }}
-            reviewsContent={
-              <ProductReviewsPanel
-                listingId={claimTarget.id}
-                token={sessionToken}
-                onRequireLogin={onOpenLogin}
-              />
-            }
             extraContent={
               <div className="pt-2 space-y-3">
                 <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414]">
