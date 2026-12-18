@@ -1,0 +1,51 @@
+name: AI Studio Configuration Self-Repair
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ai-studio-config-self-repair-main
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+
+      - name: Restore protected project configuration
+        id: repair
+        run: |
+          node .github/scripts/self-repair-config.mjs
+          if ! git diff --quiet; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json tsconfig.json vite.config.ts worker/modules/_shared/staffToken.ts .github/workflows/stabilisation-validation.yml bun.lock
+            git commit -m "chore: self-repair AI Studio project configuration"
+            git push origin HEAD:main
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Re-run full Maze validation after repair
+        if: steps.repair.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run stabilisation-validation.yml --ref main
