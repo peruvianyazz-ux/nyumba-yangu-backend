@@ -651,3 +651,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Existing normal All-filter placement remains compact and interstitial. No new campaign payment, ranking, or backend rules introduced.
 
 - Paid promotions with equal priority are deterministically rotated by day, while the existing priority rank remains the primary sort key. This provides changing exposure without unstable reshuffling on every render.
+
+## Maze Mall Explore — Market Prices integration (2026-12-18)
+- Added an Explore entry in the Mall navigation and a dedicated in-Mall Explore screen.
+- Reused the existing MarketPricesView instance/panel and its full props/callbacks rather than rebuilding its market radar, vendor listings, crowd prices, alerts, basket optimizer, events, and admin moderation capabilities.
+- The standalone Prices tab now renders the same extracted panel, avoiding duplicated market-price business logic.
+- Added source regression coverage. Full typecheck and build validation pending.
