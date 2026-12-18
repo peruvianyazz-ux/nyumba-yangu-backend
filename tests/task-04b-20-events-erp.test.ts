@@ -318,3 +318,29 @@ test('Events ERP route source keeps resource checks ahead of replay and branch-f
   assert.ok(source.includes('assertEventsResourceBranch(env.DB, businessId, \'event_ticket_orders\''));
   assert.ok(source.includes('assertEventsResourceBranch(env.DB, businessId, \'event_promo_campaigns\''));
 });
+
+
+test('Events ERP deferred-revenue preflight batches parent-branch and schedule validation', () => {
+  const source = readFileSync('worker/modules/eventsErp/routes.ts', 'utf8');
+  const marker = "router.post('/api/v2/events-erp/events/:id/recognize-revenue'";
+  const start = source.indexOf(marker);
+  assert.notEqual(start, -1);
+  const next = source.indexOf('\n    router.', start + marker.length);
+  const handler = source.slice(start, next < 0 ? source.length : next);
+
+  assert.ok(handler.includes('LEFT JOIN event_ticket_categories'));
+  assert.ok(handler.includes('LEFT JOIN event_promo_campaigns'));
+  assert.ok(handler.includes('accounting_schedules'));
+  assert.ok(handler.includes('id IN ('));
+  assert.ok(handler.includes('preflightScheduleIds'));
+  assert.equal(
+    handler.includes("await assertEventsResourceBranch(env.DB, businessId, 'event_ticket_orders'"),
+    false,
+    'per-order recursive branch lookups must not return'
+  );
+  assert.equal(
+    handler.includes("await assertEventsResourceBranch(env.DB, businessId, 'event_sponsors'"),
+    false,
+    'per-sponsor recursive branch lookups must not return'
+  );
+});
