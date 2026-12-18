@@ -394,6 +394,26 @@ test('Configurable Item Model endpoints: profiles, conversions, variants, FEFO, 
   assert.equal(goodSerial.status, 201);
   const serialId = String(((goodSerial.json.serials as Array<Record<string, unknown>>)[0] || {}).id);
 
+  const bulkSerials = await callApi(env, {
+    method: 'POST',
+    path: '/api/v2/item-model/serials',
+    token: 'tok_im_1',
+    idempotencyKey: 'idem_ser_bulk_20',
+    body: {
+      sku_id: 'sku_generator',
+      serials: Array.from({ length: 20 }, (_, index) => ({
+        serial_no: `GEN-BULK-${String(index + 1).padStart(3, '0')}`,
+      })),
+    },
+  });
+  assert.equal(bulkSerials.status, 201);
+  assert.equal((bulkSerials.json.serials as Array<Record<string, unknown>>).length, 20);
+  const bulkSerialCount = sqlite.prepare(
+    `SELECT COUNT(*) AS count FROM item_serial_units
+     WHERE business_id = 'biz_im_1' AND serial_no LIKE 'GEN-BULK-%'`
+  ).get() as { count: number };
+  assert.equal(bulkSerialCount.count, 20);
+
   const dupImei = await callApi(env, {
     method: 'POST',
     path: '/api/v2/item-model/serials',
