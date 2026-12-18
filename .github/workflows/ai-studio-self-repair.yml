@@ -29,20 +29,37 @@ jobs:
         with:
           node-version: '24.24.0'
 
-      - name: Restore protected project configuration
+      - name: Repair latest main safely
         id: repair
+        shell: bash
         run: |
-          node .github/scripts/self-repair-config.mjs
-          if ! git diff --quiet; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            node .github/scripts/self-repair-config.mjs
+
+            if git diff --quiet; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
             git add package.json tsconfig.json vite.config.ts worker/modules/_shared/staffToken.ts .github/workflows/stabilisation-validation.yml bun.lock
             git commit -m "chore: self-repair AI Studio project configuration"
-            git push origin HEAD:main
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
+
+            if git push origin HEAD:main; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            echo "Main advanced during repair attempt ${attempt}; retrying against latest main."
+          done
+
+          echo "Could not safely push the repair after three attempts." >&2
+          exit 1
 
       - name: Re-run full Maze validation after repair
         if: steps.repair.outputs.changed == 'true'
