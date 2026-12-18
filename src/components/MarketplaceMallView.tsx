@@ -1796,7 +1796,15 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setDealsOnly((d) => !d)}
+                  onClick={() => {
+                    const next = !dealsOnly;
+                    setDealsOnly(next);
+                    if (next) {
+                      setSelectedCategory('All');
+                      setActiveAisleId('all');
+                      setQuery('');
+                    }
+                  }}
                   className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold transition-colors ${
                     dealsOnly
                       ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
