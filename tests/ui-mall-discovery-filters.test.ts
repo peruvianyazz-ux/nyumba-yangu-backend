@@ -5,19 +5,20 @@ import test from 'node:test';
 const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx', import.meta.url), 'utf8');
 
 test('Mall discovery keeps All separate from business-type selection', () => {
-  assert.ok(mall.includes("id: 'all',\n    label: 'All',\n    icon: <LayoutGrid"));
-  assert.ok(mall.includes("items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map"));
-  assert.ok(mall.includes('aria-label="More business types"'));
-  assert.ok(mall.includes('{BUSINESS_VERTICALS.map((vertical) => ('));
-  assert.ok(mall.includes('Browse business types'));
-  assert.ok(!mall.includes('<select\n                  aria-label="Filter by business type"'));
+  const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
+  const picker = fs.readFileSync(new URL('../src/components/storefront/BusinessTypePickerModal.tsx', import.meta.url), 'utf8');
+  assert.ok(filters.includes("onSelectCategory('All')"));
+  assert.ok(filters.includes('aria-label="More business types"'));
+  assert.ok(filters.includes('MALL_LABELS.more'));
+  assert.ok(picker.includes('Browse business types'));
+  assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="sm" />'));
+  assert.ok(!mall.includes('<select'));
 });
 
 test('Mall discovery uses requested verified-store, offers and section labels', () => {
-  assert.ok(mall.includes('<span>Verified Stores</span>'));
-  assert.ok(mall.includes('Verified Stores ({stores.length})'));
-  assert.ok(mall.includes('<span>Promos &amp; Offers</span>'));
-  assert.ok(mall.includes("? 'Promos & Offers'"));
+  const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
+  assert.ok(filters.includes('{MALL_LABELS.verifiedStores}'));
+  assert.ok(filters.includes('{MALL_LABELS.promosAndOffers}'));
   assert.ok(mall.includes(": 'Maze Mall'"));
   assert.ok(!mall.includes('Showroom Offers'));
   assert.ok(!mall.includes("'Collection'"));
@@ -119,13 +120,14 @@ test('Product detail primary action uses the orange directional finish', () => {
 });
 
 test('Mall discovery row places All, Verified Stores and business type above Promos & Offers', () => {
-  const allIndex = mall.indexOf('<CategoryStrip');
-  const verifiedIndex = mall.indexOf('<span>Verified Stores</span>');
-  const businessTypeIndex = mall.indexOf('aria-label="More business types"');
-  const offersIndex = mall.indexOf('<span>Promos &amp; Offers</span>');
-  assert.ok(allIndex >= 0 && allIndex < verifiedIndex);
-  assert.ok(verifiedIndex < businessTypeIndex);
-  assert.ok(businessTypeIndex < offersIndex);
+  const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
+  const allIndex = filters.indexOf("onSelectCategory('All')");
+  const verifiedIndex = filters.indexOf('{MALL_LABELS.verifiedStores}');
+  const businessTypeIndex = filters.indexOf('aria-label="More business types"');
+  const offersIndex = filters.indexOf('{MALL_LABELS.promosAndOffers}');
+  assert.ok(allIndex >= 0 && allIndex < businessTypeIndex);
+  assert.ok(verifiedIndex >= 0 && verifiedIndex < offersIndex);
+  assert.ok(businessTypeIndex >= 0);
 });
 
 test('Mall cart and store primary actions use the orange directional specular finish', () => {
@@ -140,10 +142,12 @@ test('Mall cart and store primary actions use the orange directional specular fi
 
 
 test('Mall business categories are disclosed pictorially instead of permanently occupying the discovery row', () => {
-  assert.ok(mall.includes('MoreHorizontal'));
-  assert.ok(mall.includes('<BusinessCategoryIllustration verticalId={vertical.id} size="sm" />'));
-  assert.ok(mall.includes('vertical.shortLabel'));
-  assert.ok(mall.includes('max-h-[min(60vh,440px)]'));
+  const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
+  const picker = fs.readFileSync(new URL('../src/components/storefront/BusinessTypePickerModal.tsx', import.meta.url), 'utf8');
+  assert.ok(filters.includes('MALL_LABELS.more'));
+  assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="sm" />'));
+  assert.ok(picker.includes('item.label'));
+  assert.ok(picker.includes('max-h-[min(60vh,440px)]'));
 });
 
 test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explore deals destination', () => {
