@@ -151,6 +151,11 @@ This section supersedes earlier findings where the current source has changed. T
 4. **Route-wide SQL review:** continue classifying each registered route by JOIN, grouped aggregate, bounded batch lookup, single-row indexed lookup or justified sequential dependency. Record query counts and bind limits; do not replace necessary sequential state transitions with unsafe concurrency.
 5. **Production measurement:** repository tests and static query-count analysis do not establish live D1 latency or rows-read reduction. Production p50/p95, rows read/written, Worker CPU and cold-start metadata-query telemetry remain required before claiming measured runtime speedups.
 
+
+6. **ABC allocation target validation:** `costAccounting/routes.ts` accepts up to 50 targets and currently performs per-target reads for JOB, PRODUCT, CUSTOMER and DEPARTMENT branch validation. This is a confirmed bounded N+1 candidate; convert to four grouped tenant-scoped lookups while preserving the existing distinction that a missing product row is tolerated but missing JOB/CUSTOMER/DEPARTMENT rows are rejected.
+7. **Hardware quotation stock validation:** `hardware/routes.ts` performs per-line stock reads when creating/reserving quotations (reservation reads are over at most 100 stored quote lines). A bulk stock lookup is a candidate, but preserve reservation quantities and do not weaken concurrent stock availability checks. Duplicate SKU lines need aggregate availability validation before changing the write pattern.
+8. **Item serial registration:** the serial endpoint accepts up to 100 records and previously performed up to four reference/collision reads per serial. PR #74 replaces these with four bounded lookup groups (90 IDs per chunk) and adds a 20-record regression test; it remains pending CI and merge.
+
 ### 4.4 Measurement and safety rule
 
 All query-count reductions in this programme are source-level round-trip reductions unless explicitly labelled as runtime measurements. No heavy caching is introduced. Use JOINs and grouped reads for relational access, bounded `IN` chunks for parent/child sets, and D1 batches for writes. Preserve tenant/branch predicates, financial transaction atomicity, idempotency and append-only audit-chain integrity.
