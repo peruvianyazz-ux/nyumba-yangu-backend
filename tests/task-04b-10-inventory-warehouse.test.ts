@@ -249,8 +249,21 @@ test('bulk inventory valuation issues share one loaded state per SKU and preserv
       `INSERT INTO inventory_valuation_policies (
         id, business_id, category, method, effective_from, verification_status,
         created_by, created_at, updated_at
-      ) VALUES (?, ?, 'General', 'WEIGHTED_AVERAGE', '2026-01-01', 'VERIFIED', ?, ?, ?)`
+      ) VALUES (?, ?, 'General', 'FIFO', '2026-01-01', 'VERIFIED', ?, ?, ?)`
     ).run('policy_valuation_batch', businessId, businessId, now, now);
+    const insertLayer = sqlite.prepare(
+      `INSERT INTO inventory_cost_layers (
+        id, business_id, branch_id, warehouse_id, sku_id, category, layer_type,
+        source_type, source_id, receipt_date, seq, unit_cost_minor, landed_addon_minor,
+        original_qty, remaining_qty, remaining_value_minor, status, created_at, updated_at
+      ) VALUES (?, ?, 'branch_a', 'default', ?, 'General', 'FIFO', 'RECEIPT', ?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE', ?, ?)`
+    );
+    for (const skuId of ['sku_shared', 'sku_second']) {
+      insertLayer.run(`layer_${skuId}_1`, businessId, skuId, `receipt_${skuId}_1`,
+        '2026-01-01', 1, 100, 3, 3, 300, now, now);
+      insertLayer.run(`layer_${skuId}_2`, businessId, skuId, `receipt_${skuId}_2`,
+        '2026-02-01', 2, 200, 7, 7, 1400, now, now);
+    }
 
     const batch = await issueSkuStockForOperationsBatch(env.DB, {
       businessId,
@@ -267,9 +280,9 @@ test('bulk inventory valuation issues share one loaded state per SKU and preserv
       ],
     });
 
-    assert.equal(batch.results[0].total_cost_minor, 300);
+    assert.equal(batch.results[0].total_cost_minor, 500);
     assert.equal(batch.results[1].total_cost_minor, 300);
-    assert.equal(batch.results[2].total_cost_minor, 400);
+    assert.equal(batch.results[2].total_cost_minor, 600);
     assert.ok(batch.results[3].error, 'the second same-SKU issue must see the first issue’s reduced quantity');
     assert.ok(env.DB.batch, 'D1 batch support is required for valuation persistence');
     await env.DB.batch(batch.persist_statements);
@@ -280,6 +293,12 @@ test('bulk inventory valuation issues share one loaded state per SKU and preserv
     assert.equal((sqlite.prepare(
       'SELECT qty FROM vendor_stock_levels WHERE business_id = ? AND sku_id = ?'
     ).get(businessId, 'sku_second') as { qty: number }).qty, 7);
+    assert.equal((sqlite.prepare(
+      'SELECT remaining_qty FROM inventory_cost_layers WHERE business_id = ? AND id = ?'
+    ).get(businessId, 'layer_sku_shared_2') as { remaining_qty: number }).remaining_qty, 3);
+    assert.equal((sqlite.prepare(
+      'SELECT remaining_qty FROM inventory_cost_layers WHERE business_id = ? AND id = ?'
+    ).get(businessId, 'layer_sku_second_2') as { remaining_qty: number }).remaining_qty, 7);
   } finally {
     sqlite.close();
   }
