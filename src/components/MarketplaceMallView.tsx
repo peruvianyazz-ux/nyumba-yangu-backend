@@ -955,7 +955,45 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds]
   );
 
-  const sortedListings = useMemo(() => sortMallItems(listings), [listings, sortMallItems]);
+  const sortedListings = useMemo(() => {
+    const ordered = sortMallItems(listings);
+    if (!dealsOnly) return ordered;
+
+    // Keep the offer feed mixed, but give paid placements a clear majority near the top.
+    // A day-seeded stable shuffle avoids reshuffling on every render or scroll.
+    const dayKey = new Date().toISOString().slice(0, 10);
+    const stableShuffle = (items: VendorListing[]) =>
+      [...items].sort((a, b) => {
+        const score = (id: string) => {
+          let hash = 2166136261;
+          for (const char of `${dayKey}:${id}`) {
+            hash ^= char.charCodeAt(0);
+            hash = Math.imul(hash, 16777619);
+          }
+          return hash >>> 0;
+        };
+        return score(a.id) - score(b.id);
+      });
+    const paid = stableShuffle(ordered.filter((item) => item.is_sponsored));
+    const regularOffers = stableShuffle(
+      ordered.filter((item) => !item.is_sponsored && (
+        effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
+      ))
+    );
+    const remaining = ordered.filter((item) =>
+      !item.is_sponsored && !regularOffers.some((offer) => offer.id === item.id)
+    );
+    const mixed: VendorListing[] = [];
+    let paidIndex = 0;
+    let offerIndex = 0;
+    while (paidIndex < paid.length || offerIndex < regularOffers.length) {
+      for (let slot = 0; slot < 2 && paidIndex < paid.length; slot += 1) {
+        mixed.push(paid[paidIndex++]);
+      }
+      if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);
+    }
+    return [...mixed, ...remaining];
+  }, [listings, sortMallItems, dealsOnly]);
   const sortedStoreListings = useMemo(
     () => sortMallItems(storeListings),
     [storeListings, sortMallItems]
