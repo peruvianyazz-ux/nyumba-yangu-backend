@@ -166,6 +166,7 @@ export default function App() {
   const [mallRoute, setMallRoute] = useState<{ open: boolean; storeSlug: string | null }>(() =>
     parseMarketplaceRoute()
   );
+  const [mallInitialTab, setMallInitialTab] = useState<'home' | 'explore'>('home');
   const [portal, setPortal] = useState<PortalKind>(() => {
     if (IS_BUSINESS_FLAVOR) return 'vendor';
     if (IS_CONSUMER_FLAVOR) return 'consumer';
@@ -400,8 +401,9 @@ export default function App() {
     }
   }, [portal]);
 
-  const openMarketplaceMall = useCallback((slug: string | null = null) => {
+  const openMarketplaceMall = useCallback((slug: string | null = null, initialTab: 'home' | 'explore' = 'home') => {
     setShowDownloads(false);
+    setMallInitialTab(initialTab);
     setMallRoute({ open: true, storeSlug: slug || null });
     if (typeof window !== 'undefined') {
       const targetPath = slug ? `/store/${encodeURIComponent(slug)}` : '/marketplace';
@@ -1442,6 +1444,7 @@ export default function App() {
           }}
           onOpenDownloads={openDownloads}
           exploreContent={mallExploreContent}
+          initialTab={mallInitialTab}
           onOpenChats={() => {
             if (!session) {
               closeMarketplaceMall();
@@ -2191,7 +2194,7 @@ export default function App() {
 
                     <button
                       type="button"
-                      onClick={() => setActiveTab('prices')}
+                      onClick={() => openMarketplaceMall(null, 'explore')}
                       className="rounded-2xl bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] hover:border-[#141414] dark:hover:border-white p-3.5 flex flex-col items-start justify-between gap-2.5 text-left min-h-[96px] transition-colors"
                     >
                       <div className="w-9 h-9 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
