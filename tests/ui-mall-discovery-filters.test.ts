@@ -50,3 +50,17 @@ test('Featured-tier paid campaigns retain the larger promotion spotlight templat
   assert.ok(mall.includes('ads={compactAds}'));
   assert.ok(mall.includes('variant="compact_row"'));
 });
+
+test('optional featured brand and event campaigns render as compact placements only when active items exist', () => {
+  const slot = fs.readFileSync(new URL('../src/components/adMarketplace/SponsoredSlotStrip.tsx', import.meta.url), 'utf8');
+  assert.ok(mall.includes('slot="featured_event_slot"'));
+  assert.ok(mall.includes('heading="Featured Brands & Events"'));
+  assert.ok(mall.includes('compact'));
+  assert.ok(slot.includes('compact?: boolean'));
+  assert.ok(slot.includes('if (slot === \'hero_banner\' || items.length === 0)'));
+  assert.ok(slot.includes('data-sponsored-slot={slot}'));
+});
+test('Mall no longer renders the oversized welcome hero introduction', () => {
+  assert.ok(!mall.includes('Collapsible Scandinavian Welcome Experience'));
+  assert.ok(!mall.includes('CONSUMER_GALLERY_BANNERS'));
+});
