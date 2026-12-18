@@ -1261,7 +1261,7 @@ export default function App() {
                     isAdmin={session.admin}
                     consumerLocation={consumerLocation}
                     onChangeConsumerLocation={handleChangeConsumerLocation}
-                    onOpenPlanner={() => setActiveTab('planner')}
+                    onOpenPlanner={() => { closeMarketplaceMall(); setActiveTab('planner'); }}
                     onEventsUpdated={setEvents}
                     onAddToTrip={(tripId, item) => {
                       const currentTrips = cacheRef.current.local.trips;
@@ -1357,7 +1357,7 @@ export default function App() {
                     onUpdatePrice={handleUpdateMarketPrice}
                     onDeletePrice={handleDeleteMarketPrice}
                     onReportPrice={handleReportMarketPrice}
-                    onMessageUser={handleOpenDirectChat}
+                    onMessageUser={(targetUid, targetUsername, topic, meta) => { closeMarketplaceMall(); handleOpenDirectChat(targetUid, targetUsername, topic, meta); }}
                     onSaveAd={async (ad) => {
                       const res = await api.adminSaveAd(session.token, ad);
                       updateCache((cur) => ({
@@ -2098,7 +2098,7 @@ export default function App() {
               </React.Suspense>
             )}
 
-            {activeTab === 'prices' && marketPricesContent}}
+            {activeTab === 'prices' && marketPricesContent}
 
             {activeTab === 'more' && (
               <div className="space-y-4 sm:space-y-5">
