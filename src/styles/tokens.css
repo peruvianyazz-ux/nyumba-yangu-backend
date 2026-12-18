@@ -1,0 +1,126 @@
+:root {
+  /* Semantic colour tokens (Light) */
+  --maze-canvas: #F8F8F8;
+  --maze-surface: #FFFFFF;
+  --maze-surface-muted: #F0F0F2;
+  --maze-surface-glass: rgba(255, 255, 255, 0.78);
+  --maze-text: #141414;
+  --maze-text-muted: #7A7A7E;
+  --maze-border: #E5E5E7;
+  --maze-accent: #141414;
+  --maze-accent-soft: #F0F0F2;
+  --maze-success: #15803D;
+  --maze-warning: #B45309;
+  --maze-danger: #DC2626;
+  --maze-info: #0284C7;
+
+  /* Primary-colour categories for consumer thumbnails and chips */
+  --maze-cat-red: #DC2626;
+  --maze-cat-blue: #2563EB;
+  --maze-cat-yellow: #CA8A04;
+  --maze-cat-green: #16A34A;
+
+  /* Neutral black messenger palette (sent darker, received slightly lighter) */
+  --maze-msg-sent-bg: #141414;
+  --maze-msg-sent-text: #FFFFFF;
+  --maze-msg-received-bg: #F0F0F2;
+  --maze-msg-received-text: #141414;
+
+  /* Type scale (6 steps) */
+  --maze-text-xs: 0.75rem;
+  --maze-text-sm: 0.875rem;
+  --maze-text-base: 1rem;
+  --maze-text-lg: 1.125rem;
+  --maze-text-xl: 1.375rem;
+  --maze-text-2xl: 1.75rem;
+
+  /* Spacing scale (4px base) */
+  --maze-space-1: 4px;
+  --maze-space-2: 8px;
+  --maze-space-3: 12px;
+  --maze-space-4: 16px;
+  --maze-space-5: 20px;
+  --maze-space-6: 24px;
+  --maze-space-8: 32px;
+
+  /* Radii */
+  --maze-radius-tile: 12px;
+  --maze-radius-card: 20px;
+  --maze-radius-pill: 9999px;
+
+  /* Elevation */
+  --maze-elevation-flat: none;
+  --maze-shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.04);
+
+  /* Density modes */
+  --maze-density-comfortable: 1;
+  --maze-density-compact: 0.75;
+
+  /* Motion tokens */
+  --maze-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --maze-dur-fast: 120ms;
+  --maze-dur-base: 200ms;
+  --maze-dur-slow: 320ms;
+}
+
+html[data-maze-theme="dark"] {
+  /* Semantic colour tokens (Dark twin) */
+  --maze-canvas: #000000;
+  --maze-surface: #0A0A0A;
+  --maze-surface-muted: #141414;
+  --maze-surface-glass: rgba(20, 20, 20, 0.78);
+  --maze-text: #FFFFFF;
+  --maze-text-muted: #B4B4BA;
+  --maze-border: #2C2C2E;
+  --maze-accent: #FFFFFF;
+  --maze-accent-soft: #1C1C1E;
+  --maze-success: #86EFAC;
+  --maze-warning: #FCD34D;
+  --maze-danger: #FDA4AF;
+  --maze-info: #38BDF8;
+
+  /* Primary-colour categories for consumer thumbnails and chips */
+  --maze-cat-red: #EF4444;
+  --maze-cat-blue: #3B82F6;
+  --maze-cat-yellow: #EAB308;
+  --maze-cat-green: #22C55E;
+
+  /* Neutral black messenger palette (sent darker, received slightly lighter) */
+  --maze-msg-sent-bg: #141414;
+  --maze-msg-sent-text: #FFFFFF;
+  --maze-msg-received-bg: #1C1C1E;
+  --maze-msg-received-text: #FFFFFF;
+
+  /* Elevation */
+  --maze-elevation-flat: none;
+  --maze-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.maze-glass {
+  background-color: var(--maze-surface);
+  border: 1px solid var(--maze-border);
+}
+
+@supports (backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px)) {
+  .maze-glass {
+    background-color: var(--maze-surface-glass);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .maze-glass {
+    background-color: var(--maze-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --maze-dur-fast: 0ms;
+    --maze-dur-base: 0ms;
+    --maze-dur-slow: 0ms;
+  }
+}

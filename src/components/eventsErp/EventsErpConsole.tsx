@@ -953,17 +953,17 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
   return (
     <div className="space-y-5">
       {/* Custom Events & Planners Header */}
-      <header className="rounded-xl border border-fuchsia-200 bg-gradient-to-r from-[#4A044E] via-[#701A75] to-[#A21CAF] text-white p-5 space-y-4">
+      <header className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-fuchsia-200">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--maze-text-muted)]">
               <Sparkles className="w-3.5 h-3.5" />
               <span>Events &amp; Planners Workspace · {shopName}</span>
             </div>
             <h2 className="text-xl font-extrabold tracking-tight">
               Events, Ticketing, Deferred Revenue &amp; Offline QR Gate
             </h2>
-            <p className="text-xs text-fuchsia-100 max-w-3xl">
+            <p className="text-xs text-[var(--maze-text-muted)] max-w-3xl">
               Manage venue budgets, timed ticket categories, deferred ticket liability (2300) released on event day, offline QR gate check-ins, VIP guest lists, sponsors, production vendors &amp; consumer app boosts.
             </p>
           </div>
@@ -999,35 +999,35 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
         {reports && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs tabular-nums">
             <div className="rounded-lg bg-white/10 border border-white/15 p-3">
-              <p className="text-fuchsia-200 font-medium">Total Events</p>
+              <p className="text-[var(--maze-text-muted)] font-medium">Total Events</p>
               <p className="text-lg font-extrabold mt-0.5">{reports.totals.events_count}</p>
             </div>
             <div className="rounded-lg bg-white/10 border border-white/15 p-3">
-              <p className="text-fuchsia-200 font-medium">Sold / Checked In</p>
+              <p className="text-[var(--maze-text-muted)] font-medium">Sold / Checked In</p>
               <p className="text-lg font-extrabold mt-0.5">
                 {reports.totals.tickets_sold} / {reports.totals.tickets_checked_in}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 border border-white/15 p-3">
-              <p className="text-fuchsia-200 font-medium">Deferred Rev (2300)</p>
+              <p className="text-[var(--maze-text-muted)] font-medium">Deferred Rev (2300)</p>
               <p className="text-base font-extrabold mt-0.5">
                 {fmtKesMinor(reports.totals.deferred_revenue_minor)}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 border border-white/15 p-3">
-              <p className="text-fuchsia-200 font-medium">Recognized Rev</p>
+              <p className="text-[var(--maze-text-muted)] font-medium">Recognized Rev</p>
               <p className="text-base font-extrabold mt-0.5">
                 {fmtKesMinor(reports.totals.recognized_revenue_minor)}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 border border-white/15 p-3">
-              <p className="text-fuchsia-200 font-medium">Sponsor Collected</p>
+              <p className="text-[var(--maze-text-muted)] font-medium">Sponsor Collected</p>
               <p className="text-base font-extrabold mt-0.5">
                 {fmtKesMinor(reports.totals.sponsor_collected_minor)}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 border border-white/15 p-3">
-              <p className="text-fuchsia-200 font-medium">Total Costs</p>
+              <p className="text-[var(--maze-text-muted)] font-medium">Total Costs</p>
               <p className="text-base font-extrabold mt-0.5">
                 {fmtKesMinor(reports.totals.expenses_total_minor)}
               </p>
@@ -1049,7 +1049,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-bold transition-colors ${
                 active
                   ? 'bg-[#4A044E] border-[#4A044E] text-white'
-                  : 'bg-white border-slate-200 text-slate-700 hover:border-fuchsia-300 hover:text-[#A21CAF]'
+                  : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:border-[var(--maze-accent)]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -1078,7 +1078,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       <button
                         type="button"
                         onClick={resetEventForm}
-                        className="text-xs font-semibold text-fuchsia-700 hover:underline"
+                        className="text-xs font-semibold text-[var(--maze-accent)] hover:underline"
                       >
                         + New Event
                       </button>
@@ -1238,13 +1238,13 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           <div
                             key={ev.id}
                             className={`rounded-xl border p-4 space-y-2.5 text-xs transition-colors ${
-                              isSel ? 'border-fuchsia-400 bg-fuchsia-50/30' : 'border-slate-200 bg-white'
+                              isSel ? 'border-[var(--maze-accent)] bg-[var(--maze-surface-muted)]' : 'border-[var(--maze-border)] bg-[var(--maze-surface)]'
                             }`}
                           >
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <div>
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-mono text-[11px] font-bold text-fuchsia-800">
+                                  <span className="font-mono text-[11px] font-bold text-[var(--maze-text)]">
                                     {ev.event_code}
                                   </span>
                                   <h4 className="text-sm font-extrabold text-slate-900">{ev.title}</h4>
@@ -1279,7 +1279,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                     setSelectedEventId(ev.id);
                                     setSubTab('tickets');
                                   }}
-                                  className="px-2.5 py-1 rounded border border-fuchsia-300 bg-fuchsia-50 font-semibold text-fuchsia-900 hover:bg-fuchsia-100"
+                                  className="px-2.5 py-1 rounded border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] font-semibold text-[var(--maze-text)] hover:opacity-80"
                                 >
                                   Sell Tickets
                                 </button>
@@ -1424,7 +1424,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                   {/* Express Tap-to-Sell Ticket Counter (Simple & Accessible 3-Step Flow) */}
                   <section
                     aria-label="Express Ticket Selling Counter"
-                    className="rounded-xl border-2 border-fuchsia-200 bg-gradient-to-br from-white via-fuchsia-50/30 to-emerald-50/30 p-4 sm:p-5 space-y-4"
+                    className="rounded-xl border-2 border-[var(--maze-border)] bg-[var(--maze-surface)] p-4 sm:p-5 space-y-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
@@ -1451,7 +1451,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     </div>
 
                     {eventCategories.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-fuchsia-300 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="rounded-xl border border-dashed border-[var(--maze-border)] bg-[var(--maze-surface)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
                           <p className="text-sm font-bold text-slate-900">
                             No ticket tiers set up for "{activeEvent.title}" yet
@@ -1499,8 +1499,8 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                   onClick={() => setOrdCategoryId(cat.id)}
                                   className={`text-left rounded-xl border-2 p-3.5 min-h-[76px] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A21CAF] ${
                                     isSelected
-                                      ? 'border-[#A21CAF] bg-fuchsia-50 shadow-sm'
-                                      : 'border-slate-200 bg-white hover:border-fuchsia-300'
+                                      ? 'border-[var(--maze-accent)] bg-[var(--maze-surface-muted)] shadow-sm'
+                                      : 'border-[var(--maze-border)] bg-[var(--maze-surface)] hover:border-[var(--maze-accent)]'
                                   }`}
                                 >
                                   <div className="flex items-center justify-between gap-2">
@@ -1571,7 +1571,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                   onClick={() => setOrdQty(String(preset))}
                                   className={`min-h-[44px] px-2.5 rounded-lg border text-xs font-bold ${
                                     parsedOrderQty === preset
-                                      ? 'border-[#A21CAF] bg-fuchsia-100 text-[#4A044E]'
+                                      ? 'border-[var(--maze-accent)] bg-[var(--maze-surface-muted)] text-[var(--maze-text)]'
                                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                                   }`}
                                 >
@@ -1729,7 +1729,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         </div>
 
                         {/* Checkout Footer */}
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-fuchsia-200/80">
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--maze-border)]">
                           <div>
                             <p className="text-xs text-slate-600">
                               Total for {parsedOrderQty} × {selectedCategory?.name || 'Ticket'} ({ordPaymentMethod.toUpperCase()})
@@ -1812,7 +1812,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                   {t.ticket_code}
                                 </span>
                                 {t.seat_label && (
-                                  <span className="px-1.5 py-0.5 rounded bg-fuchsia-50 text-fuchsia-900 font-bold text-[10px]">
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--maze-surface-muted)] text-[var(--maze-text)] font-bold text-[10px]">
                                     {t.seat_label}
                                   </span>
                                 )}
@@ -2094,7 +2094,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                   <td className="py-2 px-3 text-slate-800">
                                     {ord.buyer_name}
                                     {ord.promo_code ? (
-                                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-fuchsia-50 text-fuchsia-800 text-[10px] font-bold">
+                                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[var(--maze-surface-muted)] text-[var(--maze-text)] text-[10px] font-bold">
                                         {ord.promo_code}
                                       </span>
                                     ) : null}
@@ -2253,7 +2253,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <span className="font-bold text-slate-900">{sp.sponsor_name}</span>
-                          <span className="ml-2 px-1.5 py-0.5 rounded bg-fuchsia-50 text-fuchsia-800 text-[10px] font-bold">
+                          <span className="ml-2 px-1.5 py-0.5 rounded bg-[var(--maze-surface-muted)] text-[var(--maze-text)] text-[10px] font-bold">
                             {sp.tier}
                           </span>
                         </div>
@@ -2700,7 +2700,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                     <span
                                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                                         stage === 'POST_EVENT'
-                                          ? 'bg-fuchsia-100 text-fuchsia-900'
+                                          ? 'bg-[var(--maze-surface-muted)] text-[var(--maze-text)]'
                                           : stage === 'DURING_EVENT'
                                             ? 'bg-sky-100 text-sky-900'
                                             : 'bg-slate-100 text-slate-700'
@@ -2895,7 +2895,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         <div>
                           <span className="font-bold text-slate-900 text-sm">{cmp.campaign_name}</span>
                           {cmp.promo_code && (
-                            <span className="ml-2 px-2 py-0.5 rounded bg-fuchsia-100 text-fuchsia-900 font-mono font-bold">
+                            <span className="ml-2 px-2 py-0.5 rounded bg-[var(--maze-surface-muted)] text-[var(--maze-text)] font-mono font-bold">
                               {cmp.promo_code} (-{(cmp.discount_bps / 100).toFixed(0)}%)
                             </span>
                           )}
@@ -3056,7 +3056,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     <div key={vel.event_id} className="rounded-lg border border-slate-200 p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-slate-900">{vel.title}</span>
-                        <span className="font-mono font-bold text-fuchsia-800">
+                        <span className="font-mono font-bold text-[var(--maze-text)]">
                           {vel.sold_count}/{vel.capacity} ({(vel.sell_through_bps / 100).toFixed(1)}%)
                         </span>
                       </div>
@@ -3173,7 +3173,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             <td className="py-2 px-3 text-right font-mono">
                               {fmtKesMinor(bv.total_actual_expenses_minor)}
                               {bv.post_event_expenses_minor > 0 && (
-                                <span className="block text-[10px] text-fuchsia-800">
+                                <span className="block text-[10px] text-[var(--maze-text-muted)]">
                                   Post-event: {fmtKesMinor(bv.post_event_expenses_minor)}
                                 </span>
                               )}

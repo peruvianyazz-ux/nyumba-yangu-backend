@@ -96,7 +96,7 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
   {
     id: 'icon:fashion-hanger',
     label: 'Clothes & Boutique',
-    gradient: 'from-fuchsia-500 to-purple-700',
+    gradient: 'from-rose-600 to-amber-700',
     renderIcon: (cls) => <Shirt className={cls} />,
   },
   {
@@ -108,7 +108,7 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
   {
     id: 'icon:tailor-scissors',
     label: 'Tailor & Textiles',
-    gradient: 'from-violet-500 to-purple-700',
+    gradient: 'from-emerald-600 to-teal-800',
     renderIcon: (cls) => <Scissors className={cls} />,
   },
   {
@@ -240,13 +240,13 @@ export const STORE_ICON_PRESETS: StoreIconPreset[] = [
   {
     id: 'icon:audio-tech',
     label: 'Sound & Gadgets',
-    gradient: 'from-purple-600 to-indigo-900',
+    gradient: 'from-slate-700 to-slate-900',
     renderIcon: (cls) => <Headphones className={cls} />,
   },
   {
     id: 'icon:real-estate',
     label: 'Real Estate & Homes',
-    gradient: 'from-indigo-600 to-violet-800',
+    gradient: 'from-sky-600 to-blue-800',
     renderIcon: (cls) => <Building2 className={cls} />,
   },
 ];
@@ -378,7 +378,7 @@ export const StoreAvatar: React.FC<StoreAvatarProps> = ({
     </div>
   ) : isAnnouncements ? (
     <div
-      className={`${dims.box} bg-gradient-to-br from-cyan-400 via-blue-600 to-violet-600 text-white flex items-center justify-center shadow-sm border border-cyan-200/40`}
+      className={`${dims.box} bg-[var(--maze-accent)] text-[var(--maze-surface)] flex items-center justify-center shadow-sm border border-[var(--maze-border)]`}
     >
       <Megaphone className={dims.icon} />
     </div>

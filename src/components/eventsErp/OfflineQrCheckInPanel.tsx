@@ -552,9 +552,9 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
           <p className="text-rose-800 font-medium">Refunded / Blocked</p>
           <p className="text-xl font-extrabold text-rose-800 mt-1">{gateStats.refunded}</p>
         </div>
-        <div className="rounded-xl border border-fuchsia-200 bg-fuchsia-50/50 p-3.5">
-          <p className="text-fuchsia-900 font-medium">Guest List Checked</p>
-          <p className="text-xl font-extrabold text-fuchsia-900 mt-1">
+        <div className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] p-3.5">
+          <p className="text-[var(--maze-text)] font-medium">Guest List Checked</p>
+          <p className="text-xl font-extrabold text-[var(--maze-text)] mt-1">
             {gateStats.guestsChecked} / {gateStats.guestsCount}
           </p>
         </div>
@@ -834,7 +834,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-slate-900 truncate">{g.full_name}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-fuchsia-50 text-fuchsia-900 text-[10px] font-bold">
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--maze-surface-muted)] text-[var(--maze-text)] text-[10px] font-bold">
                           {g.guest_type}
                         </span>
                         {g.plus_ones > 0 && (
@@ -892,7 +892,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
           >
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-[#4A044E] text-white">
               <div>
-                <p className="text-xs font-semibold text-fuchsia-200">{event.title}</p>
+                <p className="text-xs font-semibold text-[var(--maze-text-muted)]">{event.title}</p>
                 <h4 className="text-sm font-extrabold">
                   {categoryNameMap.get(previewTicket.category_id) || 'Event Pass'}
                 </h4>
@@ -926,7 +926,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                   {event.event_date} · {event.start_time} · {event.venue}
                 </p>
                 {previewTicket.seat_label && (
-                  <p className="text-fuchsia-800 font-semibold">{previewTicket.seat_label}</p>
+                  <p className="text-[var(--maze-text)] font-semibold">{previewTicket.seat_label}</p>
                 )}
               </div>
               {previewQrDataUrl && (

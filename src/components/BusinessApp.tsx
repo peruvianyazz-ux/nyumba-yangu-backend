@@ -16655,12 +16655,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </button>
                         </div>
                         <div className="maze-bento-grid">
-                          <div className="rounded-xl border border-fuchsia-200 bg-fuchsia-50/70 p-3.5">
-                            <p className="text-xs font-semibold text-fuchsia-900">Tickets Sold / Listed</p>
-                            <p className="text-lg font-bold text-fuchsia-950 mt-1 tabular-nums">
+                          <div className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] p-3.5">
+                            <p className="text-xs font-semibold text-[var(--maze-text)]">Tickets Sold / Listed</p>
+                            <p className="text-lg font-bold text-[var(--maze-text)] mt-1 tabular-nums">
                               {formatQty(bizSummary.events.tickets_sold)} / {formatQty(bizSummary.events.tickets_listed)}
                             </p>
-                            <p className="text-[11px] text-fuchsia-800/80 mt-0.5">
+                            <p className="text-[11px] text-[var(--maze-text-muted)] mt-0.5">
                               {bizSummary.events.events_count} event(s) · {formatQty(bizSummary.events.tickets_remaining)} remaining
                             </p>
                           </div>

@@ -25,7 +25,7 @@ interface LatticePoint {
 }
 
 /**
- * Live dotted 3D wave energy orb inspired by a luminous cyan-to-violet
+ * Live dotted 3D wave energy orb inspired by a luminous cyan-to-slate
  * particle sphere morphing continuously over a deep obsidian backdrop.
  */
 export const EnergyOrb: React.FC<EnergyOrbProps> = ({
@@ -173,11 +173,11 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
         const alpha = 0.14 + depth * 0.84;
         const radius = (0.45 + depth * 0.85 + pt.crest * 0.18) * cfg.dotScale;
 
-        // Smooth electric cyan (top/crests) -> sky/cobalt -> lavender-violet (bottom/folds)
-        const violetMix = Math.max(0, Math.min(1, pt.yNorm * 0.92 + (1 - pt.crest) * 0.28 - 0.15));
-        const rCol = Math.round(56 + violetMix * (192 - 56) + pt.crest * (1 - violetMix) * 85);
-        const gCol = Math.round(210 - violetMix * (210 - 118) + pt.crest * 28);
-        const bCol = Math.round(252 - violetMix * 6);
+        // Smooth electric cyan (top/crests) -> sky/cobalt -> deep slate-blue (bottom/folds)
+        const depthMix = Math.max(0, Math.min(1, pt.yNorm * 0.92 + (1 - pt.crest) * 0.28 - 0.15));
+        const rCol = Math.round(56 + depthMix * (148 - 56) + pt.crest * (1 - depthMix) * 85);
+        const gCol = Math.round(210 - depthMix * (210 - 163) + pt.crest * 28);
+        const bCol = Math.round(252 - depthMix * 24);
 
         ctx.fillStyle = `rgba(${Math.min(255, rCol)}, ${Math.min(255, gCol)}, ${Math.min(255, bCol)}, ${alpha.toFixed(3)})`;
         ctx.beginPath();
@@ -225,7 +225,7 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
         border: '1px solid rgba(125, 211, 252, 0.26)',
       }}
     >
-      {/* Subtle outer cyan/violet atmospheric halo */}
+      {/* Subtle outer cyan/sky atmospheric halo */}
       <div
         className="maze-orb-pulse pointer-events-none absolute -inset-2.5 rounded-full blur-xl opacity-70"
         style={{
