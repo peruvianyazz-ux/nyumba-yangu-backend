@@ -637,3 +637,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Tightened mobile card padding and vertical spacing. Desktop inventory table and its existing expansion behavior are unchanged.
 - Added `tests/ui-business-mobile-inventory.test.ts` for the collapsed default, accessible expansion, retained save action and new-SKU creation flow.
 - Validation: pending CI on this branch; no local lint, test, browser, or build result is claimed yet.
+
+## Maze Mall redesign — discovery and promotion layout (2026-12-18)
+- Dedicated All filter with four-square icon; business-type selection stays separate.
+- Updated Verified Stores, Promos & Offers, and Maze Mall wording.
+- Paid promotion interstitials use compact cards after every three responsive product rows; unpaid listing offers remain in ordinary product cards.
+- Existing product, store, cart, wishlist, PDP, checkout, and promotion detail interactions are preserved.
