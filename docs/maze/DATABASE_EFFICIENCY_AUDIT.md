@@ -143,6 +143,7 @@ This section supersedes earlier findings where the current source has changed. T
 | Consolidated supplier-score recomputation | Four grouped aggregate reads replace up to 400 per-supplier aggregate reads for 100 suppliers; score snapshots are written through bounded D1 batches. The shared scoring engine and single-supplier transactional flows remain in place. | PR #70 merged after full CI success. |
 | Supplier match aggregate index | Additive migration 0089 adds `(business_id, supplier_id)` index for the grouped three-way-match aggregate; `EXPLAIN QUERY PLAN` regression test added. | PR #73 merged after full CI success; production migration application remains unverified. |
 | ABC allocation target validation | Four grouped tenant-scoped reads replace up to 50 sequential target lookups, preserving missing-resource and branch-validation semantics. | PR #75 pending CI. |
+| Events ERP offline check-in | One event lookup and one per-event-capped ticket query replace up to 11 sequential preflight reads. | PR #76 pending CI. |
 | Workflow escalation audit chain | One set-based tail query, sequential per-business SHA-256 link construction, and one atomic D1 batch containing workflow state, step-event and audit-chain writes; retries sequence uniqueness races. | PR #71 merged after full CI success. |
 
 ### 4.3 Remaining priority areas — not yet cleared
@@ -157,7 +158,7 @@ This section supersedes earlier findings where the current source has changed. T
 6. **ABC allocation target validation:** `costAccounting/routes.ts` accepts up to 50 targets. PR #75 replaces per-target reads for JOB, PRODUCT, CUSTOMER and DEPARTMENT branch validation with four grouped tenant-scoped lookups, preserving the existing missing-product tolerance and required JOB/CUSTOMER/DEPARTMENT checks. PR #75 is pending CI and merge.
 7. **Hardware quotation stock validation:** `hardware/routes.ts` performs per-line stock reads when creating/reserving quotations (reservation reads are over at most 100 stored quote lines). A bulk stock lookup is a candidate, but preserve reservation quantities and do not weaken concurrent stock availability checks. Duplicate SKU lines need aggregate availability validation before changing the write pattern.
 8. **Item serial registration:** the serial endpoint accepts up to 100 records and previously performed up to four reference/collision reads per serial. PR #74 replaces these with five tenant-explicit bounded lookup groups (90 IDs per chunk), preserving foreign-tenant ID collision checks, and adds a 20-record regression test; it remains pending CI and merge.
-9. **Events ERP offline check-in sync:** the endpoint accepts up to five event IDs but currently performs per-event branch validation and per-event ticket reads (up to 11 reads in total before evaluation). A set-based event lookup plus one ticket query using a per-event row cap can reduce this to two reads; preserve the 1,000-ticket-per-event ceiling and offline scan ordering.
+9. **Events ERP offline check-in sync:** the endpoint accepts up to five event IDs. PR #76 replaces per-event branch validation and ticket reads (up to 11 sequential reads) with one tenant-scoped event lookup and one ticket query using a per-event row cap, preserving the 1,000-ticket-per-event ceiling and offline scan evaluation. PR #76 is pending CI.
 
 ### 4.4 Measurement and safety rule
 
