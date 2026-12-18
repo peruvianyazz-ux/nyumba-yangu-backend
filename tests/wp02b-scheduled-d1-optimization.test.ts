@@ -1185,3 +1185,35 @@ test('7. Reproducible before-vs-after synthetic benchmark measures queries, rows
     )
   );
 });
+
+
+test('8. enqueueBatch persists up to 50 jobs with one D1 batch and preserves idempotent result order', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const { db, metrics, resetMetrics } = createInstrumentedD1(sqlite);
+  const nowIso = '2026-12-19T00:00:00.000Z';
+  sqlite.prepare(
+    `INSERT INTO jobs (
+      id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+      next_run_at, idempotency_key, created_at, updated_at
+    ) VALUES (?, ?, 'main', 'report_generate', '{}', 'pending', 0, 5, ?, ?, ?, ?)`
+  ).run('job_existing', 'biz_batch', nowIso, 'existing-key', nowIso, nowIso);
+
+  const bus = new D1JobBus(db as Env['DB']);
+  resetMetrics();
+  const results = await bus.enqueueBatch([
+    { business_id: 'biz_batch', branch_id: 'main', type: 'report_generate', payload: { report: 'a' }, idempotency_key: 'new-key' },
+    { business_id: 'biz_batch', branch_id: 'main', type: 'report_generate', payload: { report: 'duplicate' }, idempotency_key: 'new-key' },
+    { business_id: 'biz_batch', branch_id: 'main', type: 'report_generate', payload: { report: 'existing' }, idempotency_key: 'existing-key' },
+    { business_id: 'biz_batch', branch_id: 'main', type: 'gl_integrity_check', payload: { period: '2026-12' }, idempotency_key: 'new-gl-key' },
+  ]);
+
+  assert.equal(results.length, 4);
+  assert.deepEqual(results.map((r) => r.deduplicated), [false, true, true, false]);
+  assert.equal(results[0].job.id, results[1].job.id);
+  assert.equal(results[2].job.id, 'job_existing');
+  assert.equal(new Set(results.map((r) => r.job.id)).size, 3);
+  assert.equal(metrics.batchCalls, 1);
+  assert.equal(metrics.queriesExecuted, 5, 'four INSERT attempts plus one consolidated SELECT');
+  assert.equal(metrics.rowsWritten, 2, 'only the two new idempotency keys should insert');
+});
