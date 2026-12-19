@@ -100,12 +100,13 @@ export const MallFeed: React.FC<MallFeedProps> = ({
                   </div>
                 );
               }
+              const listing = block.item;
               return (
-                <div key={`promoted-listing-${block.item.id}`} className="col-span-full min-w-0">
+                <div key={`promoted-listing-${listing.id}`} className="col-span-full min-w-0">
                   <PromotedListingRow
-                    item={block.item}
-                    onOpen={() => onOpenListing(block.item)}
-                    onAdd={() => onAddListing(block.item)}
+                    item={listing}
+                    onOpen={() => onOpenListing(listing)}
+                    onAdd={() => onAddListing(listing)}
                   />
                 </div>
               );
