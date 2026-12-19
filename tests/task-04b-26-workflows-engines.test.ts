@@ -173,7 +173,9 @@ test('workflow configuration and consolidated operations cannot be accessed by b
     };
     db.resetTelemetry();
     const definitionFirst = await call(env, 'token_workflow_scope', 'POST', '/api/v2/workflows/definitions', definitionBody);
-    const workflowStepReads = db.getTelemetry().sqlLog.filter((entry) => /FROM workflow_steps/i.test(entry.sql));
+    const workflowStepReads = db.getTelemetry().sqlLog.filter((entry) =>
+      /^SELECT\b.*FROM workflow_steps/i.test(entry.sql)
+    );
     assert.equal(workflowStepReads.length, 1);
     assert.equal(definitionFirst.status, 200);
     const definitionReplay = await call(env, 'token_workflow_scope', 'POST', '/api/v2/workflows/definitions', definitionBody);
