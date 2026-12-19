@@ -294,7 +294,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
     'SKU-NEW-99,,"BrandX Solar Lantern 10W",BrandX,Energy,unit,3500.00,8,https://nairobihub.example.com/lantern,',
   ].join('\n');
 
-  const csvImport = await callApi(env, 'POST', `/api/v2/partners/${mainPartner.id}/feeds/import`, {
+  const csvImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/feeds/import`, {
     token: 'tok_a',
     body: { format: 'CSV', payload: csvFeed, idempotency_key: 'idem_feed_csv_1' },
   });
@@ -1080,10 +1080,10 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
       const n = index + 1;
       return `BATCH-IMG-${n},,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://nairobihub.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
     }),
-  ].join('\\n');
+  ].join('\n');
   const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
-  const multiImageImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/feeds/import`, {
-    token: 'tok_a',
+  const multiImageImport = await callApi(env, 'POST', `/api/v2/partners/${mainPartner.id}/feeds/import`, {
+    token: 'tok_partner_branch',
     body: { format: 'CSV', payload: multiImageFeed, idempotency_key: 'idem_feed_multi_image_batch' },
   });
   assert.equal(multiImageImport.status, 201, JSON.stringify(multiImageImport.json));
