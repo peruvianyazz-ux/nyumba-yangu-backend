@@ -346,6 +346,8 @@ test('fleet offline sync prefetches trip metadata set-wise with per-resource fal
   assert.ok(prefetch.includes('SELECT * FROM fleet_vehicles'));
   assert.ok(prefetch.includes('SELECT * FROM fleet_routes'));
   assert.ok(prefetch.includes('SELECT * FROM fleet_route_stops'));
+  assert.ok(prefetch.includes('ROW_NUMBER() OVER (PARTITION BY route_id ORDER BY stop_order ASC)'));
+  assert.ok(prefetch.includes('WHERE route_stop_row_no <= 50'));
   assert.ok(prefetch.includes('SELECT * FROM fleet_drivers'));
   assert.ok(handler.includes('tripMetadataPrefetchSucceeded'));
   assert.ok(handler.includes('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'));

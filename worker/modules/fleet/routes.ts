@@ -3250,9 +3250,14 @@ export const fleetModule: WorkerModule = {
           try {
             const stopsRes = await env.DB
               .prepare(
-                `SELECT * FROM fleet_route_stops
-                 WHERE business_id = ?
-                   AND route_id IN (${routeIds.map(() => '?').join(', ')})
+                `SELECT * FROM (
+                   SELECT fleet_route_stops.*,
+                          ROW_NUMBER() OVER (PARTITION BY route_id ORDER BY stop_order ASC) AS route_stop_row_no
+                   FROM fleet_route_stops
+                   WHERE business_id = ?
+                     AND route_id IN (${routeIds.map(() => '?').join(', ')})
+                 )
+                 WHERE route_stop_row_no <= 50
                  ORDER BY route_id ASC, stop_order ASC`
               )
               .bind(businessId, ...routeIds)
