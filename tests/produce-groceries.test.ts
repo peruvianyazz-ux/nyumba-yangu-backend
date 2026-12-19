@@ -15,6 +15,7 @@ function boundOrEmpty(vals: unknown[]): unknown[] {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -42,7 +43,11 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
 
   return {
     prepare(sql: string) {
+      queryLog.push(sql);
       return wrapStmt(sql, []);
+    },
+    getQueryLog() {
+      return [...queryLog];
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
@@ -621,7 +626,7 @@ test('Food & Cafe bootstrap and linked recipe/table writes remain isolated by br
 });
 
 test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions reject foreign-branch parents', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   try {
     seedGroceriesTenant(sqlite, { uid: 'biz_food_actions', username: 'foodactions', token: 'tok_food_actions' });
     const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get('biz_food_actions') as { vendor_profile: string };
@@ -710,6 +715,59 @@ test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions rejec
       items: [{ recipe_id: 'recipe_branch_b', item_name: 'Foreign Pilau' }],
     }, 'food-foreign-daily-menu');
     assert.equal(foreignDailyMenu.status, 404);
+
+    // Multiple daily-menu lines validate their recipe parents with one tenant/branch-scoped read.
+    for (const [id, code, name] of [
+      ['recipe_main_2', 'DISH-M2', 'Main Branch Pilau 2'],
+      ['recipe_main_3', 'DISH-M3', 'Main Branch Pilau 3'],
+    ]) {
+      sqlite.prepare(`INSERT INTO food_recipes (
+        id, business_id, branch_id, bom_id, dish_sku_id, dish_code, dish_name,
+        idempotency_key, created_at, updated_at
+      ) VALUES (?, ?, 'main', ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, 'biz_food_actions', `bom_${id}`, `sku_${id}`, code, name, `idem_${id}`, now, now);
+    }
+    for (const [id, code, name] of [
+      ['combo_main_1', 'COMBO-M1', 'Main Branch Combo 1'],
+      ['combo_main_2', 'COMBO-M2', 'Main Branch Combo 2'],
+    ]) {
+      sqlite.prepare(`INSERT INTO food_combos (
+        id, business_id, branch_id, combo_code, name, combo_sku_id, combo_price_minor,
+        idempotency_key, created_at, updated_at
+      ) VALUES (?, ?, 'main', ?, ?, ?, 25000, ?, ?, ?)`)
+        .run(id, 'biz_food_actions', code, name, `sku_${id}`, `idem_${id}`, now, now);
+    }
+    const menuQueryStart = db.getQueryLog().length;
+    const validDailyMenu = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/daily-menus', {
+      branch_id: 'main', menu_date: '2026-12-19', day_part: 'DINNER',
+      items: [
+        { recipe_id: 'recipe_main', item_name: 'Pilau 1' },
+        { recipe_id: 'recipe_main_2', item_name: 'Pilau 2' },
+        { recipe_id: 'recipe_main_3', item_name: 'Pilau 3' },
+        { combo_id: 'combo_main_1', item_name: 'Combo 1' },
+        { combo_id: 'combo_main_2', item_name: 'Combo 2' },
+      ],
+    }, 'food-batched-daily-menu');
+    assert.equal(validDailyMenu.status, 201);
+    const menuParentReads = db.getQueryLog().slice(menuQueryStart).filter((sql) =>
+      /SELECT id FROM food_recipes\s+WHERE business_id = \? AND branch_id = \? AND id IN/i.test(sql)
+    );
+    assert.equal(menuParentReads.length, 1, 'daily-menu recipe validation should use one bulk parent read for multiple lines');
+    const menuComboReads = db.getQueryLog().slice(menuQueryStart).filter((sql) =>
+      /SELECT id FROM food_combos\s+WHERE business_id = \? AND branch_id = \? AND id IN/i.test(sql)
+    );
+    assert.equal(menuComboReads.length, 1, 'daily-menu combo validation should use one bulk parent read for multiple lines');
+
+    sqlite.prepare(`INSERT INTO food_combos (
+      id, business_id, branch_id, combo_code, name, combo_sku_id, combo_price_minor,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('combo_branch_b', ?, 'branch_b', 'COMBO-B', 'Branch B Combo', 'sku_combo_b', 25000, 'idem_combo_b', ?, ?)`)
+      .run('biz_food_actions', now, now);
+    const foreignComboDailyMenu = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/daily-menus', {
+      branch_id: 'main', menu_date: '2026-12-19', day_part: 'BREAKFAST',
+      items: [{ combo_id: 'combo_branch_b', item_name: 'Foreign Combo' }],
+    }, 'food-foreign-combo-daily-menu');
+    assert.equal(foreignComboDailyMenu.status, 404);
 
     const foreignWastage = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/wastage', {
       branch_id: 'main', material_sku_id: 'ingredient_branch_b', item_name: 'Branch B Rice',
