@@ -9,14 +9,9 @@ import {
   type ApprovalRecord,
 } from '../../../src/shared/governance/approvals.ts';
 import {
-  createEmptySkuValuationState,
   InventoryValuationError,
-  resolveEffectiveStandardCost,
-  resolveEffectiveValuationPolicy,
   type InventoryCostLayer,
-  type InventoryValuationPolicyRecord,
   type SkuValuationState,
-  type StandardCostRuleRecord,
 } from '../../../src/shared/inventory/valuation.ts';
 import {
   applyReservationTransition,
@@ -59,6 +54,7 @@ import {
 import { appendAuditEventD1 } from '../governance/enforce.ts';
 import type { WorkerModule } from '../registry.ts';
 import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
+import { loadSkuValuationStates } from '../_shared/skuValuationBatch.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -237,6 +233,38 @@ interface LoadedWarehouseValuation {
   prevLayers: InventoryCostLayer[];
 }
 
+async function loadWarehouseSkuStates(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    skuIds: string[];
+    asOfDate: string;
+  }
+): Promise<Map<string, LoadedWarehouseValuation>> {
+  const loaded = await loadSkuValuationStates(db, {
+    businessId: opts.businessId,
+    branchId: opts.branchId,
+    warehouseId: opts.warehouseId,
+    skuIds: opts.skuIds,
+    asOfDate: opts.asOfDate,
+    policyLimit: 50,
+    standardCostLimit: 20,
+    layerLimit: 250,
+    excludeDeletedStock: true,
+    requireSku: true,
+    policyOrderByUpdatedAt: false,
+    fallbackAvgWhenNoActiveQty: false,
+  });
+  return new Map(
+    [...loaded.entries()].map(([skuId, value]) => [
+      skuId,
+      { state: value.state, prevLayers: value.prevLayers },
+    ])
+  );
+}
+
 async function loadWarehouseSkuState(
   db: Env['DB'],
   opts: {
@@ -247,126 +275,16 @@ async function loadWarehouseSkuState(
     asOfDate: string;
   }
 ): Promise<LoadedWarehouseValuation> {
-  const [skuRow, stockRow, policyRes, stdRes, layersRes, maxSeqRow] = await Promise.all([
-    db
-      .prepare(
-        'SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1'
-      )
-      .bind(opts.businessId, opts.skuId)
-      .first<{ id: string; category: string; cost_price_minor: number }>()
-      .catch(() => null),
-    db
-      .prepare(
-        'SELECT qty FROM vendor_stock_levels WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? AND deleted_at IS NULL LIMIT 1'
-      )
-      .bind(opts.businessId, opts.skuId, opts.branchId, opts.warehouseId)
-      .first<{ qty: number }>()
-      .catch(() => null),
-    db
-      .prepare(
-        `SELECT id, business_id, category, method, effective_from, effective_to,
-                verification_status, reason, created_by, created_at, updated_at
-         FROM inventory_valuation_policies
-         WHERE business_id = ?
-         ORDER BY effective_from DESC
-         LIMIT 50`
-      )
-      .bind(opts.businessId)
-      .all<InventoryValuationPolicyRecord>(),
-    db
-      .prepare(
-        `SELECT id, business_id, sku_id, standard_cost_minor, effective_from, effective_to,
-                verification_status, reason, created_by, created_at
-         FROM inventory_standard_costs
-         WHERE business_id = ? AND sku_id = ?
-         ORDER BY effective_from DESC
-         LIMIT 20`
-      )
-      .bind(opts.businessId, opts.skuId)
-      .all<StandardCostRuleRecord>(),
-    db
-      .prepare(
-        `SELECT id, business_id, branch_id, warehouse_id, sku_id, category, layer_type,
-                lot_or_serial, batch_no, expiry_date, source_type, source_id, receipt_date,
-                seq, unit_cost_minor, landed_addon_minor, original_qty, remaining_qty,
-                remaining_value_minor, status, created_at, updated_at
-         FROM inventory_cost_layers
-         WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? AND status != 'EXHAUSTED'
-         ORDER BY receipt_date ASC, seq ASC
-         LIMIT 250`
-      )
-      .bind(opts.businessId, opts.skuId, opts.branchId, opts.warehouseId)
-      .all<InventoryCostLayer>(),
-    db
-      .prepare(
-        `SELECT COALESCE(MAX(seq), 0) AS max_seq
-         FROM inventory_cost_layers
-         WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ?`
-      )
-      .bind(opts.businessId, opts.skuId, opts.branchId, opts.warehouseId)
-      .first<{ max_seq: number }>()
-      .catch(() => ({ max_seq: 0 })),
-  ]);
-
-  if (!skuRow) {
-    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
-  }
-
-  const category = cleanText(skuRow.category, 64) || 'General';
-  const policyResolv = resolveEffectiveValuationPolicy(policyRes.results || [], {
-    business_id: opts.businessId,
-    category,
-    as_of_date: opts.asOfDate,
+  const loaded = await loadWarehouseSkuStates(db, {
+    businessId: opts.businessId,
+    branchId: opts.branchId,
+    warehouseId: opts.warehouseId,
+    skuIds: [opts.skuId],
+    asOfDate: opts.asOfDate,
   });
-  const stdRule = resolveEffectiveStandardCost(stdRes.results || [], {
-    business_id: opts.businessId,
-    sku_id: opts.skuId,
-    as_of_date: opts.asOfDate,
-  });
-
-  const base = createEmptySkuValuationState({
-    business_id: opts.businessId,
-    branch_id: opts.branchId,
-    warehouse_id: opts.warehouseId,
-    sku_id: opts.skuId,
-    category,
-    method: policyResolv.method,
-    standard_cost_minor: stdRule ? Number(stdRule.standard_cost_minor) : null,
-  });
-
-  const activeLayers = (layersRes.results || []).map((l) => ({
-    ...l,
-    seq: Number(l.seq || 1),
-    unit_cost_minor: Number(l.unit_cost_minor || 0),
-    landed_addon_minor: Number(l.landed_addon_minor || 0),
-    original_qty: Number(l.original_qty || 0),
-    remaining_qty: Number(l.remaining_qty || 0),
-    remaining_value_minor: Number(l.remaining_value_minor || 0),
-  }));
-  base.next_seq = Number(maxSeqRow?.max_seq || 0) + 1;
-
-  if (activeLayers.length > 0) {
-    base.layers = activeLayers.map((l) => ({ ...l }));
-    base.qty_on_hand = activeLayers.reduce((s, l) => s + l.remaining_qty, 0);
-    base.total_value_minor = activeLayers.reduce((s, l) => s + l.remaining_value_minor, 0);
-    base.avg_unit_cost_minor =
-      base.method === 'STANDARD_COST' && base.standard_cost_minor !== null
-        ? base.standard_cost_minor
-        : base.qty_on_hand > 0
-          ? Math.round(base.total_value_minor / base.qty_on_hand)
-          : 0;
-  } else if (stockRow && Number(stockRow.qty || 0) > 0) {
-    const qty = Number(stockRow.qty);
-    const unitCost =
-      base.method === 'STANDARD_COST' && base.standard_cost_minor !== null
-        ? base.standard_cost_minor
-        : Math.max(0, Number(skuRow?.cost_price_minor || 0));
-    base.qty_on_hand = qty;
-    base.avg_unit_cost_minor = unitCost;
-    base.total_value_minor = Math.round(qty * unitCost);
-  }
-
-  return { state: base, prevLayers: activeLayers };
+  const state = loaded.get(opts.skuId);
+  if (!state) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+  return state;
 }
 
 function buildStatePersistStatements(
@@ -1752,26 +1670,32 @@ export const warehouseModule: WorkerModule = {
           qty_short: number;
         }> = [];
 
-        for (const raw of reqItems) {
+        const resolvedReceiveItems = reqItems.map((raw) => {
           const line =
             (typeof raw.line_id === 'string' && lineById.get(raw.line_id)) ||
             (typeof raw.sku_id === 'string' && lineBySku.get(raw.sku_id));
           if (!line) {
             throw new GuardError(404, 'TRANSFER_LINE_NOT_FOUND', 'Transfer line not found.');
           }
-          const loaded = await loadWarehouseSkuState(env.DB, {
-            businessId,
-            branchId: order.to_branch_id,
-            warehouseId: order.to_warehouse_id,
-            skuId: line.sku_id,
-            asOfDate: receiveDate,
-          });
-          resolvedReceiveInputs.push({
+          return {
             line,
-            loaded,
             qty_received: Number(raw.qty_received ?? 0),
             qty_short: Number(raw.qty_short ?? 0),
-          });
+          };
+        });
+        const loadedBySku = await loadWarehouseSkuStates(env.DB, {
+          businessId,
+          branchId: order.to_branch_id,
+          warehouseId: order.to_warehouse_id,
+          skuIds: resolvedReceiveItems.map((item) => item.line.sku_id),
+          asOfDate: receiveDate,
+        });
+        for (const item of resolvedReceiveItems) {
+          const loaded = loadedBySku.get(item.line.sku_id);
+          if (!loaded) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+          }
+          resolvedReceiveInputs.push({ ...item, loaded });
         }
 
         const plan = buildTransferReceivePlan({
@@ -1805,14 +1729,28 @@ export const warehouseModule: WorkerModule = {
           );
         }
 
+        const lastStateIndexBySku = new Map<string, number>();
+        for (let i = 0; i < plan.line_updates.length; i += 1) {
+          const lu = plan.line_updates[i];
+          if (lu.qty_received_delta > 0) lastStateIndexBySku.set(lu.sku_id, i);
+        }
+        for (const [skuId, index] of lastStateIndexBySku) {
+          const loaded = loadedBySku.get(skuId);
+          if (loaded) {
+            stmts.push(
+              ...buildStatePersistStatements(
+                env.DB,
+                loaded.prevLayers,
+                plan.line_updates[index].next_dest_state,
+                nowIso
+              )
+            );
+          }
+        }
+
         for (let i = 0; i < plan.line_updates.length; i += 1) {
           const lu = plan.line_updates[i];
           const prev = resolvedReceiveInputs[i].loaded;
-          if (lu.qty_received_delta > 0) {
-            stmts.push(
-              ...buildStatePersistStatements(env.DB, prev.prevLayers, lu.next_dest_state, nowIso)
-            );
-          }
           stmts.push(
             env.DB.prepare(
               `UPDATE stock_transfer_lines

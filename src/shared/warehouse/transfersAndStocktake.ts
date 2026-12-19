@@ -745,6 +745,7 @@ export function buildTransferReceivePlan(opts: {
 
   const sourceJLines: PostingLineInput[] = [];
   const destJLines: PostingLineInput[] = [];
+  const nextDestStateBySku = new Map<string, SkuValuationState>();
 
   for (const item of opts.receive_items) {
     const qtyRecv = asNonNegativeQty(item.qty_received, 'qty_received');
@@ -789,11 +790,11 @@ export function buildTransferReceivePlan(opts: {
 
     const unitCostForDest = qtyRecv > 0 ? Math.round(recvValMinor / qtyRecv) : Number(item.line.unit_cost_minor);
 
-    let nextDestState = item.dest_state;
+    let nextDestState = nextDestStateBySku.get(item.line.sku_id) || item.dest_state;
     if (qtyRecv > 0) {
       if (scope === 'INTRA_BRANCH') {
         const gitRecv = buildGoodsInTransitReceiveJournalInput({
-          state: item.dest_state,
+          state: nextDestState,
           git_id: `${opts.transfer.id}:${item.line.id}`,
           shipment_ref: opts.transfer.transfer_no,
           receive_date: receiveDate,
@@ -812,7 +813,7 @@ export function buildTransferReceivePlan(opts: {
         nextDestState = gitRecv.next_state;
       } else {
         const rec = applyReceiptToValuationState(
-          item.dest_state,
+          nextDestState,
           {
             receipt_id: `${opts.transfer.id}:recv:${item.line.id}`,
             receipt_date: receiveDate,
@@ -834,6 +835,8 @@ export function buildTransferReceivePlan(opts: {
         nextDestState = rec.next_state;
       }
     }
+
+    nextDestStateBySku.set(item.line.sku_id, nextDestState);
 
     const newRecv = roundQty(Number(item.line.qty_received || 0) + qtyRecv);
     const newShort = roundQty(Number(item.line.qty_short || 0) + qtyShort);
