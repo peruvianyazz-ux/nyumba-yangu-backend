@@ -273,36 +273,17 @@ export function buildPostingD1Statements(
   return stmts;
 }
 
-export async function assertAccountingPeriodOpen(
-  db: Env['DB'],
-  businessId: string,
-  periodYm: string,
+function assertAccountingPeriodRowOpen(
+  row: Pick<AccountingPeriodRecord, 'period_ym' | 'status'> | null,
+  cleanPeriod: string,
   opts?: { allowAdjustingInSoftLock?: boolean; entryKind?: JournalEntryKind }
-): Promise<void> {
-  const cleanPeriod = String(periodYm || '').trim();
-  if (!/^\d{4}-\d{2}$/.test(cleanPeriod)) {
-    throw new GuardError(400, 'INVALID_PERIOD', `Invalid accounting period '${periodYm}'.`);
-  }
-  let row: AccountingPeriodRecord | null = null;
-  try {
-    row = await db
-      .prepare(
-        `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
-         FROM accounting_periods
-         WHERE business_id = ? AND period_ym = ?
-         LIMIT 1`
-      )
-      .bind(businessId, cleanPeriod)
-      .first<AccountingPeriodRecord>();
-  } catch {
-    return;
-  }
+): void {
   if (!row || row.period_ym !== cleanPeriod) return;
   if (row.status === 'LOCKED') {
     throw new GuardError(
       423,
       'PERIOD_LOCKED',
-      `Accounting period ${cleanPeriod} is LOCKED and rejects new postings.`
+      \`Accounting period \${cleanPeriod} is LOCKED and rejects new postings.\`
     );
   }
   if (
@@ -315,9 +296,85 @@ export async function assertAccountingPeriodOpen(
     throw new GuardError(
       423,
       'PERIOD_LOCKED',
-      `Accounting period ${cleanPeriod} is SOFT_LOCKED; only authorized adjusting or reversal entries may post.`
+      \`Accounting period \${cleanPeriod} is SOFT_LOCKED; only authorized adjusting or reversal entries may post.\`
     );
   }
+}
+
+export async function assertAccountingPeriodOpen(
+  db: Env['DB'],
+  businessId: string,
+  periodYm: string,
+  opts?: { allowAdjustingInSoftLock?: boolean; entryKind?: JournalEntryKind }
+): Promise<void> {
+  const cleanPeriod = String(periodYm || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(cleanPeriod)) {
+    throw new GuardError(400, 'INVALID_PERIOD', \`Invalid accounting period '\${periodYm}'.\`);
+  }
+  let row: AccountingPeriodRecord | null = null;
+  try {
+    row = await db
+      .prepare(
+        \`SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+         FROM accounting_periods
+         WHERE business_id = ? AND period_ym = ?
+         LIMIT 1\`
+      )
+      .bind(businessId, cleanPeriod)
+      .first<AccountingPeriodRecord>();
+  } catch {
+    return;
+  }
+  assertAccountingPeriodRowOpen(row, cleanPeriod, opts);
+}
+
+export async function createAccountingPeriodGuard(
+  db: Env['DB'],
+  businessId: string,
+  periodYms: string[],
+  opts?: { allowAdjustingInSoftLock?: boolean; entryKind?: JournalEntryKind }
+): Promise<{ assertOpen(periodYm: string): Promise<void> }> {
+  const uniquePeriods = [...new Set(
+    periodYms
+      .map((period) => String(period || '').trim())
+      .filter((period) => /^\d{4}-\d{2}$/.test(period))
+  )];
+  const statusByPeriod = new Map<string, Pick<AccountingPeriodRecord, 'period_ym' | 'status'>>();
+  const fallbackPeriods = new Set<string>();
+
+  for (let offset = 0; offset < uniquePeriods.length; offset += 80) {
+    const chunk = uniquePeriods.slice(offset, offset + 80);
+    try {
+      const placeholders = chunk.map(() => '?').join(', ');
+      const result = await db
+        .prepare(
+          \`SELECT period_ym, status FROM accounting_periods
+           WHERE business_id = ? AND period_ym IN (\${placeholders})\`
+        )
+        .bind(businessId, ...chunk)
+        .all<Pick<AccountingPeriodRecord, 'period_ym' | 'status'>>();
+      for (const row of result.results || []) {
+        statusByPeriod.set(row.period_ym, row);
+      }
+    } catch {
+      // Preserve the existing fail-open single-period check for this chunk only.
+      for (const period of chunk) fallbackPeriods.add(period);
+    }
+  }
+
+  return {
+    async assertOpen(periodYm: string): Promise<void> {
+      const cleanPeriod = String(periodYm || '').trim();
+      if (!/^\d{4}-\d{2}$/.test(cleanPeriod)) {
+        throw new GuardError(400, 'INVALID_PERIOD', \`Invalid accounting period '\${periodYm}'.\`);
+      }
+      if (fallbackPeriods.has(cleanPeriod) || !uniquePeriods.includes(cleanPeriod)) {
+        await assertAccountingPeriodOpen(db, businessId, cleanPeriod, opts);
+        return;
+      }
+      assertAccountingPeriodRowOpen(statusByPeriod.get(cleanPeriod) || null, cleanPeriod, opts);
+    },
+  };
 }
 
 export async function findExistingJournalId(
