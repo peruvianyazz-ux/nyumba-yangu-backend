@@ -57,6 +57,7 @@ import {
   cleanText,
   effectiveActorUid,
   issueSkuStockForOperation,
+  issueSkuStockForOperations,
   nextId,
   readJsonBody,
   requireIdempotencyKey,
@@ -1427,10 +1428,102 @@ export const equipmentRentalModule: WorkerModule = {
       const createdConsumables: RentalContractConsumableRecord[] = [];
       let consumablesTotalMinor = 0;
 
-      for (let i = 0; i < rawConsumables.length; i += 1) {
-        const line = rawConsumables[i];
-        const skuId = cleanText(line.sku_id, 64);
-        const qty = Math.max(0.01, Number(line.qty ?? 1));
+      const consumablePlans = rawConsumables.map((line, index) => ({
+        line,
+        index,
+        skuId: cleanText(line.sku_id, 64),
+        qty: Math.max(0.01, Number(line.qty ?? 1)),
+      }));
+      const consumableSkuIds = [...new Set(
+        consumablePlans.map((plan) => plan.skuId).filter((skuId): skuId is string => Boolean(skuId))
+      )];
+      const skuById = new Map<string, {
+        id: string;
+        name: string;
+        unit: string;
+        sell_price_minor: number;
+        cost_price_minor: number;
+        tax_ty_cd: string | null;
+      }>();
+      for (let offset = 0; offset < consumableSkuIds.length; offset += 80) {
+        const skuChunk = consumableSkuIds.slice(offset, offset + 80);
+        const skuRes = await env.DB
+          .prepare(
+            `SELECT id, name, unit, sell_price_minor, cost_price_minor, tax_ty_cd
+             FROM vendor_skus
+             WHERE business_id = ? AND deleted_at IS NULL
+               AND id IN (${skuChunk.map(() => '?').join(', ')})`
+          )
+          .bind(businessId, ...skuChunk)
+          .all<{
+            id: string;
+            name: string;
+            unit: string;
+            sell_price_minor: number;
+            cost_price_minor: number;
+            tax_ty_cd: string | null;
+          }>()
+          .catch(() => ({ results: [] as Array<{
+            id: string;
+            name: string;
+            unit: string;
+            sell_price_minor: number;
+            cost_price_minor: number;
+            tax_ty_cd: string | null;
+          }> }));
+        for (const row of skuRes.results || []) skuById.set(row.id, row);
+      }
+
+      const stockBySku = new Map<string, number>();
+      for (let offset = 0; offset < consumableSkuIds.length; offset += 80) {
+        const skuChunk = consumableSkuIds.slice(offset, offset + 80);
+        const stockRes = await env.DB
+          .prepare(
+            `SELECT sku_id, qty FROM vendor_stock_levels
+             WHERE business_id = ? AND branch_id = ? AND warehouse_id = 'default'
+               AND deleted_at IS NULL
+               AND sku_id IN (${skuChunk.map(() => '?').join(', ')})`
+          )
+          .bind(businessId, branchId, ...skuChunk)
+          .all<{ sku_id: string; qty: number }>()
+          .catch(() => ({ results: [] as Array<{ sku_id: string; qty: number }> }));
+        for (const row of stockRes.results || []) stockBySku.set(row.sku_id, Number(row.qty || 0));
+      }
+
+      const issueCandidates = consumablePlans.filter(
+        (plan) =>
+          plan.skuId &&
+          stockBySku.has(plan.skuId) &&
+          Number(stockBySku.get(plan.skuId) || 0) >= plan.qty
+      );
+      const issueResultsByPlanIndex = new Map<number, {
+        sku_id: string;
+        total_cost_minor: number;
+        unit_cost_minor: number;
+        qty_remaining: number;
+      }>();
+      if (issueCandidates.length > 0) {
+        const issueBatch = await issueSkuStockForOperations(env.DB, {
+          businessId,
+          branchId,
+          warehouseId: 'default',
+          issueDate: today,
+          actorUid,
+          nowIso,
+          operations: issueCandidates.map((plan) => ({
+            skuId: plan.skuId!,
+            qty: plan.qty,
+            issueId: `${contractId}_c${plan.index}`,
+          })),
+        });
+        statements.push(...issueBatch.persist_statements);
+        issueCandidates.forEach((plan, index) => {
+          issueResultsByPlanIndex.set(plan.index, issueBatch.results[index]);
+        });
+      }
+
+      for (const plan of consumablePlans) {
+        const { line, index, skuId, qty } = plan;
         let itemName = cleanText(line.item_name, 140) || 'Consumable';
         let unit = cleanText(line.unit, 24) || 'unit(s)';
         let unitPriceMinor = Math.max(0, Math.trunc(Number(line.unit_price_minor ?? 0)));
@@ -1438,58 +1531,18 @@ export const equipmentRentalModule: WorkerModule = {
         let lineTaxTy = cleanText(line.tax_ty_cd, 8)?.toUpperCase() || taxTyCd;
 
         if (skuId) {
-          const skuRow = await env.DB
-            .prepare(
-              `SELECT id, name, unit, sell_price_minor, cost_price_minor, tax_ty_cd
-               FROM vendor_skus
-               WHERE business_id = ? AND id = ? AND deleted_at IS NULL
-               LIMIT 1`
-            )
-            .bind(businessId, skuId)
-            .first<{
-              id: string;
-              name: string;
-              unit: string;
-              sell_price_minor: number;
-              cost_price_minor: number;
-              tax_ty_cd: string | null;
-            }>()
-            .catch(() => null);
+          const skuRow = skuById.get(skuId);
           if (!skuRow) {
             throw new GuardError(404, 'SKU_NOT_FOUND', 'Selected consumable SKU was not found in this business.');
           }
-          if (skuRow) {
-            if (!line.item_name) itemName = skuRow.name;
-            if (!line.unit) unit = skuRow.unit;
-            if (line.unit_price_minor === undefined) unitPriceMinor = Number(skuRow.sell_price_minor || 0);
-            if (line.unit_cost_minor === undefined) unitCostMinor = Number(skuRow.cost_price_minor || 0);
-            if (!line.tax_ty_cd && skuRow.tax_ty_cd) lineTaxTy = skuRow.tax_ty_cd;
-          }
+          if (!line.item_name) itemName = skuRow.name;
+          if (!line.unit) unit = skuRow.unit;
+          if (line.unit_price_minor === undefined) unitPriceMinor = Number(skuRow.sell_price_minor || 0);
+          if (line.unit_cost_minor === undefined) unitCostMinor = Number(skuRow.cost_price_minor || 0);
+          if (!line.tax_ty_cd && skuRow.tax_ty_cd) lineTaxTy = skuRow.tax_ty_cd;
 
-          const stockRow = await env.DB
-            .prepare(
-              `SELECT qty FROM vendor_stock_levels
-               WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = 'default' AND deleted_at IS NULL
-               LIMIT 1`
-            )
-            .bind(businessId, skuId, branchId)
-            .first<{ qty: number }>()
-            .catch(() => null);
-          if (stockRow && Number(stockRow.qty || 0) >= qty) {
-            const issued = await issueSkuStockForOperation(env.DB, {
-              businessId,
-              branchId,
-              warehouseId: 'default',
-              skuId,
-              qty,
-              issueDate: today,
-              issueId: `${contractId}_c${i}`,
-              actorUid,
-              nowIso,
-            });
-            unitCostMinor = issued.unit_cost_minor;
-            statements.push(...issued.persist_statements);
-          }
+          const issued = issueResultsByPlanIndex.get(index);
+          if (issued) unitCostMinor = issued.unit_cost_minor;
         }
 
         let calc;
@@ -1526,7 +1579,7 @@ export const equipmentRentalModule: WorkerModule = {
           cogs_minor: calc.cogs_minor,
           settled: 0,
           journal_id: null,
-          idempotency_key: `${idempotencyKey}:c${i}`,
+          idempotency_key: `${idempotencyKey}:c${index}`,
           created_by: actorUid,
           created_at: nowIso,
         };
