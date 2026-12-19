@@ -67,6 +67,7 @@ import {
 } from '../_shared/guards.ts';
 import {
   buildIdempotencyStatement,
+  buildJournalStatementsForBusiness,
   buildJournalStatementsForBusinessBatch,
   checkIdempotencyReplay,
   cleanText,
