@@ -299,3 +299,28 @@ test('04B-12 fleet offline ticket sync prefetches existing UUIDs in one tenant-s
     'the per-ticket existence SELECT must not return'
   );
 });
+
+
+test('04B-12 fleet offline ticket sync prefetches seat occupancy in bounded tenant-scoped batches', () => {
+  const source = readFileSync('worker/modules/fleet/routes.ts', 'utf8');
+  const marker = "router.post('/api/v2/fleet/tickets/sync-batch'";
+  const start = source.indexOf(marker);
+  assert.notEqual(start, -1);
+  const next = source.indexOf('\n    router.', start + marker.length);
+  const handler = source.slice(start, next < 0 ? source.length : next);
+  const helperStart = source.indexOf('async function issueTicketStatements');
+  const helperEnd = source.indexOf('\n    // ', helperStart);
+  const helper = source.slice(helperStart, helperEnd < 0 ? source.length : helperEnd);
+
+  assert.ok(handler.includes('const seatPairs ='));
+  assert.ok(handler.includes('for (let i = 0; i < seatPairs.length; i += 40)'));
+  assert.ok(handler.includes('WHERE business_id = ? AND branch_id = ? AND boarding_status != \'VOID\''));
+  assert.ok(handler.includes('existingSeatsByTripSeat,'));
+  assert.ok(handler.indexOf('const existingSeatsByTripSeat =') < handler.indexOf('for (const normalized of normalizedItems)'));
+  assert.ok(helper.includes('existingSeatsByTripSeat?: Map<string, { id: string; ticket_uuid: string }>'));
+  assert.ok(helper.includes('opts.existingSeatsByTripSeat.get(JSON.stringify([opts.trip.id, seatNo]))'));
+  assert.ok(
+    helper.includes('SELECT id, ticket_uuid FROM fleet_tickets WHERE business_id = ? AND branch_id = ? AND trip_id = ? AND seat_no = ?'),
+    'single-ticket issuance retains its direct seat check when no batch prefetch is supplied'
+  );
+});
