@@ -57,9 +57,12 @@ jobs:
         run: |
           if ! npx --no-install wrangler d1 migrations apply maze-db --local --persist-to /tmp/maze-d1-parity > /tmp/maze-d1-apply.log 2>&1; then
             tail -n 100 /tmp/maze-d1-apply.log
+          fi
+          if ! npx --no-install wrangler d1 execute maze-db --local --persist-to /tmp/maze-d1-parity --file scripts/d1-query-plan-guards.sql --json > /tmp/maze-d1-query-plans.json 2>&1; then
+            cat /tmp/maze-d1-query-plans.json
             exit 1
           fi
-          if ! npx --no-install wrangler d1 migrations list maze-db --local --persist-to /tmp/maze-d1-parity > /tmp/maze-d1-list.log 2>&1; then
+          bun scripts/verify-d1-query-plans.ts /tmp/maze-d1-query-plans.json          if ! npx --no-install wrangler d1 migrations list maze-db --local --persist-to /tmp/maze-d1-parity > /tmp/maze-d1-list.log 2>&1; then
             cat /tmp/maze-d1-list.log
             exit 1
           fi
