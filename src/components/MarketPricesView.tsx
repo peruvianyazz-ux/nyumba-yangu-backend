@@ -2686,20 +2686,6 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       </option>
                     ))}
                   </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCrowdOnly((v) => !v);
-                      setPage(1);
-                    }}
-                    className={`px-3.5 py-2 rounded-[6px] border text-xs font-semibold transition-colors whitespace-nowrap font-mono tabular-nums ${
-                      crowdOnly
-                        ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
-                        : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[#F6F6F4]'
-                    }`}
-                  >
-                    {crowdOnly ? `Showing Crowd Posts (${filteredPrices.length})` : `Crowd Verified (${filteredPrices.length})`}
-                  </button>
                 </div>
               </div>
 
@@ -2997,7 +2983,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               )}
 
               {/* Crowd-Shared Price Listings */}
-              {filteredPrices.length > 0 && (
+              {crowdOnly && filteredPrices.length > 0 && (
                 <div className="mt-5 space-y-2">
                   <div className="flex items-center justify-between px-1">
                     <h3 className="text-sm font-semibold text-[var(--maze-text)] tabular-nums">
