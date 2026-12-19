@@ -1564,7 +1564,7 @@ export async function reversePartnerConversionRecord(opts: {
   reason: string;
   actorUid: string;
   idempotencyKey: string;
-}): Promise<{ conversion: PartnerConversionRecord; reversal_journal_id: string | null }> {
+}): Promise<{ conversion: PartnerConversionRecord; reversal_journal_id: string | null; alreadyReversed?: boolean }> {
   const { env, businessId, branchId } = opts;
   const nowIso = new Date().toISOString();
   const entryDate = nowIso.slice(0, 10);
@@ -1586,7 +1586,7 @@ export async function reversePartnerConversionRecord(opts: {
     throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
   }
   if (existing.status === 'REVERSED') {
-    return { conversion: existing, reversal_journal_id: existing.reversal_journal_id };
+    return { conversion: existing, reversal_journal_id: existing.reversal_journal_id, alreadyReversed: true };
   }
 
   const partner = opts.partner || await getPartnerByIdScoped(env.DB, businessId, existing.partner_id);
@@ -1718,7 +1718,7 @@ export async function importPartnerReportRows(opts: {
           actorUid: opts.actorUid,
           idempotencyKey: `${opts.idempotencyKey}_rev_${i}`,
         });
-        if (reversed.conversion.status === 'REVERSED') reversedCount += 1;
+        if (reversed.conversion.status === 'REVERSED' && !reversed.alreadyReversed) reversedCount += 1;
       } catch (err) {
         if (err instanceof GuardError && err.status === 404 && err.code === 'CONVERSION_NOT_FOUND') continue;
         throw err;
