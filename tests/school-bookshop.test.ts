@@ -11,6 +11,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -37,7 +38,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
   });
 
   return {
+    queryLog,
     prepare(sql: string) {
+      queryLog.push(sql);
       return wrapStmt(sql, []);
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
@@ -94,7 +97,7 @@ function createMigratedTestEnv() {
     VAULT_R2: mockR2,
     R2_SIGNING_SECRET: 'test-pharmacy-signing-secret',
   } as unknown as Parameters<typeof workerApp.fetch>[1];
-  return { sqlite, db, env, r2Objects };
+  return { sqlite, db, env, r2Objects, queryLog: db.queryLog };
 }
 
 function seedBookshopTenant(
@@ -283,6 +286,43 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
       title: 'Branch B CBC List', class_or_course_name: 'Grade 4', items: [],
     }, { idemKey: 'course-branch-b' });
     assert.equal(courseB.status, 201);
+
+    const beforeCourseItemValidation = queryLog.length;
+    const batchCourse = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/courses', {
+      branch_id: 'main',
+      id: 'course_main_batch_validation',
+      catalogue_code: 'CBC-MAIN-BATCH',
+      title: 'Main Branch Batch List',
+      class_or_course_name: 'Grade 5',
+      items: [
+        { item_kind: 'STATIONERY', item_label: 'Exercise book', stationery_item_id: mainItemId },
+        { item_kind: 'STATIONERY', item_label: 'Drawing book', stationery_item_id: 'main_item_two' },
+        { item_kind: 'ISBN_BOOK', item_label: 'Reference book', isbn_entry_id: 'isbn_shared_school' },
+        { item_kind: 'STATIONERY', item_label: 'Exercise book duplicate', stationery_item_id: mainItemId },
+      ],
+    }, { idemKey: 'course-main-batch-validation' });
+    assert.equal(batchCourse.status, 201);
+    const courseItemQueries = queryLog.slice(beforeCourseItemValidation);
+    assert.equal(
+      courseItemQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length,
+      1,
+      'Stationery ownership for all course items should use one bounded branch-scoped lookup.'
+    );
+    assert.equal(
+      courseItemQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \?\s+AND id IN/i.test(sql)).length,
+      1,
+      'ISBN ownership for all course items should use one bounded business-scoped lookup.'
+    );
+    assert.equal(
+      courseItemQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length,
+      0,
+      'The normal course path must not issue one stationery lookup per item.'
+    );
+    assert.equal(
+      courseItemQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length,
+      0,
+      'The normal course path must not issue one ISBN lookup per item.'
+    );
 
     const foreignCourseItem = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/courses', {
       branch_id: 'main', id: 'course_main_bad', catalogue_code: 'CBC-MAIN-BAD',
