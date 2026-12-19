@@ -8,6 +8,10 @@ export function verifyLocalD1MigrationLedger(output: string, expected: string[])
   const clean = output
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r/g, '\n');
+  // Wrangler's list command reports the fully-applied state with this
+  // concise message instead of printing a per-file status table.
+  if (/No migrations to apply!?/i.test(clean)) return expected.length;
+
   const statusByName = new Map<string, 'applied' | 'pending'>();
   for (const line of clean.split(/\n/)) {
     const match = line.match(/\b(\d{4}_[A-Za-z0-9_.-]+\.sql)\b/);
