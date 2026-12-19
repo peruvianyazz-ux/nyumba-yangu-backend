@@ -265,6 +265,28 @@ async function loadWarehouseSkuStates(
   );
 }
 
+async function loadWarehouseSkuState(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    skuId: string;
+    asOfDate: string;
+  }
+): Promise<LoadedWarehouseValuation> {
+  const loaded = await loadWarehouseSkuStates(db, {
+    businessId: opts.businessId,
+    branchId: opts.branchId,
+    warehouseId: opts.warehouseId,
+    skuIds: [opts.skuId],
+    asOfDate: opts.asOfDate,
+  });
+  const state = loaded.get(opts.skuId);
+  if (!state) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+  return state;
+}
+
 function buildStatePersistStatements(
   db: Env['DB'],
   prevLayers: readonly InventoryCostLayer[],
