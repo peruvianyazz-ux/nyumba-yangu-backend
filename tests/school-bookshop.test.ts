@@ -422,7 +422,6 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
       .get('biz_school_authz', orderBId) as { status: string }).status, 'QUOTATION');
     assert.equal((sqlite.prepare('SELECT qty_sold FROM bookshop_consignment_batches WHERE business_id = ? AND id = ?')
       .get('biz_school_authz', batchBId) as { qty_sold: number }).qty_sold, 0);
-  } finally {
     const mainConsignmentBatch = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/consignment/batches', {
       branch_id: 'main',
       isbn_entry_id: 'isbn_shared_school',
@@ -476,6 +475,7 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length, 0);
 
+  } finally {
     sqlite.close();
   }
 });
