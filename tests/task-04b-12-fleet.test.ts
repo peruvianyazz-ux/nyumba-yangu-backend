@@ -330,3 +330,27 @@ test('04B-12 fleet offline ticket sync prefetches seat occupancy in bounded tena
     'single-ticket issuance retains its direct seat check when no batch prefetch is supplied'
   );
 });
+
+
+test('fleet offline sync prefetches trip metadata set-wise with per-resource fallback', () => {
+  const source = readFileSync('worker/modules/fleet/routes.ts', 'utf8');
+  const marker = "router.post('/api/v2/fleet/tickets/sync-batch'";
+  const start = source.indexOf(marker);
+  assert.ok(start >= 0);
+  const next = source.indexOf('\n    router.', start + marker.length);
+  const handler = source.slice(start, next < 0 ? source.length : next);
+  const prefetchEnd = handler.indexOf('const claimedSeatsInBatch');
+  const prefetch = handler.slice(0, prefetchEnd);
+  assert.ok(prefetch.includes('const tripIds = [...new Set(normalizedItems.map'));
+  assert.ok(prefetch.includes('id IN ('));
+  assert.ok(prefetch.includes('SELECT * FROM fleet_vehicles'));
+  assert.ok(prefetch.includes('SELECT * FROM fleet_routes'));
+  assert.ok(prefetch.includes('SELECT * FROM fleet_route_stops'));
+  assert.ok(prefetch.includes('SELECT * FROM fleet_drivers'));
+  assert.ok(handler.includes('tripMetadataPrefetchSucceeded'));
+  assert.ok(handler.includes('SELECT * FROM fleet_trips WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'));
+  assert.ok(handler.includes('SELECT * FROM fleet_vehicles WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'));
+  assert.ok(handler.includes('SELECT * FROM fleet_routes WHERE business_id = ? AND id = ? AND (branch_id = ? OR branch_id = \'*\') LIMIT 1'));
+  assert.ok(handler.includes('SELECT * FROM fleet_route_stops WHERE business_id = ? AND route_id = ? ORDER BY stop_order ASC LIMIT 50'));
+  assert.ok(handler.includes('SELECT * FROM fleet_drivers WHERE business_id = ? AND id = ? AND branch_id = ? LIMIT 1'));
+});
