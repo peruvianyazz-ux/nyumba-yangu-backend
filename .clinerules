@@ -1,0 +1,15 @@
+# Repository Rules
+
+## 1. Git & PR Workflow
+- Never commit or push directly to `main`.
+- Before making any file changes, create and checkout a new descriptive branch (e.g., `feat/ui-navbar`).
+- When a task is complete, stage, commit, push the branch, and run `gh pr create --fill` to open a Pull Request on GitHub.
+
+## 2. UI Design Standards
+- Build clean, responsive, accessible UI components using the repository's existing styling system (Tailwind CSS v4, existing tokens, and components as specified in `DESIGN.md`).
+- Maintain consistent spacing, visual hierarchy, and mobile-first breakpoints.
+- Use the relevant skills from `.agents/skills/` (note: this repository stores skills under `.agents/skills/`, not `.agent/skills/`).
+- Follow `DESIGN.md` and `AGENTS.md` strictly; do not fall back to generic AI defaults (no purple/violet/indigo/fuchsia accents, no decorative gradients, no hero banners, no emojis as icons, no foreign component libraries or design systems).
+
+## 3. Verification
+- Always run the project's linter (`npm run lint`) and build (`npm run build`) commands before opening the Pull Request to ensure zero broken imports, type errors, or syntax errors.
