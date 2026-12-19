@@ -562,3 +562,70 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   assert.equal(taxExJournals[0].total_debit_minor, 16600);
   assert.equal(taxExJournals[0].total_credit_minor, 16600);
 });
+
+test('legacy fixed-asset depreciation shares journal idempotency and period reads across assets', async () => {
+  const { sqlite, db, env } = createMigratedWorkerEnv();
+  const token = 'legacy_depreciation_token';
+  try {
+    seedWorkerVendor(sqlite, {
+      uid: 'legacy_depreciation_biz',
+      username: 'legacy_depreciation_shop',
+      token,
+      businessType: 'Shopping',
+    });
+    const nowIso = new Date().toISOString();
+    for (const id of ['legacy_asset_a', 'legacy_asset_b', 'legacy_asset_c']) {
+      sqlite.prepare(
+        `INSERT INTO fixed_assets (
+           id, business_id, name, asset_category, purchase_date, cost_kes,
+           salvage_value_kes, useful_life_months, accumulated_dep_kes,
+           last_depreciated_ym, status, created_at, updated_at
+         ) VALUES (?, 'legacy_depreciation_biz', ?, 'Equipment', '2025-01-01',
+                   1200, 0, 12, 0, NULL, 'ACTIVE', ?, ?)`
+      ).run(id, id, nowIso, nowIso);
+    }
+
+    const before = db.getQueryLog().length;
+    const response = await workerApp.fetch(
+      new Request('https://example.workers.dev/api/business/erp/depreciate', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ period_ym: '2026-12' }),
+      }),
+      env
+    );
+    const payload = await response.json() as {
+      posted_count?: number;
+      total_depreciation_kes?: number;
+    };
+    assert.equal(response.status, 200);
+    assert.equal(payload.posted_count, 3);
+    assert.equal(payload.total_depreciation_kes, 300);
+
+    const queries = db.getQueryLog().slice(before);
+    assert.equal(
+      queries.filter((sql) => /FROM journal_entries/i.test(sql)).length,
+      1,
+      'Journal existence should be checked once for all depreciation entries.'
+    );
+    assert.equal(
+      queries.filter((sql) => /FROM accounting_periods/i.test(sql)).length,
+      1,
+      'The accounting period should be read once and reused across all assets.'
+    );
+    const updatedAssets = sqlite.prepare(
+      'SELECT id, accumulated_dep_kes, last_depreciated_ym FROM fixed_assets WHERE business_id = ? ORDER BY id'
+    ).all('legacy_depreciation_biz') as Array<{
+      id: string; accumulated_dep_kes: number; last_depreciated_ym: string;
+    }>;
+    assert.equal(updatedAssets.length, 3);
+    assert.ok(updatedAssets.every((asset) => asset.accumulated_dep_kes === 100));
+    assert.ok(updatedAssets.every((asset) => asset.last_depreciated_ym === '2026-12'));
+  } finally {
+    sqlite.close();
+  }
+});
+
