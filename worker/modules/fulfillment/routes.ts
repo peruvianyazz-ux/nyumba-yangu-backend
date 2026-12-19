@@ -96,6 +96,32 @@ async function loadPickListStockRows(
   return rowsBySku;
 }
 
+
+async function loadRowsForParentIds<T>(
+  db: Parameters<typeof loadOperationsRules>[0],
+  businessId: string,
+  table: 'pick_list_lines' | 'pack_list_lines' | 'delivery_note_lines' | 'dispatch_tracking_events',
+  parentColumn: 'pick_list_id' | 'pack_list_id' | 'delivery_note_id',
+  parentIds: string[],
+  orderBy: string,
+  perChunkLimit?: number
+): Promise<T[]> {
+  const uniqueIds = [...new Set(parentIds.filter(Boolean))];
+  const rows: T[] = [];
+  for (let offset = 0; offset < uniqueIds.length; offset += 80) {
+    const chunk = uniqueIds.slice(offset, offset + 80);
+    const limitSql = perChunkLimit ? ' LIMIT ?' : '';
+    const result = await db.prepare(
+      `SELECT * FROM ${table}
+       WHERE business_id = ? AND ${parentColumn} IN (${chunk.map(() => '?').join(', ')})
+       ORDER BY ${orderBy}${limitSql}`
+    ).bind(businessId, ...chunk, ...(perChunkLimit ? [perChunkLimit] : []))
+      .all<T>();
+    rows.push(...(result.results || []));
+  }
+  return rows;
+}
+
 export const fulfillmentModule: WorkerModule = {
   name: 'fulfillment',
   register(router) {
@@ -235,16 +261,12 @@ export const fulfillmentModule: WorkerModule = {
 
       const pickLists = res.results || [];
       if (pickLists.length > 0) {
-        const linesRes = await env.DB
-          .prepare(
-            `SELECT * FROM pick_list_lines
-             WHERE business_id = ?
-             ORDER BY line_no ASC LIMIT 400`
-          )
-          .bind(businessId)
-          .all<PickListLineRecord>();
+        const lines = await loadRowsForParentIds<PickListLineRecord>(
+          env.DB, businessId, 'pick_list_lines', 'pick_list_id',
+          pickLists.map((pick) => pick.id), 'pick_list_id ASC, line_no ASC'
+        );
         const byParent = new Map<string, PickListLineRecord[]>();
-        for (const ln of linesRes.results || []) {
+        for (const ln of lines) {
           const arr = byParent.get(ln.pick_list_id) || [];
           arr.push(ln);
           byParent.set(ln.pick_list_id, arr);
@@ -626,12 +648,12 @@ export const fulfillmentModule: WorkerModule = {
         .all<PackListRecord>();
       const packLists = res.results || [];
       if (packLists.length > 0) {
-        const linesRes = await env.DB
-          .prepare('SELECT * FROM pack_list_lines WHERE business_id = ? ORDER BY package_no ASC LIMIT 400')
-          .bind(businessId)
-          .all<PackListLineRecord>();
+        const lines = await loadRowsForParentIds<PackListLineRecord>(
+          env.DB, businessId, 'pack_list_lines', 'pack_list_id',
+          packLists.map((pack) => pack.id), 'pack_list_id ASC, package_no ASC'
+        );
         const map = new Map<string, PackListLineRecord[]>();
-        for (const ln of linesRes.results || []) {
+        for (const ln of lines) {
           const arr = map.get(ln.pack_list_id) || [];
           arr.push(ln);
           map.set(ln.pack_list_id, arr);
@@ -844,26 +866,24 @@ export const fulfillmentModule: WorkerModule = {
 
       const notes = res.results || [];
       if (notes.length > 0) {
-        const [linesRes, eventsRes] = await Promise.all([
-          env.DB
-            .prepare('SELECT * FROM delivery_note_lines WHERE business_id = ? LIMIT 400')
-            .bind(businessId)
-            .all<DeliveryNoteLineRecord>(),
-          env.DB
-            .prepare(
-              'SELECT * FROM dispatch_tracking_events WHERE business_id = ? ORDER BY recorded_at DESC LIMIT 400'
-            )
-            .bind(businessId)
-            .all<DispatchTrackingEventRecord>(),
+        const [deliveryLines, trackingEvents] = await Promise.all([
+          loadRowsForParentIds<DeliveryNoteLineRecord>(
+            env.DB, businessId, 'delivery_note_lines', 'delivery_note_id',
+            notes.map((note) => note.id), 'rowid ASC'
+          ),
+          loadRowsForParentIds<DispatchTrackingEventRecord>(
+            env.DB, businessId, 'dispatch_tracking_events', 'delivery_note_id',
+            notes.map((note) => note.id), 'recorded_at DESC', 400
+          ),
         ]);
         const lineMap = new Map<string, DeliveryNoteLineRecord[]>();
-        for (const ln of linesRes.results || []) {
+        for (const ln of deliveryLines) {
           const arr = lineMap.get(ln.delivery_note_id) || [];
           arr.push(ln);
           lineMap.set(ln.delivery_note_id, arr);
         }
         const evMap = new Map<string, DispatchTrackingEventRecord[]>();
-        for (const ev of eventsRes.results || []) {
+        for (const ev of trackingEvents) {
           const arr = evMap.get(ev.delivery_note_id) || [];
           arr.push(ev);
           evMap.set(ev.delivery_note_id, arr);
