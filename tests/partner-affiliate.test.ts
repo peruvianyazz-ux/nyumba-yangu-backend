@@ -770,7 +770,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   const cancelledConversions = sqlite
     .prepare(`SELECT external_order_id, status FROM partner_conversions WHERE partner_id = ? AND external_order_id IN (?, ?) ORDER BY external_order_id`)
     .all(partnerA.id, 'ORD-RPT-201', 'ORD-RPT-202') as Array<{ external_order_id: string; status: string }>;
-  assert.deepEqual(cancelledConversions, [
+  assert.deepEqual(cancelledConversions.map((row) => ({ ...row })), [
     { external_order_id: 'ORD-RPT-201', status: 'REVERSED' },
     { external_order_id: 'ORD-RPT-202', status: 'REVERSED' },
   ]);
