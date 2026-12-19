@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import type { Env } from '../worker/index.ts';
@@ -173,4 +174,15 @@ test('batch SKU issue loads valuation datasets once and applies repeated SKU iss
   } finally {
     sqlite.close();
   }
+});
+
+
+test('high-volume commerce and fulfillment stock issue paths use the shared batch operation', () => {
+  const commerce = readFileSync('worker/modules/commerce/routes.ts', 'utf8');
+  const fulfillment = readFileSync('worker/modules/fulfillment/routes.ts', 'utf8');
+
+  assert.ok(commerce.includes('const issueBatch = await issueSkuStockForOperations(env.DB'));
+  assert.ok(commerce.includes('operations: validatedLines.map'));
+  assert.ok(fulfillment.includes('const issueBatch = await issueSkuStockForOperations(env.DB'));
+  assert.ok(fulfillment.includes('operations: dnLines.map'));
 });
