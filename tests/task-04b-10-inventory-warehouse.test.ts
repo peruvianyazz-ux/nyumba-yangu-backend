@@ -659,3 +659,13 @@ test('04B-10 inventory and warehouse route handlers keep tenant, branch and pare
     ]);
   }
 });
+
+
+test('warehouse transfer receive batches distinct SKU valuation and persists each final SKU state once', () => {
+  const warehouse = readFileSync(new URL('../worker/modules/warehouse/routes.ts', import.meta.url), 'utf8');
+  const block = routeBlock(warehouse, 'POST', '/api/v2/warehouse/transfers/:id/receive');
+  assert.ok(block.includes('loadWarehouseSkuStates(env.DB'));
+  assert.ok(block.includes('skuIds: resolvedReceiveItems.map'));
+  assert.ok(block.includes('lastStateIndexBySku'));
+  assert.ok(!block.includes('loadWarehouseSkuState(env.DB'));
+});

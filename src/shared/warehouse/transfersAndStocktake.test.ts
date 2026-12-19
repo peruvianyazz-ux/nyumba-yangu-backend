@@ -456,3 +456,78 @@ test('stocktake variance rejects unapproved or self-approved posting and posts b
     12000
   );
 });
+
+
+test('transfer receive applies repeated SKU lines sequentially to one destination valuation state', () => {
+  const transfer: StockTransferOrderRecord = {
+    id: 'trf_repeat_sku',
+    business_id: BIZ_ID,
+    transfer_no: 'TRF-REPEAT',
+    transfer_scope: 'INTRA_BRANCH',
+    from_branch_id: 'main',
+    from_warehouse_id: 'wh_source',
+    to_branch_id: 'main',
+    to_warehouse_id: 'wh_destination',
+    status: 'IN_TRANSIT',
+    transfer_date: '2026-04-02',
+    total_requested_qty: 10,
+    total_dispatched_qty: 10,
+    total_received_qty: 0,
+    total_short_qty: 0,
+    total_cost_minor: 15000,
+    received_cost_minor: 0,
+    shortage_loss_minor: 0,
+    idempotency_key: 'idem_repeat_sku',
+    created_at: NOW,
+    updated_at: NOW,
+  };
+  const lineA: StockTransferLineRecord = {
+    id: 'trfl_repeat_a',
+    transfer_id: transfer.id,
+    business_id: BIZ_ID,
+    sku_id: 'sku_repeat',
+    sku_name: 'Repeated SKU',
+    qty_requested: 5,
+    qty_dispatched: 5,
+    qty_received: 0,
+    qty_short: 0,
+    unit_cost_minor: 1000,
+    dispatched_value_minor: 5000,
+    received_value_minor: 0,
+    shortage_value_minor: 0,
+    updated_at: NOW,
+  };
+  const lineB: StockTransferLineRecord = {
+    ...lineA,
+    id: 'trfl_repeat_b',
+    unit_cost_minor: 2000,
+    dispatched_value_minor: 10000,
+  };
+  const emptyDestination = createEmptySkuValuationState({
+    business_id: BIZ_ID,
+    branch_id: 'main',
+    warehouse_id: 'wh_destination',
+    sku_id: 'sku_repeat',
+    category: 'General',
+    method: 'WEIGHTED_AVERAGE',
+  });
+
+  const plan = buildTransferReceivePlan({
+    transfer,
+    all_lines: [lineA, lineB],
+    receive_items: [
+      { line: lineA, dest_state: emptyDestination, qty_received: 2, qty_short: 0 },
+      { line: lineB, dest_state: emptyDestination, qty_received: 3, qty_short: 0 },
+    ],
+    receive_date: '2026-04-02',
+    created_by: 'warehouse_operator',
+    now_iso: NOW,
+  });
+
+  assert.deepEqual(
+    plan.line_updates.map((line) => line.next_dest_state.qty_on_hand),
+    [2, 5]
+  );
+  assert.equal(plan.line_updates[1].next_dest_state.total_value_minor, 8000);
+  assert.equal(plan.line_updates[1].next_dest_state.layers.length, 2);
+});
