@@ -577,9 +577,9 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.ok(downRes.data.staff_transition.pausedIds.length >= 2);
   const downgradeStaffUpdates = queryLog
     .slice(downgradeQueryStart)
-    .filter((sql) => /^\\s*UPDATE shop_staff SET active =/i.test(sql));
+    .filter((sql) => /^\s*UPDATE shop_staff SET active =/i.test(sql));
   assert.equal(downgradeStaffUpdates.length, 1, 'downgrade should group paused staff into one bounded UPDATE');
-  assert.match(downgradeStaffUpdates[0], /id IN \\(/i);
+  assert.match(downgradeStaffUpdates[0], /id IN \(/i);
   const keptSku = sqlite
     .prepare("SELECT published, deleted_at FROM vendor_skus WHERE id = 'sku_keep_1'")
     .get() as { published: number; deleted_at: string | null };
@@ -605,9 +605,9 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.ok(upRestore.data.staff_transition.restoredIds.length >= 2);
   const restoreStaffUpdates = queryLog
     .slice(restoreQueryStart)
-    .filter((sql) => /^\\s*UPDATE shop_staff SET active =/i.test(sql));
+    .filter((sql) => /^\s*UPDATE shop_staff SET active =/i.test(sql));
   assert.equal(restoreStaffUpdates.length, 1, 'recovery should group restored staff into one bounded UPDATE');
-  assert.match(restoreStaffUpdates[0], /id IN \\(/i);
+  assert.match(restoreStaffUpdates[0], /id IN \(/i);
 
   // 10. Grace -> Suspension (403 for non-admin, 200 for admin) -> Reactivation -> Cancellation & Refund
   const nonAdminSusp = await reqJson(
