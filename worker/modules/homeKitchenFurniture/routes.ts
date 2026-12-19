@@ -68,6 +68,7 @@ import {
   nextId,
   readJsonBody,
   receiveSkuStockForOperation,
+  receiveSkuStockForOperationsBatch,
   requireIdempotencyKey,
   resolveBranchId,
   resolveBusinessId,
@@ -1840,42 +1841,50 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const stmts: D1Statement[] = [];
       let totalComponentValueMinor = 0;
 
+      const componentOperations = comps.map((component) => ({
+        skuId: String(component.component_sku_id),
+        qty: Math.round(Number(component.qty_per_set || 1) * qty * 1000) / 1000,
+        issueId: `${params.id}:${scopedIdem}`,
+      }));
+      const componentReceipts = comps.map((component) => ({
+        skuId: String(component.component_sku_id),
+        qty: Math.round(Number(component.qty_per_set || 1) * qty * 1000) / 1000,
+        unitCostMinor: Number(component.unit_cost_minor || 0),
+        receiptId: `${params.id}:${scopedIdem}`,
+        sourceType: 'KIT_DISASSEMBLY',
+      }));
+
       try {
-        for (const c of comps) {
-          const skuId = String(c.component_sku_id);
-          const compQty = Math.round(Number(c.qty_per_set || 1) * qty * 1000) / 1000;
-          const unitCost = Number(c.unit_cost_minor || 0);
-          if (action === 'ASSEMBLE') {
-            const iss = await issueSkuStockForOperation(env.DB, {
-              businessId,
-              branchId,
-              warehouseId,
-              skuId,
-              qty: compQty,
-              issueDate: opDate,
-              issueId: `${params.id}:${scopedIdem}`,
-              actorUid: actor,
-              nowIso,
-            });
-            totalComponentValueMinor += iss.total_cost_minor;
-            stmts.push(...iss.persist_statements);
-          } else {
-            const rec = await receiveSkuStockForOperation(env.DB, {
-              businessId,
-              branchId,
-              warehouseId,
-              skuId,
-              qty: compQty,
-              unitCostMinor: unitCost,
-              receiptDate: opDate,
-              receiptId: `${params.id}:${scopedIdem}`,
-              sourceType: 'KIT_DISASSEMBLY',
-              actorUid: actor,
-              nowIso,
-            });
-            totalComponentValueMinor += Math.round(compQty * unitCost);
-            stmts.push(...rec.persist_statements);
-          }
+        if (action === 'ASSEMBLE') {
+          const issued = await issueSkuStockForOperations(env.DB, {
+            businessId,
+            branchId,
+            warehouseId,
+            issueDate: opDate,
+            actorUid: actor,
+            nowIso,
+            operations: componentOperations,
+          });
+          totalComponentValueMinor += issued.results.reduce(
+            (sum, result) => sum + Number(result.total_cost_minor || 0),
+            0
+          );
+          stmts.push(...issued.persist_statements);
+        } else {
+          const received = await receiveSkuStockForOperationsBatch(env.DB, {
+            businessId,
+            branchId,
+            warehouseId,
+            receiptDate: opDate,
+            actorUid: actor,
+            nowIso,
+            receipts: componentReceipts,
+          });
+          totalComponentValueMinor += componentReceipts.reduce(
+            (sum, receipt) => sum + Math.round(receipt.qty * receipt.unitCostMinor),
+            0
+          );
+          stmts.push(...received.persist_statements);
         }
       } catch (err) {
         handleDomainError(err);
