@@ -738,7 +738,7 @@ test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions rejec
     }, 'food-batched-daily-menu');
     assert.equal(validDailyMenu.status, 201);
     const menuParentReads = db.getQueryLog().slice(menuQueryStart).filter((sql) =>
-      /SELECT id FROM food_recipes\\s+WHERE business_id = \\? AND branch_id = \\? AND id IN/i.test(sql)
+      /SELECT id FROM food_recipes\s+WHERE business_id = \? AND branch_id = \? AND id IN/i.test(sql)
     );
     assert.equal(menuParentReads.length, 1, 'daily-menu recipe validation should use one bulk parent read for multiple lines');
 
