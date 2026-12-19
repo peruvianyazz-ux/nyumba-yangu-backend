@@ -112,8 +112,9 @@ import { StoreAvatar } from './StoreIconPicker.tsx';
 import { BasketOptimizerV2Panel } from './priceIntelligence/BasketOptimizerV2Panel.tsx';
 import { PriceAlertsPanel } from './priceIntelligence/PriceAlertsPanel.tsx';
 import { PriceHistoryAndFreshnessCard } from './priceIntelligence/PriceHistoryAndFreshnessCard.tsx';
+import { VISUAL_BANNERS, MALL_CAMPAIGN_BANNERS } from '../lib/visualAssets.ts';
 
-type MarketSubTab = 'market' | 'share' | 'vendors' | 'promotions';
+type MarketSubTab = 'landing' | 'market' | 'share' | 'vendors' | 'promotions' | 'events' | 'food';
 const CATALOG_PAGE_SIZE = 40;
 
 function safeExternalLink(raw?: string): string | null {
@@ -246,7 +247,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onModerateAd,
   onDeleteAd,
 }) => {
-  const [subTab, setSubTabState] = useState<MarketSubTab>('vendors');
+  const [subTab, setSubTabState] = useState<MarketSubTab>('landing');
   const setSubTab = (next: MarketSubTab) => {
     setSubTabState(next);
     notifyMallSubTabChange(next);
@@ -254,7 +255,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   useEffect(() => {
     const onRestore = (ev: Event) => {
       const next = (ev as CustomEvent<string>).detail;
-      if (next === 'market' || next === 'share' || next === 'vendors' || next === 'promotions') {
+      if (next === 'landing' || next === 'market' || next === 'share' || next === 'vendors' || next === 'promotions' || next === 'events' || next === 'food') {
         setSubTabState(next);
       }
     };
@@ -264,6 +265,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
   const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [search, setSearch] = useState('');
+  const [exploreSearch, setExploreSearch] = useState('');
   const [department, setDepartment] = useState<MarketplaceDepartment>('All');
   const [crowdOnly, setCrowdOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -1676,38 +1678,72 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   return (
 
     <div id="market-prices-main" className="space-y-4 sm:space-y-5 overflow-x-clip min-w-0">
-      <section aria-label="Explore Maze Mall" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <button type="button" onClick={() => setSubTab('market')} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><ShoppingCart className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Market Prices</span></button>
-        <button type="button" onClick={() => document.getElementById('market-prices-events')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><CalendarDays className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Events</span></button>
-        <button type="button" onClick={() => { setDepartment('Food'); setSubTab('market'); }} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><Store className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Food</span></button>
-        <div className="relative" onKeyDown={(event) => { if (event.key === "Escape") { setBusinessTypeMenuOpen(false); businessTypeTriggerRef.current?.focus(); } }}>
-          <button ref={businessTypeTriggerRef} type="button" aria-label="More business types" aria-expanded={businessTypeMenuOpen} aria-controls="market-prices-business-types-panel" onClick={() => setBusinessTypeMenuOpen((open) => !open)} className="flex min-h-12 w-full items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><MoreHorizontal className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span>More</span></button>
-          {businessTypeMenuOpen && <div id="market-prices-business-types-panel" role="group" aria-label="Market Prices business types" className="absolute left-0 top-full z-50 mt-2 w-[min(92vw,560px)] rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 shadow-xl">
-            <div className="mb-2 flex items-center justify-between"><p className="text-sm font-bold text-[var(--maze-text)]">Choose a business type</p><button type="button" onClick={() => setBusinessTypeMenuOpen(false)} aria-label="Close business types" className="grid h-11 w-11 place-items-center rounded-full text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)]"><X className="h-4 w-4" /></button></div>
-            <div className="grid max-h-[min(60vh,440px)] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
-              {BUSINESS_VERTICALS.map((vertical) => <button key={vertical.id} type="button" aria-pressed={department === vertical.id} onClick={() => { setDepartment(vertical.id as MarketplaceDepartment); setSubTab("market"); setBusinessTypeMenuOpen(false); }} className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--maze-border)] p-2 text-left hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><BusinessCategoryIllustration verticalId={vertical.id} size="sm" /><span className="min-w-0 text-xs font-semibold leading-tight text-[var(--maze-text)] line-clamp-2">{vertical.shortLabel}</span></button>)}
-            </div>
-          </div>}
+      {subTab === 'landing' && <section aria-label="Explore Maze Mall" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <button type="button" onClick={() => setSubTab('vendors')} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
+          <img src={VISUAL_BANNERS.freshMarket} alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
+          <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
+          <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Market Prices</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
+        </button>
+        <button type="button" onClick={() => setSubTab('events')} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
+          <img src={VISUAL_BANNERS.businessStore} alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
+          <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
+          <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Events</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
+        </button>
+        <button type="button" onClick={() => { setDepartment('Fast Food & Restaurant Food' as MarketplaceDepartment); setSubTab('food'); }} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
+          <img src={MALL_CAMPAIGN_BANNERS.bundles} alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
+          <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
+          <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Food</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
+        </button>
+        <button type="button" onClick={() => setSubTab('promotions')} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
+          <img src={MALL_CAMPAIGN_BANNERS.offers} alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
+          <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
+          <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Promos &amp; Offers</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
+        </button>
+      </section>}
+      {subTab !== 'landing' && <button type="button" onClick={() => { if (window.history.state?.mallNavIndex > 0) window.history.back(); else setSubTab('landing'); }} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface)] px-4 text-sm font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"><ArrowRight className="h-4 w-4 rotate-180" aria-hidden="true" />Back to Explore</button>}
+      {(subTab === 'vendors' || subTab === 'market' || subTab === 'share') && (
+        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-2">
+          <button type="button" onClick={() => setSubTab('vendors')} aria-pressed={subTab === 'vendors'} className={`inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold ${subTab === 'vendors' ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]' : 'text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Vendor prices</button>
+          <button type="button" onClick={() => setSubTab('market')} aria-pressed={subTab === 'market' || subTab === 'share'} className={`inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold ${subTab === 'market' || subTab === 'share' ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]' : 'text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Catalog</button>
         </div>
-        <button type="button" onClick={() => setSubTab('promotions')} className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-left text-sm font-semibold text-[var(--maze-text)] shadow-sm hover:bg-[var(--maze-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]"><Tag className="h-4 w-4 shrink-0 text-[var(--maze-accent)]" aria-hidden="true" /><span className="truncate">Promos &amp; Offers</span></button>
-      </section>
-      <button type="button" onClick={() => setSubTab('promotions')} className="group relative flex min-h-[104px] w-full items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#21170F] p-4 text-left text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[120px]">
-        <img src={BUSINESS_VERTICALS.find((vertical) => /fashion|clothes/i.test(vertical.id + ' ' + vertical.shortLabel))?.heroImage || BUSINESS_VERTICALS[0]?.heroImage} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
-        <span className="absolute inset-0 bg-black/55" aria-hidden="true" />
-        <span className="relative z-10 flex w-full items-center justify-between gap-3"><span><span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-white/75">Curated savings</span><span className="mt-1 block text-lg font-bold tracking-tight sm:text-xl">Explore deals</span></span><span className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-[#C94F03] px-4 text-sm font-bold text-white">Explore <ArrowRight className="h-4 w-4" aria-hidden="true" /></span></span>
-      </button>
+      )}
+      {subTab !== 'landing' && (
+        <div className="grid min-w-0 grid-cols-2 gap-2 rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-2">
+          <div className="min-w-0">
+            <SearchWidget
+              variant="storefront"
+              mode="inline"
+              value={exploreSearch}
+              onChange={(value) => {
+                setExploreSearch(value);
+                if (subTab === 'vendors' || subTab === 'food') setVendorSearch(value);
+                else if (subTab === 'promotions') setPromoSearch(value);
+                else setSearch(value);
+              }}
+              placeholder="Search product"
+              label="Search product"
+              ariaLabel="Search product"
+              clearButtonLabel="Clear product search"
+              className="w-full min-w-0"
+            />
+          </div>
+          <button type="button" onClick={() => { setScannerTarget('radar'); setScannerOpen(true); }} className="inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-2 text-sm font-semibold text-[var(--maze-text)] hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
+            <ScanBarcode className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="truncate">Scan barcode</span>
+          </button>
+        </div>
+      )}
       {/* LIVE SHELF PRICES STOREFRONT (Vendor Prices) */}
-      {subTab === 'vendors' && (
+      {(subTab === 'vendors' || subTab === 'food') && (
         <section
           aria-label="Maze Supermarket Vendor Prices"
           className="rounded-xl bg-[var(--maze-surface)] text-[var(--maze-text)] border border-[var(--maze-border)] overflow-x-clip shadow-xs"
         >
           {/* Tier 2 Search + Location Controls: Desktop 1-row bar (>=768px) & Mobile stacked search + scroll pills (<768px) */}
-          <div className="bg-[#C94F03] text-white px-3 sm:px-5 py-2.5 sm:py-3 rounded-t-xl space-y-2">
+          <div className="bg-[var(--maze-surface-muted)] text-[var(--maze-text)] px-3 sm:px-5 py-2.5 sm:py-3 rounded-t-xl space-y-2">
             {/* Desktop (>=768px): All Counties, All Towns, Search Bar, and Basket Pill on one row */}
             <div className="hidden md:flex items-center gap-2.5">
-              <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
-                <MapPin className="w-3.5 h-3.5 text-[#C94F03] mr-1.5 shrink-0" />
+              <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[var(--maze-border)]">
+                <MapPin className="w-3.5 h-3.5 text-[var(--maze-text-muted)] mr-1.5 shrink-0" />
                 <select
                   value={countyFilter}
                   onChange={(e) => {
@@ -2082,7 +2118,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     )
                   }
                   aria-label="Sort shelf products"
-                  className="rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--maze-text)] focus:outline-none focus:border-[#C94F03] cursor-pointer"
+                  className="rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--maze-text)] focus:outline-none focus:border-[var(--maze-accent)] cursor-pointer"
                 >
                   <option value="recommended">Recommended</option>
                   <option value="lowest_price">Lowest Price</option>
@@ -2328,7 +2364,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       )}
 
       {/* Community Marketplace Body (Market, Share & Promotions) */}
-      {subTab !== 'vendors' && (() => {
+      {subTab !== 'vendors' && subTab !== 'food' && subTab !== 'events' && subTab !== 'landing' && (() => {
         const activeDeptCfg = department !== 'All' ? getBusinessVertical(department) : null;
         return (
           <div className="bg-[var(--maze-surface)] text-[var(--maze-text)] border border-[var(--maze-border)] rounded-2xl overflow-x-clip min-w-0 p-3 sm:p-5">
@@ -2344,13 +2380,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    { id: 'vendors' as const, label: 'Store Shelves' },
-                    {
-                      id: 'promotions' as const,
-                      label: totalPromoCount > 0 ? `Promos (${totalPromoCount})` : 'Promos',
-                    },
-                    { id: 'market' as const, label: 'Market Catalog' },
-                    { id: 'share' as const, label: 'Share Price' },
+                    { id: 'market' as const, label: 'Market Estimates' },
+                    { id: 'share' as const, label: 'User Published' },
                   ] as const
                 ).map((btn) => {
                   const active = subTab === btn.id;
@@ -4328,7 +4359,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       })()}
 
       {/* Expandable Sponsored Promotions Grid (Market & Share Views) */}
-      {subTab !== 'vendors' && subTab !== 'promotions' && activeAds.length > 0 && (
+      {subTab !== 'vendors' && subTab !== 'promotions' && subTab !== 'events' && subTab !== 'food' && subTab !== 'landing' && activeAds.length > 0 && (
         <SponsoredAdBanner
           ads={activeAds}
           heading="Sponsored Offers"
@@ -4338,9 +4369,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       )}
 
       {/* Upcoming Local Events Strip */}
-      <div id="market-prices-events" className="scroll-mt-24">
+      {subTab === 'events' && <div id="market-prices-events" className="scroll-mt-24">
       <EventsSection
-        events={events}
+        events={events.filter((event) => !exploreSearch.trim() || `${event.title} ${event.venue} ${event.description}`.toLowerCase().includes(exploreSearch.trim().toLowerCase()))}
         token={token}
         userUid={userUid}
         username={username}
