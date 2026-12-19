@@ -659,3 +659,21 @@ test('Hardware core routes keep branch-scoped policies, queries, and idempotency
   assert.match(source, /scopedHardwareIdempotencyKey\(branchId, requestKey, 'quotation-reserve'\)/);
   assert.match(source, /scopedHardwareIdempotencyKey\(branchId, requestKey, 'invoice-record-payment'\)/);
 });
+
+
+test('hardware BOQ multi-line SKU and supplier branch checks use set-based prefetches', () => {
+  const source = readFileSync('worker/modules/hardware/routes.ts', 'utf8');
+  const boqStart = source.indexOf("router.post('/api/v2/hardware/boqs'");
+  const boqEnd = source.indexOf('// Helper: create quotation with optional stock reservation', boqStart);
+  const boqHandler = source.slice(boqStart, boqEnd);
+  assert.ok(boqHandler.includes('loadHardwareSkuBranches'));
+  assert.ok(boqHandler.includes('loadHardwareResourceBranches'));
+  assert.ok(!boqHandler.includes('assertHardwareSkuBranchIfExists(env.DB'));
+  assert.ok(!boqHandler.includes("assertHardwareResourceBranch(env.DB, businessId, 'hw_supplier_quotes'"));
+
+  const convertStart = source.indexOf("router.post('/api/v2/hardware/boqs/:id/create-quotation'");
+  const convertEnd = source.indexOf('// 11. Create Quotation (supports dimensional conversion per line)', convertStart);
+  const convertHandler = source.slice(convertStart, convertEnd);
+  assert.ok(convertHandler.includes('loadHardwareSkuBranches'));
+  assert.ok(!convertHandler.includes('assertHardwareSkuBranchIfExists(env.DB'));
+});
