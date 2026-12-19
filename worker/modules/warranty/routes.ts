@@ -52,7 +52,7 @@ import {
   checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
-  issueSkuStockForOperation,
+  issueSkuStockForOperations,
   nextId,
   readJsonBody,
   requireIdempotencyKey,
@@ -1981,8 +1981,25 @@ export const warrantyModule: WorkerModule = {
         });
       }
 
-      for (const ln of allLineInputs) {
-        await assertWarrantySkuBranchIfExists(env.DB, businessId, ln.sku_id, branchId);
+      const warrantySkuIds = [...new Set(
+        allLineInputs.map((line) => line.sku_id).filter((skuId): skuId is string => Boolean(skuId))
+      )];
+      const existingWarrantySkuIds = new Set<string>();
+      for (let offset = 0; offset < warrantySkuIds.length; offset += 80) {
+        const skuChunk = warrantySkuIds.slice(offset, offset + 80);
+        const skuRows = await env.DB
+          .prepare(
+            `SELECT id, branch_id FROM vendor_skus
+             WHERE business_id = ? AND id IN (${skuChunk.map(() => '?').join(', ')})`
+          )
+          .bind(businessId, ...skuChunk)
+          .all<{ id: string; branch_id: string | null }>();
+        for (const row of skuRows.results || []) {
+          if (String(row.branch_id || 'main') !== branchId) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+          }
+          existingWarrantySkuIds.add(row.id);
+        }
       }
 
       const isWarrantyCovered =
@@ -2041,33 +2058,34 @@ export const warrantyModule: WorkerModule = {
       const paymentMethod = cleanText(body.payment_method, 24) || String(existing.payment_method || 'cash');
 
       if (nextStatus === 'COMPLETED') {
-        // Deduct parts inventory for tracked vendor_skus where deduct_stock = true
-        for (const ln of allLineInputs) {
-          if (ln.line_type === 'PART' && ln.deduct_stock && ln.sku_id && ln.qty > 0) {
-            const skuExists = await env.DB
-              .prepare('SELECT id FROM vendor_skus WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1')
-              .bind(businessId, branchId, ln.sku_id)
-              .first<{ id: string }>()
-              .catch(() => null);
-            if (skuExists) {
-              try {
-                const issued = await issueSkuStockForOperation(env.DB, {
-                  businessId,
-                  branchId,
-                  warehouseId: 'default',
-                  skuId: ln.sku_id,
-                  qty: ln.qty,
-                  issueDate: actionDate,
-                  issueId: `${repairId}:${ln.sku_id}`,
-                  lotOrSerial: existing.serial_no ? String(existing.serial_no) : null,
-                  actorUid,
-                  nowIso,
-                });
-                stmts.push(...issued.persist_statements);
-              } catch (err) {
-                rethrowDomainError(err);
-              }
-            }
+        // Deduct tracked repair parts through one ordered valuation batch.
+        const trackedPartLines = allLineInputs.filter(
+          (line) =>
+            line.line_type === 'PART' &&
+            line.deduct_stock &&
+            line.sku_id &&
+            line.qty > 0 &&
+            existingWarrantySkuIds.has(line.sku_id)
+        );
+        if (trackedPartLines.length > 0) {
+          try {
+            const issueBatch = await issueSkuStockForOperations(env.DB, {
+              businessId,
+              branchId,
+              warehouseId: 'default',
+              issueDate: actionDate,
+              actorUid,
+              nowIso,
+              operations: trackedPartLines.map((line) => ({
+                skuId: line.sku_id!,
+                qty: line.qty,
+                issueId: `${repairId}:${line.sku_id}`,
+                lotOrSerial: existing.serial_no ? String(existing.serial_no) : null,
+              })),
+            });
+            stmts.push(...issueBatch.persist_statements);
+          } catch (err) {
+            rethrowDomainError(err);
           }
         }
 
