@@ -1073,6 +1073,37 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
       body: { branch_id: 'branch_b', amount_minor: 5000, settlement_channel: 'bank', idempotency_key: 'branch-b-settle' },
     });
     assert.equal(branchBSettle.status, 200, JSON.stringify(branchBSettle.json));
+  // A larger image set keeps five-item image jobs but batches their D1 queue inserts.
+  const multiImageFeed = [
+    'sku,gtin,title,brand,category,unit,price,stock,url,image_url',
+    ...Array.from({ length: 11 }, (_, index) => {
+      const n = index + 1;
+      return `BATCH-IMG-${n},,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://nairobihub.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
+    }),
+  ].join('\\n');
+  const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
+  const multiImageImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/feeds/import`, {
+    token: 'tok_a',
+    body: { format: 'CSV', payload: multiImageFeed, idempotency_key: 'idem_feed_multi_image_batch' },
+  });
+  assert.equal(multiImageImport.status, 201, JSON.stringify(multiImageImport.json));
+  assert.equal(multiImageImport.json.images_queued, 11);
+  const imageJobIds = multiImageImport.json.image_sync_job_ids as string[];
+  assert.equal(imageJobIds.length, 3, 'eleven images should retain three five-item-bounded image jobs');
+  assert.equal(
+    db.getTelemetry().batchesExecuted - batchesBeforeImageImport,
+    2,
+    'one feed persistence batch plus one bounded image-job enqueue batch should serve the import'
+  );
+  const persistedImageJobs = sqlite.prepare(
+    `SELECT id, payload FROM jobs WHERE id IN (${imageJobIds.map(() => '?').join(', ')})`
+  ).all(...imageJobIds) as Array<{ id: string; payload: string }>;
+  assert.equal(persistedImageJobs.length, 3);
+  assert.equal(
+    persistedImageJobs.reduce((total, job) => total + (JSON.parse(job.payload) as { item_ids: string[] }).item_ids.length, 0),
+    11
+  );
+
   } finally {
     sqlite.close();
   }
