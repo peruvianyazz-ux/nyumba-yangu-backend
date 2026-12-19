@@ -145,15 +145,37 @@ export function sanitizeBankSettlementStatus(raw: unknown): BankSettlementStatus
   return undefined;
 }
 
+export type PaymentReferenceIndex = Map<string, VendorSale[]>;
+
+export function buildPaymentReferenceIndex(sales: VendorSale[]): PaymentReferenceIndex {
+  const index: PaymentReferenceIndex = new Map();
+  for (const sale of sales) {
+    if (sale.rcpt_ty_cd === 'R') continue;
+    const refs = new Set(
+      [sale.payment_reference, sale.c2b_trans_id]
+        .map((value) => String(value || '').trim().toUpperCase())
+        .filter((value) => value.length >= 3)
+    );
+    for (const ref of refs) {
+      const matches = index.get(ref) || [];
+      matches.push(sale);
+      index.set(ref, matches);
+    }
+  }
+  return index;
+}
+
 export function findDuplicatePaymentReference(
   sales: VendorSale[],
   paymentReference: string | undefined,
   excludeReceiptId: string,
-  paymentMethod?: SalePaymentMethod
+  paymentMethod?: SalePaymentMethod,
+  paymentReferenceIndex?: ReadonlyMap<string, VendorSale[]>
 ): VendorSale | undefined {
   const norm = String(paymentReference || '').trim().toUpperCase();
   if (norm.length < 3) return undefined;
-  return sales.find((s) => {
+  const candidates = paymentReferenceIndex ? paymentReferenceIndex.get(norm) || [] : sales;
+  return candidates.find((s) => {
     if (s.rcpt_ty_cd === 'R') return false;
     const rcptKey = s.receipt_id || s.id;
     if (rcptKey === excludeReceiptId) return false;
