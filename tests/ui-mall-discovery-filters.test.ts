@@ -8,8 +8,9 @@ test('Mall discovery keeps All separate from business-type selection', () => {
   const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
   const picker = fs.readFileSync(new URL('../src/components/storefront/BusinessTypePickerModal.tsx', import.meta.url), 'utf8');
   assert.ok(filters.includes("onSelectCategory('All')"));
-  assert.ok(filters.includes('aria-label="More business types"'));
-  assert.ok(filters.includes('MALL_LABELS.more'));
+  assert.ok(filters.includes('aria-label="Filter"'));
+  assert.ok(filters.includes('<span>Filter</span>'));
+  assert.ok(filters.includes('aria-label="Filter"'));
   assert.ok(picker.includes('{MALL_LABELS.businessType}'));
   assert.ok(picker.includes('aria-modal="true"'));
   assert.ok(picker.includes('Search business types...'));
@@ -20,7 +21,7 @@ test('Mall discovery keeps All separate from business-type selection', () => {
 test('Mall discovery uses requested verified-store, offers and section labels', () => {
   const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
   assert.ok(filters.includes('{MALL_LABELS.verifiedStores}'));
-  assert.ok(filters.includes('{MALL_LABELS.promosAndOffers}'));
+  assert.ok(!filters.includes('{MALL_LABELS.promosAndOffers}'));
   assert.ok(mall.includes(": 'Maze Mall'"));
   assert.ok(!mall.includes('Showroom Offers'));
   assert.ok(!mall.includes("'Collection'"));
@@ -114,17 +115,18 @@ test('Mall product cards use compact media, one-line content and tokenized actio
   assert.ok(card.includes('motion-reduce:transition-none'));
 });
 
-test('Market Prices Explore uses the Mall orange treatment without decorative gradients', () => {
+test('Market Prices uses neutral category controls without orange or decorative gradients', () => {
   const prices = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
   const picker = fs.readFileSync(new URL('../src/components/CategoryPickerButton.tsx', import.meta.url), 'utf8');
-  assert.ok(prices.includes('accentTone="orange"'));
-  assert.ok(prices.includes('bg-[#C94F03]'));
-  assert.ok(prices.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
+  assert.ok(prices.includes('accentTone="neutral"'));
+  assert.ok(!prices.includes('accentTone="orange"'));
+  assert.ok(!prices.includes('#C94F03'));
   assert.ok(!prices.includes('bg-gradient'));
-  assert.ok(picker.includes("accentTone?: 'blue' | 'emerald' | 'orange'"));
-  assert.ok(picker.includes("accentTone === 'orange'"));
-  assert.ok(picker.includes("background: '#FFF1E6'"));
-  assert.ok(picker.includes("borderColor: '#C94F03'"));
+  assert.ok(picker.includes("accentTone?: 'blue' | 'emerald' | 'neutral'"));
+  assert.ok(picker.includes("accentTone === 'neutral'"));
+  assert.ok(picker.includes("background: '#F0F0F2'"));
+  assert.ok(picker.includes("borderColor: '#141414'"));
+  assert.ok(!picker.includes('#C94F03'));
   assert.ok(!picker.includes('v.theme.primaryHex'));
 });
 
@@ -140,11 +142,11 @@ test('Mall discovery row places All, Verified Stores and business type above Pro
   const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
   const allIndex = filters.indexOf("onSelectCategory('All')");
   const verifiedIndex = filters.indexOf('{MALL_LABELS.verifiedStores}');
-  const businessTypeIndex = filters.indexOf('aria-label="More business types"');
-  const offersIndex = filters.indexOf('{MALL_LABELS.promosAndOffers}');
-  assert.ok(allIndex >= 0 && allIndex < businessTypeIndex);
-  assert.ok(verifiedIndex >= 0 && verifiedIndex < offersIndex);
-  assert.ok(businessTypeIndex >= 0);
+  const filterIndex = filters.indexOf('aria-label="Filter"');
+  assert.ok(allIndex >= 0 && allIndex < filterIndex);
+  assert.ok(filterIndex > 0);
+  assert.ok(verifiedIndex >= 0);
+  assert.ok(!filters.includes('{MALL_LABELS.promosAndOffers}'));
 });
 
 test('Mall cart and store primary actions use the orange directional specular finish', () => {
@@ -172,10 +174,12 @@ test('Mall business categories are disclosed pictorially instead of permanently 
 test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explore deals destination', () => {
   const prices = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
   assert.ok(prices.includes('aria-label="Explore Maze Mall"'));
-  assert.ok(prices.includes('aria-label="More business types"'));
-  assert.ok(prices.includes('{BUSINESS_VERTICALS.map((vertical) => <button'));
-  assert.ok(prices.includes('<BusinessCategoryIllustration verticalId={vertical.id} size="sm" />'));
-  assert.ok(prices.includes('<details className="rounded-xl border border-white/25'));
+  assert.ok(prices.includes('aria-label="Explore Maze Mall"'));
+  assert.ok(prices.includes('src={VISUAL_BANNERS.freshMarket}'));
+  assert.ok(prices.includes('src="/assets/event-backdrop.webp"'));
+  assert.ok(prices.includes('src={MALL_CAMPAIGN_BANNERS.bundles}'));
+  assert.ok(prices.includes('src={MALL_CAMPAIGN_BANNERS.offers}'));
+  assert.ok(prices.includes('<ArrowRight'));
   assert.ok(!prices.includes('overflow-x-auto'));
   assert.ok(prices.includes('Market Prices</span>'));
   assert.ok(prices.includes('Events</span>'));
@@ -183,13 +187,22 @@ test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explor
   assert.ok(prices.includes('Promos &amp; Offers</span>'));
   assert.ok(prices.includes('>Explore deals</span>'));
   assert.ok(prices.includes("setSubTab('promotions')"));
-  assert.ok(prices.includes("setDepartment('Food'); setSubTab('market')"));
+  assert.ok(prices.includes("setDepartment('Food'); setSubTab('food')"));
+  assert.ok(prices.includes("setSubTab('events')"));
+  assert.ok(prices.includes('>Vendor prices</button>'));
+  assert.ok(prices.includes('>Catalog</button>'));
+  assert.ok(prices.includes('>Market Estimates</button>'));
+  assert.ok(prices.includes('>User Published</button>'));
+  assert.ok(prices.includes('placeholder="Search product"'));
+  assert.ok(prices.includes('Scan barcode'));
+  assert.ok(prices.includes('market:user-published'));
+  assert.ok(prices.includes('market:estimates'));
 });
 
 test('compact local event cards use a reduced vertical footprint', () => {
   const events = fs.readFileSync(new URL('../src/components/EventsSection.tsx', import.meta.url), 'utf8');
   assert.ok(events.includes("compact ? 'min-h-[176px]' : 'min-h-[264px]'"));
-  assert.ok(events.includes("accent?: 'blue' | 'green' | 'orange'"));
+  assert.ok(events.includes("accent?: 'blue' | 'green' | 'neutral'"));
 });
 
 test('leaving Maze Mall returns through browser history when the Mall entry was pushed', () => {
