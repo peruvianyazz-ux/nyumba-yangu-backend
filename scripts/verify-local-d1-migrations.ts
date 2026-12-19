@@ -6,7 +6,7 @@ export function verifyLocalD1MigrationLedger(output: string, expected: string[])
   // Wrangler can emit ANSI cursor/color sequences around its table. Strip
   // terminal controls, then identify rows by migration filename and status.
   const clean = output
-    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\\\))/g, '')
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r/g, '\n');
   const statusByName = new Map<string, 'applied' | 'pending'>();
   for (const line of clean.split(/\n/)) {
