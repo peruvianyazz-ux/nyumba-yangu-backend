@@ -915,3 +915,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Restore a fresh journal-existence check immediately before each asset's sequential journal post. A stale batch prefetch could miss a concurrent journal and double-increment account balances because journal insertion and balance updates are separate operations.
 - Keep per-asset fixed-asset updates and posting order unchanged. Regression coverage asserts three fresh journal checks and one accounting-period read for three assets.
 - PR #198 is based on current main and awaiting exact-head full CI; not yet merged.
+
+## DBE-2026-12-19 — production session migration gate
+- PR #156 merged migration 0094 (`sessions.scope`). Main CI passed.
+- The production deployment workflow handed Worker deployment to Cloudflare Dashboard Git Integration and skipped both the Wrangler D1 migration-apply step and the Wrangler Worker deploy step.
+- Production D1 application of migration 0094 is unverified. Confirm the remote D1 migration ledger and `sessions.scope` column in Cloudflare before treating the session-scope feature as live or production-ready.
