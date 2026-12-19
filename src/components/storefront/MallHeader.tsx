@@ -33,7 +33,7 @@ export const MallHeaderBrand: React.FC<MallHeaderBrandProps> = ({
     <button
       type="button"
       onClick={onHomeClick}
-      className="inline-flex items-center gap-2 text-left min-w-0 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] rounded-xl"
+      className={`inline-flex items-center gap-2 text-left min-w-0 shrink-0 overflow-hidden transition-[max-width,opacity] duration-200 ease-[var(--maze-ease)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] rounded-xl ${collapsed ? "max-w-0 gap-0 opacity-0 pointer-events-none sm:max-w-[220px] sm:gap-2 sm:opacity-100 sm:pointer-events-auto" : "max-w-[220px] opacity-100"}`}
       aria-label="Maze Mall home"
     >
       <img
@@ -47,7 +47,7 @@ export const MallHeaderBrand: React.FC<MallHeaderBrandProps> = ({
         <span className="block whitespace-nowrap truncate text-sm font-extrabold tracking-tight text-[var(--maze-text)] leading-tight">
           {MALL_HEADER_TITLE}
         </span>
-        <span className={mottoClassName} aria-hidden={collapsed}>
+        <span className={mottoClassName} aria-hidden={false}>
           {MALL_HEADER_MOTTO}
         </span>
       </span>
