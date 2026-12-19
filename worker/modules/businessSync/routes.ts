@@ -38,7 +38,7 @@ import type { CoaAccount, JournalEntryRecord } from '../../../src/shared/types.t
 import type { Env } from '../../index.ts';
 import { loadBusinessCoaWithRoles } from '../accounting/coa.ts';
 import {
-  assertAccountingPeriodOpen,
+  createAccountingPeriodGuard,
   prepareBalancedJournalRecordStatements,
 } from '../accounting/posting.ts';
 import {
@@ -1767,8 +1767,13 @@ export const businessSyncModule: WorkerModule = {
             if (d) pushPeriods.add(periodYmFromDate(d));
           }
         }
+        const periodGuard = await createAccountingPeriodGuard(
+          env.DB,
+          businessId,
+          [...pushPeriods]
+        );
         for (const pYm of pushPeriods) {
-          await assertAccountingPeriodOpen(env.DB, businessId, pYm);
+          await periodGuard.assertOpen(pYm);
         }
 
         if (stateMode === 'dual') {
