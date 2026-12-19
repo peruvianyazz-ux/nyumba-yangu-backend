@@ -151,7 +151,8 @@ test('Mall cart and store primary actions use the orange directional specular fi
   assert.ok(mall.includes('bg-[#C94F03] border border-[#FDBA74]'));
   assert.ok(mall.includes('Confirm Order'));
   assert.ok(mall.includes('Message Shop'));
-  assert.ok(mall.includes('Shop smarter. Live better.'));
+  const layout = fs.readFileSync(new URL('../src/lib/mallHeaderLayout.ts', import.meta.url), 'utf8');
+  assert.ok(layout.includes("MALL_HEADER_MOTTO = 'Shop Smart. Live Better'"));
   assert.ok(mall.includes('onClick={() => handleMessageSpecificStore(storeDetail)}'));
   assert.ok(mall.includes('bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45)'));
   assert.ok(mall.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
@@ -201,10 +202,14 @@ test('leaving Maze Mall returns through browser history when the Mall entry was 
 
 
 test('Maze brand lockup keeps the official mark, Maze Mall name and slogan together on mobile', () => {
-  assert.ok(mall.includes('src="/icon.png" alt="Maze logo"'));
-  assert.ok(mall.includes('whitespace-nowrap text-sm font-extrabold'));
-  assert.ok(mall.includes('whitespace-nowrap text-[10px] font-medium'));
-  assert.ok(mall.includes('Shop smarter. Live better.'));
+  const header = fs.readFileSync(new URL('../src/components/storefront/MallHeader.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../src/lib/mallHeaderLayout.ts', import.meta.url), 'utf8');
+  assert.ok(mall.includes('<MallHeaderBrand'));
+  assert.ok(header.includes("import mazeLogo from '../../assets/brand/maze-m.png'"));
+  assert.ok(header.includes('alt="Maze logo"'));
+  assert.ok(header.includes('whitespace-nowrap truncate text-sm font-extrabold'));
+  assert.ok(layout.includes('whitespace-nowrap truncate text-[10px] font-medium'));
+  assert.ok(layout.includes('Shop Smart. Live Better'));
 });
 
 test('desktop navigation preserves whole words instead of compressing labels into fragments', () => {

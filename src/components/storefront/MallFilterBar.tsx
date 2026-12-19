@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, SlidersHorizontal, Store, Tag } from 'lucide-react';
+import { ChevronDown, LayoutGrid, SlidersHorizontal, Store, Tag } from 'lucide-react';
 import { getPopularBusinessVerticalOptions, MALL_LABELS } from '../../lib/mallFilters.ts';
 
 export interface MallFilterBarProps {
@@ -37,12 +37,13 @@ export const MallFilterBar: React.FC<MallFilterBarProps> = ({
           type="button"
           onClick={() => onSelectCategory('All')}
           title={MALL_LABELS.all}
-          className={`inline-flex items-center h-8 px-3.5 rounded-full text-xs font-semibold shrink-0 whitespace-nowrap truncate max-w-[140px] transition-colors motion-reduce:transition-none ${
+          className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-semibold shrink-0 whitespace-nowrap truncate max-w-[140px] transition-colors motion-reduce:transition-none ${
             selectedCategory === 'All'
               ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]'
               : 'bg-[#F0F0F2] text-[#141414] hover:bg-black/10 dark:bg-[#141414] dark:text-neutral-200 dark:hover:bg-neutral-800'
           }`}
         >
+          <LayoutGrid className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate">{MALL_LABELS.all}</span>
         </button>
 
