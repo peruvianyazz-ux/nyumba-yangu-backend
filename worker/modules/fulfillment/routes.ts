@@ -567,7 +567,7 @@ export const fulfillmentModule: WorkerModule = {
         .prepare('SELECT * FROM pick_list_lines WHERE business_id = ? AND pick_list_id = ? ORDER BY line_no ASC LIMIT 60')
         .bind(businessId, pick.id)
         .all<PickListLineRecord>();
-      const pickLines = lines;
+      const pickLines = linesRes.results || [];
       const rawUpdates = Array.isArray(body.lines)
         ? body.lines.map((l) => {
             const o = l as Record<string, unknown>;
@@ -877,7 +877,7 @@ export const fulfillmentModule: WorkerModule = {
           ),
         ]);
         const lineMap = new Map<string, DeliveryNoteLineRecord[]>();
-        for (const ln of lines) {
+        for (const ln of deliveryLines) {
           const arr = lineMap.get(ln.delivery_note_id) || [];
           arr.push(ln);
           lineMap.set(ln.delivery_note_id, arr);
