@@ -1050,6 +1050,32 @@ export async function syncPartnerImagesToR2(opts: {
     rows = res.results || [];
   }
 
+  // Canonical media is shared across partner items. Prefetch the bounded set once
+  // instead of issuing one canonical_media SELECT for every image in the job.
+  const canonicalIds = [...new Set(rows.map((row) => row.canonical_id).filter((id): id is string => Boolean(id)))];
+  const canonicalMediaById = new Map<string, { media_id: string; business_id: string }>();
+  let canonicalMediaPrefetchSucceeded = false;
+  if (canonicalIds.length > 0) {
+    try {
+      const canonicalMediaRes = await env.DB.prepare(
+        `SELECT canonical_id, media_id, business_id
+         FROM canonical_media
+         WHERE business_id = ? AND canonical_id IN (${canonicalIds.map(() => '?').join(', ')})`
+      )
+        .bind(businessId, ...canonicalIds)
+        .all<{ canonical_id: string; media_id: string; business_id: string }>();
+      for (const media of canonicalMediaRes.results || []) {
+        // Match the old LIMIT 1 behaviour: retain the first row returned for each canonical ID.
+        if (!canonicalMediaById.has(media.canonical_id)) {
+          canonicalMediaById.set(media.canonical_id, media);
+        }
+      }
+      canonicalMediaPrefetchSucceeded = true;
+    } catch {
+      // Keep the original per-item lookup as a failure-only compatibility fallback.
+    }
+  }
+
   const storage = new WorkerStorageService(env);
   const results: Array<{ item_id: string; status: 'SYNCED' | 'FAILED'; r2_key?: string; error?: string }> = [];
   let synced = 0;
@@ -1098,11 +1124,13 @@ export async function syncPartnerImagesToR2(opts: {
 
       let canonicalMediaId: string | null = null;
       if (row.canonical_id) {
-        let existingCanonicalMedia = await env.DB.prepare(
-          'SELECT media_id, business_id FROM canonical_media WHERE canonical_id = ? LIMIT 1'
-        )
-          .bind(row.canonical_id)
-          .first<{ media_id: string; business_id: string }>();
+        let existingCanonicalMedia = canonicalMediaPrefetchSucceeded
+          ? canonicalMediaById.get(row.canonical_id) || null
+          : await env.DB.prepare(
+              'SELECT media_id, business_id FROM canonical_media WHERE canonical_id = ? LIMIT 1'
+            )
+              .bind(row.canonical_id)
+              .first<{ media_id: string; business_id: string }>();
         if (!existingCanonicalMedia && opts.allowCanonicalMediaWrite) {
           const proposedMediaId = `cm_${stored.document.content_hash.slice(0, 16)}`;
           await env.DB.prepare(
@@ -1129,6 +1157,9 @@ export async function syncPartnerImagesToR2(opts: {
           )
             .bind(row.canonical_id)
             .first<{ media_id: string; business_id: string }>();
+          if (existingCanonicalMedia && canonicalMediaPrefetchSucceeded) {
+            canonicalMediaById.set(row.canonical_id, existingCanonicalMedia);
+          }
         }
         if (existingCanonicalMedia?.business_id === businessId) {
           canonicalMediaId = existingCanonicalMedia.media_id;
