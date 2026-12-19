@@ -1073,12 +1073,25 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
       body: { branch_id: 'branch_b', amount_minor: 5000, settlement_channel: 'bank', idempotency_key: 'branch-b-settle' },
     });
     assert.equal(branchBSettle.status, 200, JSON.stringify(branchBSettle.json));
+  // Resolve every synthetic feed row to a verified canonical item so this test isolates image-job enqueueing, not moderation-queue idempotency.
+  sqlite.prepare(
+    `INSERT INTO canonical_catalog (
+      id, name, standard_name, canonical_key, department, category, brand,
+      unit, unit_of_measure, specs, ref_price, ref_price_minor, barcode, gtin,
+      verification_status, status, created_at, updated_at
+    ) VALUES (
+      'canon_partner_image_batch', 'Synthetic Partner Image Batch', 'Synthetic Partner Image Batch',
+      'synthetic_partner_image_batch', 'Accessories', 'Accessories', 'BatchBrand',
+      'unit', 'unit', 'test', 10, 1000, '6901234567890', '6901234567890',
+      'VERIFIED', 'ACTIVE', ?, ?
+    )`
+  ).run(nowIso, nowIso);
   // A larger image set keeps five-item image jobs but batches their D1 queue inserts.
   const multiImageFeed = [
     'sku,gtin,title,brand,category,unit,price,stock,url,image_url',
     ...Array.from({ length: 11 }, (_, index) => {
       const n = index + 1;
-      return `BATCH-IMG-${n},,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://nairobihub.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
+      return `BATCH-IMG-${n},6901234567890,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://nairobihub.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
     }),
   ].join('\n');
   const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
