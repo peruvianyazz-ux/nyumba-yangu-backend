@@ -131,7 +131,7 @@ The isolated wp03-scale-benchmark.test.ts suite seeds deterministic synthetic re
 
 | Record type | Synthetic count |
 |---|---:|
-| Businesses | 100 |
+| Synthetic business tenant IDs | 100 |
 | vendor_skus | 15,000 |
 | vendor_sales | 3,000 |
 | vendor_sale_lines | 9,000 |
