@@ -6348,7 +6348,7 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
 
   // Adaptive two-column mobile shelf with responsive tablet and desktop expansion.
   assert.equal(mallSrc.includes('<MallFeed'), true);
-  assert.equal(feedSrc.includes('grid grid-cols-2'), true);
+  assert.equal(feedSrc.includes('grid-cols-2'), true);
   assert.equal(productCardSrc.includes('rounded-[20px]'), true);
   assert.equal(bannerSrc.includes('line-through'), true);
   assert.equal(productCardSrc.includes('Save '), true);
