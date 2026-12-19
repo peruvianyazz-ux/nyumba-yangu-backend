@@ -102,11 +102,16 @@ test('Market Prices is embedded as Maze Mall Explore content and reuses its exis
   assert.ok(app.includes('onUpdatePrice={handleUpdateMarketPrice}'));
   assert.ok(app.includes('onReportPrice={handleReportMarketPrice}'));
 });
-test('Mall product cards use tighter media spacing and the requested orange directional action finish', () => {
+test('Mall product cards use compact media, one-line content and tokenized actions', () => {
   const card = fs.readFileSync(new URL('../src/components/storefront/ProductCard.tsx', import.meta.url), 'utf8');
-  assert.ok(card.includes('h-[100px] sm:h-[132px]'));
-  assert.ok(card.includes('bg-[#C94F03] text-white border border-[#FDBA74]'));
-  assert.ok(card.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
+  assert.ok(card.includes('aspect-[4/3]'));
+  assert.ok(card.includes('max-h-[112px]'));
+  assert.ok(card.includes('truncate whitespace-nowrap'));
+  assert.ok(card.includes('absolute right-2 top-2'));
+  assert.ok(card.includes('bg-[var(--green-surface)]'));
+  assert.ok(card.includes('bg-[var(--red-surface)]'));
+  assert.ok(card.includes('bg-[var(--accent)] text-[var(--surface-1)]'));
+  assert.ok(card.includes('motion-reduce:transition-none'));
 });
 
 test('Market Prices Explore uses the Mall orange treatment without decorative gradients', () => {
