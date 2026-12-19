@@ -862,7 +862,7 @@ test('legacy subscription activation groups staff downgrade status writes', asyn
       { tier: 'free', billing: 'monthly', method: 'cash' }
     );
     assert.equal(response.status, 200);
-    assert.equal(response.json.pending, false);
+    assert.equal(response.data.pending, false);
 
     const updates = queryLog.slice(before);
     const groupedUpdates = updates.filter((sql) =>
