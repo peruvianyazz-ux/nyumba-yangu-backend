@@ -84,6 +84,8 @@ jobs:
           TARGET: ${{ steps.resolve_target.outputs.target }}
         run: |
           npm run check:migrations
+          npx --no-install wrangler d1 migrations apply maze-db --local --persist-to /tmp/maze-d1-parity
+          npx --no-install wrangler d1 migrations list maze-db --local --persist-to /tmp/maze-d1-parity
           if [ "$TARGET" = "production" ]; then
             bun scripts/check-migrations-deploy.ts --target "$TARGET" --dry-check
           fi
