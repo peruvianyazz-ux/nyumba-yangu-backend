@@ -137,7 +137,7 @@ test('WP03 synthetic retail scale: tenant-bounded SKU and POS line reads stay wi
     console.log(JSON.stringify({
       benchmark: 'wp03-synthetic-retail',
       synthetic_rows: {
-        businesses: BUSINESS_COUNT,
+        business_tenant_ids: BUSINESS_COUNT,
         vendor_skus: BUSINESS_COUNT * SKUS_PER_BUSINESS,
         vendor_sales: BUSINESS_COUNT * SALES_PER_BUSINESS,
         vendor_sale_lines: BUSINESS_COUNT * SALES_PER_BUSINESS * LINES_PER_SALE,
