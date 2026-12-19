@@ -567,7 +567,6 @@ test('Strict provider selection defaults to sqlite and enforces fail-closed Turs
       MAZE_TEST_DB_PROVIDER: 'turso',
       ENVIRONMENT: 'local',
       TURSO_TEST_URL: 'http://127.0.0.1:8080',
-      TURSO_TEST_AUTH_TOKEN: 'local-sqld-token',
     },
   });
   assert.equal(localHandle.provider, 'turso');
