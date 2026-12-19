@@ -626,7 +626,7 @@ test('Food & Cafe bootstrap and linked recipe/table writes remain isolated by br
 });
 
 test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions reject foreign-branch parents', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   try {
     seedGroceriesTenant(sqlite, { uid: 'biz_food_actions', username: 'foodactions', token: 'tok_food_actions' });
     const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get('biz_food_actions') as { vendor_profile: string };
