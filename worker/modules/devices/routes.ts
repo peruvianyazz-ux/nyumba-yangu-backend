@@ -13,7 +13,6 @@ import type { Env } from '../../index.ts';
 import { loadBusinessCoaWithRoles } from '../accounting/coa.ts';
 import {
   assertAccountingPeriodOpen,
-  findExistingJournalId,
   prepareBalancedJournalRecordStatements,
 } from '../accounting/posting.ts';
 import {
@@ -92,6 +91,64 @@ async function executeD1Batches(db: Env['DB'], statements: D1Statement[]): Promi
       for (const s of chunk) await s.run();
     }
   }
+}
+
+async function loadExistingPosSaleJournalMatches(
+  db: Env['DB'],
+  businessId: string,
+  saleIds: string[]
+): Promise<{ journalIds: Set<string>; sourceIds: Set<string> }> {
+  const matches = { journalIds: new Set<string>(), sourceIds: new Set<string>() };
+  const uniqueSaleIds = [...new Set(saleIds.map((id) => String(id || '').trim()).filter(Boolean))];
+
+  for (let offset = 0; offset < uniqueSaleIds.length; offset += 80) {
+    const chunk = uniqueSaleIds.slice(offset, offset + 80);
+    const journalIds = chunk.map((saleId) => `j_off_${saleId}`);
+    const placeholders = (values: string[]) => values.map(() => '?').join(', ');
+    try {
+      const rows = await db
+        .prepare(
+          `SELECT id, idempotency_key, source_type, source_id
+           FROM journal_entries
+           WHERE business_id = ?
+             AND (
+               id IN (${placeholders(journalIds)})
+               OR idempotency_key IN (${placeholders(journalIds)})
+               OR (source_type = 'POS_SALE' AND source_id IN (${placeholders(chunk)}))
+             )`
+        )
+        .bind(businessId, ...journalIds, ...journalIds, ...chunk)
+        .all<{ id: string; idempotency_key?: string | null; source_type: string; source_id?: string | null }>();
+      for (const row of rows.results || []) {
+        if (row.id) matches.journalIds.add(row.id);
+        if (row.idempotency_key) matches.journalIds.add(row.idempotency_key);
+        if (row.source_type === 'POS_SALE' && row.source_id) matches.sourceIds.add(row.source_id);
+      }
+    } catch {
+      try {
+        const rows = await db
+          .prepare(
+            `SELECT id, source_type, source_id
+             FROM journal_entries
+             WHERE business_id = ?
+               AND (
+                 id IN (${placeholders(journalIds)})
+                 OR (source_type = 'POS_SALE' AND source_id IN (${placeholders(chunk)}))
+               )`
+          )
+          .bind(businessId, ...journalIds, ...chunk)
+          .all<{ id: string; source_type: string; source_id?: string | null }>();
+        for (const row of rows.results || []) {
+          if (row.id) matches.journalIds.add(row.id);
+          if (row.source_type === 'POS_SALE' && row.source_id) matches.sourceIds.add(row.source_id);
+        }
+      } catch {
+        // Preserve the existing fail-open duplicate lookup behavior for legacy schemas.
+      }
+    }
+  }
+
+  return matches;
 }
 
 async function checkIdempotencyReplay(
@@ -620,6 +677,11 @@ export const devicesSyncModule: WorkerModule = {
         }
       }
       const taxRules = taxRulesRes.results || [];
+      const existingJournalMatches = await loadExistingPosSaleJournalMatches(
+        env.DB,
+        businessId,
+        parsedSales.map((sale) => sale.sale_id)
+      );
 
       const results: Array<{
         sale_uuid: string;
@@ -674,8 +736,10 @@ export const devicesSyncModule: WorkerModule = {
 
         let entryToPost = posting.entry;
         if (entryToPost) {
-          const dupJournalId = await findExistingJournalId(env.DB, entryToPost);
-          if (dupJournalId) {
+          const duplicateJournal =
+            existingJournalMatches.journalIds.has(entryToPost.id) ||
+            Boolean(entryToPost.source_id && existingJournalMatches.sourceIds.has(entryToPost.source_id));
+          if (duplicateJournal) {
             entryToPost = null;
           } else {
             const pYm = entryToPost.period_ym || periodYmFromDate(entryToPost.entry_date);
