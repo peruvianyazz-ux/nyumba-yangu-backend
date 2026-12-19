@@ -6346,13 +6346,13 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
     'utf8'
   );
 
-  // Adaptive two-column mobile shelf with responsive tablet and desktop expansion.
+  // Fixed two-column shelf with compact offers and theme-token chips.
   assert.equal(mallSrc.includes('<MallFeed'), true);
-  assert.equal(feedSrc.includes('grid grid-cols-2'), true);
-  assert.equal(productCardSrc.includes('rounded-[20px]'), true);
+  assert.equal(feedSrc.includes('grid-cols-2'), true);
+  assert.equal(productCardSrc.includes('rounded-[18px]'), true);
   assert.equal(bannerSrc.includes('line-through'), true);
   assert.equal(productCardSrc.includes('Save '), true);
-  assert.equal(productCardSrc.includes('bg-[#BE123C]'), true);
+  assert.equal(productCardSrc.includes('bg-[var(--red-surface)]'), true);
 
   // Cancelled secondary ink initial price + flat red promo badge + Save KES amount across merchant promo surfaces
   for (const src of [bizSrc, offersSrc, bannerSrc, marketSrc]) {
