@@ -298,7 +298,7 @@ function assertJournalBalanced(sqlite: DatabaseSync, businessId: string, journal
 }
 
 test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/Layaway/Credit, Returns, Reps, Van Routes, Publish Switch & Reports', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_com_a', username: 'alpha_dist', token: 'tok_com_a' });
   seedVendorTenant(sqlite, { uid: 'biz_com_b', username: 'beta_mart', token: 'tok_com_b' });
 
