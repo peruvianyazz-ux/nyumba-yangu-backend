@@ -3563,20 +3563,36 @@ async function reconcileStaffForEntitlementsEdge(
   if (tr.pausedIds.length === 0 && tr.restoredIds.length === 0) return staff;
   const pausedSet = new Set(tr.pausedIds);
   const restoredSet = new Set(tr.restoredIds);
-  for (const pid of tr.pausedIds) {
-    await db
-      .prepare("UPDATE shop_staff SET active = 0, status = 'paused_by_downgrade' WHERE id = ? AND shop_uid = ?")
-      .bind(pid, shopUid)
-      .run()
-      .catch(() => undefined);
-  }
-  for (const rid of tr.restoredIds) {
-    await db
-      .prepare("UPDATE shop_staff SET active = 1, status = 'active' WHERE id = ? AND shop_uid = ?")
-      .bind(rid, shopUid)
-      .run()
-      .catch(() => undefined);
-  }
+  const updateStaffStateGroup = async (
+    ids: readonly string[],
+    active: 0 | 1,
+    status: 'active' | 'paused_by_downgrade'
+  ): Promise<void> => {
+    for (let offset = 0; offset < ids.length; offset += 80) {
+      const chunk = ids.slice(offset, offset + 80);
+      try {
+        await db
+          .prepare(
+            `UPDATE shop_staff
+             SET active = ?, status = ?
+             WHERE shop_uid = ? AND id IN (${chunk.map(() => '?').join(', ')})`
+          )
+          .bind(active, status, shopUid, ...chunk)
+          .run();
+      } catch {
+        // Retain the old per-person failure isolation if a grouped update fails.
+        for (const id of chunk) {
+          await db
+            .prepare('UPDATE shop_staff SET active = ?, status = ? WHERE id = ? AND shop_uid = ?')
+            .bind(active, status, id, shopUid)
+            .run()
+            .catch(() => undefined);
+        }
+      }
+    }
+  };
+  await updateStaffStateGroup(tr.pausedIds, 0, 'paused_by_downgrade');
+  await updateStaffStateGroup(tr.restoredIds, 1, 'active');
   return staff.map((m) =>
     pausedSet.has(m.id)
       ? { ...m, active: false, status: 'paused_by_downgrade' as const }
