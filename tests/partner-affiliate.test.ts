@@ -1094,7 +1094,7 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
         const n = index + 1;
         return `BATCH-IMG-${n},6901234567892,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://nairobihub.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
       }),
-    ].join('\\n');
+    ].join('\n');
     const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
     const multiImageImport = await callApi(env, 'POST', `/api/v2/partners/${mainPartner.id}/feeds/import`, {
       token: 'tok_partner_branch',
