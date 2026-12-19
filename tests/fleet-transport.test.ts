@@ -14,6 +14,7 @@ function boundOrEmpty(vals: unknown[]): unknown[] {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -21,6 +22,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return wrapStmt(sql, values);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
       if (!row) return null;
@@ -28,11 +30,13 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return { ...row } as T;
     },
     async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
       return { results: rows.map((r) => ({ ...r }) as T) };
     },
     async run(): Promise<{ success: boolean; meta?: { changes?: number } }> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const info = stmt.run(...(bound as never[])) as { changes?: number };
       return { success: true, meta: { changes: Number(info?.changes ?? 0) } };
@@ -45,6 +49,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      for (const statement of statements) queryLog.push(statement.sql);
       sqlite.exec('BEGIN');
       try {
         for (const st of statements) {
@@ -64,6 +69,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
         sqlite.exec('ROLLBACK');
         throw err;
       }
+    },
+    getQueryLog() {
+      return [...queryLog];
     },
   };
 }
@@ -182,7 +190,7 @@ async function apiCall(
 }
 
 test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticketing, offline sync, fuel, service, commission & tenancy isolation', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   const tokA = 'tok_sacco_a_123';
   const tokB = 'tok_sacco_b_456';
   seedTransportTenant(sqlite, { uid: 'biz_sacco_a', username: 'sacco_a', token: tokA });
@@ -224,12 +232,24 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
   const driver = drvRes.data.driver as { id: string };
 
   // 3. Import curated Kenyan SACCO corridor route (rt-nbo-thika)
+  const importQueryStart = db.getQueryLog().length;
   const impRes = await apiCall(env, tokA, 'POST', '/api/v2/fleet/routes/import-corridors', {
-    corridor_ids: ['rt-nbo-thika'],
+    corridor_ids: ['rt-nbo-thika', 'rt-nbo-nakuru', 'rt-nbo-kikuyu'],
   });
   assert.equal(impRes.status, 201);
   const importedRoutes = impRes.data.routes as Array<{ id: string; base_fare_minor: number }>;
-  assert.equal(importedRoutes.length, 1);
+  assert.equal(importedRoutes.length, 3);
+  const importSql = db.getQueryLog().slice(importQueryStart);
+  assert.equal(
+    importSql.filter((sql) => /SELECT id, branch_id FROM fleet_routes\s+WHERE business_id = \? AND id IN/i.test(sql)).length,
+    1,
+    'corridor import should validate all existing route branches in one tenant-scoped read'
+  );
+  assert.equal(
+    importSql.filter((sql) => /SELECT branch_id FROM fleet_routes WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
+    0,
+    'corridor import must not read route ownership once per corridor'
+  );
   const routeId = importedRoutes[0].id;
 
   // 4. Create Trip
@@ -386,4 +406,65 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
     ticket_id: ticket1.id,
   });
   assert.equal(tenantBVoidA.status, 404);
+});
+
+test('fleet route save validates supplied stop ownership with one bounded tenant-scoped read', async () => {
+  const { sqlite, db, env } = createMigratedTestEnv();
+  const token = 'tok_fleet_route_batch';
+  seedTransportTenant(sqlite, { uid: 'biz_fleet_route_batch', username: 'fleet_route_batch', token });
+
+  const stops = Array.from({ length: 40 }, (_, index) => ({
+    id: `fstp_batch_${index}`,
+    stage_name: `Stage ${index + 1}`,
+    stop_order: index + 1,
+  }));
+  const beforeCreate = db.getQueryLog().length;
+  const created = await apiCall(env, token, 'POST', '/api/v2/fleet/routes', {
+    id: 'frt_batch_route40',
+    route_code: 'BATCH40',
+    name: 'Batch Validation Route',
+    origin_county: 'Nairobi',
+    origin_town: 'Nairobi',
+    destination_county: 'Kiambu',
+    destination_town: 'Thika',
+    mode: 'matatu',
+    distance_km: 40,
+    est_duration_mins: 60,
+    base_fare_minor: 10_000,
+    stops,
+  }, 'idem_route_batch40');
+  assert.equal(created.status, 201);
+
+  const createSql = db.getQueryLog().slice(beforeCreate);
+  assert.equal(
+    createSql.filter((sql) => /SELECT id, route_id FROM fleet_route_stops\s+WHERE business_id = \? AND id IN/i.test(sql)).length,
+    1,
+    'forty stop IDs should be checked with one tenant-scoped IN query'
+  );
+  assert.equal(
+    createSql.filter((sql) => /SELECT route_id FROM fleet_route_stops WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
+    0,
+    'route creation must not issue one stop lookup per supplied stop'
+  );
+
+  const beforeConflict = db.getQueryLog().length;
+  const conflict = await apiCall(env, token, 'POST', '/api/v2/fleet/routes', {
+    id: 'frt_batch_conflict',
+    route_code: 'BATCH41',
+    name: 'Conflicting Stop Route',
+    origin_county: 'Nairobi',
+    origin_town: 'Nairobi',
+    destination_county: 'Kiambu',
+    destination_town: 'Thika',
+    mode: 'matatu',
+    stops: [{ id: 'fstp_batch_0', stage_name: 'Existing Stage' }],
+  }, 'idem_route_batch_conflict');
+  assert.equal(conflict.status, 404);
+
+  const conflictSql = db.getQueryLog().slice(beforeConflict);
+  assert.equal(
+    conflictSql.filter((sql) => /SELECT id, route_id FROM fleet_route_stops\s+WHERE business_id = \? AND id IN/i.test(sql)).length,
+    1,
+    'cross-route stop ownership should be checked by the same bounded query'
+  );
 });
