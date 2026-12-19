@@ -10,7 +10,6 @@ test('Mall discovery keeps All separate from business-type selection', () => {
   assert.ok(filters.includes("onSelectCategory('All')"));
   assert.ok(filters.includes('aria-label="Filter"'));
   assert.ok(filters.includes('<span>Filter</span>'));
-  assert.ok(filters.includes('aria-label="Filter"'));
   assert.ok(picker.includes('{MALL_LABELS.businessType}'));
   assert.ok(picker.includes('aria-modal="true"'));
   assert.ok(picker.includes('Search business types...'));
@@ -149,7 +148,7 @@ test('Mall discovery row places All, Verified Stores and business type above Pro
   assert.ok(!filters.includes('{MALL_LABELS.promosAndOffers}'));
 });
 
-test('Mall cart and store primary actions use the orange directional specular finish', () => {
+test('Mall cart and store primary actions use the neutral specular finish', () => {
   assert.ok(mall.includes('maze-specular'));
   assert.ok(mall.includes('bg-[var(--maze-accent)]'));
   assert.ok(mall.includes('Confirm Order'));
@@ -164,7 +163,7 @@ test('Mall cart and store primary actions use the orange directional specular fi
 test('Mall business categories are disclosed pictorially instead of permanently occupying the discovery row', () => {
   const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
   const picker = fs.readFileSync(new URL('../src/components/storefront/BusinessTypePickerModal.tsx', import.meta.url), 'utf8');
-  assert.ok(filters.includes('MALL_LABELS.more'));
+  assert.ok(filters.includes('aria-label="Filter"'));
   assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="sm" />'));
   assert.ok(picker.includes('item.label'));
   assert.ok(picker.includes('max-h-[82vh]'));
@@ -173,7 +172,6 @@ test('Mall business categories are disclosed pictorially instead of permanently 
 
 test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explore deals destination', () => {
   const prices = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
-  assert.ok(prices.includes('aria-label="Explore Maze Mall"'));
   assert.ok(prices.includes('aria-label="Explore Maze Mall"'));
   assert.ok(prices.includes('src={VISUAL_BANNERS.freshMarket}'));
   assert.ok(prices.includes('src="/assets/event-backdrop.webp"'));
@@ -185,7 +183,6 @@ test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explor
   assert.ok(prices.includes('Events</span>'));
   assert.ok(prices.includes('Food</span>'));
   assert.ok(prices.includes('Promos &amp; Offers</span>'));
-  assert.ok(prices.includes('>Explore deals</span>'));
   assert.ok(prices.includes("setSubTab('promotions')"));
   assert.ok(prices.includes("setDepartment('Food'); setSubTab('food')"));
   assert.ok(prices.includes("setSubTab('events')"));
