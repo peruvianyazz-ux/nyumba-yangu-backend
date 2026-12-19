@@ -286,6 +286,7 @@ export async function releaseDueAccountingSchedules(
     businessId: string;
     asOfDate: string;
     scheduleId?: string;
+    scheduleIds?: string[];
     lineId?: string;
     actorUid?: string;
     allowAdjustingInSoftLock?: boolean;
@@ -308,37 +309,70 @@ export async function releaseDueAccountingSchedules(
   const nowIso = opts.nowIso || new Date().toISOString();
   const limit = Math.max(1, Math.min(20, Math.trunc(opts.limit || 10)));
 
-  let sql = `
-    SELECT l.id AS line_id, l.schedule_id, l.business_id, s.legal_entity_id, s.branch_id,
-           s.schedule_type, s.title, s.source_account_code, s.recognition_account_code,
-           s.total_minor, s.recognized_minor, s.periods_total, s.periods_recognized,
-           l.seq, l.period_ym, l.release_date, l.amount_minor
-    FROM accounting_schedule_lines l
-    JOIN accounting_schedules s
-      ON s.id = l.schedule_id AND s.business_id = l.business_id
-    WHERE l.business_id = ?
-      AND l.status = 'PENDING'
-      AND s.status = 'ACTIVE'
-      AND l.release_date <= ?
-  `;
-  const binds: unknown[] = [opts.businessId, opts.asOfDate];
-  if (opts.scheduleId) {
-    sql += ' AND l.schedule_id = ?';
-    binds.push(opts.scheduleId);
+  let rows: DueScheduleLineRow[] = [];
+  if (Array.isArray(opts.scheduleIds)) {
+    const scheduleIds = [...new Set(opts.scheduleIds.map((id) => String(id || '').trim()).filter(Boolean))];
+    const chunks: string[][] = [];
+    for (let offset = 0; offset < scheduleIds.length; offset += 80) {
+      chunks.push(scheduleIds.slice(offset, offset + 80));
+    }
+    const chunkResults = await Promise.all(chunks.map((chunk) =>
+      db.prepare(
+        `SELECT * FROM (
+           SELECT l.id AS line_id, l.schedule_id, l.business_id, s.legal_entity_id, s.branch_id,
+                  s.schedule_type, s.title, s.source_account_code, s.recognition_account_code,
+                  s.total_minor, s.recognized_minor, s.periods_total, s.periods_recognized,
+                  l.seq, l.period_ym, l.release_date, l.amount_minor,
+                  ROW_NUMBER() OVER (PARTITION BY l.schedule_id ORDER BY l.release_date ASC, l.seq ASC) AS schedule_row_no
+           FROM accounting_schedule_lines l
+           JOIN accounting_schedules s
+             ON s.id = l.schedule_id AND s.business_id = l.business_id
+           WHERE l.business_id = ?
+             AND l.status = 'PENDING'
+             AND s.status = 'ACTIVE'
+             AND l.release_date <= ?
+             AND l.schedule_id IN (${chunk.map(() => '?').join(', ')})
+         )
+         WHERE schedule_row_no <= ?
+         ORDER BY release_date ASC, seq ASC`
+      ).bind(opts.businessId, opts.asOfDate, ...chunk, limit).all<DueScheduleLineRow>()
+    ));
+    rows = chunkResults.flatMap((result) => result.results || []);
+    const scheduleOrder = new Map(scheduleIds.map((id, index) => [id, index]));
+    rows.sort((left, right) =>
+      (scheduleOrder.get(left.schedule_id) ?? Number.MAX_SAFE_INTEGER) -
+        (scheduleOrder.get(right.schedule_id) ?? Number.MAX_SAFE_INTEGER) ||
+      left.release_date.localeCompare(right.release_date) ||
+      left.seq - right.seq
+    );
+  } else {
+    let sql = `
+      SELECT l.id AS line_id, l.schedule_id, l.business_id, s.legal_entity_id, s.branch_id,
+             s.schedule_type, s.title, s.source_account_code, s.recognition_account_code,
+             s.total_minor, s.recognized_minor, s.periods_total, s.periods_recognized,
+             l.seq, l.period_ym, l.release_date, l.amount_minor
+      FROM accounting_schedule_lines l
+      JOIN accounting_schedules s
+        ON s.id = l.schedule_id AND s.business_id = l.business_id
+      WHERE l.business_id = ?
+        AND l.status = 'PENDING'
+        AND s.status = 'ACTIVE'
+        AND l.release_date <= ?
+    `;
+    const binds: unknown[] = [opts.businessId, opts.asOfDate];
+    if (opts.scheduleId) {
+      sql += ' AND l.schedule_id = ?';
+      binds.push(opts.scheduleId);
+    }
+    if (opts.lineId) {
+      sql += ' AND l.id = ?';
+      binds.push(opts.lineId);
+    }
+    sql += ' ORDER BY l.release_date ASC, l.seq ASC LIMIT ?';
+    binds.push(limit);
+    const dueRes = await db.prepare(sql).bind(...binds).all<DueScheduleLineRow>();
+    rows = dueRes.results || [];
   }
-  if (opts.lineId) {
-    sql += ' AND l.id = ?';
-    binds.push(opts.lineId);
-  }
-  sql += ' ORDER BY l.release_date ASC, l.seq ASC LIMIT ?';
-  binds.push(limit);
-
-  const dueRes = await db
-    .prepare(sql)
-    .bind(...binds)
-    .all<DueScheduleLineRow>();
-
-  const rows = dueRes.results || [];
   const coa = rows.length > 0 ? await ensureBusinessCoa(db, opts.businessId) : [];
   const results: Array<{
     schedule_id: string;
