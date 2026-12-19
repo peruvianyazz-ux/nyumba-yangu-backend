@@ -40,6 +40,21 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useCollapsingHeader } from '../lib/useCollapsingHeader.ts';
+import { useOverscrollStretch } from '../lib/useOverscrollStretch.ts';
+import {
+  createMallNavStack,
+  MALL_RESTORE_SUBTAB_EVENT,
+  MALL_SUBSCREEN_EVENT,
+  windowHistoryAdapter,
+  type MallNavScreen,
+  type MallNavStack,
+} from '../lib/mallNavStack.ts';
+import {
+  getCollapsibleBannerClassName,
+  getMallHeaderLayoutClasses,
+  MALL_HEADER_SPACER_CLASS,
+  MallHeaderBrand,
+} from './storefront/MallHeader.tsx';
 import { MallFilterBar } from './storefront/MallFilterBar.tsx';
 import { BusinessTypePickerModal } from './storefront/BusinessTypePickerModal.tsx';
 import { MallDealTiles } from './storefront/MallDealTiles.tsx';
@@ -441,6 +456,69 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [issuedClaim, setIssuedClaim] = useState<AffiliateAttributionRecord | null>(null);
   const [copiedCode, setCopiedCode] = useState('');
   const [guestInquiryText, setGuestInquiryText] = useState('');
+  const overscroll = useOverscrollStretch({
+    disabled: Boolean(claimTarget) || bagOpen || businessTypePickerOpen || loyaltyModalOpen || locationPickerOpen || storesDropdownOpen,
+  });
+  const mallNavRef = useRef<MallNavStack | null>(null);
+  const applyMallNavScreen = useCallback((screen: MallNavScreen) => {
+    setClaimTarget(null);
+    setBusinessTypePickerOpen(false);
+    setLocationPickerOpen(false);
+    setStoresDropdownOpen(false);
+    setLoyaltyModalOpen(false);
+    setBagOpen(false);
+    if (screen.kind === 'home') { setActiveMallTab('home'); setActiveStoreSlug(null); return; }
+    if (screen.kind === 'explore') { setActiveMallTab('explore'); setActiveStoreSlug(null); return; }
+    if (screen.kind === 'store') { setActiveMallTab('home'); setActiveStoreSlug(screen.storeSlug); return; }
+    if (screen.kind === 'business-type-picker') { setBusinessTypePickerOpen(true); return; }
+    if (screen.kind === 'filters') {
+      if (screen.panel === 'location') setLocationPickerOpen(true);
+      else if (screen.panel === 'stores') setStoresDropdownOpen(true);
+      else if (screen.panel === 'loyalty') setLoyaltyModalOpen(true);
+      else if (screen.panel === 'cart') setBagOpen(true);
+      return;
+    }
+    if (screen.kind === 'market-prices-sub') {
+      setActiveMallTab('explore');
+      window.dispatchEvent(new CustomEvent<string>(MALL_RESTORE_SUBTAB_EVENT, { detail: screen.subTab }));
+      return;
+    }
+    if (screen.kind === 'product') {
+      const found = listings.find((l) => l.id === screen.listingId) || storeListings.find((l) => l.id === screen.listingId);
+      if (found) { setClaimTarget(found); setClaimTab(screen.tab || 'details'); }
+    }
+  }, [listings, storeListings]);
+  useEffect(() => {
+    const adapter = windowHistoryAdapter();
+    if (!adapter) return;
+    if (!mallNavRef.current) {
+      const initScreen: MallNavScreen = initialStoreSlug
+        ? { kind: 'store', storeSlug: initialStoreSlug }
+        : initialTab === 'explore' ? { kind: 'explore' } : { kind: 'home' };
+      mallNavRef.current = createMallNavStack(adapter, initScreen, window.location.pathname);
+    }
+    const onPopState = (ev: PopStateEvent) => {
+      const next = mallNavRef.current?.handlePopState(ev.state);
+      if (next) applyMallNavScreen(next);
+    };
+    const onSubScreen = (ev: Event) => {
+      const detail = (ev as CustomEvent<MallNavScreen>).detail;
+      if (detail) mallNavRef.current?.push(detail);
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener(MALL_SUBSCREEN_EVENT, onSubScreen);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener(MALL_SUBSCREEN_EVENT, onSubScreen);
+    };
+  }, [applyMallNavScreen, initialStoreSlug, initialTab]);
+  const handleMallBack = useCallback(() => {
+    const nav = mallNavRef.current;
+    if (!nav) { onBack?.(); return; }
+    const result = nav.back();
+    if (result.leftMall) { onBack?.(); return; }
+    if (result.screen) applyMallNavScreen(result.screen);
+  }, [applyMallNavScreen, onBack]);
 
   useEffect(() => {
     saveMarketplaceCart(cart);
@@ -544,12 +622,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     setStoresDropdownOpen(false);
     setClaimTarget(null);
     setActiveStoreSlug(slug);
+    mallNavRef.current?.push({ kind: 'store', storeSlug: slug }, `/store/${encodeURIComponent(slug)}`);
     onNavigateStore?.(slug);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const exitStoreToMall = () => {
     setActiveStoreSlug(null);
+    mallNavRef.current?.push({ kind: 'home' }, '/marketplace');
     onNavigateStore?.(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -794,6 +874,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   ) => {
     setClaimTarget(listing);
     setClaimTab(initialTab);
+    mallNavRef.current?.push({ kind: 'product', listingId: listing.id, tab: initialTab });
     setPdpQty(1);
     setPdpDescExpanded(false);
     setPdpVariantIdx(0);
@@ -1061,33 +1142,23 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
       <FloatingNav
         ariaLabel="Storefront navigation"
-        barClassName={"px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-3 transition-[height] duration-200 motion-reduce:transition-none " + "h-14 sm:h-16"}
+        barClassName={getMallHeaderLayoutClasses(headerCollapsed).barClassName}
+        spacerClassName={MALL_HEADER_SPACER_CLASS}
       >
           {/* Left: Back (optional) + Marketplace Wordmark + Delivery Area Pill */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-nowrap">
             {onBack && (
               <button
                 type="button"
-                onClick={onBack}
-                className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/10 dark:hover:bg-neutral-800 flex items-center justify-center text-[#141414] dark:text-white transition-colors shrink-0"
-                title="Back to Maze App"
-                aria-label="Back to Maze App"
+                onClick={handleMallBack}
+                className="w-9 h-9 rounded-full bg-[var(--maze-surface-muted)] hover:opacity-85 flex items-center justify-center text-[var(--maze-text)] transition-opacity motion-reduce:transition-none shrink-0"
+                title="Close Maze Mall"
+                aria-label="Close Maze Mall"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <X className="w-4 h-4" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={exitStoreToMall}
-              className="inline-flex items-center gap-2 text-left shrink-0"
-              aria-label="Maze Mall home"
-            >
-              <img src="/icon.png" alt="Maze logo" className="h-9 w-9 shrink-0 rounded-xl border border-[#E5E5E7] object-contain dark:border-[#2C2C2E]" />
-              <span className="min-w-0">
-                <span className="block whitespace-nowrap text-sm font-extrabold tracking-tight text-[#141414] dark:text-white leading-tight">Maze Mall</span>
-                <span className="block whitespace-nowrap text-[10px] font-medium text-[#7A7A7E] dark:text-[#B4B4BA] leading-tight">Shop smarter. Live better.</span>
-              </span>
-            </button>
+            <MallHeaderBrand collapsed={headerCollapsed} onHomeClick={exitStoreToMall} />
 
             {/* Location Selector Pill */}
             <div className="relative min-w-0" ref={locationPickerRef}>
@@ -1311,7 +1382,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       </FloatingNav>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}
-      <main className="w-full max-w-[1920px] mx-auto px-3.5 sm:px-6 2xl:px-10 py-3 sm:py-5 pb-24 space-y-5">
+      <main style={overscroll.style} className="w-full max-w-[1920px] mx-auto px-3.5 sm:px-6 2xl:px-10 py-3 sm:py-5 pb-24 space-y-5">
         {activeMallTab === 'explore' ? (
           <section className="min-w-0">
             {exploreContent || (
@@ -1518,7 +1589,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
+            <div className={getCollapsibleBannerClassName(headerCollapsed)}>
+              <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
+            </div>
 
             {/* Mall section heading */}
             <section className="space-y-3">
@@ -1581,10 +1654,19 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 setDealsOnly(false);
                 setWishlistOnly(false);
               }}
-              onOpenBusinessTypePicker={() => setBusinessTypePickerOpen(true)}
+              onOpenBusinessTypePicker={() => {
+                setBusinessTypePickerOpen(true);
+                mallNavRef.current?.push({ kind: 'business-type-picker' });
+              }}
               storesCount={stores.length}
               storesDropdownOpen={storesDropdownOpen}
-              onToggleStoresDropdown={() => setStoresDropdownOpen((o) => !o)}
+              onToggleStoresDropdown={() => {
+                setStoresDropdownOpen((o) => {
+                  const next = !o;
+                  if (next) mallNavRef.current?.push({ kind: 'filters', panel: 'stores' });
+                  return next;
+                });
+              }}
               dealsOnly={dealsOnly}
               onToggleDealsOnly={() => {
                 const next = !dealsOnly;
@@ -1855,6 +1937,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   }
                   if (id === 'explore') {
                     setActiveMallTab('explore');
+                    mallNavRef.current?.push({ kind: 'explore' });
                     return;
                   }
                   if (id === 'chats') {
@@ -1923,7 +2006,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             actionKind={derivedActionKind}
             isWishlisted={wishlistIds.includes(claimTarget.id)}
             selectedLocationLabel={selectedCounty !== 'All' ? selectedCounty : undefined}
-            onBack={() => setClaimTarget(null)}
+            onBack={handleMallBack}
             onToggleWishlist={toggleWishlist}
             onShare={(lst) => {
               const slug =

@@ -35,6 +35,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { MALL_RESTORE_SUBTAB_EVENT, notifyMallSubTabChange } from '../lib/mallNavStack.ts';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import {
   canShopperSeeFullPrice,
@@ -245,7 +246,21 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onModerateAd,
   onDeleteAd,
 }) => {
-  const [subTab, setSubTab] = useState<MarketSubTab>('vendors');
+  const [subTab, setSubTabState] = useState<MarketSubTab>('vendors');
+  const setSubTab = (next: MarketSubTab) => {
+    setSubTabState(next);
+    notifyMallSubTabChange(next);
+  };
+  useEffect(() => {
+    const onRestore = (ev: Event) => {
+      const next = (ev as CustomEvent<string>).detail;
+      if (next === 'market' || next === 'share' || next === 'vendors' || next === 'promotions') {
+        setSubTabState(next);
+      }
+    };
+    window.addEventListener(MALL_RESTORE_SUBTAB_EVENT, onRestore);
+    return () => window.removeEventListener(MALL_RESTORE_SUBTAB_EVENT, onRestore);
+  }, []);
   const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
   const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [search, setSearch] = useState('');
