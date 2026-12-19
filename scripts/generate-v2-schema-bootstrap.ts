@@ -718,6 +718,17 @@ async function runV2BootstrapLocalTest(db: Env['DB']): Promise<void> {
 
   const tableColsCache = new Map<string, Set<string>>();
 
+  const sessionCols = await getTableColumns(db, tableColsCache, 'sessions');
+  if (sessionCols.size > 0 && !sessionCols.has('scope')) {
+    try {
+      await db.prepare("ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'full' CHECK (scope IN ('full', 'signin'))").run();
+      sessionCols.add('scope');
+    } catch {
+      // A concurrent local/test bootstrap may have added the column.
+      sessionCols.add('scope');
+    }
+  }
+
   const pre0020UserCols = await getTableColumns(db, tableColsCache, 'users');
   if (pre0020UserCols.size > 0) {
     for (const item of [

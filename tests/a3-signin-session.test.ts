@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import workerApp from '../worker/index.ts';
+import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from '../worker/modules/_shared/staffToken.ts';
+import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
+import { ROUTE_POLICIES } from '../worker/modules/_shared/routePolicies.ts';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
+import { createSqliteD1Adapter } from './helpers/testDb.ts';
+
+// A-3c: sign-in-only sessions (dashboard_only login) cannot reach any data until a role signs in.
+
+const CASHIER_PIN = '4821';
+const ACCOUNTANT_PIN = '5932';
+const OWNER_PASSWORD = 'OwnerPass!2026';
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function createWorkerEnv(extra: Record<string, string> = {}) {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const env = {
+    DB: createSqliteD1Adapter(sqlite),
+    JWT_SECRET: 'test-04a3-jwt-secret',
+    R2_SIGNING_SECRET: 'test-04a3-r2-secret',
+    ...extra,
+  } as unknown as Parameters<typeof workerApp.fetch>[1];
+  return { sqlite, env };
+}
+
+function seedWorkerAccount(
+  sqlite: DatabaseSync,
+  opts: {
+    uid: string;
+    username: string;
+    token: string;
+    passwordHash?: { salt: string; iterations: number; hash: string };
+  }
+) {
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const paidUntil = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  const vendorProfile = JSON.stringify({
+    shop_name: `${opts.username} Shop`,
+    county: 'Nairobi',
+    town: 'Westlands',
+    business_type: 'Retail & Wholesale',
+    tax_regime: 'vat_registered',
+    branch_ids: ['main'],
+  });
+  const salt = opts.passwordHash?.salt || 'salt';
+  const iterations = opts.passwordHash?.iterations || 100_000;
+  const hash = opts.passwordHash?.hash || 'hash';
+
+  sqlite
+    .prepare(
+      `INSERT INTO users (
+        uid, username, salt, iterations, hash, admin, role, msg_visible,
+        vendor_profile, approved, email, email_verified, pending, created, created_ts
+      ) VALUES (?, ?, ?, ?, ?, 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`
+    )
+    .run(opts.uid, opts.username, salt, iterations, hash, vendorProfile, `${opts.uid}@example.com`, nowIso, nowSec);
+
+  sqlite
+    .prepare(
+      `INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+       VALUES (?, ?, ?, ?, '04a3-test', ?, ?)`
+    )
+    .run(sha256Hex(opts.token), `sess_${opts.uid}`, opts.uid, nowSec + 86_400, nowIso, nowIso);
+
+  const statePayload = JSON.stringify({
+    skus: [{ id: `sku_${opts.uid}_1`, name: 'Test Maize Flour', price: 200, cost: 150, stock: 50 }],
+    sales: [],
+    restocks: [],
+    dispatches: [],
+    subscription_tier: 'enterprise',
+    subscription_billing: 'monthly',
+    subscription_paid_until: paidUntil,
+  });
+  sqlite
+    .prepare(
+      `INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev)
+       VALUES (?, ?, ?, 'dual', 1)`
+    )
+    .run(opts.uid, statePayload, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO organisations (id, owner_uid, name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(`org_${opts.uid}`, opts.uid, `${opts.username} Shop`, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO legal_entities (id, organisation_id, business_id, legal_name, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
+    )
+    .run(`ent_${opts.uid}`, `org_${opts.uid}`, opts.uid, `${opts.username} Shop`, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO businesses (id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'Retail & Wholesale', ?, 'ACTIVE', ?, ?)`
+    )
+    .run(opts.uid, opts.uid, `org_${opts.uid}`, `ent_${opts.uid}`, `${opts.username} Shop`, nowIso, nowIso);
+
+  sqlite
+    .prepare(
+      `INSERT INTO branches (business_id, id, legal_entity_id, code, name, is_default, active, created_at, updated_at)
+       VALUES (?, 'main', ?, 'MAIN', 'Main Branch', 1, 1, ?, ?)`
+    )
+    .run(opts.uid, `ent_${opts.uid}`, nowIso, nowIso);
+}
+
+function seedWorkerStaff(
+  sqlite: DatabaseSync,
+  opts: {
+    businessId: string;
+    staffId: string;
+    name: string;
+    role: 'cashier' | 'manager' | 'accountant' | 'auditor' | 'owner';
+    pin: string;
+    active?: boolean;
+  }
+) {
+  const nowIso = new Date().toISOString();
+  sqlite
+    .prepare(
+      `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+       VALUES (?, ?, ?, ?, 'salt', ?, ?, ?, ?)`
+    )
+    .run(
+      opts.staffId,
+      opts.businessId,
+      opts.name,
+      opts.role,
+      sha256Hex(`maze-staff:salt:${opts.pin}`),
+      opts.active === false ? 0 : 1,
+      opts.active === false ? 'inactive' : 'active',
+      nowIso
+    );
+
+  sqlite
+    .prepare(
+      `INSERT INTO role_assignments (
+        id, business_id, subject_uid, subject_type, staff_id, role_id, scope_type, scope_id, active, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, 'staff', ?, ?, 'business', ?, ?, ?, ?, ?)`
+    )
+    .run(
+      `ra_${opts.businessId}_${opts.staffId}`,
+      opts.businessId,
+      opts.staffId,
+      opts.staffId,
+      opts.role,
+      opts.businessId,
+      opts.active === false ? 0 : 1,
+      opts.businessId,
+      nowIso,
+      nowIso
+    );
+}
+
+async function workerReq(
+  env: Parameters<typeof workerApp.fetch>[1],
+  opts: {
+    method: 'GET' | 'POST';
+    path: string;
+    token?: string;
+    headers?: Record<string, string>;
+    body?: Record<string, unknown>;
+  }
+) {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-Requested-With': 'maze-web',
+    ...(opts.headers || {}),
+  };
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  const req = new Request(`https://04a3.test${opts.path}`, {
+    method: opts.method,
+    headers,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  const res = await workerApp.fetch(req, env);
+  const text = await res.text();
+  let json: Record<string, unknown> = {};
+  try {
+    json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    json = { raw: text };
+  }
+  return { status: res.status, json };
+}
+
+const PASSWORD = 'Correct#Horse2026';
+const FULL = 'tok_a3c_full';
+
+async function setup() {
+  const { sqlite, env } = createWorkerEnv();
+  seedWorkerAccount(sqlite, { uid: 'biz_c', username: 'cowner', token: FULL });
+  sqlite.prepare("UPDATE users SET salt = '', iterations = 0, hash = ? WHERE uid = 'biz_c'").run(await hashPasswordArgon2id(PASSWORD));
+  seedWorkerStaff(sqlite, { businessId: 'biz_c', staffId: 'st_c', name: 'Cash', role: 'cashier', pin: CASHIER_PIN });
+  const req = (method: string, path: string, token?: string, body?: unknown, headers: Record<string, string> = {}) =>
+    workerReq(env, { method: method as 'GET' | 'POST', path, token, headers, body: body as Record<string, unknown> | undefined });
+  const dashboardLogin = async () => {
+    const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, dashboard_only: true, web_cookie: false });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    return res;
+  };
+  return { sqlite, env, req, dashboardLogin };
+}
+
+test('dashboard_only login opens a sign-in-only session with no vault envelope', async () => {
+  const { sqlite, dashboardLogin } = await setup();
+  const res = await dashboardLogin();
+  assert.equal(res.json.signin_only, true);
+  assert.ok(!JSON.stringify(res.json).toLowerCase().includes('vault_envelope') || res.json.vault_envelope == null);
+  const row = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string };
+  assert.equal(row.scope, 'signin');
+});
+
+test('a normal login is unchanged (full scope)', async () => {
+  const { sqlite, req } = await setup();
+  const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, web_cookie: false });
+  assert.equal(res.status, 200);
+  assert.notEqual(res.json.signin_only, true);
+  const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c'").all() as Array<{ scope: string }>;
+  assert.ok(rows.every((r) => r.scope === 'full'));
+});
+
+test('a sign-in-only session is refused on every authenticated route policy and legacy data routes', async () => {
+  const { req, dashboardLogin } = await setup();
+  const token = String((await dashboardLogin()).json.token);
+  assert.ok(token.length > 10);
+  const concrete = (p: string) => p.replace(/:[A-Za-z]+/g, 'x');
+  const paths = Object.entries(ROUTE_POLICIES)
+    .filter(([, policy]) => policy.kind !== 'public')
+    .map(([key]) => { const [m, ...rest] = key.split(' '); return [m, concrete(rest.join(' '))] as const; });
+  assert.ok(paths.length > 100, 'sweeps the whole policy table');
+  const leaks: string[] = [];
+  for (const [method, path] of paths) {
+    const res = await req(method, path, token, method === 'GET' ? undefined : {});
+    if (res.status >= 200 && res.status < 300) leaks.push(`${method} ${path} -> ${res.status}`);
+    else if (res.status === 404) leaks.push(`${method} ${path} -> 404 (reached routing without auth)`);
+  }
+  for (const [method, path] of [['GET', '/api/vault/files'], ['POST', '/api/sync'], ['POST', '/api/business/ads'], ['POST', '/api/business/restocks/manage']] as const) {
+    const res = await req(method, path, token, method === 'GET' ? undefined : {});
+    assert.equal(res.status, 403, `${method} ${path}`);
+  }
+  assert.deepEqual(leaks, []);
+});
+
+test('the sign-in-only session can still read /api/session (flagged) and sign out', async () => {
+  const { req, dashboardLogin } = await setup();
+  const token = String((await dashboardLogin()).json.token);
+  const me = await req('GET', '/api/session', token);
+  assert.equal(me.status, 200);
+  assert.equal(me.json.signin_only, true);
+  assert.equal((await req('POST', '/api/sign-out', token, {})).status, 200);
+  assert.equal((await req('GET', '/api/session', token)).status, 401);
+});
+
+test('a role sign-in upgrades the session; a wrong PIN does not', async () => {
+  const { sqlite, req, dashboardLogin } = await setup();
+  const token = String((await dashboardLogin()).json.token);
+  const bad = await req('POST', '/api/business/staff/verify-pin', token, { staff_id: 'st_c', pin: '0000' });
+  assert.equal(bad.status, 401);
+  assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'signin');
+  assert.equal((await req('GET', '/api/session', token)).json.signin_only, true);
+
+  const ok = await req('POST', '/api/business/staff/verify-pin', token, { staff_id: 'st_c', pin: CASHIER_PIN, requested_role: 'cashier' });
+  assert.equal(ok.status, 200);
+  assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'full');
+  const probe = await req('POST', '/api/business/restocks/manage', token, { id: 'missing' }, { 'x-staff-token': String(ok.json.staff_token) });
+  assert.equal(probe.status, 404); // past the guards
+});
+
+test('the owner password also upgrades; a wrong password does not', async () => {
+  const { sqlite, req, dashboardLogin } = await setup();
+  const token = String((await dashboardLogin()).json.token);
+  assert.equal((await req('POST', '/api/business/staff/verify-pin', token, { password: 'wrong' })).status, 401);
+  assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'signin');
+  assert.equal((await req('POST', '/api/business/staff/verify-pin', token, { password: PASSWORD })).status, 200);
+  assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'full');
+});
+
+test('the sign-in-only session expires within 12 hours', async () => {
+  const { sqlite, dashboardLogin } = await setup();
+  await dashboardLogin();
+  const row = sqlite.prepare("SELECT expires FROM sessions WHERE scope = 'signin' LIMIT 1").get() as { expires: number };
+  assert.ok(row.expires - Math.floor(Date.now() / 1000) <= 12 * 3600 + 5);
+});
