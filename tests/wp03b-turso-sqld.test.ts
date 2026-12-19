@@ -30,7 +30,7 @@ test('sqld integration: full migrations, FTS5, atomic D1 batch, and CAS contenti
     const fts = await handle.db
       .prepare("SELECT sql FROM sqlite_master WHERE name = 'vendor_listings_fts'")
       .first<{ sql: string }>();
-    assert.match(fts?.sql || '', /CREATE VIRTUAL TABLE[\\s\\S]*USING fts5/i);
+    assert.match(fts?.sql || '', /CREATE VIRTUAL TABLE[\s\S]*USING fts5/i);
 
     await handle.db.prepare(
       'INSERT INTO vendor_listings_fts (listing_id, product, brand, specs, shop_name, category, county, town) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
