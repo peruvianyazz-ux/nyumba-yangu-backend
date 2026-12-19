@@ -2615,6 +2615,7 @@ export const fleetModule: WorkerModule = {
       payload: Record<string, unknown>;
       issuedOffline: number;
       idempotencyKey: string;
+      existingSeatsByTripSeat?: Map<string, { id: string; ticket_uuid: string }>;
     }): Promise<{ ticket: FleetTicketRecord; stmts: D1Statement[] }> {
       const seatNo = cleanText(opts.payload.seat_no, 16);
       const passengerName = cleanText(opts.payload.passenger_name, 80);
@@ -2623,12 +2624,14 @@ export const fleetModule: WorkerModule = {
       }
 
       const ticketUuid = cleanText(opts.payload.ticket_uuid, 80) || nextId('tuuid');
-      const existingSeat = await opts.db
-        .prepare(
-          "SELECT id, ticket_uuid FROM fleet_tickets WHERE business_id = ? AND branch_id = ? AND trip_id = ? AND seat_no = ? AND boarding_status != 'VOID' LIMIT 1"
-        )
-        .bind(opts.businessId, opts.branchId, opts.trip.id, seatNo)
-        .first<{ id: string; ticket_uuid: string }>();
+      const existingSeat = opts.existingSeatsByTripSeat
+        ? opts.existingSeatsByTripSeat.get(JSON.stringify([opts.trip.id, seatNo])) || null
+        : await opts.db
+            .prepare(
+              "SELECT id, ticket_uuid FROM fleet_tickets WHERE business_id = ? AND branch_id = ? AND trip_id = ? AND seat_no = ? AND boarding_status != 'VOID' LIMIT 1"
+            )
+            .bind(opts.businessId, opts.branchId, opts.trip.id, seatNo)
+            .first<{ id: string; ticket_uuid: string }>();
       if (existingSeat && existingSeat.ticket_uuid !== ticketUuid) {
         throw new FleetDomainError(
           'SEAT_TAKEN',
