@@ -15779,33 +15779,114 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         const hydratedStatesByUid = new Map<
           string,
-          { state: VendorStateDoc; staff: VendorStaffMember[] }
+          { state: VendorStateDoc; pausedStaffCount: number }
         >();
         if (missingSnapshotUids.length > 0) {
-          await Promise.all(
-            missingSnapshotUids.map(async (uid) => {
-              const [state, staff] = await Promise.all([
-                loadVendorState(env.DB, uid).catch(() => emptyVendorStateDoc()),
-                listShopStaffEdge(env.DB, uid).catch(() => []),
-              ]);
-              hydratedStatesByUid.set(uid, { state, staff });
-              const staffCount = staff.filter((s) => s.active !== false).length;
-              const managerCount = staff.filter((s) => s.active !== false && s.role === 'manager').length;
-              const paidUntil = state.subscription_paid_until || null;
-              snapByUid.set(uid, {
-                sku_count: state.skus.length,
-                staff_count: staffCount,
-                manager_count: managerCount,
-                paid_until: paidUntil,
-              });
-              await upsertVendorQuotaSnapshotEdge(env.DB, uid, {
-                skuCount: state.skus.length,
-                staffCount,
-                managerCount,
+          const placeholders = missingSnapshotUids.map(() => '?').join(', ');
+          const [stateRead, staffRead] = await Promise.all([
+            env.DB.prepare(
+              `SELECT uid, payload FROM vendor_states WHERE uid IN (${placeholders})`
+            )
+              .bind(...missingSnapshotUids)
+              .all<{ uid: string; payload: string }>()
+              .then((result) => ({ ok: true as const, rows: result.results || [] }))
+              .catch(() => ({ ok: false as const, rows: [] as Array<{ uid: string; payload: string }> })),
+            env.DB.prepare(
+              `SELECT shop_uid,
+                      SUM(CASE WHEN COALESCE(active, 1) != 0 THEN 1 ELSE 0 END) AS staff_count,
+                      SUM(CASE WHEN COALESCE(active, 1) != 0 AND role = 'manager' THEN 1 ELSE 0 END) AS manager_count,
+                      SUM(CASE WHEN COALESCE(active, 1) = 0 AND status = 'paused_by_downgrade' THEN 1 ELSE 0 END) AS paused_staff_count
+               FROM shop_staff
+               WHERE shop_uid IN (${placeholders})
+               GROUP BY shop_uid`
+            )
+              .bind(...missingSnapshotUids)
+              .all<{
+                shop_uid: string;
+                staff_count: number | null;
+                manager_count: number | null;
+                paused_staff_count: number | null;
+              }>()
+              .then((result) => ({ ok: true as const, rows: result.results || [] }))
+              .catch(() => ({
+                ok: false as const,
+                rows: [] as Array<{
+                  shop_uid: string;
+                  staff_count: number | null;
+                  manager_count: number | null;
+                  paused_staff_count: number | null;
+                }>,
+              })),
+          ]);
+          const stateByUid = new Map<string, VendorStateDoc>();
+          for (const row of stateRead.rows) stateByUid.set(row.uid, parseVendorStateDoc(row.payload));
+          const staffCountsByUid = new Map<
+            string,
+            { staffCount: number; managerCount: number; pausedStaffCount: number }
+          >();
+          for (const row of staffRead.rows) {
+            staffCountsByUid.set(row.shop_uid, {
+              staffCount: Number(row.staff_count || 0),
+              managerCount: Number(row.manager_count || 0),
+              pausedStaffCount: Number(row.paused_staff_count || 0),
+            });
+          }
+
+          const snapshotStatements: D1PreparedStatement[] = [];
+          for (const uid of missingSnapshotUids) {
+            const state = stateRead.ok
+              ? stateByUid.get(uid) || emptyVendorStateDoc()
+              : await loadVendorState(env.DB, uid).catch(() => emptyVendorStateDoc());
+            let staffCounts = staffCountsByUid.get(uid) || {
+              staffCount: 0,
+              managerCount: 0,
+              pausedStaffCount: 0,
+            };
+            if (!staffRead.ok) {
+              const staff = await listShopStaffEdge(env.DB, uid).catch(() => []);
+              staffCounts = {
+                staffCount: staff.filter((member) => member.active !== false).length,
+                managerCount: staff.filter((member) => member.active !== false && member.role === 'manager').length,
+                pausedStaffCount: staff.filter(
+                  (member) => member.status === 'paused_by_downgrade' && member.active === false
+                ).length,
+              };
+            }
+            const paidUntil = state.subscription_paid_until || null;
+            hydratedStatesByUid.set(uid, { state, pausedStaffCount: staffCounts.pausedStaffCount });
+            snapByUid.set(uid, {
+              sku_count: state.skus.length,
+              staff_count: staffCounts.staffCount,
+              manager_count: staffCounts.managerCount,
+              paid_until: paidUntil,
+            });
+            snapshotStatements.push(
+              env.DB.prepare(
+                'INSERT OR REPLACE INTO vendor_quota_snapshot (uid, sku_count, staff_count, manager_count, paid_until, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+              ).bind(
+                uid,
+                state.skus.length,
+                staffCounts.staffCount,
+                staffCounts.managerCount,
                 paidUntil,
-              });
-            })
-          );
+                nowUtcIso()
+              )
+            );
+          }
+
+          for (let offset = 0; offset < snapshotStatements.length; offset += 80) {
+            const chunk = snapshotStatements.slice(offset, offset + 80);
+            try {
+              if (typeof env.DB.batch === 'function') {
+                await env.DB.batch(chunk);
+              } else {
+                for (const statement of chunk) await statement.run();
+              }
+            } catch {
+              // Preserve per-vendor failure isolation if a grouped snapshot write fails.
+              for (const statement of chunk) await statement.run().catch(() => undefined);
+            }
+          }
         }
 
         const vendorsInput: VendorUsageSummaryInput[] = (vendorRowsRes.results || []).map((u) => {
@@ -15823,9 +15904,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             snap?.paid_until ||
             prof?.trial_plan?.subscription_paid_until ||
             null;
-          const pausedFromHydrated = hydrated
-            ? hydrated.staff.filter((s) => s.status === 'paused_by_downgrade' && s.active === false).length
-            : undefined;
+          const pausedFromHydrated = hydrated?.pausedStaffCount;
           return {
             uid: u.uid,
             username: u.username,
