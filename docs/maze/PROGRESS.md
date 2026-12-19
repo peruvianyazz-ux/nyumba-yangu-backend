@@ -809,3 +809,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added an end-to-end duplicate-SKU return regression that checks both combined stock restoration and set-wise SKU metadata reads.
 - Files: `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `tests/fulfillment-bom-projects.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — home & kitchen component valuation batching
+- Replaced per-component valuation loads during kitchen-set ASSEMBLE with the existing `issueSkuStockForOperations` set-wise loader.
+- Replaced per-component valuation loads during DISASSEMBLE with `receiveSkuStockForOperationsBatch`, applying repeated SKU receipts sequentially and persisting once per distinct SKU.
+- Preserved component order, quantities, unit costs, issue/receipt identifiers, assembled-set quantity updates, and existing domain-error handling.
+- Added end-to-end query-count assertions for both assembly and disassembly, requiring one set-wise SKU metadata read and no per-component SKU lookup.
+- Files: `worker/modules/homeKitchenFurniture/routes.ts`, `tests/home-kitchen-furniture.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted.
