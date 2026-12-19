@@ -1943,7 +1943,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           <div className="bg-[var(--maze-surface)] border-b border-[var(--maze-border)] px-3 sm:px-5 pt-1.5 pb-2.5 space-y-2">
             {/* Single-Row Horizontal Category Strip (never wraps on touch devices) */}
             <div className="flex min-w-0 items-center justify-between gap-3 py-2">
-              <CategoryPickerButton department={department} departmentCounts={departmentCounts} accentTone="orange" onSelect={(nextDept) => { setDepartment(nextDept); setPage(1); }} />
+              <CategoryPickerButton department={department} departmentCounts={departmentCounts} accentTone="neutral" onSelect={(nextDept) => { setDepartment(nextDept); setPage(1); }} />
               <span className="text-xs font-semibold text-[var(--maze-text-muted)] tabular-nums">{department === 'All' ? 'All categories' : department}</span>
             </div>
 
@@ -2617,7 +2617,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <CategoryPickerButton
                   department={department}
                   departmentCounts={departmentCounts}
-                  accentTone="orange"
+                  accentTone="neutral"
                   onSelect={(nextDept) => {
                     setDepartment(nextDept);
                     setPage(1);
