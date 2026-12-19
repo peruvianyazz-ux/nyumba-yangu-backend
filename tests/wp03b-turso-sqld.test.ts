@@ -14,7 +14,6 @@ test('sqld integration: full migrations, FTS5, atomic D1 batch, and CAS contenti
       ENVIRONMENT: 'test',
       NODE_ENV: 'test',
       TURSO_TEST_URL: process.env.TURSO_TEST_URL || 'http://127.0.0.1:8080',
-      TURSO_TEST_AUTH_TOKEN: process.env.TURSO_TEST_AUTH_TOKEN || 'local-sqld-token',
     },
     adapterOptions: { recordSqlLog: true },
   });
