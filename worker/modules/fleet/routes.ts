@@ -2894,7 +2894,7 @@ export const fleetModule: WorkerModule = {
             ticket.payment_ref,
             opts.issuedOffline,
             issuedAt,
-            saleBuild.journal_id,
+            saleJournalId,
             ticketUuid,
             opts.actorUid,
             nowIso,
