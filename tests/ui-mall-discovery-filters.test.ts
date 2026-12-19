@@ -150,14 +150,14 @@ test('Mall discovery row places All, Verified Stores and business type above Pro
 });
 
 test('Mall cart and store primary actions use the orange directional specular finish', () => {
-  assert.ok(mall.includes('bg-[#C94F03] border border-[#FDBA74]'));
+  assert.ok(mall.includes('maze-specular'));
+  assert.ok(mall.includes('bg-[var(--maze-accent)]'));
   assert.ok(mall.includes('Confirm Order'));
   assert.ok(mall.includes('Message Shop'));
   const layout = fs.readFileSync(new URL('../src/lib/mallHeaderLayout.ts', import.meta.url), 'utf8');
   assert.ok(layout.includes("MALL_HEADER_MOTTO = 'Shop Smart. Live Better'"));
   assert.ok(mall.includes('onClick={() => handleMessageSpecificStore(storeDetail)}'));
-  assert.ok(mall.includes('bg-[#C94F03] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45)'));
-  assert.ok(mall.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
+  assert.ok(mall.includes('text-white dark:text-[#141414]'));
 });
 
 
