@@ -334,7 +334,7 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
         seat_no: '3',
         passenger_name: 'Carol Njeri',
         payment_method: 'cash',
-        issued_at: '2025-05-10T08:16:30Z',
+        issued_at: '2025-04-30T08:16:30Z',
       },
       {
         ticket_uuid: 'off-seat-parcel-invalid',
@@ -392,7 +392,7 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
   );
   const syncQueries = db.getQueryLog().slice(syncQueryStart);
   const periodReads = syncQueries.filter((sql) =>
-    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)
+    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN/i.test(sql)
   );
   const duplicateBatchReads = syncQueries.filter((sql) =>
     /SELECT idempotency_key FROM journal_entries\s+WHERE business_id = \? AND idempotency_key IN/i.test(sql)
