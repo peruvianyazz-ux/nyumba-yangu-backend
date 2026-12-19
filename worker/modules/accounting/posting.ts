@@ -377,6 +377,124 @@ export async function findExistingJournalId(
   }
 }
 
+export async function findExistingJournalIds(
+  db: Env['DB'],
+  entries: Array<
+    Pick<JournalEntryRecord, 'id' | 'business_id' | 'source_type' | 'source_id'> & {
+      idempotency_key?: string;
+    }
+  >
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  const groups = new Map<string, typeof entries>();
+
+  for (const entry of entries) {
+    const sourceType =
+      entry.source_id && entry.source_type !== 'MANUAL' ? entry.source_type : '';
+    const key = `${entry.business_id}\u0000${sourceType}`;
+    const group = groups.get(key) || [];
+    group.push(entry);
+    groups.set(key, group);
+  }
+
+  for (const group of groups.values()) {
+    for (let offset = 0; offset < group.length; offset += 25) {
+      const chunk = group.slice(offset, offset + 25);
+      const businessId = chunk[0].business_id;
+      const ids = [...new Set(chunk.map((entry) => entry.id))];
+      const idempotencyKeys = [...new Set(
+        chunk.map((entry) => entry.idempotency_key || entry.id)
+      )];
+      const sourceType =
+        chunk[0].source_id && chunk[0].source_type !== 'MANUAL'
+          ? chunk[0].source_type
+          : '';
+      const sourceIds = sourceType
+        ? [...new Set(
+            chunk
+              .filter((entry) => entry.source_id && entry.source_type === sourceType)
+              .map((entry) => entry.source_id as string)
+          )]
+        : [];
+      const idClause = `id IN (${ids.map(() => '?').join(', ')})`;
+      const idempotencyClause = `idempotency_key IN (${idempotencyKeys.map(() => '?').join(', ')})`;
+      const sourceClause = sourceType
+        ? ` OR (source_type = ? AND source_id IN (${sourceIds.map(() => '?').join(', ')}))`
+        : '';
+      const selectColumns = sourceType
+        ? 'id, idempotency_key, source_type, source_id'
+        : 'id, idempotency_key';
+      type ExistingJournalLookupRow = {
+        id: string;
+        idempotency_key?: string | null;
+        source_type?: string | null;
+        source_id?: string | null;
+      };
+      let rows: ExistingJournalLookupRow[] = [];
+
+      try {
+        const result = await db
+          .prepare(
+            `SELECT ${selectColumns} FROM journal_entries
+             WHERE business_id = ? AND (${idClause} OR ${idempotencyClause}${sourceClause})`
+          )
+          .bind(
+            businessId,
+            ...ids,
+            ...idempotencyKeys,
+            ...(sourceType ? [sourceType, ...sourceIds] : [])
+          )
+          .all<ExistingJournalLookupRow>();
+        rows = result.results || [];
+      } catch {
+        try {
+          const fallbackColumns = sourceType ? 'id, source_type, source_id' : 'id';
+          const fallbackSourceClause = sourceType
+            ? ` OR (source_type = ? AND source_id IN (${sourceIds.map(() => '?').join(', ')}))`
+            : '';
+          const result = await db
+            .prepare(
+              `SELECT ${fallbackColumns} FROM journal_entries
+               WHERE business_id = ? AND (${idClause}${fallbackSourceClause})`
+            )
+            .bind(
+              businessId,
+              ...ids,
+              ...(sourceType ? [sourceType, ...sourceIds] : [])
+            )
+            .all<ExistingJournalLookupRow>();
+          rows = result.results || [];
+        } catch {
+          // Match findExistingJournalId's legacy behavior: unavailable lookup
+          // columns/tables do not block the underlying posting attempt.
+          continue;
+        }
+      }
+
+      for (const entry of chunk) {
+        const idemKey = entry.idempotency_key || entry.id;
+        if (
+          rows.some(
+            (row) =>
+              row.id === entry.id ||
+              row.idempotency_key === idemKey ||
+              Boolean(
+                entry.source_id &&
+                  entry.source_type !== 'MANUAL' &&
+                  row.source_type === entry.source_type &&
+                  row.source_id === entry.source_id
+              )
+          )
+        ) {
+          found.add(entry.id);
+        }
+      }
+    }
+  }
+
+  return found;
+}
+
 export function prepareBalancedJournalRecordStatements(
   db: Env['DB'],
   entry: JournalEntryRecord & { idempotency_key?: string; entry_kind?: JournalEntryKind },
