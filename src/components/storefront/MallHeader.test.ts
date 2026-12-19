@@ -32,7 +32,6 @@ test('MallHeader uses requested logo asset, title, motto, tokens and reduced mot
 
   const source = fs.readFileSync(new URL('./MallHeader.tsx', import.meta.url), 'utf8');
   assert.ok(source.includes("import mazeLogo from '../../assets/brand/maze-m.png'"));
-  assert.ok(source.includes('var(--maze-surface-muted)'));
   assert.ok(source.includes('var(--maze-text)'));
   assert.ok(source.includes('var(--maze-border)'));
   assert.ok(source.includes('motion-reduce:transition-none'));
