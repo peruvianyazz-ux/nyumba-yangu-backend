@@ -4358,10 +4358,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         userAdmin={isAdmin}
         isAuthenticated={Boolean(username)}
         compact
-        accent="orange"
+        accent="blue"
         onEventsUpdated={(next) => onEventsUpdated?.(next)}
       />
-      </div>
+      </div>}
 
       <BarcodeScannerModal
         open={scannerOpen}
