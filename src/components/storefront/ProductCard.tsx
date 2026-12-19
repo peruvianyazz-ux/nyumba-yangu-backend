@@ -137,12 +137,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {(discountPct > 0 || cleanOffer) ? (
           <div className="absolute left-2 top-2 flex max-w-[calc(100%-3.5rem)] min-w-0 items-center gap-1 overflow-hidden">
             {discountPct > 0 ? (
-              <span className="shrink-0 rounded-[5px] bg-[var(--surface-2)] px-1.5 py-1 text-[9px] font-bold tabular-nums text-[var(--red)]">
+              <span className="shrink-0 rounded-[5px] bg-[var(--red-surface)] px-1.5 py-1 text-[9px] font-bold tabular-nums text-[var(--red)]">
                 -{discountPct}%
               </span>
             ) : null}
             {cleanOffer ? (
-              <span className="min-w-0 truncate rounded-[5px] bg-[var(--surface-2)] px-1.5 py-1 text-[9px] font-bold text-[var(--red)]">
+              <span className="min-w-0 truncate rounded-[5px] bg-[var(--red-surface)] px-1.5 py-1 text-[9px] font-bold text-[var(--red)]">
                 {cleanOffer}
               </span>
             ) : null}
@@ -150,7 +150,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         ) : null}
 
         {inStock ? (
-          <span className="absolute bottom-2 left-2 rounded-[5px] bg-[var(--pill-in-stock-bg)] px-1.5 py-1 text-[9px] font-semibold text-[var(--pill-in-stock-text)]">
+          <span className="absolute bottom-2 left-2 rounded-[5px] bg-[var(--green-surface)] px-1.5 py-1 text-[9px] font-semibold text-[var(--green)]">
             In Stock
           </span>
         ) : null}
@@ -161,7 +161,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             onClick={onToggleWishlist}
             aria-pressed={isSaved}
             aria-label={isSaved ? `Remove ${title} from wishlist` : `Save ${title} to wishlist`}
-            className={`absolute right-2 top-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${isSaved ? 'bg-[var(--surface-2)] text-[var(--red)]' : 'bg-[var(--surface-1)] text-[var(--text-2)]'}`}
+            className={`absolute right-2 top-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${isSaved ? 'bg-[var(--red-surface)] text-[var(--red)]' : 'bg-[var(--surface-1)] text-[var(--text-2)]'}`}
           >
             <Heart className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
           </button>
