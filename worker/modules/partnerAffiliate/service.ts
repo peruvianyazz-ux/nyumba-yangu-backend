@@ -1382,50 +1382,56 @@ export async function recordAndAccrueConversion(opts: {
     return { conversion: existing, deduplicated: true };
   }
 
-  const [{ config }, schedulesRes, taxRulesRes, clicksRes] = opts.importContext
-    ? [
-        {
-          config: resolveEffectivePartnerRulesConfig(opts.importContext.partnerRules, {
-            business_id: businessId,
-            branch_id: branchId,
-            as_of_date: entryDate,
-          }),
-        },
-        { results: opts.importContext.schedules },
-        { results: opts.importContext.taxRules },
-        { results: opts.importContext.clicks },
-      ]
-    : await Promise.all([
-        loadEffectivePartnerConfig(env.DB, businessId, branchId, entryDate),
-        env.DB.prepare(
-          `SELECT * FROM partner_commission_schedules
-           WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND active = 1
-           ORDER BY priority ASC, effective_from DESC
-           LIMIT 60`
-        )
-          .bind(businessId, partner.id, branchId)
-          .all<PartnerCommissionScheduleRecord>()
-          .catch(() => ({ results: [] as PartnerCommissionScheduleRecord[] })),
-        env.DB.prepare('SELECT id, tax_ty_cd, rate_bps, effective_from, effective_to, verification_status FROM tax_rate_rules ORDER BY effective_from DESC LIMIT 20')
-          .all<TaxRateRuleRow>()
-          .catch(() => ({ results: [] as TaxRateRuleRow[] })),
-        env.DB.prepare(
-          `SELECT * FROM partner_clicks
-           WHERE business_id = ? AND partner_id = ? AND branch_id = ?
-           ORDER BY clicked_at DESC
-           LIMIT 80`
-        )
-          .bind(businessId, partner.id, branchId)
-          .all<PartnerClickRecord>()
-          .catch(() => ({ results: [] as PartnerClickRecord[] })),
-      ]);
+  let config: ResolvedPartnerConfig;
+  let schedules: PartnerCommissionScheduleRecord[];
+  let taxRules: TaxRateRuleRow[];
+  let clicks: PartnerClickRecord[];
+  if (opts.importContext) {
+    config = resolveEffectivePartnerRulesConfig(opts.importContext.partnerRules, {
+      business_id: businessId,
+      branch_id: branchId,
+      as_of_date: entryDate,
+    });
+    schedules = opts.importContext.schedules;
+    taxRules = opts.importContext.taxRules;
+    clicks = opts.importContext.clicks;
+  } else {
+    const [configRes, schedulesRes, taxRulesRes, clicksRes] = await Promise.all([
+      loadEffectivePartnerConfig(env.DB, businessId, branchId, entryDate),
+      env.DB.prepare(
+        `SELECT * FROM partner_commission_schedules
+         WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND active = 1
+         ORDER BY priority ASC, effective_from DESC
+         LIMIT 60`
+      )
+        .bind(businessId, partner.id, branchId)
+        .all<PartnerCommissionScheduleRecord>()
+        .catch(() => ({ results: [] as PartnerCommissionScheduleRecord[] })),
+      env.DB.prepare('SELECT id, tax_ty_cd, rate_bps, effective_from, effective_to, verification_status FROM tax_rate_rules ORDER BY effective_from DESC LIMIT 20')
+        .all<TaxRateRuleRow>()
+        .catch(() => ({ results: [] as TaxRateRuleRow[] })),
+      env.DB.prepare(
+        `SELECT * FROM partner_clicks
+         WHERE business_id = ? AND partner_id = ? AND branch_id = ?
+         ORDER BY clicked_at DESC
+         LIMIT 80`
+      )
+        .bind(businessId, partner.id, branchId)
+        .all<PartnerClickRecord>()
+        .catch(() => ({ results: [] as PartnerClickRecord[] })),
+    ]);
+    config = configRes.config;
+    schedules = schedulesRes.results || [];
+    taxRules = taxRulesRes.results || [];
+    clicks = clicksRes.results || [];
+  }
 
   const retentionDays = Math.max(
     1,
     Number(partner.retention_window_days || config.default_retention_window_days)
   );
   const attribution = attributeConversionToClick({
-    clicks: clicksRes.results || [],
+    clicks,
     businessId,
     partnerId: partner.id,
     convertedAtIso: convertedAt,
@@ -1436,7 +1442,7 @@ export async function recordAndAccrueConversion(opts: {
   });
 
   const cleanCategory = cleanText(opts.category, 80) || '*';
-  const schedule = resolveEffectivePartnerCommissionSchedule(schedulesRes.results || [], {
+  const schedule = resolveEffectivePartnerCommissionSchedule(schedules, {
     partner_id: partner.id,
     category: cleanCategory,
     as_of_date: entryDate,
@@ -1446,7 +1452,7 @@ export async function recordAndAccrueConversion(opts: {
     orderTotalMinor: opts.orderTotalMinor,
     schedule,
     taxApplicable: config.commission_tax_applicable,
-    taxRules: taxRulesRes.results || [],
+    taxRules,
     asOfDate: entryDate,
   });
 
