@@ -45,6 +45,7 @@ export interface EvaluateDeployReadinessInput {
   runtimeSecretNames?: string[] | null;
   runtimeSecretsVerified?: boolean;
   secretsVerificationDetail?: string;
+  prodMigrationsReconciled?: boolean;
 }
 
 export function evaluateDeployReadiness(
@@ -285,7 +286,14 @@ export function evaluateDeployReadiness(
     mode === 'push' &&
     target === 'production' &&
     !verified &&
-    blockers.every((b) => b.includes('UNVERIFIED') || b.includes('could not be verified'));
+    blockers.every((b) => b.includes('UNVERIFIED') || b.includes('could not be verified')) &&
+    input.prodMigrationsReconciled === true;
+
+  if (mode === 'push' && target === 'production' && !verified && input.prodMigrationsReconciled !== true) {
+    blockers.push(
+      'Production D1 migration state is not attested as reconciled. Apply pending migrations to maze-db and set PROD_MIGRATIONS_RECONCILED=true before allowing Dashboard Git Integration deployment.'
+    );
+  }
 
   return {
     target,
@@ -388,6 +396,8 @@ if (isCliEntry()) {
     runtimeSecretNames: secretCheck.names,
     runtimeSecretsVerified: secretCheck.verified,
     secretsVerificationDetail: secretCheck.detail,
+    prodMigrationsReconciled:
+      String(process.env.PROD_MIGRATIONS_RECONCILED || '').trim().toLowerCase() === 'true',
   });
 
   if (jsonOutput) {
