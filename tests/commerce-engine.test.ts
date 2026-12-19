@@ -796,12 +796,12 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
   assert.equal(restockRes.status, 201, JSON.stringify(restockRes.data));
   const restockReadSql = db.getQueryLog().slice(restockReadStart);
   assert.equal(
-    restockReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    restockReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
     1,
     'multi-line sales return should prefetch distinct SKU valuation metadata once'
   );
   assert.equal(
-    restockReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    restockReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
     0,
     'sales return must not read SKU valuation metadata once per returned line'
   );
