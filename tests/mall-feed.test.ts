@@ -166,3 +166,27 @@ test('responsive promotion cadence follows the actual column count', () => {
   const paidIndex = blocks.findIndex((block) => block.type === 'promoted-row');
   assert.equal(paidIndex, 9);
 });
+
+test('overflow promotions are spread out and never adjacent', () => {
+  const items = [
+    ...Array.from({ length: 14 }, (_, index) => listing(`o${index}`)),
+    ...Array.from({ length: 6 }, (_, index) => ad(`paid-${index}`)),
+  ];
+  const blocks = build(items);
+  for (let i = 1; i < blocks.length; i += 1) {
+    assert.ok(!(blocks[i].type === 'promoted-row' && blocks[i - 1].type === 'promoted-row'), `adjacent promoted rows at ${i}`);
+  }
+  assert.ok(blocks.filter((b) => b.type === 'promoted-row').length >= 2);
+  assert.notEqual(blocks[blocks.length - 1].type === 'promoted-row' && blocks[blocks.length - 2].type === 'promoted-row', true);
+});
+
+test('Promos & Offers view also receives admin banners, never adjacent', () => {
+  const banner = (id: string): SponsoredSlotItem => ({ campaign_id: id, creative_title: id, sponsored_label: 'Featured Store' } as SponsoredSlotItem);
+  const items = [...Array.from({ length: 6 }, (_, i) => ad(`p${i}`)), ...Array.from({ length: 4 }, (_, i) => listing(`f${i}`, { offer: true }))];
+  const blocks = build(items, [banner('b1'), banner('b2')], 'promos-offers');
+  assert.equal(blocks.filter((b) => b.type === 'brand-banner').length, 2);
+  for (let i = 1; i < blocks.length; i += 1) {
+    assert.ok(!(blocks[i].type === 'brand-banner' && blocks[i - 1].type === 'brand-banner'));
+  }
+  assert.equal(build(items, [], 'promos-offers').filter((b) => b.type === 'brand-banner').length, 0);
+});
