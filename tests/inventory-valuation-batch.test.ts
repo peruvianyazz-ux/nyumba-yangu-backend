@@ -202,3 +202,16 @@ test('commerce van load uses one shared valuation batch', () => {
   assert.ok(vanRoutes.includes('operations: validatedLines.map'));
   assert.ok(!vanRoutes.includes('issueSkuStockForOperation(env.DB'));
 });
+
+
+test('commerce exchange lines use one shared ordered valuation batch', () => {
+  const commerce = readFileSync('worker/modules/commerce/routes.ts', 'utf8');
+  const start = commerce.indexOf('const validatedExchangeLines = rawExchangeLines.map');
+  const end = commerce.indexOf('const journalInput = buildCommerceReturnExchangeJournalInput', start);
+  assert.ok(start >= 0 && end > start, 'exchange batch remains within the return/exchange handler');
+  const exchangePath = commerce.slice(start, end);
+  assert.ok(exchangePath.includes('issueSkuStockForOperations(env.DB'));
+  assert.ok(exchangePath.includes('operations: validatedExchangeLines.map'));
+  assert.ok(exchangePath.includes('exchangeIssueBatch.results[i]'));
+  assert.ok(!exchangePath.includes('issueSkuStockForOperation(env.DB'));
+});
