@@ -455,12 +455,12 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
     const pushSql = db.getQueryLog().slice(pushQueryStart);
     assert.equal(
-      pushSql.filter((sql) => /SELECT period_ym, status FROM accounting_periods\s+WHERE business_id = \\? AND period_ym IN \\(/i.test(sql)).length,
+      pushSql.filter((sql) => /SELECT period_ym, status FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN \(/i.test(sql)).length,
       1,
       'business sync push should prefetch distinct accounting periods with one set-wise read'
     );
     assert.equal(
-      pushSql.filter((sql) => /SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at FROM accounting_periods\s+WHERE business_id = \\? AND period_ym = \\?/i.test(sql)).length,
+      pushSql.filter((sql) => /SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)).length,
       0,
       'business sync push must not perform a single-period lookup for each period'
     );
