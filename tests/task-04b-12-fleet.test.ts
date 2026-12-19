@@ -322,7 +322,11 @@ test('04B-12 fleet offline ticket sync prefetches seat occupancy in bounded tena
     handler.includes('SELECT * FROM fleet_tickets WHERE business_id = ? AND ticket_uuid = ? LIMIT 1'),
     'UUID prefetch failures must fall back to isolated per-ticket lookup'
   );
-  assert.ok(handler.indexOf('let existingSeatsByTripSeat:') < handler.indexOf('for (const normalized of normalizedItems)'));
+  const normalizedItemsLoopStart = [
+    handler.indexOf('for (const normalized of normalizedItems)'),
+    handler.indexOf('for (let normalizedIndex = 0; normalizedIndex < normalizedItems.length'),
+  ].filter((index) => index >= 0).reduce((min, index) => Math.min(min, index), Number.POSITIVE_INFINITY);
+  assert.ok(handler.indexOf('let existingSeatsByTripSeat:') < normalizedItemsLoopStart);
   assert.ok(helper.includes('existingSeatsByTripSeat?: Map<string, { id: string; ticket_uuid: string }>'));
   assert.ok(helper.includes('opts.existingSeatsByTripSeat.get(JSON.stringify([opts.trip.id, seatNo]))'));
   assert.ok(
