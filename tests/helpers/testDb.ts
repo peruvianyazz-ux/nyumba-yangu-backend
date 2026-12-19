@@ -73,7 +73,7 @@ export interface ValidatedTursoTestConfig {
   provider: 'turso';
   environment: 'test' | 'local';
   url: string;
-  authToken: string;
+  authToken: string | null;
   isLoopback: boolean;
 }
 
@@ -230,15 +230,18 @@ export function validateTursoTestConfig(
   }
 
   const authToken = String(source.TURSO_TEST_AUTH_TOKEN ?? '').trim();
-  if (!authToken) {
+  // Local loopback sqld commonly runs with authentication disabled. Never
+  // relax the token requirement for remote Turso endpoints.
+  if (!authToken && !loopback) {
     throw new TestDbConfigError(
       'TURSO_MISSING_AUTH_TOKEN',
-      'MAZE_TEST_DB_PROVIDER=turso requires non-empty TURSO_TEST_AUTH_TOKEN.'
+      'Remote MAZE_TEST_DB_PROVIDER=turso requires non-empty TURSO_TEST_AUTH_TOKEN; loopback sqld may run without auth.'
     );
   }
   if (
-    PLACEHOLDER_TOKEN_RE.test(authToken) ||
-    authToken.toLowerCase().includes(PROD_D1_DATABASE_ID)
+    authToken &&
+    (PLACEHOLDER_TOKEN_RE.test(authToken) ||
+      authToken.toLowerCase().includes(PROD_D1_DATABASE_ID))
   ) {
     throw new TestDbConfigError(
       'TURSO_INVALID_AUTH_TOKEN',
@@ -250,7 +253,7 @@ export function validateTursoTestConfig(
     provider: 'turso',
     environment: classified.explicitEnvironment,
     url: rawUrl,
-    authToken,
+    authToken: authToken || null,
     isLoopback: loopback,
   };
 }
@@ -691,7 +694,7 @@ export function createTestD1Database(
     createClient({
       ...options.tursoClientConfig,
       url: tursoConfig.url,
-      authToken: tursoConfig.authToken,
+      ...(tursoConfig.authToken ? { authToken: tursoConfig.authToken } : {}),
     });
 
   const adapter = new TursoD1Adapter(client, {
