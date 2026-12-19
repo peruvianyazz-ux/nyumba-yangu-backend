@@ -288,7 +288,9 @@ import {
 } from './modules/accounting/coa.ts';
 import {
   assertAccountingPeriodOpen,
+  createAccountingPeriodGuard,
   findExistingJournalId,
+  findExistingJournalIds,
   prepareBalancedJournalRecordStatements,
 } from './modules/accounting/posting.ts';
 import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
@@ -16281,16 +16283,35 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const periodYm = /^\d{4}-\d{2}$/.test(String(body.period_ym || ''))
           ? String(body.period_ym)
           : todayIso(env).slice(0, 7);
-        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYm);
+        const periodGuard = await createAccountingPeriodGuard(
+          env.DB as unknown as Env['DB'],
+          user.uid,
+          [periodYm]
+        );
+        // Preserve the legacy route's early closed-period rejection and error
+        // mapping while reusing this request-scoped snapshot for every asset below.
+        try {
+          await periodGuard.assertOpen(periodYm);
+        } catch (err) {
+          if (err instanceof GuardError || err instanceof JournalPostingError) {
+            throw new EdgeApiError(err.status, err.message, err.code);
+          }
+          throw err;
+        }
         const prof = parseVendorProfile(user.vendor_profile);
         const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
         const assetsRes = await env.DB
           .prepare("SELECT * FROM fixed_assets WHERE business_id = ? AND status = 'ACTIVE'")
           .bind(user.uid)
           .all<FixedAssetRecord>();
-        let postedCount = 0;
-        let totalDepKes = 0;
         const stamp = nowUtcIso();
+        const depreciationCandidates: Array<{
+          asset: FixedAssetRecord;
+          entry: JournalEntryRecord;
+          monthlyDepKes: number;
+          nextAccumulatedDepKes: number;
+          nextStatus: 'ACTIVE' | 'FULLY_DEPRECIATED';
+        }> = [];
         for (const asset of assetsRes.results || []) {
           if (asset.last_depreciated_ym === periodYm) continue;
           const { entry, monthlyDepKes } = buildJournalForDepreciation({
@@ -16302,15 +16323,65 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             coa,
           });
           if (!entry || monthlyDepKes <= 0) continue;
-          await postBalancedJournalEdge(env.DB, entry, coa);
-          const nextAcc = Math.round((asset.accumulated_dep_kes + monthlyDepKes) * 100) / 100;
-          const fullyDep = nextAcc >= asset.cost_kes - asset.salvage_value_kes - 0.05;
+          const nextAccumulatedDepKes =
+            Math.round((asset.accumulated_dep_kes + monthlyDepKes) * 100) / 100;
+          depreciationCandidates.push({
+            asset,
+            entry,
+            monthlyDepKes,
+            nextAccumulatedDepKes,
+            nextStatus:
+              nextAccumulatedDepKes >= asset.cost_kes - asset.salvage_value_kes - 0.05
+                ? 'FULLY_DEPRECIATED'
+                : 'ACTIVE',
+          });
+        }
+
+        // Resolve journal idempotency once for the bounded asset set. Posting remains
+        // sequential per asset so a failure cannot partially post later assets.
+        const existingJournalIds = await findExistingJournalIds(
+          env.DB as unknown as Env['DB'],
+          depreciationCandidates.map(({ entry }) => entry)
+        );
+        let postedCount = 0;
+        let totalDepKes = 0;
+        for (const candidate of depreciationCandidates) {
+          if (!existingJournalIds.has(candidate.entry.id)) {
+            try {
+              await periodGuard.assertOpen(periodYm);
+              const prepared = prepareBalancedJournalRecordStatements(
+                env.DB as unknown as Env['DB'],
+                candidate.entry,
+                coa
+              );
+              if (typeof env.DB.batch === 'function') {
+                await env.DB.batch(prepared.statements as unknown as D1PreparedStatement[]);
+              } else {
+                for (const statement of prepared.statements) {
+                  await statement.run();
+                }
+              }
+            } catch (err) {
+              if (err instanceof GuardError || err instanceof JournalPostingError) {
+                throw new EdgeApiError(err.status, err.message, err.code);
+              }
+              throw err;
+            }
+          }
+
           await env.DB
             .prepare('UPDATE fixed_assets SET accumulated_dep_kes = ?, last_depreciated_ym = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ?')
-            .bind(nextAcc, periodYm, fullyDep ? 'FULLY_DEPRECIATED' : 'ACTIVE', stamp, asset.id, user.uid)
+            .bind(
+              candidate.nextAccumulatedDepKes,
+              periodYm,
+              candidate.nextStatus,
+              stamp,
+              candidate.asset.id,
+              user.uid
+            )
             .run();
           postedCount += 1;
-          totalDepKes += monthlyDepKes;
+          totalDepKes += candidate.monthlyDepKes;
         }
         return json({ ok: true, period_ym: periodYm, posted_count: postedCount, total_depreciation_kes: Math.round(totalDepKes * 100) / 100 });
       }
