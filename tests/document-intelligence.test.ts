@@ -10,6 +10,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -36,10 +37,13 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
   });
 
   return {
+    queryLog,
     prepare(sql: string) {
+      queryLog.push(sql);
       return wrapStmt(sql, []);
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
+      queryLog.push(...statements.map((statement) => statement.sql));
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
       sqlite.exec('BEGIN');
       try {
@@ -76,6 +80,7 @@ function createMigratedTestEnv() {
     DB: db,
     GEMINI_API_KEY: 'test-gemini-key',
     OPENAI_API_KEY: 'test-openai-key',
+    R2_SIGNING_SECRET: 'test-document-signing-secret-32-bytes-minimum',
   } as unknown as Parameters<typeof workerApp.fetch>[1];
   return { sqlite, db, env };
 }
@@ -191,7 +196,7 @@ function makeFakeImageDataUrl(label: string): string {
 }
 
 test('Document Intelligence end-to-end: vision proxy, file-hash cache, quota, no-post-before-approval, draft creation, proposed journal & confidence calibration', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_alpha', username: 'alpha', token: 'tok_alpha' });
   seedVendorTenant(sqlite, { uid: 'biz_beta', username: 'beta', token: 'tok_beta' });
 
@@ -474,6 +479,16 @@ test('Document Intelligence end-to-end: vision proxy, file-hash cache, quota, no
         confSummary2.fields.supplier_kra_pin.raw_confidence_bps
     );
     assert.equal(confSummary2.fields.supplier_kra_pin.historical_accuracy_bps, 0);
+
+    // Extraction list joins document keys once and signs the bounded result set without per-row D1 lookups.
+    db.queryLog.length = 0;
+    const extractionList = await apiJson(env, 'tok_alpha', 'GET', '/api/v2/document-intelligence/extractions');
+    assert.equal(extractionList.status, 200);
+    const listedExtractions = extractionList.json.extractions as Array<Record<string, unknown>>;
+    assert.equal(listedExtractions.length, 2);
+    assert.ok(listedExtractions.every((row) => typeof row.image_url === 'string' && row.image_url.length > 0));
+    assert.equal(db.queryLog.filter((sql) => /LEFT JOIN documents/i.test(sql)).length, 1);
+    assert.equal(db.queryLog.filter((sql) => /FROM documents/i.test(sql) && !/LEFT JOIN documents/i.test(sql)).length, 0);
 
     // 8. Daily quota check: 2/2 live scans used today -> 3rd distinct image fails with 429 DAILY_QUOTA_EXCEEDED
     const ext3QuotaBlocked = await apiJson(
