@@ -313,6 +313,10 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
 
   // 6. Offline batch sync (2 valid seats + 1 conflicting seat). Journal context
   // should be fetched once for the entire ticket batch, not once per ticket.
+  sqlite.prepare(`INSERT INTO fleet_policy_rules (
+    id, business_id, branch_id, rule_key, value_int, value_text, unit,
+    effective_from, effective_to, verification_status, active, notes, created_by, created_at, updated_at
+  ) VALUES ('policy_invalid_parcel_revenue', 'biz_sacco_a', '*', 'PARCEL_REVENUE_ACCOUNT', 0, '999999', 'account', '2025-05-09', NULL, 'VERIFIED', 1, 'Test per-ticket journal failure isolation', 'biz_sacco_a', '2025-05-10T08:00:00Z', '2025-05-10T08:00:00Z')`).run();
   const syncQueryStart = db.getQueryLog().length;
   const syncRes = await apiCall(env, tokA, 'POST', '/api/v2/fleet/tickets/sync-batch', {
     tickets: [
@@ -333,6 +337,16 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
         issued_at: '2025-05-10T08:16:30Z',
       },
       {
+        ticket_uuid: 'off-seat-parcel-invalid',
+        trip_id: trip.id,
+        seat_no: '4',
+        passenger_name: 'Invalid Parcel',
+        payment_method: 'cash',
+        fare_band: 'PARCEL',
+        gross_fare_minor: 12_000,
+        issued_at: '2025-05-10T08:16:45Z',
+      },
+      {
         ticket_uuid: 'off-seat-1-dup',
         trip_id: trip.id,
         seat_no: '1',
@@ -345,6 +359,17 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
   assert.equal(syncRes.status, 200);
   assert.equal(syncRes.data.synced_count, 2);
   assert.equal(syncRes.data.conflict_count, 1);
+  assert.equal(syncRes.data.failed_count, 1);
+  assert.deepEqual(
+    (syncRes.data.results as Array<{ ticket_uuid: string; status: string }>).map((row) => [row.ticket_uuid, row.status]),
+    [
+      ['off-seat-2', 'SYNCED'],
+      ['off-seat-3', 'SYNCED'],
+      ['off-seat-parcel-invalid', 'FAILED'],
+      ['off-seat-1-dup', 'CONFLICT'],
+    ],
+    'batch result order and per-ticket failure isolation must be preserved'
+  );
   const syncQueries = db.getQueryLog().slice(syncQueryStart);
   const periodReads = syncQueries.filter((sql) =>
     /FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)
