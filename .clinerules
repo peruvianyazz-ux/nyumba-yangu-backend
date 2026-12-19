@@ -1,11 +1,11 @@
 # Repository Rules
 
-This file supplements `AGENTS.md`; it does not replace the repository's instruction hierarchy. Follow the user's explicit task constraints, `docs/maze/RULES.md`, `AGENTS.md`, and `DESIGN.md` in their documented order of authority.
+This file supplements the instruction hierarchy defined in `AGENTS.md` and cannot override it. Follow the user's explicit task constraints, `docs/maze/RULES.md`, and `DESIGN.md` in the order specified by `AGENTS.md`.
 
 ## 1. Git & PR Workflow
 - Never commit or push directly to `main`.
-- Before making any file changes, create and checkout a new descriptive branch (e.g., `feat/ui-navbar`).
-- When a task is complete, stage, commit, push the branch, and run `gh pr create --fill` to open a Pull Request on GitHub.
+- Do not commit, push, deploy, provision, or make remote changes unless the user's explicit task authorization and the repository's governing rules permit those actions.
+- When remote changes are authorized, use a new descriptive branch (e.g., `feat/ui-navbar`), validate it, and submit a Pull Request for review.
 
 ## 2. UI Design Standards
 - Build clean, responsive, accessible UI components using the repository's existing styling system (Tailwind CSS v4, existing tokens, and components as specified in `DESIGN.md`).
