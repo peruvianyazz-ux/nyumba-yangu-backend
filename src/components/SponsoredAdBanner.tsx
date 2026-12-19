@@ -25,7 +25,8 @@ interface SponsoredAdBannerProps {
   promoListings?: VendorListing[];
   heading?: string;
   accent?: 'blue' | 'green';
-  variant?: 'default' | 'row_break' | 'compact_row';
+  variant?: 'default' | 'row_break' | 'compact_row' | 'feed_row' | 'feed_card';
+  promotionLabel?: string;
   themeIndex?: number;
   onMessageUser?: (
     targetUid: string,
@@ -59,6 +60,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
   heading,
   accent = 'blue',
   variant = 'default',
+  promotionLabel = 'Promoted',
   themeIndex = 0,
   onMessageUser,
   onSelectPromoListing,
@@ -76,7 +78,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
   const selectedLink = selectedAd ? safeExternalUrl(selectedAd.link_url) : null;
 
   const compactRowMarkup = (
-    <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+    <div className={variant === 'feed_row' ? 'w-full min-w-0' : 'flex gap-2.5 overflow-x-auto no-scrollbar pb-1'}>
       {liveAds.map((ad) => {
         const savings = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
         const tier = getAdTierSpec(ad.ad_tier);
@@ -84,12 +86,12 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
         return (
           <article
             key={ad.id}
-            className="flex min-w-[260px] max-w-[340px] flex-1 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-[var(--maze-surface)] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
+            className={variant === 'feed_row' ? 'flex min-h-[88px] w-full min-w-0 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-[var(--maze-surface)] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]' : 'flex min-w-[260px] max-w-[340px] flex-1 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-[var(--maze-surface)] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]'}
           >
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="flex items-center justify-between gap-2 bg-[#FFF1E6] px-2.5 py-1.5 dark:bg-[#3A1D0B]">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0 rounded-[4px] bg-[#C94F03] px-1.5 py-0.5 text-[9px] font-bold text-white">Sponsored</span>
+                  <span className="shrink-0 rounded-[4px] bg-[#C94F03] px-1.5 py-0.5 text-[9px] font-bold text-white">{variant === 'feed_row' ? promotionLabel : 'Sponsored'}</span>
                   <span className="truncate text-[10px] font-semibold text-[#9A3412] dark:text-[#FDBA74]">
                     {ad.promo_badge || (savings.hasDiscount ? `${savings.discountPct}% OFF` : tier.label)}
                   </span>
@@ -123,6 +125,39 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
   );
 
 
+
+  const feedCardMarkup = (
+    <div className="min-w-0">
+      {liveAds.map((ad) => {
+        const savings = computePromoSavings(ad.original_price_kes, ad.promo_price_kes);
+        const tier = getAdTierSpec(ad.ad_tier);
+        return (
+          <article key={ad.id} className="h-full overflow-hidden rounded-[20px] border border-[#E5E5E7] bg-white dark:border-[#2C2C2E] dark:bg-[#0A0A0A]">
+            <button type="button" onClick={() => setSelectedAd(ad)} aria-label={`View promotion: ${ad.title}`} className="flex h-full w-full min-w-0 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C94F03]">
+              <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#F0F0F2] dark:bg-[#141414]">
+                <ProductStudioImage title={ad.title} department={ad.department} imageUrl={ad.image_url} className="h-full w-full bg-transparent p-1" />
+                <span className="absolute left-2 top-2 rounded-[4px] bg-[#C94F03] px-1.5 py-0.5 text-[9px] font-bold text-white">{promotionLabel}</span>
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-2.5">
+                <span className="truncate text-[9px] font-semibold text-[#9A3412] dark:text-[#FDBA74]">{ad.promo_badge || tier.label}</span>
+                <h4 className="line-clamp-2 text-[12px] font-bold text-[#141414] dark:text-white">{ad.title}</h4>
+                <p className="truncate text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">{ad.shop_name || ad.sponsor}</p>
+                <div className="mt-auto flex flex-wrap items-baseline gap-1.5 pt-1 tabular-nums">
+                  {savings.hasPromo ? <span className="text-[12px] font-bold text-[#C94F03] dark:text-[#FDBA74]">{formatKes(savings.current)}</span> : null}
+                  {savings.hasDiscount ? (
+                    <>
+                      <span className="text-[10px] text-[#7A7A7E] line-through dark:text-[#B4B4BA]">{formatKes(savings.original)}</span>
+                      <span className="rounded-[4px] bg-[#FFE4E6] px-1 py-0.5 text-[9px] font-bold text-[#BE123C] dark:bg-[#4C0519] dark:text-[#FDA4AF]">-{savings.discountPct}%</span>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            </button>
+          </article>
+        );
+      })}
+    </div>
+  );
 
   type CombinedPromoCard =
     | { kind: 'ad'; key: string; ad: SponsoredAd }
@@ -165,7 +200,9 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
         </div>
       )}
 
-      {variant === 'compact_row' ? (
+      {variant === 'feed_card' ? (
+        feedCardMarkup
+      ) : variant === 'compact_row' || variant === 'feed_row' ? (
         compactRowMarkup
       ) : variant === 'row_break' ? (
         <div className="rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] p-3 sm:p-4 shadow-xs space-y-3">
