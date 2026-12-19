@@ -1539,11 +1539,11 @@ export const ispModule: WorkerModule = {
         const journalByLine = new Map(
           journalBuildInputs.map(({ lineId }, index) => [lineId, builtJournals[index]])
         );
-        for (const built of builtJournals) stmts.push(...built.statements);
 
         for (const line of dueLines) {
           const builtJournal = journalByLine.get(line.id);
           const lineJournalId = builtJournal?.journal_id ?? null;
+          if (builtJournal) stmts.push(...builtJournal.statements);
 
           stmts.push(
             ctx.env.DB.prepare(
