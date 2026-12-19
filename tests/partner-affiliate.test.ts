@@ -6,6 +6,7 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { runScheduledJobsBatch } from '../worker/modules/jobs/scheduled.ts';
 import { enqueueDuePartnerFeedSyncJobs } from '../worker/modules/partnerAffiliate/jobs.ts';
+import { syncPartnerImagesToR2 } from '../worker/modules/partnerAffiliate/service.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -563,6 +564,46 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
     };
     assert.equal(canonicalMediaBefore.business_id, 'biz_a');
 
+    // A bounded multi-image job should resolve all canonical media with one read.
+    const batchImageItemIds = ['biza_image_batch_1', 'biza_image_batch_2', 'biza_image_batch_3'];
+    for (let i = 0; i < batchImageItemIds.length; i += 1) {
+      sqlite.prepare(
+        `INSERT INTO partner_catalog_items (
+           id, business_id, branch_id, partner_id, external_item_id, gtin, title,
+           brand, category, unit, price_minor, currency, reported_stock_qty,
+           external_url, image_source_url, canonical_id, mapping_status,
+           feed_synced_at, status, created_at, updated_at
+         ) VALUES (?, 'biz_a', 'main', ?, ?, '6901234567890',
+                   'Samsung Galaxy A15 128GB', 'Samsung', 'Electronics', 'unit',
+                   2399900, 'KES', 10, 'https://nairobihub.example.com/a15',
+                   'https://cdn.example.com/a15.jpg', 'canon_a15', 'MATCHED',
+                   ?, 'ACTIVE', ?, ?)`
+      ).run(batchImageItemIds[i], partnerA.id, `SKU-BATCH-${i + 1}`, nowIso, nowIso, nowIso);
+    }
+    db.queryLog.length = 0;
+    const batchImageSync = await syncPartnerImagesToR2({
+      env,
+      businessId: 'biz_a',
+      branchId: 'main',
+      partnerId: partnerA.id,
+      itemIds: batchImageItemIds,
+      maxImages: 5,
+      allowCanonicalMediaWrite: true,
+      actorUid: 'test:partner_image_batch',
+      nowIso,
+    });
+    assert.equal(batchImageSync.processed, 3);
+    assert.equal(batchImageSync.synced, 3);
+    const canonicalMediaReadQueries = db.queryLog.filter((sql) =>
+      /SELECT canonical_id, media_id, business_id\s+FROM canonical_media\s+WHERE business_id = \? AND canonical_id IN/i.test(sql)
+    );
+    assert.equal(canonicalMediaReadQueries.length, 1);
+    assert.equal(
+      db.queryLog.filter((sql) => /SELECT media_id, business_id FROM canonical_media WHERE canonical_id = \?/i.test(sql)).length,
+      0,
+      'Existing canonical media must not be re-read once per partner image.'
+    );
+
     const partnerBItemId = 'bizb_item_a15';
     sqlite.prepare(
       `INSERT INTO partner_catalog_items (
@@ -861,7 +902,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   assert.equal(report.total_clicks, 1);
   assert.equal(report.total_conversions, 4);
   const hubPerf = report.partners.find((p) => p.partner_code === 'NAIROBIHUB')!;
-  assert.equal(hubPerf.r2_synced_images_count, 1);
+  assert.equal(hubPerf.r2_synced_images_count, 4); // One original image plus the three-image batch below.
   assert.equal(hubPerf.clicks_count, 1);
   assert.equal(hubPerf.conversions_count, 4);
   assert.equal(hubPerf.net_commission_minor, 33000); // 9000 (ORD-EXT-EXPIRED) + 9000 + 15000 (ORD-EXT-101 reversed to 0)
