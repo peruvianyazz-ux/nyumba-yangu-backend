@@ -61,7 +61,7 @@ import {
   checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
-  issueSkuStockForOperation,
+  issueSkuStockForOperations,
   nextId,
   readJsonBody,
   receiveSkuStockForOperation,
@@ -1771,10 +1771,17 @@ export const commerceModule: WorkerModule = {
       const lineInputs: CommerceOrderLineInput[] = [];
 
       try {
+        const validatedLines: Array<{
+          raw: Record<string, unknown>;
+          skuId: string;
+          qty: number;
+          sku: NonNullable<ReturnType<typeof skuMap.get>>;
+          lineNo: number;
+        }> = [];
         for (let i = 0; i < rawLines.length; i += 1) {
-          const r = rawLines[i] as Record<string, unknown>;
-          const skuId = cleanText(r.sku_id, 64);
-          const qty = cleanNum(r.qty, 0);
+          const raw = rawLines[i] as Record<string, unknown>;
+          const skuId = cleanText(raw.sku_id, 64);
+          const qty = cleanNum(raw.qty, 0);
           if (!skuId || qty <= 0) {
             throw new GuardError(400, 'INVALID_LINE', 'Each order line requires sku_id and qty > 0.');
           }
@@ -1782,31 +1789,40 @@ export const commerceModule: WorkerModule = {
           if (!sku) {
             throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${skuId}' not found.`);
           }
+          validatedLines.push({ raw, skuId, qty, sku, lineNo: i + 1 });
+        }
 
-          const issueRes = await issueSkuStockForOperation(env.DB, {
-            businessId,
-            branchId,
-            warehouseId,
-            skuId,
-            qty,
-            issueDate: orderDate,
-            issueId: `${orderId}_l${i + 1}`,
-            actorUid,
-            nowIso,
-          });
-          stmts.push(...issueRes.persist_statements);
+        const issueBatch = await issueSkuStockForOperations(env.DB, {
+          businessId,
+          branchId,
+          warehouseId,
+          issueDate: orderDate,
+          actorUid,
+          nowIso,
+          operations: validatedLines.map((line) => ({
+            skuId: line.skuId,
+            qty: line.qty,
+            issueId: `${orderId}_l${line.lineNo}`,
+          })),
+        });
+        stmts.push(...issueBatch.persist_statements);
 
+        for (let i = 0; i < validatedLines.length; i += 1) {
+          const line = validatedLines[i];
+          const issueRes = issueBatch.results[i];
           lineInputs.push({
-            sku_id: skuId,
-            sku_name: sku.name,
-            category: sku.category,
-            qty,
-            base_sell_price_minor: Math.max(0, cleanInt(sku.sell_price_minor, 0)),
+            sku_id: line.skuId,
+            sku_name: line.sku.name,
+            category: line.sku.category,
+            qty: line.qty,
+            base_sell_price_minor: Math.max(0, cleanInt(line.sku.sell_price_minor, 0)),
             unit_cost_minor: issueRes.unit_cost_minor,
-            tax_ty_cd: (cleanText(r.tax_ty_cd, 4) || sku.tax_ty_cd || 'B') as KraTaxTypeCode,
-            tax_inclusive: r.tax_inclusive !== false,
+            tax_ty_cd: (cleanText(line.raw.tax_ty_cd, 4) || line.sku.tax_ty_cd || 'B') as KraTaxTypeCode,
+            tax_inclusive: line.raw.tax_inclusive !== false,
             manual_unit_price_minor:
-              r.manual_unit_price_minor !== undefined ? cleanInt(r.manual_unit_price_minor) : undefined,
+              line.raw.manual_unit_price_minor !== undefined
+                ? cleanInt(line.raw.manual_unit_price_minor)
+                : undefined,
           });
         }
 
