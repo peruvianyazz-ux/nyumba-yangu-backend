@@ -758,6 +758,17 @@ test('Food & Cafe order, reservation, KDS, shift, menu and wastage actions rejec
     );
     assert.equal(menuComboReads.length, 1, 'daily-menu combo validation should use one bulk parent read for multiple lines');
 
+    sqlite.prepare(`INSERT INTO food_combos (
+      id, business_id, branch_id, combo_code, name, combo_sku_id, combo_price_minor,
+      idempotency_key, created_at, updated_at
+    ) VALUES ('combo_branch_b', ?, 'branch_b', 'COMBO-B', 'Branch B Combo', 'sku_combo_b', 25000, 'idem_combo_b', ?, ?)`)
+      .run('biz_food_actions', now, now);
+    const foreignComboDailyMenu = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/daily-menus', {
+      branch_id: 'main', menu_date: '2026-12-19', day_part: 'BREAKFAST',
+      items: [{ combo_id: 'combo_branch_b', item_name: 'Foreign Combo' }],
+    }, 'food-foreign-combo-daily-menu');
+    assert.equal(foreignComboDailyMenu.status, 404);
+
     const foreignWastage = await apiCall(env, 'tok_food_actions', 'POST', '/api/v2/food/wastage', {
       branch_id: 'main', material_sku_id: 'ingredient_branch_b', item_name: 'Branch B Rice',
       qty_milli: 1000, unit_cost_minor: 10000,
