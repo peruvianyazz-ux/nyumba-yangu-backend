@@ -853,7 +853,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
     'external_order_id,order_total_minor,commission_minor,category,status,converted_at,notes',
     `ORD-RPT-201,100000,0,General,RETURNED,${nowIso},Customer return`,
     `ORD-RPT-202,200000,0,Electronics,CANCELLED,${nowIso},Order cancelled`,
-  ].join('\\n');
+  ].join('\n');
   const cancellationImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/conversions/import`, {
     token: 'tok_a',
     body: { format: 'CSV', payload: cancellationReport, idempotency_key: 'idem_imp_conv_cancel' },
