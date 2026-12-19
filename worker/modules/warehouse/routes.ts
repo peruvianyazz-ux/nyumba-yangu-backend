@@ -2713,19 +2713,16 @@ export const warehouseModule: WorkerModule = {
         });
 
         const stmts: D1Statement[] = [];
-        const journalIds: string[] = [];
-        for (let jIdx = 0; jIdx < plan.journals.length; jIdx += 1) {
-          const j = plan.journals[jIdx];
-          journalIds.push(j.journal_input.id!);
-          stmts.push(
-            ...(await prepareValidatedJournalStatements(
-              env.DB,
-              coa,
-              j.journal_input,
-              `${scopedIdempotencyKey}:j_stk:${jIdx}`
-            ))
-          );
-        }
+        const journalIds = plan.journals.map((journal) => journal.journal_input.id!);
+        const journalStatements = await prepareValidatedJournalStatementsBatch(
+          env.DB,
+          coa,
+          plan.journals.map((journal, jIdx) => ({
+            input: journal.journal_input,
+            idempotencyKey: `${scopedIdempotencyKey}:j_stk:${jIdx}`,
+          }))
+        );
+        for (const statements of journalStatements) stmts.push(...statements);
 
 
         for (const adj of plan.adjusted_lines) {
