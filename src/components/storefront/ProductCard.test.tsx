@@ -120,8 +120,8 @@ describe('ProductCard', () => {
     assert.ok(html.includes('data-product-meta-row="store-stock-rating"'));
     assert.ok(html.includes('max-h-[112px]'));
     assert.ok(html.includes('truncate whitespace-nowrap'));
-    assert.ok(html.includes('In Stock'));
-    assert.ok(html.includes('bg-[var(--green-surface)]'));
+    assert.ok(html.includes('data-stock-level="in"'));
+    assert.ok(!html.includes('>In Stock<'));
     assert.ok(html.includes('bg-[var(--maze-price)]'));
     assert.ok(html.includes('aria-label="Save Extraordinarily Long Handcrafted Solid Oak Dining Table With Extension Leaves to wishlist"'));
     assert.ok(html.includes('bg-[var(--accent)] text-[var(--surface-1)]'));
@@ -242,5 +242,17 @@ describe('CategoryStrip', () => {
     assert.ok(html.includes('hidden sm:block'));
     assert.ok(html.includes('focus-visible:ring-2'));
     assert.ok(html.includes('aria-selected="true"'));
+  });
+
+  it('renders a text-free stock dot for in, low and out levels', () => {
+    for (const level of ['in', 'low', 'out'] as const) {
+      const html = renderToStaticMarkup(
+        <ProductCard title="Milk" shopName="Duka" amountMinor={10000} stockLevel={level} onOpen={noop} onAction={noop} />
+      );
+      assert.ok(html.includes(`data-stock-level="${level}"`));
+      assert.ok(!html.includes('>In stock<') && !html.includes('>Few Left<') && !html.includes('>Out of stock<'));
+    }
+    const none = renderToStaticMarkup(<ProductCard title="Milk" shopName="Duka" amountMinor={10000} onOpen={noop} onAction={noop} />);
+    assert.ok(!none.includes('data-stock-level'));
   });
 });

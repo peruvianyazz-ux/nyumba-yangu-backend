@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { StockDot } from './StockDot.tsx';
+import type { StockLevel } from './stockLevel.ts';
 import {
   Calendar,
   Check,
@@ -32,6 +34,8 @@ export interface ProductCardProps {
   unit?: string | null;
   offerTag?: string | null;
   inStock?: boolean;
+  /** Three-level stock dot. Takes precedence over inStock. */
+  stockLevel?: StockLevel | null;
   actionKind?: ProductActionKind;
   justAdded?: boolean;
   onOpen: () => void;
@@ -65,6 +69,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   unit,
   offerTag,
   inStock = false,
+  stockLevel: stockLevelProp,
   actionKind = 'bag',
   justAdded = false,
   onOpen,
@@ -150,10 +155,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
         ) : null}
 
-        {inStock ? (
-          <span className="absolute bottom-2 left-2 rounded-[5px] bg-[var(--green-surface)] px-1.5 py-1 text-[9px] font-semibold text-[var(--green)]">
-            In Stock
-          </span>
+        {(stockLevelProp ?? (inStock ? 'in' : null)) ? (
+          <StockDot level={(stockLevelProp ?? 'in') as StockLevel} className="absolute bottom-2 left-2" />
         ) : null}
 
         {onToggleWishlist ? (

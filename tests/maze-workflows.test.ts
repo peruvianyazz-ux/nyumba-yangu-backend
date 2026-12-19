@@ -5836,7 +5836,8 @@ test('Consumer Vendor Prices uses neutral theme controls, responsive product gri
   // Neutral Maze controls; orange treatment is not permitted.
   assert.equal(viewSrc.includes('accentTone="neutral"'), true);
   assert.equal(viewSrc.includes('accentTone="orange"'), false);
-  assert.equal(viewSrc.includes('Search products, stores, or towns...'), true);
+  assert.equal(viewSrc.includes('Search products, stores, or towns...'), false);
+  assert.equal(viewSrc.includes('placeholder="Search product"'), true);
   assert.equal(viewSrc.includes('Active Deals Only'), true);
   assert.equal(viewSrc.includes('Sort by:'), true);
 

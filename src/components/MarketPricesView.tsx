@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { StockDot } from './storefront/StockDot.tsx';
+import type { StockLevel } from './storefront/stockLevel.ts';
 import {
   ArrowRight,
   Bell,
@@ -1792,21 +1794,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </select>
               </div>
 
-              <div className="flex-1 min-w-0">
-                <SearchWidget
-                  variant="storefront"
-                  mode="inline"
-                  value={vendorSearch}
-                  onChange={setVendorSearch}
-                  placeholder="Search live shelf prices, brands, promos, or dukas..."
-                  label="Search shelf prices"
-                  ariaLabel="Search live shelf prices, brands, promos, or dukas"
-                  clearButtonLabel="Clear vendor search"
-                  className="w-full"
-                  triggerClassName="!bg-[var(--maze-surface)] !text-[var(--maze-text)] !border-white/80 dark:!bg-[var(--maze-surface-muted)] dark:!text-[var(--maze-text)] dark:!border-[var(--maze-border)]"
-                  expandedClassName="!bg-[var(--maze-surface)] !text-[var(--maze-text)] !border-white/80 dark:!bg-[var(--maze-surface-muted)] dark:!text-[var(--maze-text)] dark:!border-[var(--maze-border)]"
-                />
-              </div>
+              <div className="flex-1 min-w-0" aria-hidden="true" />
 
               <button
                 type="button"
@@ -1830,23 +1818,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
             {/* Mobile (<768px): Stacked Search Input + Horizontal-Scrolling Location/Filter Pills */}
             <div className="md:hidden space-y-2">
-              <SearchWidget
-                variant="storefront"
-                mode="inline"
-                value={vendorSearch}
-                onChange={setVendorSearch}
-                placeholder="Search products, stores, or towns..."
-                label="Search products, stores, or towns"
-                ariaLabel="Search products, stores, or towns"
-                clearButtonLabel="Clear vendor search"
-                className="w-full"
-                triggerClassName="w-full justify-start !bg-[var(--maze-surface)] !text-[var(--maze-text)] !border-white/80 dark:!bg-[var(--maze-surface-muted)] dark:!text-[var(--maze-text)] dark:!border-[var(--maze-border)]"
-                expandedClassName="!bg-[var(--maze-surface)] !text-[var(--maze-text)] !border-white/80 dark:!bg-[var(--maze-surface-muted)] dark:!text-[var(--maze-text)] dark:!border-[var(--maze-border)]"
-              />
-
               <details className="rounded-xl border border-white/25 bg-[var(--maze-surface)]/10 p-2">
-  <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-2 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
-    <span>Location &amp; filters</span><ChevronDown className="h-4 w-4" aria-hidden="true" />
+  <summary aria-label="Tailor prices to your location" title="Tailor prices to your location" className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-xs font-semibold text-[var(--maze-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
+    <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="truncate">Tailor prices to your location</span><ChevronDown className="ml-auto h-4 w-4 shrink-0" aria-hidden="true" />
   </summary>
   <div className="grid grid-cols-2 items-center gap-2 pt-2">
                 <button
@@ -1907,7 +1881,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold min-w-0 transition-colors ${
                     vendorDealsOnly
                       ? 'bg-[var(--maze-accent)] text-white border border-[#A3A3A3]'
-                      : 'bg-[var(--maze-surface)]/20 text-white border border-white/40'
+                      : 'bg-[var(--maze-surface)]/20 text-[var(--maze-text)] border border-[var(--maze-border)]'
                   }`}
                 >
                   <Tag className="w-3 h-3" />
@@ -1917,7 +1891,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setManualLocOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/20 text-white border border-white/40 text-xs font-semibold min-w-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/20 text-[var(--maze-text)] border border-[var(--maze-border)] text-xs font-semibold min-w-0"
                 >
                   <Pencil className="w-3 h-3" />
                   <span>{consumerLocation ? 'Area' : 'Set Area'}</span>
@@ -1929,7 +1903,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     setBasketOptimizerOpen(true);
                     void handleRunBasketOptimizer();
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/20 text-white border border-white/40 text-xs font-semibold min-w-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/20 text-[var(--maze-text)] border border-[var(--maze-border)] text-xs font-semibold min-w-0"
                 >
                   <Calculator className="w-3 h-3" />
                   <span>Optimize</span>
@@ -1941,39 +1915,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
           {/* Horizontal Category Strip + Storefront Tools Bar */}
           <div className="bg-[var(--maze-surface)] border-b border-[var(--maze-border)] px-3 sm:px-5 pt-1.5 pb-2.5 space-y-2">
-            {/* Single-Row Horizontal Category Strip (never wraps on touch devices) */}
-            <div className="flex min-w-0 items-center justify-between gap-3 py-2">
-              <CategoryPickerButton department={department} departmentCounts={departmentCounts} accentTone="neutral" onSelect={(nextDept) => { setDepartment(nextDept); setPage(1); }} />
-              <span className="text-xs font-semibold text-[var(--maze-text-muted)] tabular-nums">{department === 'All' ? 'All categories' : department}</span>
-            </div>
-
-            {/* Sub-Tabs & Desktop Utility Controls */}
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 pt-1.5 border-t border-[var(--maze-border)] text-[11px]">
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:flex md:flex-wrap items-stretch gap-1 rounded-lg bg-[var(--maze-surface-muted)] p-1 border border-[var(--maze-border)] w-full sm:w-auto">
-                {(
-                  [
-                    { id: 'vendors' as const, label: `Shelves (${filteredVendors.length})` },
-                    {
-                      id: 'promotions' as const,
-                      label: totalPromoCount > 0 ? `Promos (${totalPromoCount})` : 'Promos',
-                    },
-                    { id: 'market' as const, label: 'Catalog' },
-                    { id: 'share' as const, label: 'Share Price' },
-                  ] as const
-                ).map((btn) => (
-                  <button
-                    key={btn.id}
-                    type="button"
-                    onClick={() => setSubTab(btn.id)}
-                    className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors min-w-0 truncate text-center ${
-                      subTab === btn.id
-                        ? 'bg-[var(--maze-accent)] text-white border border-[#A3A3A3] shadow-xs'
-                        : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)] hover:bg-[var(--maze-surface)]'
-                    }`}
-                  >
-                    {btn.label}
-                  </button>
-                ))}
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 pt-1.5 text-[11px]">
+              <div className="flex items-center gap-2">
                 {isAdmin && (
                   <button
                     type="button"
@@ -2204,20 +2147,20 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             { safetyBuffer: v.safety_buffer }
                           );
 
-                          let pillLabel = 'In Stock';
-                          let pillClasses = 'bg-[#DCFCE7] text-[#15803D]';
+                          let pillLabel: string | null = null;
+                          let pillClasses = '';
+                          const cardStockLevel: StockLevel =
+                            rawBadge.tier === 'out'
+                              ? 'out'
+                              : rawBadge.tier === 'critical' || rawBadge.tier === 'moderate'
+                                ? 'low'
+                                : 'in';
                           if (discountPct > 0) {
                             pillLabel = `${discountPct}% Off`;
                             pillClasses = 'bg-[#F0F0F2] text-[var(--maze-price)]';
                           } else if (v.promo_label?.trim() || hasPromoPrice) {
                             pillLabel = v.promo_label?.trim() || 'Deal';
                             pillClasses = 'bg-[#F0F0F2] text-[var(--maze-price)]';
-                          } else if (rawBadge.tier === 'out') {
-                            pillLabel = 'Out of Stock';
-                            pillClasses = 'bg-[#FEE2E2] text-[#B91C1C]';
-                          } else if (rawBadge.tier === 'critical' || rawBadge.tier === 'moderate') {
-                            pillLabel = 'Few Left';
-                            pillClasses = 'bg-[#FEE2E2] text-[#B91C1C]';
                           }
 
                           const vendorThumb = resolveProductThumbnailUrl({
@@ -2243,11 +2186,14 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             >
                               {/* Compact Image Stage: h-28 mobile / sm:h-32 desktop */}
                               <div className="relative h-28 sm:h-32 w-full p-2 bg-[var(--maze-surface)] border-b border-[var(--maze-border)] flex items-center justify-center overflow-hidden">
-                                <span
-                                  className={`absolute top-1.5 left-1.5 z-10 text-[10px] px-2 py-0.5 font-semibold rounded-full truncate max-w-[75%] ${pillClasses}`}
-                                >
-                                  {pillLabel}
-                                </span>
+                                {pillLabel ? (
+                                  <span
+                                    className={`absolute top-1.5 left-1.5 z-10 text-[10px] px-2 py-0.5 font-semibold rounded-full truncate max-w-[75%] ${pillClasses}`}
+                                  >
+                                    {pillLabel}
+                                  </span>
+                                ) : null}
+                                <StockDot level={cardStockLevel} className="absolute top-2 right-2 z-10" />
 
                                 <ProductStudioImage
                                   title={v.product}
