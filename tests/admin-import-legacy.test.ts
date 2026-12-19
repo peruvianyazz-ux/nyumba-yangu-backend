@@ -122,7 +122,7 @@ test('admin legacy import batches local existence reads while preserving first-w
 
     const sqlLog = (db.getTelemetry().sqlLog || []) as Array<{ sql: string }>;
     const userExistenceReads = sqlLog.filter(({ sql }) =>
-      /SELECT uid, username FROM users\\s+WHERE uid IN/i.test(sql)
+      /SELECT uid, username FROM users\s+WHERE uid IN/i.test(sql)
     );
     const ledgerExistenceReads = sqlLog.filter(({ sql }) =>
       /SELECT uid FROM household_ledgers WHERE uid IN/i.test(sql)
@@ -134,7 +134,7 @@ test('admin legacy import batches local existence reads while preserving first-w
     assert.equal(ledgerExistenceReads.length, 1, 'ledger existence should be prefetched once for this batch');
     assert.equal(marketExistenceReads.length, 1, 'market-price IDs should be prefetched once for this batch');
     assert.equal(
-      sqlLog.filter(({ sql }) => /SELECT uid FROM users WHERE uid = \\? OR username = \\?/i.test(sql)).length,
+      sqlLog.filter(({ sql }) => /SELECT uid FROM users WHERE uid = \? OR username = \?/i.test(sql)).length,
       0,
       'per-user existence SELECTs must not return'
     );
