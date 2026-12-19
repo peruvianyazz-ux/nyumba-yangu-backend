@@ -852,4 +852,12 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Warehouse single-reservation updates now increment the current counter instead of writing a preflight-derived absolute value; transfer-order reservation idempotency keys remain unique per line.
 - Added regression coverage for stale competing preflight attempts in both directions (stock against hardware and hardware against stock), stock and hardware reactivation, and rollback of failed reservation/counter changes.
 - Files: `migrations/0092_stock_reservation_capacity_guards.sql`, `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `worker/modules/hardware/routes.ts`, `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI passed (migration, TypeScript, JavaScript tests, Python tests, production build and Worker dry run); merged as PR #149, commit `12199a6`. Production deployment is not claimed; the main workflow hands off to Cloudflare Dashboard Git Integration.
+
+## DBE-2026-12-19 — POS sale batch lookup indexing
+- Replaced repeated per-line SKU searches in both preflight and CAS mutation with request-local first-match maps.
+- Reused one open-shift lookup per mutation attempt instead of scanning shifts for every sale line.
+- Added a per-attempt payment-reference/C2B index so duplicate-reference checks examine only matching candidates while preserving refund exclusion, receipt exclusion, payment-method rules and original fallback behavior.
+- No API payload, sale idempotency, stock, eTIMS or journal semantics are intentionally changed.
+- Files: `worker/index.ts`, `src/shared/etimsCrypto.ts`, `tests/pos-sale-completion.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted. This is an in-memory CPU/scan reduction, not a database N+1 or a claim that the previously reported POS completion error is fixed.
