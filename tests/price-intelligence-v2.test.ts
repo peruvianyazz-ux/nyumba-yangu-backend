@@ -6,6 +6,7 @@ import { createSqliteD1Adapter } from './helpers/testDb.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { runScheduledJobsBatch } from '../worker/modules/jobs/scheduled.ts';
+import { runPriceAlertEvaluation } from '../worker/modules/priceIntelligence/alertJob.ts';
 import {
   assessPriceFreshness,
   buildSponsoredPlacementsFromInput,
@@ -36,7 +37,7 @@ function createMigratedTestEnv() {
   applySqliteMigrations(sqlite);
   const db = createSqliteD1Adapter(sqlite);
   const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
-  return { sqlite, env };
+  return { sqlite, db, env };
 }
 
 function seedAccount(
@@ -482,7 +483,7 @@ test('Basket Optimiser v2 weighs single-shop vs split savings against transit fa
 });
 
 test('Worker API enforces tenancy/idempotency, evaluates price alerts via D1 jobs without duplicates, and serves Basket v2', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   seedAccount(sqlite, { uid: 'seller_a', username: 'SellerA', token: 'tok_a', role: 'vendor' });
   seedAccount(sqlite, { uid: 'seller_b', username: 'SellerB', token: 'tok_b', role: 'vendor' });
   seedAccount(sqlite, { uid: 'buyer_1', username: 'BuyerOne', token: 'tok_buyer', role: 'consumer' });
@@ -634,6 +635,26 @@ test('Worker API enforces tenancy/idempotency, evaluates price alerts via D1 job
   });
   assert.equal(alertCreate.status, 201);
 
+  // Multiple alerts for one canonical item must enqueue dispatch jobs in bounded batches.
+  for (const [index, targetPrice] of [31000, 32000].entries()) {
+    const extraAlert = await callApi(env, {
+      method: 'POST',
+      path: '/api/v2/price-intelligence/alerts',
+      token: 'tok_buyer',
+      idempotencyKey: `buyer_alert_extra_${index + 1}`,
+      body: {
+        canonical_id: 'can_sugar_2kg',
+        product_name_snapshot: 'Mumias Sugar 2kg',
+        alert_type: 'TARGET_PRICE',
+        target_price_minor: targetPrice,
+        baseline_price_minor: 34000,
+        county: 'Nairobi',
+        channel: 'in_app',
+      },
+    });
+    assert.equal(extraAlert.status, 201, JSON.stringify(extraAlert.data));
+  }
+
   // 4. Seller A drops price to KES 290.00 (29000 minor) -> updates listing & enqueues price_alert_eval job
   const obsCreate = await callApi(env, {
     method: 'POST',
@@ -675,11 +696,26 @@ test('Worker API enforces tenancy/idempotency, evaluates price alerts via D1 job
     .get('can_sugar_2kg') as { cnt: number };
   assert.equal(histCnt.cnt, 1);
 
-  // 5. Run scheduled jobs batch twice: pass 1 runs price_alert_eval -> enqueues price_alert_dispatch -> pass 2 delivers notification
+  // 5. Evaluate three matching alerts directly and assert the dispatch jobs are enqueued in one D1 batch.
+  // Remove the API-created evaluation job so the following scheduler pass processes only dispatch jobs.
+  sqlite.prepare("DELETE FROM jobs WHERE type = 'price_alert_eval'").run();
   const evalIso = new Date(Date.now() + 1000).toISOString();
+  const batchesBeforeEvaluation = db.getTelemetry().batchesExecuted;
+  const evaluation = await runPriceAlertEvaluation(env, {
+    canonicalId: 'can_sugar_2kg',
+    dispatchMode: 'enqueue_jobs',
+    nowIso: evalIso,
+  });
+  assert.equal(evaluation.triggered_count, 3);
+  assert.equal(evaluation.dispatched_jobs, 3);
+  assert.equal(
+    db.getTelemetry().batchesExecuted - batchesBeforeEvaluation,
+    1,
+    'three alert dispatch jobs should be inserted and deduplicated through one D1 batch'
+  );
+
+  // One scheduler pass delivers all three queued notifications; later passes must not duplicate them.
   await runScheduledJobsBatch(env, { maxJobs: 10, nowIso: evalIso });
-  await runScheduledJobsBatch(env, { maxJobs: 10, nowIso: evalIso });
-  // Extra third pass must NOT deliver duplicate notification
   await runScheduledJobsBatch(env, { maxJobs: 10, nowIso: evalIso });
 
   const buyerAlertsRes = await callApi(env, {
@@ -692,9 +728,9 @@ test('Worker API enforces tenancy/idempotency, evaluates price alerts via D1 job
     triggered_price_minor: number;
     shop_name: string;
   }>;
-  assert.equal(deliveries.length, 1);
-  assert.equal(deliveries[0].triggered_price_minor, 29000);
-  assert.equal(deliveries[0].shop_name, 'SellerA Mart');
+  assert.equal(deliveries.length, 3);
+  assert.ok(deliveries.every((delivery) => delivery.triggered_price_minor === 29000));
+  assert.ok(deliveries.every((delivery) => delivery.shop_name === 'SellerA Mart'));
 
   // 6. History & Basket Optimiser v2 endpoints return organic offers + isolated Sponsored placements
   const histRes = await callApi(env, {
