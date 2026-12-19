@@ -460,6 +460,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
       /^\s*SELECT\s+payload,\s*updated\s+FROM\s+vendor_states\s+WHERE\s+uid\s*=\s*\?/i.test(sql)
     ).length;
   const readsBeforeSale = vendorStateReadCount();
+  const queryLogBeforeSale = db.getQueryLog().length;
   const resSplit = await workerApp.fetch(
     new Request('https://example.workers.dev/api/business/sales', {
       method: 'POST',
@@ -485,6 +486,17 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   );
   assert.equal(resSplit.status, 200);
   assert.equal(vendorStateReadCount() - readsBeforeSale, 1, 'POS sale should reuse its initial vendor-state snapshot for the CAS commit');
+  const saleQueries = db.getQueryLog().slice(queryLogBeforeSale);
+  assert.equal(
+    saleQueries.some((sql) => /FROM vendor_subscription_overrides WHERE uid = \?/i.test(sql)),
+    false,
+    'non-credit POS sales must not load subscription overrides'
+  );
+  assert.equal(
+    saleQueries.some((sql) => /FROM shop_staff WHERE shop_uid = \? ORDER BY created ASC/i.test(sql)),
+    false,
+    'non-credit POS sales must not load the full staff roster for credit entitlement checks'
+  );
   const splitJson = (await resSplit.json()) as { sales: Array<{ total: number }> };
   assert.equal(splitJson.sales.length, 1);
 

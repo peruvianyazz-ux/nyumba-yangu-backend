@@ -8385,12 +8385,26 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const reservedInvcNo = wantsAutoFiscalize
           ? await nextEtimsInvcNoEdge(env.DB, user.uid, preCfg.last_invc_no)
           : null;
-        const [salesPolicies, salesOverride, salesStaff] = await Promise.all([
-          getPolicies(env.DB),
-          loadVendorOverrideEdge(env.DB, user.uid),
-          listShopStaffEdge(env.DB, user.uid),
-        ]);
-        const salesPricing = normalizePlatformPricing(salesPolicies.pricing, salesPolicies.updated);
+        // Credit entitlement data is only needed for an unpaid credit sale. Ordinary cash,
+        // card, M-Pesa and other non-credit POS checkouts must not read platform pricing,
+        // subscription overrides or the full staff roster.
+        const hasUnpaidCreditLine = itemsRaw.some((raw) => {
+          if (!raw || typeof raw !== 'object') return false;
+          const line = raw as Record<string, unknown>;
+          const paymentMethod = sanitizeSalePaymentMethod(line.payment_method, 'cash');
+          return paymentMethod === 'credit' && (line.paid === undefined || !Boolean(line.paid));
+        });
+        const creditEntitlementContext = hasUnpaidCreditLine
+          ? await Promise.all([
+              getPolicies(env.DB),
+              loadVendorOverrideEdge(env.DB, user.uid),
+              listShopStaffEdge(env.DB, user.uid),
+            ]).then(([policies, override, staff]) => ({
+              pricing: normalizePlatformPricing(policies.pricing, policies.updated),
+              override,
+              staff,
+            }))
+          : null;
 
         await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(cleanDate));
         const touchedSkuIds = new Set<string>();
@@ -8663,10 +8677,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   etimsExpiresAt: s.etims_expires_at || null,
                   etimsSource: s.etims_source || null,
                   etimsOverrideReason: s.etims_override_reason || null,
-                  pricing: salesPricing,
-                  override: salesOverride || s.subscription_override || null,
+                  pricing: creditEntitlementContext!.pricing,
+                  override: creditEntitlementContext!.override || s.subscription_override || null,
                   skuCount: s.skus.length,
-                  staff: salesStaff,
+                  staff: creditEntitlementContext!.staff,
                 });
                 if (ent.feature_gates.credit_ledger_mode === 'read_only') {
                   throw new EdgeApiError(
