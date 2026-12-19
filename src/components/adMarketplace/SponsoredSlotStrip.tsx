@@ -105,22 +105,6 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     }
   }, [enabled, items, surface]);
 
-  if (renderFeed) {
-    return (
-      <section
-        aria-label={sectionTitle}
-        data-sponsored-slot={[slot, ...additionalSlotKey.split('|').filter(Boolean)].join(',')}
-        className="w-full min-w-0"
-      >
-        {renderFeed(items, handleCardClick)}
-      </section>
-    );
-  }
-
-  if (!enabled || (slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0) {
-    return null;
-  }
-
   const sectionTitle =
     heading ||
     (slot === 'featured_store_row'
@@ -150,6 +134,22 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
       window.location.assign(item.cta_url);
     }
   };
+
+  if (renderFeed) {
+    return (
+      <section
+        aria-label={sectionTitle}
+        data-sponsored-slot={[slot, ...additionalSlotKey.split('|').filter(Boolean)].join(',')}
+        className="w-full min-w-0"
+      >
+        {renderFeed(items, handleCardClick)}
+      </section>
+    );
+  }
+
+  if (!enabled || (slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0) {
+    return null;
+  }
 
   return (
     <section
