@@ -97,6 +97,11 @@ jobs:
             cat /tmp/maze-d1-list.log
             exit 1
           fi
+          if ! npx --no-install wrangler d1 execute maze-db --local --persist-to /tmp/maze-d1-parity --file scripts/d1-query-plan-guards.sql --json > /tmp/maze-d1-query-plans.json 2>&1; then
+            cat /tmp/maze-d1-query-plans.json
+            exit 1
+          fi
+          bun scripts/verify-d1-query-plans.ts /tmp/maze-d1-query-plans.json
           if [ "$TARGET" = "production" ]; then
             bun scripts/check-migrations-deploy.ts --target "$TARGET" --dry-check
           fi
