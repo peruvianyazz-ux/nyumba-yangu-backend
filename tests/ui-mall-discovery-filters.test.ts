@@ -73,7 +73,8 @@ test('admin campaign placements are reused in the feed without duplicate fetches
   assert.ok(slot.includes('enabled?: boolean'));
   assert.ok(slot.includes('logAdImpression'));
   assert.ok(slot.includes('logAdClick'));
-  assert.ok(slot.includes('if (renderFeed) return'));
+  assert.ok(slot.includes('if (renderFeed) {'));
+  assert.ok(slot.includes('data-sponsored-slot={[slot, ...additionalSlotKey.split('|').filter(Boolean)].join(\',\')}'));
 });
 
 test('Mall no longer renders the oversized welcome hero introduction', () => {
