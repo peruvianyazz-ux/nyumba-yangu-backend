@@ -1218,6 +1218,98 @@ export async function receiveSkuStockForOperation(
   };
 }
 
+export interface SkuStockReceiptBatchInput {
+  skuId: string;
+  qty: number;
+  unitCostMinor: number;
+  receiptId: string;
+  sourceType: string;
+  lotOrSerial?: string | null;
+}
+
+export async function receiveSkuStockForOperationsBatch(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    receiptDate: string;
+    actorUid: string;
+    nowIso: string;
+    receipts: SkuStockReceiptBatchInput[];
+  }
+): Promise<{
+  results: Array<{
+    receiptId: string;
+    received_qty: number;
+    unit_cost_after_minor: number;
+  }>;
+  persist_statements: D1Statement[];
+}> {
+  if (opts.receipts.length === 0) return { results: [], persist_statements: [] };
+
+  const loadedBySku = await loadSkuValuationStates(db, {
+    businessId: opts.businessId,
+    branchId: opts.branchId,
+    warehouseId: opts.warehouseId,
+    skuIds: opts.receipts.map((receipt) => receipt.skuId),
+    asOfDate: opts.receiptDate,
+  });
+  const results: Array<{
+    receiptId: string;
+    received_qty: number;
+    unit_cost_after_minor: number;
+  }> = opts.receipts.map((receipt) => ({
+    receiptId: receipt.receiptId,
+    received_qty: 0,
+    unit_cost_after_minor: 0,
+  }));
+  const receiptsBySku = new Map<
+    string,
+    Array<{ receipt: SkuStockReceiptBatchInput; index: number }>
+  >();
+  opts.receipts.forEach((receipt, index) => {
+    const group = receiptsBySku.get(receipt.skuId) || [];
+    group.push({ receipt, index });
+    receiptsBySku.set(receipt.skuId, group);
+  });
+
+  const persistStatements: D1Statement[] = [];
+  for (const [skuId, groupedReceipts] of receiptsBySku) {
+    const loaded = loadedBySku.get(skuId);
+    if (!loaded) {
+      throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU valuation state was not found.');
+    }
+    let state = loaded.state;
+    for (const { receipt, index } of groupedReceipts) {
+      const applied = applyReceiptToValuationState(
+        state,
+        {
+          receipt_id: receipt.receiptId,
+          receipt_date: opts.receiptDate,
+          qty: receipt.qty,
+          unit_cost_minor: receipt.unitCostMinor,
+          source_type: receipt.sourceType,
+          lot_or_serial: receipt.lotOrSerial || null,
+          created_by: opts.actorUid,
+        },
+        { now_iso: opts.nowIso }
+      );
+      state = applied.next_state;
+      results[index] = {
+        receiptId: receipt.receiptId,
+        received_qty: applied.received_qty,
+        unit_cost_after_minor: applied.unit_cost_after_minor,
+      };
+    }
+    persistStatements.push(
+      ...buildValuationStatePersistStatements(db, loaded.prevLayers, state, opts.nowIso)
+    );
+  }
+
+  return { results, persist_statements: persistStatements };
+}
+
 export const engineSwitchesModule: WorkerModule = {
   name: 'engine_switches',
   register(router) {
