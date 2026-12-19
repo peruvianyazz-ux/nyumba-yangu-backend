@@ -680,7 +680,7 @@ test('warehouse stocktake posting batches valuation reads across counted SKU lin
   assert.ok(!block.includes('loadWarehouseSkuState(env.DB'));
 });
 
-test('reservation capacity triggers reject stale concurrent reservations across stock domains', async () => {
+test('reservation capacity triggers reject stale preflight reservations across stock domains', async () => {
   const { sqlite, env } = createTestEnv();
   const businessId = 'biz_reservation_capacity';
   const token = 'tok_reservation_capacity';
@@ -777,6 +777,53 @@ test('reservation capacity triggers reject stale concurrent reservations across 
   assert.equal(
     Number((second.sqlite.prepare(`SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = 'biz_hw_capacity'`).get() as { n: number }).n),
     1
+  );
+
+  const third = createTestEnv();
+  seedBusiness(third.sqlite, 'biz_stock_hw_capacity', 'tok_stock_hw_capacity');
+  seedSku(third.sqlite, 'biz_stock_hw_capacity');
+  seedStock(third.sqlite, 'biz_stock_hw_capacity', 'branch_a', 5);
+  await runBatches(third.env.DB, [
+    stockReservationFor(third.env.DB, 'biz_stock_hw_capacity', 'res_stock_existing'),
+  ]);
+  const hwReservation = (id: string, status: 'ACTIVE' | 'RELEASED') => {
+    const hwNow = new Date().toISOString();
+    return third.env.DB.prepare(`INSERT INTO hw_stock_reservations (
+      id, business_id, branch_id, warehouse_id, quotation_id, project_id,
+      sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
+    ) VALUES (?, 'biz_stock_hw_capacity', 'branch_a', 'default', ?, NULL, 'sku_shared', 'Shared SKU', 3000, ?, ?, 'biz_stock_hw_capacity', ?, ?)`)
+      .bind(id, `quote_${id}`, status, new Date(Date.now() + 3600_000).toISOString(), hwNow, hwNow);
+  };
+
+  await assert.rejects(
+    runBatches(third.env.DB, [hwReservation('hw_over_capacity', 'ACTIVE')]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    Number((third.sqlite.prepare(`SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = 'biz_stock_hw_capacity'`).get() as { n: number }).n),
+    0,
+    'a hardware reservation must also respect active stock reservations'
+  );
+
+  await runBatches(third.env.DB, [hwReservation('hw_reactivate_over_capacity', 'RELEASED')]);
+  await assert.rejects(
+    runBatches(third.env.DB, [
+      third.env.DB.prepare(`UPDATE hw_stock_reservations SET status = 'ACTIVE'
+        WHERE business_id = 'biz_stock_hw_capacity' AND id = 'hw_reactivate_over_capacity'`),
+    ]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    String((third.sqlite.prepare(`SELECT status FROM hw_stock_reservations
+      WHERE business_id = 'biz_stock_hw_capacity' AND id = 'hw_reactivate_over_capacity'`).get() as { status: string }).status),
+    'RELEASED',
+    'hardware reservation reactivation beyond stock capacity must be rolled back'
   );
 });
 
