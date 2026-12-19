@@ -384,6 +384,74 @@ test('04B-4 fulfillment: own documents work; foreign tenant and branch ids are d
   }
 });
 
+
+test('04B-4 fulfillment list reads only child rows for returned parent documents', async () => {
+  const { sqlite, env } = setup();
+  const insertPickNoise = sqlite.prepare(
+    `INSERT INTO pick_list_lines (
+      id, pick_list_id, business_id, line_no, sku_id, sku_code, sku_name,
+      requested_qty, picked_qty, created_at
+    ) VALUES (?, ?, 'biz_a', -1, 'noise', 'NOISE', 'Unrelated line', 1, 0, '2026-01-01')`
+  );
+  const insertPackNoise = sqlite.prepare(
+    `INSERT INTO pack_list_lines (
+      id, pack_list_id, business_id, sku_id, sku_code, sku_name,
+      package_no, packed_qty, weight_grams, created_at
+    ) VALUES (?, ?, 'biz_a', 'noise', 'NOISE', 'Unrelated line', 1, 1, 0, '2026-01-01')`
+  );
+  const insertDeliveryNoise = sqlite.prepare(
+    `INSERT INTO delivery_note_lines (
+      id, delivery_note_id, business_id, sku_id, sku_code, sku_name,
+      qty_dispatched, qty_delivered, qty_returned, unit_cost_minor, line_cost_minor, created_at
+    ) VALUES (?, ?, 'biz_a', 'noise', 'NOISE', 'Unrelated line', 1, 0, 0, 0, 0, '2026-01-01')`
+  );
+  const insertEventNoise = sqlite.prepare(
+    `INSERT INTO dispatch_tracking_events (
+      id, business_id, branch_id, delivery_note_id, event_type, status_after,
+      recorded_by, recorded_at, idempotency_key, created_at
+    ) VALUES (?, 'biz_a', 'main', ?, 'CHECKPOINT', 'IN_TRANSIT',
+      'biz_a', '2026-01-01', ?, '2026-01-01')`
+  );
+  for (let i = 0; i < 405; i += 1) {
+    insertPickNoise.run(`noise_pkl_${i}`, `noise_pick_${i}`);
+    insertPackNoise.run(`noise_pck_${i}`, `noise_pack_${i}`);
+    insertDeliveryNoise.run(`noise_dnl_${i}`, `noise_dn_${i}`);
+    insertEventNoise.run(`noise_evt_${i}`, `noise_dn_${i}`, `noise_evt_key_${i}`);
+  }
+
+  const pick = await ok(env, 'POST', `${F}/pick-lists`, { lines: [line] });
+  const pickId = String((pick.pick_list as { id: string }).id);
+  const picks = await ok(env, 'GET', `${F}/pick-lists`);
+  const returnedPick = (picks.pick_lists as Array<{ id: string; lines: Array<{ sku_id: string }> }>)
+    .find((item) => item.id === pickId);
+  assert.ok(returnedPick);
+  assert.deepEqual(returnedPick.lines.map((item) => item.sku_id), ['sku_x']);
+
+  const pack = await ok(env, 'POST', `${F}/pack-lists`, { pick_list_id: pickId });
+  const packId = String((pack.pack_list as { id: string }).id);
+  const packs = await ok(env, 'GET', `${F}/pack-lists`);
+  const returnedPack = (packs.pack_lists as Array<{ id: string; lines: Array<{ sku_id: string }> }>)
+    .find((item) => item.id === packId);
+  assert.ok(returnedPack);
+  assert.deepEqual(returnedPack.lines.map((item) => item.sku_id), ['sku_x']);
+
+  const delivery = await ok(env, 'POST', `${F}/delivery-notes`, {
+    recipient_name: 'A', lines: [dnLine],
+  });
+  const deliveryId = String((delivery.delivery_note as { id: string }).id);
+  const deliveries = await ok(env, 'GET', `${F}/delivery-notes`);
+  const returnedDelivery = (
+    deliveries.delivery_notes as Array<{
+      id: string;
+      lines: Array<{ sku_id: string }>;
+      events: Array<{ event_type: string }>;
+    }>
+  ).find((item) => item.id === deliveryId);
+  assert.ok(returnedDelivery);
+  assert.deepEqual(returnedDelivery.lines.map((item) => item.sku_id), ['sku_x']);
+  assert.deepEqual(returnedDelivery.events.map((item) => item.event_type), ['CREATED']);
+});
+
 const AD_TABLES = ['ad_wallets', 'ad_wallet_transactions', 'ad_campaigns', 'ad_paid_event_promos', 'ad_conversions', 'ad_pricing_rules', 'events'];
 const campaignBody = { name: 'C', campaign_type: 'sponsored_product', pricing_model: 'CPC', bid_minor: 100000, total_budget_minor: 1000000 };
 const promoBody = { event_title: 'Fair', county: 'Nairobi', payment_method: 'WALLET' };
