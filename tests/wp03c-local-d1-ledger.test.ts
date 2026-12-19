@@ -18,6 +18,13 @@ test('local D1 ledger verifier accepts applied rows and resolves repeated progre
   assert.equal(verifyLocalD1MigrationLedger(output, expected), expected.length);
 });
 
+test('local D1 ledger verifier accepts Wrangler no-pending-migrations response', () => {
+  assert.equal(
+    verifyLocalD1MigrationLedger('⛅️ wrangler 4.x\\n✅ No migrations to apply!', expected),
+    expected.length
+  );
+});
+
 test('local D1 ledger verifier rejects pending migrations', () => {
   const output = [
     '│ 0001_init.sql │ ✅ │',
