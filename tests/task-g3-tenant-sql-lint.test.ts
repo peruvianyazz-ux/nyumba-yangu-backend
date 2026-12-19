@@ -73,7 +73,7 @@ export function findViolations(root = 'worker'): Array<{ file: string; line: num
 
 const BASELINE_PATH = 'tests/fixtures/g3-tenant-sql-baseline.json';
 // The baseline may only shrink. Raising this number needs a reviewed edit of this file.
-const MAX_BASELINE = 146;
+const MAX_BASELINE = 144;
 
 function keyOf(v: { file: string; sql: string }): string {
   return `${v.file} | ${v.sql}`;

@@ -1357,6 +1357,12 @@ export async function recordAndAccrueConversion(opts: {
   convertedAtIso?: string;
   actorUid: string;
   idempotencyKey: string;
+  importContext?: {
+    partnerRules: PartnerRuleRecord[];
+    schedules: PartnerCommissionScheduleRecord[];
+    taxRules: TaxRateRuleRow[];
+    clicks: PartnerClickRecord[];
+  };
 }): Promise<{ conversion: PartnerConversionRecord; deduplicated: boolean }> {
   const { env, businessId, branchId, partner } = opts;
   if (String(partner.branch_id || 'main') !== branchId) {
@@ -1376,37 +1382,56 @@ export async function recordAndAccrueConversion(opts: {
     return { conversion: existing, deduplicated: true };
   }
 
-  const [{ config }, schedulesRes, taxRulesRes, clicksRes] = await Promise.all([
-    loadEffectivePartnerConfig(env.DB, businessId, branchId, entryDate),
-    env.DB.prepare(
-      `SELECT * FROM partner_commission_schedules
-       WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND active = 1
-       ORDER BY priority ASC, effective_from DESC
-       LIMIT 60`
-    )
-      .bind(businessId, partner.id, branchId)
-      .all<PartnerCommissionScheduleRecord>()
-      .catch(() => ({ results: [] as PartnerCommissionScheduleRecord[] })),
-    env.DB.prepare('SELECT id, tax_ty_cd, rate_bps, effective_from, effective_to, verification_status FROM tax_rate_rules ORDER BY effective_from DESC LIMIT 20')
-      .all<TaxRateRuleRow>()
-      .catch(() => ({ results: [] as TaxRateRuleRow[] })),
-    env.DB.prepare(
-      `SELECT * FROM partner_clicks
-       WHERE business_id = ? AND partner_id = ? AND branch_id = ?
-       ORDER BY clicked_at DESC
-       LIMIT 80`
-    )
-      .bind(businessId, partner.id, branchId)
-      .all<PartnerClickRecord>()
-      .catch(() => ({ results: [] as PartnerClickRecord[] })),
-  ]);
+  let config: ResolvedPartnerConfig;
+  let schedules: PartnerCommissionScheduleRecord[];
+  let taxRules: TaxRateRuleRow[];
+  let clicks: PartnerClickRecord[];
+  if (opts.importContext) {
+    config = resolveEffectivePartnerRulesConfig(opts.importContext.partnerRules, {
+      business_id: businessId,
+      branch_id: branchId,
+      as_of_date: entryDate,
+    });
+    schedules = opts.importContext.schedules;
+    taxRules = opts.importContext.taxRules;
+    clicks = opts.importContext.clicks;
+  } else {
+    const [configRes, schedulesRes, taxRulesRes, clicksRes] = await Promise.all([
+      loadEffectivePartnerConfig(env.DB, businessId, branchId, entryDate),
+      env.DB.prepare(
+        `SELECT * FROM partner_commission_schedules
+         WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND active = 1
+         ORDER BY priority ASC, effective_from DESC
+         LIMIT 60`
+      )
+        .bind(businessId, partner.id, branchId)
+        .all<PartnerCommissionScheduleRecord>()
+        .catch(() => ({ results: [] as PartnerCommissionScheduleRecord[] })),
+      env.DB.prepare('SELECT id, tax_ty_cd, rate_bps, effective_from, effective_to, verification_status FROM tax_rate_rules ORDER BY effective_from DESC LIMIT 20')
+        .all<TaxRateRuleRow>()
+        .catch(() => ({ results: [] as TaxRateRuleRow[] })),
+      env.DB.prepare(
+        `SELECT * FROM partner_clicks
+         WHERE business_id = ? AND partner_id = ? AND branch_id = ?
+         ORDER BY clicked_at DESC
+         LIMIT 80`
+      )
+        .bind(businessId, partner.id, branchId)
+        .all<PartnerClickRecord>()
+        .catch(() => ({ results: [] as PartnerClickRecord[] })),
+    ]);
+    config = configRes.config;
+    schedules = schedulesRes.results || [];
+    taxRules = taxRulesRes.results || [];
+    clicks = clicksRes.results || [];
+  }
 
   const retentionDays = Math.max(
     1,
     Number(partner.retention_window_days || config.default_retention_window_days)
   );
   const attribution = attributeConversionToClick({
-    clicks: clicksRes.results || [],
+    clicks,
     businessId,
     partnerId: partner.id,
     convertedAtIso: convertedAt,
@@ -1417,7 +1442,7 @@ export async function recordAndAccrueConversion(opts: {
   });
 
   const cleanCategory = cleanText(opts.category, 80) || '*';
-  const schedule = resolveEffectivePartnerCommissionSchedule(schedulesRes.results || [], {
+  const schedule = resolveEffectivePartnerCommissionSchedule(schedules, {
     partner_id: partner.id,
     category: cleanCategory,
     as_of_date: entryDate,
@@ -1427,7 +1452,7 @@ export async function recordAndAccrueConversion(opts: {
     orderTotalMinor: opts.orderTotalMinor,
     schedule,
     taxApplicable: config.commission_tax_applicable,
-    taxRules: taxRulesRes.results || [],
+    taxRules,
     asOfDate: entryDate,
   });
 
@@ -1556,31 +1581,50 @@ export async function reversePartnerConversionRecord(opts: {
   businessId: string;
   branchId: string;
   legalEntityId?: string | null;
-  conversionId: string;
+  conversionId?: string;
+  externalOrderId?: string;
+  partner?: RawPartnerDbRow;
+  includeAlreadyReversed?: boolean;
   reverseCommissionMinor?: number | null;
   reverseTaxMinor?: number | null;
   reason: string;
   actorUid: string;
   idempotencyKey: string;
-}): Promise<{ conversion: PartnerConversionRecord; reversal_journal_id: string | null }> {
+}): Promise<{ conversion: PartnerConversionRecord; reversal_journal_id: string | null; alreadyReversed?: boolean }> {
   const { env, businessId, branchId } = opts;
   const nowIso = new Date().toISOString();
   const entryDate = nowIso.slice(0, 10);
 
-  const existing = await env.DB.prepare(
-    'SELECT * FROM partner_conversions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
-  )
-    .bind(opts.conversionId, businessId, branchId)
-    .first<PartnerConversionRecord>();
+  const existing = opts.externalOrderId && opts.partner
+    ? await env.DB.prepare(
+        'SELECT * FROM partner_conversions WHERE business_id = ? AND branch_id = ? AND partner_id = ? AND external_order_id = ? LIMIT 1'
+      )
+        .bind(businessId, branchId, opts.partner.id, opts.externalOrderId)
+        .first<PartnerConversionRecord>()
+    : opts.conversionId
+      ? await env.DB.prepare(
+          'SELECT * FROM partner_conversions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
+        )
+          .bind(opts.conversionId, businessId, branchId)
+          .first<PartnerConversionRecord>()
+      : null;
   if (!existing) {
     throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
   }
   if (existing.status === 'REVERSED') {
-    return { conversion: existing, reversal_journal_id: existing.reversal_journal_id };
+    return {
+      conversion: existing,
+      reversal_journal_id: existing.reversal_journal_id,
+      ...(opts.includeAlreadyReversed ? { alreadyReversed: true } : {}),
+    };
   }
 
-  const partner = await getPartnerByIdScoped(env.DB, businessId, existing.partner_id);
-  if (String(partner.branch_id || 'main') !== branchId) {
+  const partner = opts.partner || await getPartnerByIdScoped(env.DB, businessId, existing.partner_id);
+  if (
+    partner.business_id !== businessId ||
+    partner.id !== existing.partner_id ||
+    String(partner.branch_id || 'main') !== branchId
+  ) {
     throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
   }
   const revCalc = computePartnerConversionReversal({
@@ -1689,26 +1733,75 @@ export async function importPartnerReportRows(opts: {
   let createdCount = 0;
   let reversedCount = 0;
 
+  const hasAccrualRows = parsed.rows.some(
+    (row) => row.status !== 'CANCELLED' && row.status !== 'RETURNED'
+  );
+  const importContext = hasAccrualRows
+    ? await (async () => {
+        const [rulesRes, schedulesRes, taxRulesRes, clicksRes] = await Promise.all([
+          opts.env.DB.prepare(
+            `SELECT id, business_id, branch_id, rule_key, value_int, unit,
+                    effective_from, effective_to, verification_status, active, notes
+             FROM partner_rules
+             WHERE business_id IN (?, '*')
+               AND branch_id IN (?, '*')
+             ORDER BY effective_from DESC
+             LIMIT 60`
+          )
+            .bind(opts.businessId, opts.branchId)
+            .all<PartnerRuleRecord>()
+            .catch(() => ({ results: [] as PartnerRuleRecord[] })),
+          opts.env.DB.prepare(
+            `SELECT * FROM partner_commission_schedules
+             WHERE business_id = ? AND partner_id = ? AND branch_id = ? AND active = 1
+             ORDER BY priority ASC, effective_from DESC
+             LIMIT 60`
+          )
+            .bind(opts.businessId, opts.partner.id, opts.branchId)
+            .all<PartnerCommissionScheduleRecord>()
+            .catch(() => ({ results: [] as PartnerCommissionScheduleRecord[] })),
+          opts.env.DB.prepare('SELECT id, tax_ty_cd, rate_bps, effective_from, effective_to, verification_status FROM tax_rate_rules ORDER BY effective_from DESC LIMIT 20')
+            .all<TaxRateRuleRow>()
+            .catch(() => ({ results: [] as TaxRateRuleRow[] })),
+          opts.env.DB.prepare(
+            `SELECT * FROM partner_clicks
+             WHERE business_id = ? AND partner_id = ? AND branch_id = ?
+             ORDER BY clicked_at DESC
+             LIMIT 80`
+          )
+            .bind(opts.businessId, opts.partner.id, opts.branchId)
+            .all<PartnerClickRecord>()
+            .catch(() => ({ results: [] as PartnerClickRecord[] })),
+        ]);
+        return {
+          partnerRules: rulesRes.results || [],
+          schedules: schedulesRes.results || [],
+          taxRules: taxRulesRes.results || [],
+          clicks: clicksRes.results || [],
+        };
+      })()
+    : undefined;
+
   for (let i = 0; i < parsed.rows.length; i += 1) {
     const row = parsed.rows[i];
     if (row.status === 'CANCELLED' || row.status === 'RETURNED') {
-      const existing = await opts.env.DB.prepare(
-        `SELECT * FROM partner_conversions WHERE business_id = ? AND partner_id = ? AND external_order_id = ? LIMIT 1`
-      )
-        .bind(opts.businessId, opts.partner.id, row.external_order_id)
-        .first<PartnerConversionRecord>();
-      if (existing && existing.status !== 'REVERSED') {
-        await reversePartnerConversionRecord({
+      try {
+        const reversed = await reversePartnerConversionRecord({
           env: opts.env,
           businessId: opts.businessId,
           branchId: opts.branchId,
           legalEntityId: opts.legalEntityId,
-          conversionId: existing.id,
+          partner: opts.partner,
+          externalOrderId: row.external_order_id,
+          includeAlreadyReversed: true,
           reason: row.notes || `Partner report status ${row.status}`,
           actorUid: opts.actorUid,
           idempotencyKey: `${opts.idempotencyKey}_rev_${i}`,
         });
-        reversedCount += 1;
+        if (reversed.conversion.status === 'REVERSED' && !reversed.alreadyReversed) reversedCount += 1;
+      } catch (err) {
+        if (err instanceof GuardError && err.status === 404 && err.code === 'CONVERSION_NOT_FOUND') continue;
+        throw err;
       }
       continue;
     }
@@ -1728,6 +1821,7 @@ export async function importPartnerReportRows(opts: {
       overrideCommissionMinor: row.commission_minor,
       overrideTaxMinor: row.tax_minor > 0 ? row.tax_minor : null,
       status: row.status === 'PENDING' ? 'PENDING' : 'APPROVED',
+      importContext,
       source: 'REPORT_IMPORT',
       convertedAtIso: row.converted_at,
       actorUid: opts.actorUid,

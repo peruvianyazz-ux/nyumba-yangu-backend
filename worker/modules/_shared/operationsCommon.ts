@@ -1,5 +1,7 @@
 import {
   JournalPostingError,
+  prepareJournalPosting,
+  type AccountingPeriodRecord,
   type PostingJournalInput,
 } from '../../../src/shared/accounting/posting.ts';
 import {
@@ -455,73 +457,66 @@ export function getEffectiveRule(
   });
 }
 
+const REQUIRED_OPERATIONS_COA: Array<
+  [string, string, 'ASSET' | 'LIABILITY' | 'REVENUE' | 'EXPENSE', 'DEBIT' | 'CREDIT', string, string, string]
+> = [
+  ['1120', 'Unbilled Project Revenue (Contract Asset)', 'ASSET', 'DEBIT', '1100', 'unbilled_revenue', '["core","projects","contract_asset"]'],
+  ['1320', 'Goods in Transit', 'ASSET', 'DEBIT', '1200', 'inventory_transit', '["core","fulfillment","inventory_transit"]'],
+  ['1345', 'Work-in-Progress (WIP) Inventory', 'ASSET', 'DEBIT', '1200', 'wip_inventory', '["core","cost_accounting","wip"]'],
+  ['2250', 'Accrued Expenses & Direct Labour Payable', 'LIABILITY', 'CREDIT', '2200', 'accrual', '["core","manufacturing","accrual"]'],
+  ['2320', 'Project Progress Billings & Contract Liability', 'LIABILITY', 'CREDIT', '2300', 'contract_liability', '["core","projects","progress_billing"]'],
+  ['4020', 'Project & Service Revenue', 'REVENUE', 'CREDIT', '4000', 'service_revenue', '["core","projects","revenue"]'],
+  ['5112', 'Standard Cost Manufacturing & Labour Variances', 'EXPENSE', 'DEBIT', '5005', 'cost_variance', '["core","cost_accounting","variance"]'],
+  ['5238', 'Allocated Overhead & Cost Centre Absorption', 'EXPENSE', 'DEBIT', '5205', 'overhead_absorption', '["core","cost_accounting","overhead"]'],
+];
+
+async function loadOperationsPostingCoa(
+  db: Env['DB'],
+  businessId: string
+): Promise<Awaited<ReturnType<typeof ensureBusinessCoa>>> {
+  let coa = await ensureBusinessCoa(db, businessId);
+  const existingCodes = new Set(coa.map((account) => account.account_code));
+  const missingOpsCoa = REQUIRED_OPERATIONS_COA.filter(([code]) => !existingCodes.has(code));
+  if (missingOpsCoa.length > 0) {
+    const nowIso = new Date().toISOString();
+    await runBatches(
+      db,
+      missingOpsCoa.map(([code, name, acctType, side, parentCode, subtype, tagsJson]) =>
+        db.prepare(
+          `INSERT OR IGNORE INTO coa_accounts (
+            business_id, account_code, name, account_type, normal_side, normal_balance,
+            parent_code, level, subtype, vertical_tag, tags, is_system, active, is_postable, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 3, ?, 'core', ?, 1, 1, 1, ?, ?)`
+        ).bind(businessId, code, name, acctType, side, side, parentCode, subtype, tagsJson, nowIso, nowIso)
+      )
+    ).catch(() => undefined);
+    coa = await ensureBusinessCoa(db, businessId);
+  }
+  return coa;
+}
+
+export type BusinessJournalBuildInput = {
+  journalInput: PostingJournalInput;
+  idempotencyKey: string;
+};
+
 export async function buildJournalStatementsForBusiness(
   db: Env['DB'],
   businessId: string,
   journalInput: PostingJournalInput,
   idempotencyKey: string
 ): Promise<{ journal_id: string; statements: D1Statement[] }> {
-  const { prepareJournalPosting } = await import('../../../src/shared/accounting/posting.ts');
   const { periodYmFromDate } = await import('../../../src/shared/erpAccounting.ts');
-  let coa = await ensureBusinessCoa(db, businessId);
-  const existingCodes = new Set(coa.map((c) => c.account_code));
-  const requiredOpsCoa: Array<[string, string, 'ASSET' | 'LIABILITY' | 'REVENUE' | 'EXPENSE', 'DEBIT' | 'CREDIT', string, string, string]> = [
-    ['1120', 'Unbilled Project Revenue (Contract Asset)', 'ASSET', 'DEBIT', '1100', 'unbilled_revenue', '["core","projects","contract_asset"]'],
-    ['1320', 'Goods in Transit', 'ASSET', 'DEBIT', '1200', 'inventory_transit', '["core","fulfillment","inventory_transit"]'],
-    ['1345', 'Work-in-Progress (WIP) Inventory', 'ASSET', 'DEBIT', '1200', 'wip_inventory', '["core","cost_accounting","wip"]'],
-    ['2250', 'Accrued Expenses & Direct Labour Payable', 'LIABILITY', 'CREDIT', '2200', 'accrual', '["core","manufacturing","accrual"]'],
-    ['2320', 'Project Progress Billings & Contract Liability', 'LIABILITY', 'CREDIT', '2300', 'contract_liability', '["core","projects","progress_billing"]'],
-    ['4020', 'Project & Service Revenue', 'REVENUE', 'CREDIT', '4000', 'service_revenue', '["core","projects","revenue"]'],
-    ['5112', 'Standard Cost Manufacturing & Labour Variances', 'EXPENSE', 'DEBIT', '5005', 'cost_variance', '["core","cost_accounting","variance"]'],
-    ['5238', 'Allocated Overhead & Cost Centre Absorption', 'EXPENSE', 'DEBIT', '5205', 'overhead_absorption', '["core","cost_accounting","overhead"]'],
-  ];
-  const missingOpsCoa = requiredOpsCoa.filter(([code]) => !existingCodes.has(code));
-  if (missingOpsCoa.length > 0) {
-    const nowIso = new Date().toISOString();
-    await runBatches(
-      db,
-      missingOpsCoa.map(([code, name, acctType, side, parentCode, subtype, tagsJson]) =>
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO coa_accounts (
-              business_id, account_code, name, account_type, normal_side, normal_balance,
-              parent_code, level, subtype, vertical_tag, tags, is_system, active, is_postable, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 3, ?, 'core', ?, 1, 1, 1, ?, ?)`
-          )
-          .bind(businessId, code, name, acctType, side, side, parentCode, subtype, tagsJson, nowIso, nowIso)
-      )
-    ).catch(() => undefined);
-    coa = await ensureBusinessCoa(db, businessId);
-  }
+  const coa = await loadOperationsPostingCoa(db, businessId);
   const periodYm = periodYmFromDate(journalInput.entry_date);
   const [periodRow, dupRow] = await Promise.all([
-    db
-      .prepare(
-        `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
-         FROM accounting_periods
-         WHERE business_id = ? AND period_ym = ?
-         LIMIT 1`
-      )
-      .bind(businessId, periodYm)
-      .first<{
-        business_id: string;
-        period_ym: string;
-        status: 'OPEN' | 'SOFT_LOCKED' | 'LOCKED';
-        locked_by: string | null;
-        locked_at: string | null;
-        lock_reason: string | null;
-        updated_at: string;
-      }>()
-      .catch(() => null),
-    db
-      .prepare(
-        `SELECT id FROM journal_entries
-         WHERE business_id = ? AND idempotency_key = ?
-         LIMIT 1`
-      )
-      .bind(businessId, idempotencyKey)
-      .first<{ id: string }>()
-      .catch(() => null),
+    db.prepare(
+      `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+       FROM accounting_periods WHERE business_id = ? AND period_ym = ? LIMIT 1`
+    ).bind(businessId, periodYm).first<AccountingPeriodRecord>().catch(() => null),
+    db.prepare(
+      `SELECT id FROM journal_entries WHERE business_id = ? AND idempotency_key = ? LIMIT 1`
+    ).bind(businessId, idempotencyKey).first<{ id: string }>().catch(() => null),
   ]);
 
   const validated = prepareJournalPosting({
@@ -535,6 +530,106 @@ export async function buildJournalStatementsForBusiness(
     journal_id: validated.entry.id,
     statements: buildPostingD1Statements(db, validated, { recordSyncIdempotency: false }),
   };
+}
+
+/**
+ * Build multiple journals for one business while sharing chart-of-accounts and
+ * accounting-period reads. Idempotency keys are still checked before any
+ * journal statements are returned; all tenant-scoped reads remain business-bound.
+ */
+export type BusinessJournalBuildResult =
+  | { ok: true; journal_id: string; statements: D1Statement[] }
+  | { ok: false; error: unknown };
+
+/**
+ * Prefetch shared business posting context once, then validate each journal
+ * independently. This keeps per-item error isolation for batch workflows.
+ * Context-read failures still throw so callers can safely fall back to the
+ * original single-journal builder.
+ */
+export async function buildJournalStatementsForBusinessBatchSettled(
+  db: Env['DB'],
+  businessId: string,
+  entries: BusinessJournalBuildInput[]
+): Promise<BusinessJournalBuildResult[]> {
+  if (entries.length === 0) return [];
+  if (entries.some(({ journalInput }) => journalInput.business_id !== businessId)) {
+    throw new Error('A business journal batch must not mix tenant IDs.');
+  }
+  const { periodYmFromDate } = await import('../../../src/shared/erpAccounting.ts');
+  const coa = await loadOperationsPostingCoa(db, businessId);
+  const periodYms = [...new Set(entries.map(({ journalInput }) => periodYmFromDate(journalInput.entry_date)))];
+  const periods = new Map<string, AccountingPeriodRecord>();
+  for (let offset = 0; offset < periodYms.length; offset += 80) {
+    const chunk = periodYms.slice(offset, offset + 80);
+    const placeholders = chunk.map(() => '?').join(', ');
+    try {
+      const rows = await db.prepare(
+        `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+         FROM accounting_periods
+         WHERE business_id = ? AND period_ym IN (${placeholders})`
+      ).bind(businessId, ...chunk).all<AccountingPeriodRecord>();
+      for (const row of rows.results || []) periods.set(row.period_ym, row);
+    } catch {
+      // Retain the old per-period fail-open behavior only if the bulk read fails.
+      const fallbackPairs = await Promise.all(chunk.map(async (periodYm) => {
+        const row = await db.prepare(
+          `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+           FROM accounting_periods WHERE business_id = ? AND period_ym = ? LIMIT 1`
+        ).bind(businessId, periodYm).first<AccountingPeriodRecord>().catch(() => null);
+        return [periodYm, row] as const;
+      }));
+      for (const [periodYm, row] of fallbackPairs) {
+        if (row) periods.set(periodYm, row);
+      }
+    }
+  }
+
+  const idempotencyKeys = [...new Set(entries.map(({ idempotencyKey }) => idempotencyKey))];
+  const existingKeys = new Set<string>();
+  for (let offset = 0; offset < idempotencyKeys.length; offset += 80) {
+    const chunk = idempotencyKeys.slice(offset, offset + 80);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = await db.prepare(
+      `SELECT idempotency_key FROM journal_entries
+       WHERE business_id = ? AND idempotency_key IN (${placeholders})`
+    ).bind(businessId, ...chunk).all<{ idempotency_key: string }>().catch(() => ({ results: [] }));
+    for (const row of rows.results || []) existingKeys.add(row.idempotency_key);
+  }
+
+  return entries.map(({ journalInput, idempotencyKey }) => {
+    try {
+      const periodYm = periodYmFromDate(journalInput.entry_date);
+      const validated = prepareJournalPosting({
+        input: journalInput,
+        idempotencyKey,
+        coa,
+        period: periods.get(periodYm) || null,
+        duplicateKeyExists: existingKeys.has(idempotencyKey),
+      });
+      return {
+        ok: true,
+        journal_id: validated.entry.id,
+        statements: buildPostingD1Statements(db, validated, { recordSyncIdempotency: false }),
+      };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  });
+}
+
+export async function buildJournalStatementsForBusinessBatch(
+  db: Env['DB'],
+  businessId: string,
+  entries: BusinessJournalBuildInput[]
+): Promise<Array<{ journal_id: string; statements: D1Statement[] }>> {
+  const results = await buildJournalStatementsForBusinessBatchSettled(db, businessId, entries);
+  const firstFailure = results.find((result) => !result.ok);
+  if (firstFailure && !firstFailure.ok) throw firstFailure.error;
+  return results.map((result) => {
+    if (!result.ok) throw result.error;
+    return { journal_id: result.journal_id, statements: result.statements };
+  });
 }
 
 export interface LoadedSkuValuation {

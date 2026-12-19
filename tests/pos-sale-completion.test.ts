@@ -266,6 +266,61 @@ function seedWorkerVendor(
     .run(opts.uid, statePayload, nowIso);
 }
 
+
+test('multi-vendor marketplace checkout prefetches vendor users and states in bounded queries', async () => {
+  const { sqlite, db, env } = createMigratedWorkerEnv();
+  (env as unknown as { DARAJA_KEK_SECRET: string }).DARAJA_KEK_SECRET = 'test_daraja_kek_secret_32_bytes_long';
+  try {
+    seedWorkerVendor(sqlite, { uid: 'checkout_vendor_a', username: 'checkouta', token: 'checkout_token_a' });
+    seedWorkerVendor(sqlite, { uid: 'checkout_vendor_b', username: 'checkoutb', token: 'checkout_token_b' });
+    seedWorkerVendor(sqlite, { uid: 'checkout_vendor_c', username: 'checkoutc', token: 'checkout_token_c' });
+
+    const before = db.getQueryLog().length;
+    const response = await workerApp.fetch(
+      new Request('https://maze.test/api/marketplace/orders', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          shopper_name: 'Checkout Test',
+          shopper_phone: '0712345678',
+          groups: [
+            { business_id: 'checkout_vendor_a', items: [{ sku_id: 'sku_checkout_vendor_a_1', qty: 1 }] },
+            { business_id: 'checkout_vendor_b', items: [{ sku_id: 'sku_checkout_vendor_b_1', qty: 2 }] },
+            { business_id: 'checkout_vendor_c', items: [{ sku_id: 'sku_checkout_vendor_c_1', qty: 1 }] },
+          ],
+        }),
+      }),
+      env
+    );
+    const payload = await response.json() as { orders?: Array<{ business_id: string }> };
+    assert.equal(response.status, 200);
+    assert.equal(payload.orders?.length, 3);
+    assert.deepEqual(
+      payload.orders?.map((order) => order.business_id).sort(),
+      ['checkout_vendor_a', 'checkout_vendor_b', 'checkout_vendor_c']
+    );
+
+    const checkoutQueries = db.getQueryLog().slice(before);
+    assert.equal(
+      checkoutQueries.filter((sql) => /FROM users\s+WHERE pending = 0 AND uid IN/i.test(sql)).length,
+      1,
+      'Vendor user records should be fetched once for this bounded checkout.'
+    );
+    assert.equal(
+      checkoutQueries.filter((sql) => /FROM vendor_states WHERE uid IN/i.test(sql)).length,
+      1,
+      'Vendor state snapshots should be fetched once for this bounded checkout.'
+    );
+    assert.equal(
+      checkoutQueries.filter((sql) => /FROM vendor_states WHERE uid = \?/i.test(sql)).length,
+      0,
+      'Checkout must not fall back to one vendor-state read per group on the normal path.'
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('assertBalancedJournalLines resolves 1-5 cent drift even when final lines are COGS/Inventory or commission liability', () => {
   const negativeDiffWithCogs = assertBalancedJournalLines([
     { account_code: '1010', debit_kes: 100.0, credit_kes: 0, line_memo: 'POS Cash tender' },
@@ -460,6 +515,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
       /^\s*SELECT\s+payload,\s*updated\s+FROM\s+vendor_states\s+WHERE\s+uid\s*=\s*\?/i.test(sql)
     ).length;
   const readsBeforeSale = vendorStateReadCount();
+  const queryLogBeforeSale = db.getQueryLog().length;
   const resSplit = await workerApp.fetch(
     new Request('https://example.workers.dev/api/business/sales', {
       method: 'POST',
@@ -474,6 +530,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
             sku_id: 'sku_biz_pos_a_1',
             qty: 1,
             unit_price: 100,
+            catalog_unit_price: 110,
             payment_method: 'split',
             cash_amount: 0,
             mpesa_amount: 102,
@@ -485,6 +542,27 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   );
   assert.equal(resSplit.status, 200);
   assert.equal(vendorStateReadCount() - readsBeforeSale, 1, 'POS sale should reuse its initial vendor-state snapshot for the CAS commit');
+  const saleQueries = db.getQueryLog().slice(queryLogBeforeSale);
+  assert.equal(
+    saleQueries.filter((sql) => /SELECT COUNT.* AS cnt FROM business_rules WHERE business_id = \?/i.test(sql)).length,
+    1,
+    'discount and sale governance should seed/check business rules once per request'
+  );
+  assert.equal(
+    saleQueries.filter((sql) => /SELECT id, business_id, branch_id, flow, name, metric, op, threshold, action/i.test(sql)).length,
+    1,
+    'discount and sale governance should share one business-rule snapshot'
+  );
+  assert.equal(
+    saleQueries.some((sql) => /FROM vendor_subscription_overrides WHERE uid = \?/i.test(sql)),
+    false,
+    'non-credit POS sales must not load subscription overrides'
+  );
+  assert.equal(
+    saleQueries.some((sql) => /FROM shop_staff WHERE shop_uid = \? ORDER BY created ASC/i.test(sql)),
+    false,
+    'non-credit POS sales must not load the full staff roster for credit entitlement checks'
+  );
   const splitJson = (await resSplit.json()) as { sales: Array<{ total: number }> };
   assert.equal(splitJson.sales.length, 1);
 
@@ -539,3 +617,70 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   assert.equal(taxExJournals[0].total_debit_minor, 16600);
   assert.equal(taxExJournals[0].total_credit_minor, 16600);
 });
+
+test('legacy fixed-asset depreciation shares journal idempotency and period reads across assets', async () => {
+  const { sqlite, db, env } = createMigratedWorkerEnv();
+  const token = 'legacy_depreciation_token';
+  try {
+    seedWorkerVendor(sqlite, {
+      uid: 'legacy_depreciation_biz',
+      username: 'legacy_depreciation_shop',
+      token,
+      businessType: 'Shopping',
+    });
+    const nowIso = new Date().toISOString();
+    for (const id of ['legacy_asset_a', 'legacy_asset_b', 'legacy_asset_c']) {
+      sqlite.prepare(
+        `INSERT INTO fixed_assets (
+           id, business_id, name, asset_category, purchase_date, cost_kes,
+           salvage_value_kes, useful_life_months, accumulated_dep_kes,
+           last_depreciated_ym, status, created_at, updated_at
+         ) VALUES (?, 'legacy_depreciation_biz', ?, 'Equipment', '2025-01-01',
+                   1200, 0, 12, 0, NULL, 'ACTIVE', ?, ?)`
+      ).run(id, id, nowIso, nowIso);
+    }
+
+    const before = db.getQueryLog().length;
+    const response = await workerApp.fetch(
+      new Request('https://example.workers.dev/api/business/erp/depreciate', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ period_ym: '2026-12' }),
+      }),
+      env
+    );
+    const payload = await response.json() as {
+      posted_count?: number;
+      total_depreciation_kes?: number;
+    };
+    assert.equal(response.status, 200);
+    assert.equal(payload.posted_count, 3);
+    assert.equal(payload.total_depreciation_kes, 300);
+
+    const queries = db.getQueryLog().slice(before);
+    assert.equal(
+      queries.filter((sql) => /FROM journal_entries/i.test(sql)).length,
+      1,
+      'Journal existence should be checked once for all depreciation entries.'
+    );
+    assert.equal(
+      queries.filter((sql) => /FROM accounting_periods/i.test(sql)).length,
+      1,
+      'The accounting period should be read once and reused across all assets.'
+    );
+    const updatedAssets = sqlite.prepare(
+      'SELECT id, accumulated_dep_kes, last_depreciated_ym FROM fixed_assets WHERE business_id = ? ORDER BY id'
+    ).all('legacy_depreciation_biz') as Array<{
+      id: string; accumulated_dep_kes: number; last_depreciated_ym: string;
+    }>;
+    assert.equal(updatedAssets.length, 3);
+    assert.ok(updatedAssets.every((asset) => asset.accumulated_dep_kes === 100));
+    assert.ok(updatedAssets.every((asset) => asset.last_depreciated_ym === '2026-12'));
+  } finally {
+    sqlite.close();
+  }
+});
+

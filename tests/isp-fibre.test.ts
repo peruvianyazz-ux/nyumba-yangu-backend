@@ -12,6 +12,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -39,7 +40,11 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
 
   return {
     prepare(sql: string) {
+      queryLog.push(sql);
       return wrapStmt(sql, []);
+    },
+    getQueryLog() {
+      return [...queryLog];
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
@@ -184,7 +189,7 @@ async function apiCall(
 }
 
 test('E2E ISP & Fibre ERP: plans, subscribers, CPE serials, deferred billing, signed hotspot webhooks, SLA tickets, outage credits, utilisation & tenancy', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   const tokenA = 'tok_isp_tenant_a';
   const tokenB = 'tok_isp_tenant_b';
   seedIspTenant(sqlite, { uid: 'biz_isp_a', username: 'nyati_fibre', token: tokenA });
@@ -329,6 +334,7 @@ test('E2E ISP & Fibre ERP: plans, subscribers, CPE serials, deferred billing, si
   assert.equal((invRes.data.invoice as { total_minor: number }).total_minor, 732_000);
 
   // Release periods due by 2026-06-15 (line 1 = 2026-06-01, line 2 = 2026-06-11)
+  const releaseQueryStart = db.getQueryLog().length;
   const relRes = await apiCall(env, tokenA, 'POST', '/api/v2/isp/deferred/release', {
     as_of_date: '2026-06-15',
     schedule_id: schedId,
@@ -336,6 +342,20 @@ test('E2E ISP & Fibre ERP: plans, subscribers, CPE serials, deferred billing, si
   assert.equal(relRes.status, 200);
   assert.equal(relRes.data.released_lines_count, 2);
   assert.equal(relRes.data.released_minor, 288_000);
+  const releaseQueries = db.getQueryLog().slice(releaseQueryStart);
+  const coaReads = releaseQueries.filter((sql) =>
+    /SELECT business_id, account_code, name, account_type, normal_side/i.test(sql) &&
+    /FROM coa_accounts\s+WHERE business_id = \?/i.test(sql)
+  );
+  const periodReads = releaseQueries.filter((sql) =>
+    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN/i.test(sql)
+  );
+  const duplicateReads = releaseQueries.filter((sql) =>
+    /SELECT idempotency_key FROM journal_entries\s+WHERE business_id = \? AND idempotency_key IN/i.test(sql)
+  );
+  assert.equal(coaReads.length, 1, 'deferred release should load the business chart once for all journals');
+  assert.equal(periodReads.length, 1, 'deferred release should load the shared accounting period once');
+  assert.equal(duplicateReads.length, 1, 'deferred release should check all journal idempotency keys in one bulk read');
 
   // Partial payment (leaves open AR balance for outage credit application)
   const payRes = await apiCall(env, tokenA, 'POST', '/api/v2/isp/payments', {

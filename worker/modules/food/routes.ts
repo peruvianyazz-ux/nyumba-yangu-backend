@@ -2535,23 +2535,46 @@ export const foodModule: WorkerModule = {
         updated_at: nowIso,
       };
 
-      await Promise.all(rawItems.map(async (raw) => {
+      // Validate all linked parents in bounded bulk reads instead of issuing one or two
+      // D1 round-trips per menu line. Keep each IN list below D1's bind-parameter ceiling.
+      const recipeIds = [...new Set(rawItems.map((raw) =>
+        cleanText((raw as Record<string, unknown>).recipe_id, 64)
+      ).filter((id): id is string => Boolean(id)))];
+      const comboIds = [...new Set(rawItems.map((raw) =>
+        cleanText((raw as Record<string, unknown>).combo_id, 64)
+      ).filter((id): id is string => Boolean(id)))];
+
+      const loadExistingIds = async (table: 'food_recipes' | 'food_combos', ids: string[]) => {
+        const found = new Set<string>();
+        for (let offset = 0; offset < ids.length; offset += 80) {
+          const chunk = ids.slice(offset, offset + 80);
+          const placeholders = chunk.map(() => '?').join(', ');
+          const rows = await env.DB.prepare(
+            `SELECT id FROM ${table}
+             WHERE business_id = ? AND branch_id = ? AND id IN (${placeholders})`
+          ).bind(businessId, branchId, ...chunk).all<{ id: string }>();
+          for (const row of rows.results || []) found.add(row.id);
+        }
+        return found;
+      };
+
+      const [existingRecipeIds, existingComboIds] = await Promise.all([
+        loadExistingIds('food_recipes', recipeIds),
+        loadExistingIds('food_combos', comboIds),
+      ]);
+
+      // Preserve the previous first-invalid-item error ordering and exact branch checks.
+      for (const raw of rawItems) {
         const item = raw as Record<string, unknown>;
         const recipeId = cleanText(item.recipe_id, 64);
         const comboId = cleanText(item.combo_id, 64);
-        if (recipeId) {
-          const recipe = await env.DB.prepare(
-            'SELECT id FROM food_recipes WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
-          ).bind(businessId, branchId, recipeId).first<{ id: string }>();
-          if (!recipe) throw new GuardError(404, 'RECIPE_NOT_FOUND', 'Recipe not found in this branch.');
+        if (recipeId && !existingRecipeIds.has(recipeId)) {
+          throw new GuardError(404, 'RECIPE_NOT_FOUND', 'Recipe not found in this branch.');
         }
-        if (comboId) {
-          const combo = await env.DB.prepare(
-            'SELECT id FROM food_combos WHERE business_id = ? AND branch_id = ? AND id = ? LIMIT 1'
-          ).bind(businessId, branchId, comboId).first<{ id: string }>();
-          if (!combo) throw new GuardError(404, 'COMBO_NOT_FOUND', 'Combo not found in this branch.');
+        if (comboId && !existingComboIds.has(comboId)) {
+          throw new GuardError(404, 'COMBO_NOT_FOUND', 'Combo not found in this branch.');
         }
-      }));
+      }
 
       const itemRecords: FoodDailyMenuItemRecord[] = rawItems.map((raw) => {
         const obj = raw as Record<string, unknown>;

@@ -70,7 +70,6 @@
   "worker/modules/crmSales/routes.ts | SELECT o.*, c.name AS customer_name FROM sales_orders o LEFT JOIN ar_customers c ON c.business_id = o.business_id AND c.id = o.customer_id WHERE ${conditions.jo",
   "worker/modules/crmSales/routes.ts | SELECT q.*, c.name AS customer_name FROM sales_quotations q LEFT JOIN ar_customers c ON c.business_id = q.business_id AND c.id = q.customer_id WHERE ${condition",
   "worker/modules/crmSales/routes.ts | SELECT t.*, c.name AS customer_name FROM support_tickets t LEFT JOIN ar_customers c ON c.business_id = t.business_id AND c.id = t.customer_id WHERE ${conditions",
-  "worker/modules/documentIntelligence/routes.ts | SELECT * FROM doc_intel_extractions WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 50",
   "worker/modules/documentIntelligence/routes.ts | SELECT business_id FROM doc_intel_quota_rules WHERE id = ? LIMIT 1",
   "worker/modules/documentIntelligence/routes.ts | SELECT business_id, document_type, vision_model, field_name, sample_count, exact_match_count, correction_count, sum_raw_confidence_bps, last_accuracy_bps, updat",
   "worker/modules/entitlements/service.ts | SELECT * FROM subscription_discounts WHERE UPPER(code) = ? LIMIT 1",
@@ -143,6 +142,5 @@
   "worker/modules/supplierLedger/routes.ts | SELECT s.* FROM ap_suppliers s WHERE ${where.join(' AND ')} ORDER BY s.name ASC LIMIT 200",
   "worker/modules/tax/routes.ts | SELECT business_id, branch_id FROM exemptions WHERE id = ? LIMIT 1",
   "worker/modules/workflows/routes.ts | SELECT business_id, workflow_code FROM workflow_definitions WHERE id = ? LIMIT 1",
-  "worker/modules/workflows/routes.ts | SELECT business_id, workflow_id FROM workflow_steps WHERE id = ? LIMIT 1",
   "worker/modules/workflows/service.ts | SELECT * FROM workflow_instances WHERE status = 'PENDING' AND escalation_due_at IS NOT NULL AND escalation_due_at <= ? ORDER BY escalation_due_at ASC LIMIT ?"
 ]

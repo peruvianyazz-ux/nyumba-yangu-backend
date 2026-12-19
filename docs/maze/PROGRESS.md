@@ -777,22 +777,22 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Preserved the existing updated-stamp CAS. If the snapshot is stale, the mutation retries from a fresh row; if validation throws against the snapshot, the code checks the current version and retries only when it changed.
 - Added a regression assertion that a normal POS sale performs one vendor-state payload read before commit.
 - Files: `worker/index.ts`, `tests/pos-sale-completion.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; local `npm run lint`, `npm test`, and `npm run build` NOT RUN in this session.
-- Open: complete exact-head CI, merge only after success, and keep the previously reported POS sale-completion error separate until reproduced with Worker logs. No production deployment is claimed.
+- Validation: exact-head GitHub CI run `50472942850` PASS (TypeScript, JavaScript/TypeScript tests, Python analytics, production frontend build and Cloudflare Worker dry run). Merged to `main` as `e94b5b4`.
+- Open: the previously reported POS sale-completion error remains separate and unverified; reproduce it with Worker logs before any speculative fix. The GitHub workflow performed a dry run only; no production deployment is claimed.
 
 ## DBE-2026-12-19 — warehouse stocktake valuation read batching
 - Replaced the stocktake posting path's per-counted-line valuation loader calls with the existing tenant/branch/warehouse-scoped set-wise loader.
 - Reuses one loaded state per distinct SKU and preserves the existing missing-SKU error, stocktake plan, valuation ordering, journal construction, and batched persistence.
 - Added a regression guard requiring the stocktake route to use the batch loader.
 - Files: `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50473462019` PASS. Merged to `main` as `7e6ed7e`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — fleet route ownership read batching
 - Replaced per-stop ownership SELECTs during route save with one tenant-scoped `IN` read for the bounded 40-stop request.
 - Added a bounded multi-ID branch ownership helper and use it for curated corridor import, replacing one route lookup per imported corridor while preserving cross-branch 404 behavior and invalid-corridor skipping.
 - Added regression coverage for 40-stop route saves, cross-route stop rejection, and multi-corridor branch validation query counts.
 - Files: `worker/modules/fleet/routes.ts`, `tests/fleet-transport.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50473660299` PASS. Merged to `main` as `a007a3c` via rebased PR #140; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — offline POS journal duplicate prefetch
 - Replaced per-sale journal duplicate SELECTs in offline sales sync with a bounded set-wise lookup, grouped by tenant and source type and chunked at 25 candidates.
@@ -800,7 +800,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - The request still checks branch ownership, sale UUID idempotency, and accounting period locks before posting; journal statements and sale order are unchanged.
 - Added a 25-sale integration regression assertion that the maximum offline batch performs one journal duplicate lookup rather than one lookup per sale.
 - Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50474135615` PASS. Merged to `main` as `8030100`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — fulfillment return receipt batching
 - Replaced per-delivery-line SKU valuation reads for RETURNED delivery notes with the existing bounded set-wise valuation loader.
@@ -808,7 +808,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Preserves line-level quantities, unit costs, lot/serial values, receipt metadata, and the delivery-note return journal flow.
 - Added an end-to-end duplicate-SKU return regression that checks both combined stock restoration and set-wise SKU metadata reads.
 - Files: `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `tests/fulfillment-bom-projects.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50474737770` PASS. Merged to `main` as `dffb3f8`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — home & kitchen component valuation batching
 - Replaced per-component valuation loads during kitchen-set ASSEMBLE with the existing `issueSkuStockForOperations` set-wise loader.
@@ -816,7 +816,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Preserved component order, quantities, unit costs, issue/receipt identifiers, assembled-set quantity updates, and existing domain-error handling.
 - Added end-to-end query-count assertions for both assembly and disassembly, requiring one set-wise SKU metadata read and no per-component SKU lookup.
 - Files: `worker/modules/homeKitchenFurniture/routes.ts`, `tests/home-kitchen-furniture.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50475353804` PASS. Merged to `main` as `ae89a4d`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — commerce stock return valuation batching
 - Replaced per-line valuation reads in sales returns and van returns with the shared bounded set-wise receipt loader.
@@ -825,7 +825,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Preserved per-line return records, receipt identifiers, return costs, damage accounting, journal construction, and idempotency.
 - Added integration assertions for same-SKU sales returns, multi-SKU van returns, combined stock restoration, and one set-wise valuation lookup.
 - Files: `worker/modules/commerce/routes.ts`, `worker/modules/commerce/vanRoutes.ts`, `tests/commerce-engine.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50475954486` PASS. Merged to `main` as `a71dd11`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — request-scoped accounting-period prefetch (PR pending)
 - Added a request-scoped guard that preloads distinct accounting-period statuses using tenant-scoped `IN` queries in chunks of at most 80 periods.
@@ -853,3 +853,34 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added regression coverage for stale competing preflight attempts in both directions (stock against hardware and hardware against stock), stock and hardware reactivation, and rollback of failed reservation/counter changes.
 - Files: `migrations/0092_stock_reservation_capacity_guards.sql`, `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `worker/modules/hardware/routes.ts`, `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — POS governance snapshot reuse (PR #165)
+- Load the business-rule snapshot once for the POS sale request and pass the same snapshot to the separate discount and sale governance evaluations.
+- Preserve independent evaluation, approval, metrics, and audit flows; no cross-request caching.
+- Added query-count regression coverage in `tests/pos-sale-completion.test.ts`.
+- Exact-head CI and post-merge main validation passed. Cloudflare Workers Build record: production version `2bbb4a45-e2ee-4557-908d-fd2cc0a5c6f9` (latest merged main includes #165 and #166).
+- The previously reported POS completion failure remains unverified and separate from this optimization.
+
+## DBE-2026-12-19 — grouped entitlement staff transitions (PR #166)
+- Replace per-staff status UPDATE statements during subscription downgrade and recovery with tenant-scoped grouped updates, chunked at 80 IDs (81 bind parameters including `shop_uid`).
+- Preserve paused/restored status values, active flags, transition calculation, audit/history writes, and the existing entitlement lifecycle.
+- Added SQL query-log assertions proving one grouped UPDATE per target state in the tested downgrade/recovery cases.
+- Exact-head CI and post-merge main validation passed. Cloudflare Workers Build record: `2bbb4a45-e2ee-4557-908d-fd2cc0a5c6f9`.
+- This reduces statement count, not D1 network round trips; the original statements were already submitted through D1 batch.
+
+## UI-MALL6 — Light/dark semantic contrast enforcement (2026-12-19)
+- Added `tests/dark-contrast.test.ts`, which parses the light and dark token blocks in `src/styles/tokens.css`, calculates WCAG relative luminance/contrast, and checks text (4.5:1), button ink, category/status icon colours, borders and message-bubble pairs (3:1 for non-text).
+- Updated low-contrast light muted text and border tokens, dark border token, and light category yellow/green tokens. Aligned dark sent/received message bubble tokens with the documented neutral messenger distinction.
+- Replaced repeated neutral storefront, Market Prices, messaging and ERP palette literals with the existing semantic surface, text and border tokens in the affected views. Brand/status accent colours and business-specific green actions remain unchanged.
+- Files: `src/styles/tokens.css`, `tests/dark-contrast.test.ts`, `src/components/MarketplaceMallView.tsx`, `src/components/MarketPricesView.tsx`, `src/components/SupportChatModal.tsx`, `src/components/BusinessErpPanel.tsx`, `docs/maze/PROGRESS.md`.
+- Validation: source-level contrast matrix independently calculated; GitHub Actions / lint / full test suite / build not yet verified in this session.
+
+
+## DBE-2026-12-19 — partner, workflow and document-intelligence N+1 reductions
+- **PR #173 (merged):** remove the duplicate partner conversion lookup during cancellation/return report imports and reuse the request-authorized partner record. Keep tenant/branch predicates, fresh reversal-state reads, sequential journal posting and replay semantics.
+- **PR #178 (merged):** share partner rules, commission schedules, tax rules and recent-click context across a bounded partner report import. Keep per-row conversion existence checks for idempotency and per-row journal ordering.
+- **PR #181 (merged):** replace per-step workflow ownership SELECTs with one bounded statement for up to 10 step IDs. Preserve cross-business collision detection and duplicate step-number validation.
+- **PR #183 (merged):** replace per-extraction document lookups in the 50-row document-intelligence list with one tenant-scoped document join and request-scoped signed URL generation.
+- Added query-count regression coverage for the partner import, workflow definition and document-intelligence list paths. Removed the two resolved dynamic-query findings from the tenant SQL baseline and reduced its permitted count from 146 to 144; security lint remains active.
+- Exact-head full CI passed for all four PRs. The post-merge main CI after PR #181 passed. The latest Cloudflare deployment workflow passed validation/readiness/deploy jobs but reported a Dashboard Git Integration handoff; direct Wrangler deployment and D1 migration steps were skipped, so live Worker rollout is not independently verified.
+- No D1 schema migrations were added. Query-count reductions are source-level/test-verified; no production latency improvement is claimed without D1/Worker telemetry.

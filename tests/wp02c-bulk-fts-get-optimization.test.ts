@@ -594,6 +594,87 @@ test('4. applyPendingAnalyticsForBusiness batches IN (...) line queries and skip
   assert.equal(cashSum.mpesa_in_minor, 432000);
 });
 
+test('4b. pending analytics jobs prefetch exact applied-event markers once and preserve duplicate retry semantics', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const recorder = createRecordingD1Adapter(sqlite);
+  const db = recorder.db as unknown as Parameters<typeof applyPendingAnalyticsForBusiness>[0];
+  const businessId = 'biz_wp02c_pending_analytics';
+  const today = new Date().toISOString().slice(0, 10);
+  const nowIso = `${today}T12:00:00.000Z`;
+
+  const makeEvent = (eventId: string) => ({
+    event_type: 'SALE_POSTED' as const,
+    event_id: eventId,
+    business_id: businessId,
+    branch_id: 'main',
+    business_date: today,
+    lines: [{
+      sku_id: 'sku_pending',
+      sku_name: 'Pending SKU',
+      category: 'General',
+      qty: 1,
+      revenue_minor: 1000,
+      cogs_minor: 600,
+      tax_minor: 100,
+      gross_profit_minor: 400,
+    }],
+    tx_count_delta: 1,
+  });
+
+  const insertJob = (id: string, event: ReturnType<typeof makeEvent>, idempotencyKey: string) => {
+    sqlite.prepare(
+      `INSERT INTO jobs (
+        id, business_id, branch_id, type, payload, status, attempts, max_attempts,
+        next_run_at, idempotency_key, created_at, updated_at
+      ) VALUES (?, ?, 'main', 'analytics_aggregate', ?, 'pending', 0, 5, ?, ?, ?, ?)`
+    ).run(id, businessId, JSON.stringify({ event }), nowIso, idempotencyKey, nowIso, nowIso);
+  };
+
+  const duplicateEvent = makeEvent('sale_duplicate');
+  insertJob('job_pending_dup_1', duplicateEvent, 'agg:dup:1');
+  insertJob('job_pending_dup_2', duplicateEvent, 'agg:dup:2');
+  insertJob('job_pending_unique', makeEvent('sale_unique'), 'agg:unique:1');
+  insertJob('job_pending_applied', makeEvent('sale_preapplied'), 'agg:applied:1');
+
+  sqlite.prepare(
+    `INSERT INTO analytics_applied_events (business_id, event_type, event_id, business_date, applied_at)
+     VALUES (?, 'SALE_POSTED', 'sale_preapplied', ?, ?)`
+  ).run(businessId, today, nowIso);
+
+  recorder.clear();
+  const result = await applyPendingAnalyticsForBusiness(db, {
+    businessId,
+    fromDate: today,
+    toDate: today,
+    nowIso,
+  });
+
+  assert.equal(result.jobs_processed, 4);
+  const markerLookups = recorder.executed.filter((q) =>
+    /SELECT business_id, event_type, event_id FROM analytics_applied_events/i.test(q.sql)
+  );
+  const perJobMarkerLookups = recorder.executed.filter((q) =>
+    /SELECT 1 AS ok FROM analytics_applied_events/i.test(q.sql)
+  );
+  assert.equal(markerLookups.length, 1, 'the pending window should use one exact composite marker lookup');
+  assert.equal(perJobMarkerLookups.length, 0, 'successful prefetch should replace per-job marker lookups');
+
+  const summary = sqlite.prepare(
+    `SELECT qty_sold, revenue_minor, tx_count
+     FROM daily_sku_branch_summary
+     WHERE business_id = ? AND branch_id = 'main' AND business_date = ? AND sku_id = 'sku_pending'`
+  ).get(businessId, today) as { qty_sold: number; revenue_minor: number; tx_count: number };
+  assert.equal(summary.qty_sold, 2, 'duplicate jobs must apply the same event only once');
+  assert.equal(summary.revenue_minor, 2000);
+  assert.equal(summary.tx_count, 2);
+
+  const completedJobs = sqlite.prepare(
+    "SELECT COUNT(*) AS count FROM jobs WHERE business_id = ? AND type = 'analytics_aggregate' AND status = 'completed'"
+  ).get(businessId) as { count: number };
+  assert.equal(completedJobs.count, 4);
+});
+
 test('5. POST /api/v2/business/push uses in-memory headers, batched IN (...) queries, and batched job enqueue for multi-sale/restock sync', async () => {
   const sqlite = new DatabaseSync(':memory:');
   applySqliteMigrations(sqlite);

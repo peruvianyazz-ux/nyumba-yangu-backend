@@ -59,6 +59,7 @@ import {
 import {
   buildIdempotencyStatement,
   buildJournalStatementsForBusiness,
+  buildJournalStatementsForBusinessBatch,
   checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
@@ -1510,33 +1511,39 @@ export const ispModule: WorkerModule = {
         const touchedSchedules = new Map<string, number>();
         let totalReleasedMinor = 0;
 
+        const journalBuildInputs = dueLines.flatMap((line) => {
+          if (line.amount_minor <= 0) return [];
+          const journalId = makeJournalId();
+          const journalInput = buildIspDeferredReleaseJournal({
+            journal_id: journalId,
+            business_id: businessId,
+            branch_id: branchId,
+            entry_date: asOfDate,
+            schedule_id: line.schedule_id,
+            line_id: line.id,
+            subscriber_id: line.subscriber_id,
+            amount_minor: line.amount_minor,
+            deferred_account_code: line.deferred_account_code,
+            revenue_account_code: line.revenue_account_code,
+            created_by: actorUid,
+          });
+          return journalInput
+            ? [{ lineId: line.id, journalInput, idempotencyKey: `${scopedIdem}:${line.id}` }]
+            : [];
+        });
+        const builtJournals = await buildJournalStatementsForBusinessBatch(
+          ctx.env.DB,
+          businessId,
+          journalBuildInputs.map(({ journalInput, idempotencyKey }) => ({ journalInput, idempotencyKey }))
+        );
+        const journalByLine = new Map(
+          journalBuildInputs.map(({ lineId }, index) => [lineId, builtJournals[index]])
+        );
+
         for (const line of dueLines) {
-          let lineJournalId: string | null = null;
-          if (line.amount_minor > 0) {
-            lineJournalId = makeJournalId();
-            const jInput = buildIspDeferredReleaseJournal({
-              journal_id: lineJournalId,
-              business_id: businessId,
-              branch_id: branchId,
-              entry_date: asOfDate,
-              schedule_id: line.schedule_id,
-              line_id: line.id,
-              subscriber_id: line.subscriber_id,
-              amount_minor: line.amount_minor,
-              deferred_account_code: line.deferred_account_code,
-              revenue_account_code: line.revenue_account_code,
-              created_by: actorUid,
-            });
-            if (jInput) {
-              const built = await buildJournalStatementsForBusiness(
-                ctx.env.DB,
-                businessId,
-                jInput,
-                `${scopedIdem}:${line.id}`
-              );
-              stmts.push(...built.statements);
-            }
-          }
+          const builtJournal = journalByLine.get(line.id);
+          const lineJournalId = builtJournal?.journal_id ?? null;
+          if (builtJournal) stmts.push(...builtJournal.statements);
 
           stmts.push(
             ctx.env.DB.prepare(

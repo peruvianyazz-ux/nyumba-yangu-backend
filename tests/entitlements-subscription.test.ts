@@ -19,6 +19,7 @@ function boundOrEmpty(bound: unknown[]): unknown[] {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -46,7 +47,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
   });
 
   return {
+    queryLog,
     prepare(sql: string) {
+      queryLog.push(sql);
       return wrapStmt(sql, []);
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
@@ -91,7 +94,7 @@ function createMigratedTestEnv() {
     MAZE_LICENSE_SECRET: 'test_maze_license_hmac_secret_32_ok',
     R2_SIGNING_SECRET: 'test_r2_signing_secret_32_ok',
   } as unknown as Parameters<typeof workerApp.fetch>[1];
-  return { sqlite, env };
+  return { sqlite, env, queryLog: db.queryLog };
 }
 
 function seedAccount(
@@ -217,7 +220,7 @@ function assertJournalBalanced(sqlite: DatabaseSync, journalId: string) {
 }
 
 test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, proration, discounts, tax rules, balanced journals & lifecycle', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, env, queryLog } = createMigratedTestEnv();
   seedAccount(sqlite, {
     uid: 'biz_alpha',
     username: 'alphamart',
@@ -551,6 +554,7 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
     )
     .run(nowIso);
 
+  const downgradeQueryStart = queryLog.length;
   const downRes = await reqJson<{
     ok: boolean;
     entitlements: {
@@ -571,6 +575,11 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(downRes.data.entitlements.plan_code, 'free');
   assert.ok(downRes.data.entitlements.credit_balance_minor > 0);
   assert.ok(downRes.data.staff_transition.pausedIds.length >= 2);
+  const downgradeStaffUpdates = queryLog
+    .slice(downgradeQueryStart)
+    .filter((sql) => /^\s*UPDATE shop_staff\s+SET active =/i.test(sql));
+  assert.equal(downgradeStaffUpdates.length, 1, 'downgrade should group paused staff into one bounded UPDATE');
+  assert.match(downgradeStaffUpdates[0], /id IN \(/i);
   const keptSku = sqlite
     .prepare("SELECT published, deleted_at FROM vendor_skus WHERE id = 'sku_keep_1'")
     .get() as { published: number; deleted_at: string | null };
@@ -578,6 +587,7 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(keptSku.deleted_at, null);
 
   // Re-subscribing to Growth automatically uses credit balance & restores paused staff
+  const restoreQueryStart = queryLog.length;
   const upRestore = await reqJson<{
     ok: boolean;
     invoice: { applied_credit_balance_minor: number };
@@ -593,6 +603,11 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(upRestore.status, 201);
   assert.ok(upRestore.data.invoice.applied_credit_balance_minor > 0);
   assert.ok(upRestore.data.staff_transition.restoredIds.length >= 2);
+  const restoreStaffUpdates = queryLog
+    .slice(restoreQueryStart)
+    .filter((sql) => /^\s*UPDATE shop_staff\s+SET active =/i.test(sql));
+  assert.equal(restoreStaffUpdates.length, 1, 'recovery should group restored staff into one bounded UPDATE');
+  assert.match(restoreStaffUpdates[0], /id IN \(/i);
 
   // 10. Grace -> Suspension (403 for non-admin, 200 for admin) -> Reactivation -> Cancellation & Refund
   const nonAdminSusp = await reqJson(
@@ -736,3 +751,87 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
     assert.ok(eventTypes.has(expected), `Expected history event ${expected}`);
   }
 });
+
+
+test('admin deep summary bulk-hydrates missing vendor quota snapshots', async () => {
+  const { sqlite, env, queryLog } = createMigratedTestEnv();
+  const nowIso = new Date().toISOString();
+  const vendorUids = ['summary_vendor_a', 'summary_vendor_b', 'summary_vendor_c'];
+  try {
+    seedAccount(sqlite, {
+      uid: 'summary_admin',
+      username: 'summaryadmin',
+      token: 'summary_admin_token',
+      role: 'admin',
+    });
+    for (let i = 0; i < vendorUids.length; i += 1) {
+      const uid = vendorUids[i];
+      seedAccount(sqlite, { uid, username: `summaryvendor${i + 1}`, token: `summary_vendor_token_${i + 1}` });
+      sqlite.prepare(
+        'INSERT INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)'
+      ).run(
+        uid,
+        JSON.stringify({
+          skus: [{ id: `sku_${uid}` }],
+          subscription_tier: 'free',
+          subscription_billing: 'monthly',
+          subscription_paid_until: null,
+        }),
+        nowIso
+      );
+      sqlite.prepare(
+        `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+         VALUES (?, ?, ?, 'manager', 'salt', 'hash', 1, 'active', ?),
+                (?, ?, ?, 'cashier', 'salt', 'hash', 1, 'active', ?)`
+      ).run(
+        `mgr_${uid}`, uid, `Manager ${uid}`, nowIso,
+        `cash_${uid}`, uid, `Cashier ${uid}`, nowIso
+      );
+      sqlite.prepare('DELETE FROM vendor_quota_snapshot WHERE uid = ?').run(uid);
+    }
+
+    const before = queryLog.length;
+    const response = await reqJson<{ ok?: boolean }>(
+      env,
+      'summary_admin_token',
+      'GET',
+      '/api/admin/deep-summary'
+    );
+    assert.equal(response.status, 200);
+
+    const summaryQueries = queryLog.slice(before);
+    assert.equal(
+      summaryQueries.filter((sql) => /FROM vendor_states\s+WHERE uid IN/i.test(sql)).length,
+      1,
+      'Missing vendor states should be hydrated with one bounded read.'
+    );
+    assert.equal(
+      summaryQueries.filter((sql) => /FROM shop_staff\s+WHERE shop_uid IN/i.test(sql)).length,
+      1,
+      'Missing staff counts should be hydrated with one grouped aggregate.'
+    );
+    assert.equal(
+      summaryQueries.filter((sql) => /FROM vendor_states\s+WHERE uid = \?/i.test(sql)).length,
+      0,
+      'The normal path must not load vendor state once per vendor.'
+    );
+    assert.equal(
+      summaryQueries.filter((sql) => /FROM shop_staff\s+WHERE shop_uid = \?/i.test(sql)).length,
+      0,
+      'The normal path must not load staff rows once per vendor.'
+    );
+    const snapshots = sqlite.prepare(
+      `SELECT uid, sku_count, staff_count, manager_count
+       FROM vendor_quota_snapshot WHERE uid IN (?, ?, ?) ORDER BY uid`
+    ).all(...vendorUids) as Array<{
+      uid: string; sku_count: number; staff_count: number; manager_count: number;
+    }>;
+    assert.equal(snapshots.length, 3);
+    assert.ok(snapshots.every((row) => row.sku_count === 1));
+    assert.ok(snapshots.every((row) => row.staff_count === 2));
+    assert.ok(snapshots.every((row) => row.manager_count === 1));
+  } finally {
+    sqlite.close();
+  }
+});
+

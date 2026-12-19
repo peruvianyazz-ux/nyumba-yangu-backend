@@ -12,6 +12,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -39,10 +40,13 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
   });
 
   return {
+    queryLog,
     prepare(sql: string) {
+      queryLog.push(sql);
       return wrapStmt(sql, []);
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
+      queryLog.push(...statements.map((statement) => statement.sql));
       const results: Array<{
         success: boolean;
         results?: unknown[];
@@ -118,7 +122,7 @@ function createMigratedTestEnv() {
     VAULT_R2: r2,
     R2_SIGNING_SECRET: 'test_partner_hmac_secret_32_bytes_ok',
   } as unknown as Parameters<typeof workerApp.fetch>[1];
-  return { sqlite, env, r2 };
+  return { sqlite, env, r2, db };
 }
 
 function seedAccount(
@@ -216,7 +220,7 @@ async function callApi(
 }
 
 test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R2 image sync, live/stale stock, signed clicks, postback attribution, ERP accruals/reversals, monthly reconciliation, and tenancy', async () => {
-  const { sqlite, env, r2 } = createMigratedTestEnv();
+  const { sqlite, env, r2, db } = createMigratedTestEnv();
   seedAccount(sqlite, { uid: 'biz_a', username: 'biza', token: 'tok_a', role: 'vendor' });
   seedAccount(sqlite, { uid: 'biz_b', username: 'bizb', token: 'tok_b', role: 'vendor' });
 
@@ -749,12 +753,26 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
     `ORD-RPT-201,100000,9000,General,APPROVED,${nowIso}`,
     `ORD-RPT-202,200000,15000,Electronics,APPROVED,${nowIso}`,
   ].join('\n');
+  db.queryLog.length = 0;
   const impConvRes = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/conversions/import`, {
     token: 'tok_a',
     body: { format: 'CSV', payload: reportCsv, idempotency_key: 'idem_imp_conv_csv' },
   });
   assert.equal(impConvRes.status, 201);
   assert.equal(impConvRes.json.created_count, 2);
+  const sharedImportReads = [
+    ['partner_rules', /FROM partner_rules/i],
+    ['partner_commission_schedules', /FROM partner_commission_schedules/i],
+    ['tax_rate_rules', /FROM tax_rate_rules/i],
+    ['partner_clicks', /FROM partner_clicks/i],
+  ] as const;
+  for (const [label, pattern] of sharedImportReads) {
+    assert.equal(
+      db.queryLog.filter((sql) => pattern.test(sql)).length,
+      1,
+      `Expected one shared ${label} read for the two-row import.`
+    );
+  }
 
   // Monthly statement against partner statement CSV:
   // ORD-RPT-201 matches 9000, ORD-RPT-202 differs (14000 vs 15000), ORD-PARTNER-ONLY missing in Maze
@@ -848,6 +866,32 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   assert.equal(hubPerf.conversions_count, 4);
   assert.equal(hubPerf.net_commission_minor, 33000); // 9000 (ORD-EXT-EXPIRED) + 9000 + 15000 (ORD-EXT-101 reversed to 0)
   assert.equal(hubPerf.settled_commission_minor, 24000);
+
+  const cancellationReport = [
+    'external_order_id,order_total_minor,commission_minor,category,status,converted_at,notes',
+    `ORD-RPT-201,100000,0,General,RETURNED,${nowIso},Customer return`,
+    `ORD-RPT-202,200000,0,Electronics,CANCELLED,${nowIso},Order cancelled`,
+  ].join('\n');
+  const cancellationImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/conversions/import`, {
+    token: 'tok_a',
+    body: { format: 'CSV', payload: cancellationReport, idempotency_key: 'idem_imp_conv_cancel' },
+  });
+  assert.equal(cancellationImport.status, 201);
+  assert.equal(cancellationImport.json.reversed_count, 2);
+  const cancelledConversions = sqlite
+    .prepare(`SELECT external_order_id, status FROM partner_conversions WHERE partner_id = ? AND external_order_id IN (?, ?) ORDER BY external_order_id`)
+    .all(partnerA.id, 'ORD-RPT-201', 'ORD-RPT-202') as Array<{ external_order_id: string; status: string }>;
+  assert.deepEqual(cancelledConversions.map((row) => ({ ...row })), [
+    { external_order_id: 'ORD-RPT-201', status: 'REVERSED' },
+    { external_order_id: 'ORD-RPT-202', status: 'REVERSED' },
+  ]);
+  const repeatedCancellationImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/conversions/import`, {
+    token: 'tok_a',
+    body: { format: 'CSV', payload: cancellationReport, idempotency_key: 'idem_imp_conv_cancel_replay' },
+  });
+  assert.equal(repeatedCancellationImport.status, 201);
+  assert.equal(repeatedCancellationImport.json.reversed_count, 0);
+
 
   sqlite.close();
 });

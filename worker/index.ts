@@ -288,7 +288,9 @@ import {
 } from './modules/accounting/coa.ts';
 import {
   assertAccountingPeriodOpen,
+  createAccountingPeriodGuard,
   findExistingJournalId,
+  findExistingJournalIds,
   prepareBalancedJournalRecordStatements,
 } from './modules/accounting/posting.ts';
 import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
@@ -298,7 +300,7 @@ import { GuardError, resolveStaffActorForBusiness } from './modules/_shared/guar
 import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from './modules/_shared/staffToken.ts';
 import { getModuleRouter } from './modules/registry.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
-import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
+import { appendAuditEventD1, enforceRules, ensureBusinessRulesSeeded } from './modules/governance/enforce.ts';
 import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
 import {
   evaluateBusinessEntitlementsFromWorker,
@@ -8324,6 +8326,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const saleApprovalId =
           typeof body.approval_id === 'string' ? body.approval_id : undefined;
 
+        // Both POS governance flows use the same tenant rule snapshot. Load/seed once
+        // per sale request, then evaluate the discount and sale flows independently.
+        const saleBusinessRules = await ensureBusinessRulesSeeded(env.DB, user.uid);
+
         if (preDiscountMinor > 0) {
           const discRule = await enforceRules({
             db: env.DB,
@@ -8349,6 +8355,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               discount_pct_bps: preDiscountBps,
             },
             approvalId: saleApprovalId,
+            rules: saleBusinessRules,
           });
           if (!discRule.allowed) {
             return json(
@@ -8385,6 +8392,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             item_count: itemsRaw.length,
           },
           approvalId: saleApprovalId,
+          rules: saleBusinessRules,
         });
         if (!saleRule.allowed) {
           return json(
@@ -8406,12 +8414,26 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const reservedInvcNo = wantsAutoFiscalize
           ? await nextEtimsInvcNoEdge(env.DB, user.uid, preCfg.last_invc_no)
           : null;
-        const [salesPolicies, salesOverride, salesStaff] = await Promise.all([
-          getPolicies(env.DB),
-          loadVendorOverrideEdge(env.DB, user.uid),
-          listShopStaffEdge(env.DB, user.uid),
-        ]);
-        const salesPricing = normalizePlatformPricing(salesPolicies.pricing, salesPolicies.updated);
+        // Credit entitlement data is only needed for an unpaid credit sale. Ordinary cash,
+        // card, M-Pesa and other non-credit POS checkouts must not read platform pricing,
+        // subscription overrides or the full staff roster.
+        const hasUnpaidCreditLine = itemsRaw.some((raw) => {
+          if (!raw || typeof raw !== 'object') return false;
+          const line = raw as Record<string, unknown>;
+          const paymentMethod = sanitizeSalePaymentMethod(line.payment_method, 'cash');
+          return paymentMethod === 'credit' && (line.paid === undefined || !Boolean(line.paid));
+        });
+        const creditEntitlementContext = hasUnpaidCreditLine
+          ? await Promise.all([
+              getPolicies(env.DB),
+              loadVendorOverrideEdge(env.DB, user.uid),
+              listShopStaffEdge(env.DB, user.uid),
+            ]).then(([policies, override, staff]) => ({
+              pricing: normalizePlatformPricing(policies.pricing, policies.updated),
+              override,
+              staff,
+            }))
+          : null;
 
         await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(cleanDate));
         const touchedSkuIds = new Set<string>();
@@ -8684,10 +8706,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   etimsExpiresAt: s.etims_expires_at || null,
                   etimsSource: s.etims_source || null,
                   etimsOverrideReason: s.etims_override_reason || null,
-                  pricing: salesPricing,
-                  override: salesOverride || s.subscription_override || null,
+                  pricing: creditEntitlementContext!.pricing,
+                  override: creditEntitlementContext!.override || s.subscription_override || null,
                   skuCount: s.skus.length,
-                  staff: salesStaff,
+                  staff: creditEntitlementContext!.staff,
                 });
                 if (ent.feature_gates.credit_ledger_mode === 'read_only') {
                   throw new EdgeApiError(
@@ -14943,12 +14965,44 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const usersRaw = await legacyGet('hh:users');
         if (usersRaw) {
           const usersDoc = decodeZ<{ users?: Array<Record<string, unknown>> }>(usersRaw);
-          for (const lu of usersDoc.users || []) {
-            if (!lu || lu.pending || typeof lu.uid !== 'string' || typeof lu.username !== 'string') continue;
-            const exists = await env.DB.prepare('SELECT uid FROM users WHERE uid = ? OR username = ?')
-              .bind(lu.uid, lu.username)
-              .first();
-            if (!exists) {
+          const legacyUsers = (usersDoc.users || []).filter(
+            (lu): lu is Record<string, unknown> & { uid: string; username: string } =>
+              Boolean(lu) && !lu.pending && typeof lu.uid === 'string' && typeof lu.username === 'string'
+          );
+          const existingUserUids = new Set<string>();
+          const existingUsernames = new Set<string>();
+          // SQLite's users.username column is UNIQUE COLLATE NOCASE (ASCII case-folding).
+          const usernameKey = (value: string) => value.replace(/[A-Z]/g, (char) => char.toLowerCase());
+
+          // Prefetch both uniqueness dimensions in bounded reads. Keep insertion order
+          // and in-memory sets so duplicate legacy rows retain the old first-wins behavior.
+          for (let offset = 0; offset < legacyUsers.length; offset += 40) {
+            const chunk = legacyUsers.slice(offset, offset + 40);
+            const uids = [...new Set(chunk.map((lu) => lu.uid))];
+            const usernames = [...new Set(chunk.map((lu) => lu.username))];
+            const rows = await env.DB.prepare(
+              `SELECT uid, username FROM users
+               WHERE uid IN (${uids.map(() => '?').join(', ')})
+                  OR username IN (${usernames.map(() => '?').join(', ')})`
+            ).bind(...uids, ...usernames).all<{ uid: string; username: string }>();
+            for (const row of rows.results || []) {
+              existingUserUids.add(row.uid);
+              existingUsernames.add(usernameKey(row.username));
+            }
+          }
+
+          const legacyUserUids = [...new Set(legacyUsers.map((lu) => lu.uid))];
+          const existingLedgerUids = new Set<string>();
+          for (let offset = 0; offset < legacyUserUids.length; offset += 80) {
+            const chunk = legacyUserUids.slice(offset, offset + 80);
+            const rows = await env.DB.prepare(
+              `SELECT uid FROM household_ledgers WHERE uid IN (${chunk.map(() => '?').join(', ')})`
+            ).bind(...chunk).all<{ uid: string }>();
+            for (const row of rows.results || []) existingLedgerUids.add(row.uid);
+          }
+
+          for (const lu of legacyUsers) {
+            if (!existingUserUids.has(lu.uid) && !existingUsernames.has(usernameKey(lu.username))) {
               await env.DB.prepare(
                 'INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?, 0, NULL, ?, ?, ?)'
               )
@@ -14969,18 +15023,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 )
                 .run();
               importedUsers += 1;
+              existingUserUids.add(lu.uid);
+              existingUsernames.add(usernameKey(lu.username));
             }
+            // Keep legacy Upstash requests and writes in their original order; only
+            // the local existence checks are batched above.
             const dRaw = await legacyGet(`hh:data:${lu.uid}`);
-            if (dRaw) {
-              const hasLedger = await env.DB.prepare('SELECT uid FROM household_ledgers WHERE uid = ?')
-                .bind(lu.uid)
-                .first();
-              if (!hasLedger) {
-                await env.DB.prepare('INSERT INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, 1, ?)')
-                  .bind(lu.uid, dRaw, nowUtcIso())
-                  .run();
-                importedLedgers += 1;
-              }
+            if (dRaw && !existingLedgerUids.has(lu.uid)) {
+              await env.DB.prepare('INSERT INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, 1, ?)')
+                .bind(lu.uid, dRaw, nowUtcIso())
+                .run();
+              importedLedgers += 1;
+              existingLedgerUids.add(lu.uid);
             }
           }
         }
@@ -14988,10 +15042,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const mktRaw = await legacyGet('market:prices');
         if (mktRaw) {
           const mktDoc = decodeZ<{ entries?: MarketPriceEntry[] }>(mktRaw);
-          for (const e of mktDoc.entries || []) {
-            if (!e?.id) continue;
-            const exists = await env.DB.prepare('SELECT id FROM market_prices WHERE id = ?').bind(e.id).first();
-            if (exists) continue;
+          const marketEntries = (mktDoc.entries || []).filter((entry) => Boolean(entry?.id));
+          const existingMarketIds = new Set<string>();
+          const marketIds = [...new Set(marketEntries.map((entry) => entry.id))];
+          for (let offset = 0; offset < marketIds.length; offset += 80) {
+            const chunk = marketIds.slice(offset, offset + 80);
+            const rows = await env.DB.prepare(
+              `SELECT id FROM market_prices WHERE id IN (${chunk.map(() => '?').join(', ')})`
+            ).bind(...chunk).all<{ id: string }>();
+            for (const row of rows.results || []) existingMarketIds.add(row.id);
+          }
+
+          for (const e of marketEntries) {
+            if (existingMarketIds.has(e.id)) continue;
             await env.DB.prepare(
               'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )
@@ -15012,6 +15075,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               )
               .run();
             importedMarket += 1;
+            existingMarketIds.add(e.id);
           }
           if (importedMarket > 0) await kvBump(env.DB, 'market:rev');
         }
@@ -15745,33 +15809,114 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         const hydratedStatesByUid = new Map<
           string,
-          { state: VendorStateDoc; staff: VendorStaffMember[] }
+          { state: VendorStateDoc; pausedStaffCount: number }
         >();
         if (missingSnapshotUids.length > 0) {
-          await Promise.all(
-            missingSnapshotUids.map(async (uid) => {
-              const [state, staff] = await Promise.all([
-                loadVendorState(env.DB, uid).catch(() => emptyVendorStateDoc()),
-                listShopStaffEdge(env.DB, uid).catch(() => []),
-              ]);
-              hydratedStatesByUid.set(uid, { state, staff });
-              const staffCount = staff.filter((s) => s.active !== false).length;
-              const managerCount = staff.filter((s) => s.active !== false && s.role === 'manager').length;
-              const paidUntil = state.subscription_paid_until || null;
-              snapByUid.set(uid, {
-                sku_count: state.skus.length,
-                staff_count: staffCount,
-                manager_count: managerCount,
-                paid_until: paidUntil,
-              });
-              await upsertVendorQuotaSnapshotEdge(env.DB, uid, {
-                skuCount: state.skus.length,
-                staffCount,
-                managerCount,
+          const placeholders = missingSnapshotUids.map(() => '?').join(', ');
+          const [stateRead, staffRead] = await Promise.all([
+            env.DB.prepare(
+              `SELECT uid, payload FROM vendor_states WHERE uid IN (${placeholders})`
+            )
+              .bind(...missingSnapshotUids)
+              .all<{ uid: string; payload: string }>()
+              .then((result) => ({ ok: true as const, rows: result.results || [] }))
+              .catch(() => ({ ok: false as const, rows: [] as Array<{ uid: string; payload: string }> })),
+            env.DB.prepare(
+              `SELECT shop_uid,
+                      SUM(CASE WHEN COALESCE(active, 1) != 0 THEN 1 ELSE 0 END) AS staff_count,
+                      SUM(CASE WHEN COALESCE(active, 1) != 0 AND role = 'manager' THEN 1 ELSE 0 END) AS manager_count,
+                      SUM(CASE WHEN COALESCE(active, 1) = 0 AND status = 'paused_by_downgrade' THEN 1 ELSE 0 END) AS paused_staff_count
+               FROM shop_staff
+               WHERE shop_uid IN (${placeholders})
+               GROUP BY shop_uid`
+            )
+              .bind(...missingSnapshotUids)
+              .all<{
+                shop_uid: string;
+                staff_count: number | null;
+                manager_count: number | null;
+                paused_staff_count: number | null;
+              }>()
+              .then((result) => ({ ok: true as const, rows: result.results || [] }))
+              .catch(() => ({
+                ok: false as const,
+                rows: [] as Array<{
+                  shop_uid: string;
+                  staff_count: number | null;
+                  manager_count: number | null;
+                  paused_staff_count: number | null;
+                }>,
+              })),
+          ]);
+          const stateByUid = new Map<string, VendorStateDoc>();
+          for (const row of stateRead.rows) stateByUid.set(row.uid, parseVendorStateDoc(row.payload));
+          const staffCountsByUid = new Map<
+            string,
+            { staffCount: number; managerCount: number; pausedStaffCount: number }
+          >();
+          for (const row of staffRead.rows) {
+            staffCountsByUid.set(row.shop_uid, {
+              staffCount: Number(row.staff_count || 0),
+              managerCount: Number(row.manager_count || 0),
+              pausedStaffCount: Number(row.paused_staff_count || 0),
+            });
+          }
+
+          const snapshotStatements: D1PreparedStatement[] = [];
+          for (const uid of missingSnapshotUids) {
+            const state = stateRead.ok
+              ? stateByUid.get(uid) || emptyVendorStateDoc()
+              : await loadVendorState(env.DB, uid).catch(() => emptyVendorStateDoc());
+            let staffCounts = staffCountsByUid.get(uid) || {
+              staffCount: 0,
+              managerCount: 0,
+              pausedStaffCount: 0,
+            };
+            if (!staffRead.ok) {
+              const staff = await listShopStaffEdge(env.DB, uid).catch(() => []);
+              staffCounts = {
+                staffCount: staff.filter((member) => member.active !== false).length,
+                managerCount: staff.filter((member) => member.active !== false && member.role === 'manager').length,
+                pausedStaffCount: staff.filter(
+                  (member) => member.status === 'paused_by_downgrade' && member.active === false
+                ).length,
+              };
+            }
+            const paidUntil = state.subscription_paid_until || null;
+            hydratedStatesByUid.set(uid, { state, pausedStaffCount: staffCounts.pausedStaffCount });
+            snapByUid.set(uid, {
+              sku_count: state.skus.length,
+              staff_count: staffCounts.staffCount,
+              manager_count: staffCounts.managerCount,
+              paid_until: paidUntil,
+            });
+            snapshotStatements.push(
+              env.DB.prepare(
+                'INSERT OR REPLACE INTO vendor_quota_snapshot (uid, sku_count, staff_count, manager_count, paid_until, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+              ).bind(
+                uid,
+                state.skus.length,
+                staffCounts.staffCount,
+                staffCounts.managerCount,
                 paidUntil,
-              });
-            })
-          );
+                nowUtcIso()
+              )
+            );
+          }
+
+          for (let offset = 0; offset < snapshotStatements.length; offset += 80) {
+            const chunk = snapshotStatements.slice(offset, offset + 80);
+            try {
+              if (typeof env.DB.batch === 'function') {
+                await env.DB.batch(chunk);
+              } else {
+                for (const statement of chunk) await statement.run();
+              }
+            } catch {
+              // Preserve per-vendor failure isolation if a grouped snapshot write fails.
+              for (const statement of chunk) await statement.run().catch(() => undefined);
+            }
+          }
         }
 
         const vendorsInput: VendorUsageSummaryInput[] = (vendorRowsRes.results || []).map((u) => {
@@ -15789,9 +15934,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             snap?.paid_until ||
             prof?.trial_plan?.subscription_paid_until ||
             null;
-          const pausedFromHydrated = hydrated
-            ? hydrated.staff.filter((s) => s.status === 'paused_by_downgrade' && s.active === false).length
-            : undefined;
+          const pausedFromHydrated = hydrated?.pausedStaffCount;
           return {
             uid: u.uid,
             username: u.username,
@@ -16249,16 +16392,35 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const periodYm = /^\d{4}-\d{2}$/.test(String(body.period_ym || ''))
           ? String(body.period_ym)
           : todayIso(env).slice(0, 7);
-        await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYm);
+        const periodGuard = await createAccountingPeriodGuard(
+          env.DB as unknown as Env['DB'],
+          user.uid,
+          [periodYm]
+        );
+        // Preserve the legacy route's early closed-period rejection and error
+        // mapping while reusing this request-scoped snapshot for every asset below.
+        try {
+          await periodGuard.assertOpen(periodYm);
+        } catch (err) {
+          if (err instanceof GuardError || err instanceof JournalPostingError) {
+            throw new EdgeApiError(err.status, err.message, err.code);
+          }
+          throw err;
+        }
         const prof = parseVendorProfile(user.vendor_profile);
         const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
         const assetsRes = await env.DB
           .prepare("SELECT * FROM fixed_assets WHERE business_id = ? AND status = 'ACTIVE'")
           .bind(user.uid)
           .all<FixedAssetRecord>();
-        let postedCount = 0;
-        let totalDepKes = 0;
         const stamp = nowUtcIso();
+        const depreciationCandidates: Array<{
+          asset: FixedAssetRecord;
+          entry: JournalEntryRecord;
+          monthlyDepKes: number;
+          nextAccumulatedDepKes: number;
+          nextStatus: 'ACTIVE' | 'FULLY_DEPRECIATED';
+        }> = [];
         for (const asset of assetsRes.results || []) {
           if (asset.last_depreciated_ym === periodYm) continue;
           const { entry, monthlyDepKes } = buildJournalForDepreciation({
@@ -16270,15 +16432,65 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             coa,
           });
           if (!entry || monthlyDepKes <= 0) continue;
-          await postBalancedJournalEdge(env.DB, entry, coa);
-          const nextAcc = Math.round((asset.accumulated_dep_kes + monthlyDepKes) * 100) / 100;
-          const fullyDep = nextAcc >= asset.cost_kes - asset.salvage_value_kes - 0.05;
+          const nextAccumulatedDepKes =
+            Math.round((asset.accumulated_dep_kes + monthlyDepKes) * 100) / 100;
+          depreciationCandidates.push({
+            asset,
+            entry,
+            monthlyDepKes,
+            nextAccumulatedDepKes,
+            nextStatus:
+              nextAccumulatedDepKes >= asset.cost_kes - asset.salvage_value_kes - 0.05
+                ? 'FULLY_DEPRECIATED'
+                : 'ACTIVE',
+          });
+        }
+
+        // Resolve journal idempotency once for the bounded asset set. Posting remains
+        // sequential per asset so a failure cannot partially post later assets.
+        const existingJournalIds = await findExistingJournalIds(
+          env.DB as unknown as Env['DB'],
+          depreciationCandidates.map(({ entry }) => entry)
+        );
+        let postedCount = 0;
+        let totalDepKes = 0;
+        for (const candidate of depreciationCandidates) {
+          if (!existingJournalIds.has(candidate.entry.id)) {
+            try {
+              await periodGuard.assertOpen(periodYm);
+              const prepared = prepareBalancedJournalRecordStatements(
+                env.DB as unknown as Env['DB'],
+                candidate.entry,
+                coa
+              );
+              if (typeof env.DB.batch === 'function') {
+                await env.DB.batch(prepared.statements as unknown as D1PreparedStatement[]);
+              } else {
+                for (const statement of prepared.statements) {
+                  await statement.run();
+                }
+              }
+            } catch (err) {
+              if (err instanceof GuardError || err instanceof JournalPostingError) {
+                throw new EdgeApiError(err.status, err.message, err.code);
+              }
+              throw err;
+            }
+          }
+
           await env.DB
             .prepare('UPDATE fixed_assets SET accumulated_dep_kes = ?, last_depreciated_ym = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ?')
-            .bind(nextAcc, periodYm, fullyDep ? 'FULLY_DEPRECIATED' : 'ACTIVE', stamp, asset.id, user.uid)
+            .bind(
+              candidate.nextAccumulatedDepKes,
+              periodYm,
+              candidate.nextStatus,
+              stamp,
+              candidate.asset.id,
+              user.uid
+            )
             .run();
           postedCount += 1;
-          totalDepKes += monthlyDepKes;
+          totalDepKes += candidate.monthlyDepKes;
         }
         return json({ ok: true, period_ym: periodYm, posted_count: postedCount, total_depreciation_kes: Math.round(totalDepKes * 100) / 100 });
       }
@@ -16504,14 +16716,43 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const createdOrders: MarketplaceOrder[] = [];
         const darajaKek = await resolveWorkerDarajaKekSecret(env);
 
+        // A multi-vendor checkout needs one user and one vendor-state snapshot per
+        // distinct vendor, not two sequential reads for every checkout group.
+        const checkoutBusinessIds = [...new Set(
+          groups
+            .map((grp) => String(grp.business_id || '').trim())
+            .filter((bizUid) => Boolean(bizUid))
+        )];
+        const checkoutUsers = new Map<string, DbUserRow>();
+        const checkoutStates = new Map<string, VendorStateDoc>();
+        for (let offset = 0; offset < checkoutBusinessIds.length; offset += 80) {
+          const chunk = checkoutBusinessIds.slice(offset, offset + 80);
+          const placeholders = chunk.map(() => '?').join(', ');
+          const [usersRes, statesRes] = await Promise.all([
+            env.DB.prepare(
+              `SELECT uid, username, vendor_profile FROM users
+               WHERE pending = 0 AND uid IN (${placeholders})`
+            )
+              .bind(...chunk)
+              .all<DbUserRow>(),
+            env.DB.prepare(
+              `SELECT uid, payload FROM vendor_states WHERE uid IN (${placeholders})`
+            )
+              .bind(...chunk)
+              .all<{ uid: string; payload: string }>(),
+          ]);
+          for (const row of usersRes.results || []) checkoutUsers.set(row.uid, row);
+          for (const row of statesRes.results || []) {
+            checkoutStates.set(row.uid, parseVendorStateDoc(row.payload));
+          }
+        }
+
         for (const grp of groups) {
           const bizUid = String(grp.business_id || '').trim();
           if (!bizUid || !Array.isArray(grp.items) || !grp.items.length) continue;
-          const [vUser, vState] = await Promise.all([
-            env.DB.prepare('SELECT uid, username, vendor_profile FROM users WHERE uid = ? AND pending = 0').bind(bizUid).first<DbUserRow>(),
-            loadVendorState(env.DB, bizUid),
-          ]);
+          const vUser = checkoutUsers.get(bizUid);
           if (!vUser) continue;
+          const vState = checkoutStates.get(bizUid) || emptyVendorStateDoc();
           const vProf = parseVendorProfile(vUser.vendor_profile);
           const slug = vProf?.store_slug || normalizeStoreSlug(undefined, vProf?.shop_name || vUser.username, vUser.uid);
 

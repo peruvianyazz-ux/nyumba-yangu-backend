@@ -31,6 +31,8 @@ export interface WorkerRuleEnforceContext {
   amountMinor?: number;
   payload?: Record<string, unknown>;
   approvalId?: string | null;
+  /** Reuse a request-scoped rules snapshot when a workflow evaluates multiple flows. */
+  rules?: readonly BusinessRuleRow[];
 }
 
 export interface WorkerRuleEnforceResult {
@@ -402,7 +404,7 @@ export async function enforceRules(
 ): Promise<WorkerRuleEnforceResult> {
   const branchId = (ctx.branchId || 'main').trim() || 'main';
   const asOfDate = (ctx.asOfDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
-  const rules = await ensureBusinessRulesSeeded(ctx.db, ctx.businessId);
+  const rules = ctx.rules ?? await ensureBusinessRulesSeeded(ctx.db, ctx.businessId);
 
   const outcome = evaluateBusinessRules(rules, {
     business_id: ctx.businessId,

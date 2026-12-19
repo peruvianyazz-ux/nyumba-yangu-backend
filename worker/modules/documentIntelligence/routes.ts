@@ -71,6 +71,7 @@ interface DocIntelExtractionDbRow {
   business_id: string;
   branch_id: string;
   document_id: string;
+  storage_r2_key?: string | null;
   file_hash: string;
   filename: string | null;
   mime_type: string;
@@ -1032,25 +1033,28 @@ export const documentIntelligenceModule: WorkerModule = {
       const statusFilter = cleanText(url.searchParams.get('status'), 24);
       const docTypeFilter = cleanText(url.searchParams.get('document_type'), 32);
 
-      const where: string[] = ['business_id = ?'];
+      const where: string[] = [];
       const binds: unknown[] = [businessId];
       if (branchScope !== '__consolidated__') {
-        where.push('branch_id = ?');
+        where.push('e.branch_id = ?');
         binds.push(branchScope);
       }
       if (statusFilter) {
-        where.push('status = ?');
+        where.push('e.status = ?');
         binds.push(statusFilter.toUpperCase());
       }
       if (docTypeFilter && isDocIntelDocumentType(docTypeFilter)) {
-        where.push('document_type = ?');
+        where.push('e.document_type = ?');
         binds.push(docTypeFilter);
       }
 
       const res = await env.DB.prepare(
-        `SELECT * FROM doc_intel_extractions
-         WHERE ${where.join(' AND ')}
-         ORDER BY created_at DESC
+        `SELECT e.*, d.r2_key AS storage_r2_key
+         FROM doc_intel_extractions e
+         LEFT JOIN documents d
+           ON d.id = e.document_id AND d.business_id = e.business_id
+         WHERE e.business_id = ?${where.length ? ` AND ${where.join(' AND ')}` : ''}
+         ORDER BY e.created_at DESC
          LIMIT 50`
       )
         .bind(...binds)
@@ -1058,16 +1062,17 @@ export const documentIntelligenceModule: WorkerModule = {
 
       const storage = new WorkerStorageService(env);
       const rows = res.results || [];
-      const extractions: DocIntelExtractionRecord[] = [];
-      for (const row of rows) {
-        const imgUrl = await resolveExtractionImageUrl(
-          storage,
-          url.origin,
-          businessId,
-          row.document_id
-        );
-        extractions.push(mapExtractionRow(row, imgUrl));
-      }
+      const signedUrls = await storage.createSignedUrlsForDocuments({
+        baseUrl: url.origin,
+        businessId,
+        documents: rows
+          .filter((row) => Boolean(row.storage_r2_key))
+          .map((row) => ({ id: row.document_id, r2Key: String(row.storage_r2_key) })),
+        expiresInSec: 1800,
+      });
+      const extractions: DocIntelExtractionRecord[] = rows.map((row) =>
+        mapExtractionRow(row, signedUrls.get(row.document_id))
+      );
 
       return jsonResponse({ ok: true, business_id: businessId, extractions });
     });
