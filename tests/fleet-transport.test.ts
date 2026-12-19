@@ -347,13 +347,13 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
   assert.equal(syncRes.data.conflict_count, 1);
   const syncQueries = db.getQueryLog().slice(syncQueryStart);
   const periodReads = syncQueries.filter((sql) =>
-    /FROM accounting_periods\\s+WHERE business_id = \\? AND period_ym = \\?/i.test(sql)
+    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)
   );
   const duplicateBatchReads = syncQueries.filter((sql) =>
-    /SELECT idempotency_key FROM journal_entries\\s+WHERE business_id = \\? AND idempotency_key IN/i.test(sql)
+    /SELECT idempotency_key FROM journal_entries\s+WHERE business_id = \? AND idempotency_key IN/i.test(sql)
   );
   const duplicateSingleReads = syncQueries.filter((sql) =>
-    /SELECT id FROM journal_entries\\s+WHERE business_id = \\? AND idempotency_key = \\?/i.test(sql)
+    /SELECT id FROM journal_entries\s+WHERE business_id = \? AND idempotency_key = \?/i.test(sql)
   );
   assert.equal(periodReads.length, 1, 'all same-period ticket journals should share one period read');
   assert.equal(duplicateBatchReads.length, 1, 'all ticket journal keys should be checked in one bounded bulk read');
