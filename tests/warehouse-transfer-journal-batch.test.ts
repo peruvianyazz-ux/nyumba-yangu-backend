@@ -22,7 +22,7 @@ function createPeriodReadDb(status: AccountingPeriodRecord['status'] = 'OPEN') {
   const db = {
     prepare(sql: string) {
       return {
-        bind(..._values: unknown[]) {
+        bind(...values: unknown[]) {
           return {
             async first<T>() {
               if (/FROM accounting_periods/i.test(sql)) {
@@ -30,6 +30,16 @@ function createPeriodReadDb(status: AccountingPeriodRecord['status'] = 'OPEN') {
                 return periodRow as T;
               }
               return null;
+            },
+            async all<T>() {
+              if (/FROM accounting_periods/i.test(sql)) {
+                periodReadCount += 1;
+                const requestedPeriods = values.slice(1).map(String);
+                return {
+                  results: requestedPeriods.map((period_ym) => ({ ...periodRow, period_ym }) as T),
+                } as { results: T[] };
+              }
+              return { results: [] as T[] };
             },
           };
         },
@@ -90,6 +100,22 @@ test('warehouse multi-journal batch shares one period read for same-period entri
   assert.equal(statements.length, 3);
   assert.ok(statements.every((group) => group.length >= 3));
   assert.equal(getPeriodReadCount(), 1, 'three journals in one accounting period must share one D1 read');
+});
+
+
+test('warehouse multi-journal batch bulk-loads distinct accounting periods', async () => {
+  const { db, getPeriodReadCount } = createPeriodReadDb();
+  const entries = [
+    { input: journal(1, '2026-10-03'), idempotencyKey: 'wh-periods:1' },
+    { input: journal(2, '2026-11-14'), idempotencyKey: 'wh-periods:2' },
+    { input: journal(3, '2026-12-19'), idempotencyKey: 'wh-periods:3' },
+  ];
+
+  const statements = await prepareValidatedJournalStatementsBatch(db, coa, entries);
+
+  assert.equal(statements.length, 3);
+  assert.ok(statements.every((group) => group.length >= 3));
+  assert.equal(getPeriodReadCount(), 1, 'distinct periods should be loaded by one bounded IN query');
 });
 
 test('warehouse multi-journal batch still rejects a locked accounting period', async () => {
