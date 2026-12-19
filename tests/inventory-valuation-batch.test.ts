@@ -177,6 +177,14 @@ test('batch SKU issue loads valuation datasets once and applies repeated SKU iss
 });
 
 
+
+test('manufacturing production material issue uses one shared valuation batch', () => {
+  const manufacturing = readFileSync('worker/modules/manufacturing/routes.ts', 'utf8');
+  assert.ok(manufacturing.includes('issueSkuStockForOperations(env.DB'));
+  assert.ok(manufacturing.includes('operations: issuePlans.map'));
+  assert.ok(!manufacturing.includes('issueSkuStockForOperation(env.DB'));
+});
+
 test('high-volume commerce and fulfillment stock issue paths use the shared batch operation', () => {
   const commerce = readFileSync('worker/modules/commerce/routes.ts', 'utf8');
   const fulfillment = readFileSync('worker/modules/fulfillment/routes.ts', 'utf8');
