@@ -324,6 +324,23 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
       'The normal course path must not issue one ISBN lookup per item.'
     );
 
+    const foreignCourseItem = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/courses', {
+      branch_id: 'main', id: 'course_main_bad', catalogue_code: 'CBC-MAIN-BAD',
+      title: 'Invalid Main List', class_or_course_name: 'Grade 4',
+      items: [{ item_kind: 'STATIONERY', item_label: 'Foreign exercise book', stationery_item_id: branchBItemId }],
+    }, { idemKey: 'course-foreign-stationery' });
+    assert.equal(foreignCourseItem.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM bookshop_course_catalogues WHERE business_id = ? AND id = ?')
+      .get('biz_school_authz', 'course_main_bad') as { count: number }).count, 0);
+
+    const foreignCatalogueOrder = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/school-orders', {
+      branch_id: 'main', school_name: 'Main Branch School', catalogue_id: 'course_branch_b',
+      lines: [{ item_kind: 'ISBN_BOOK', description: 'CBC book', qty_ordered: 1, unit_price_minor: 1000, unit_cost_minor: 500 }],
+    }, { idemKey: 'order-foreign-course' });
+    assert.equal(foreignCatalogueOrder.status, 404);
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM bookshop_school_orders WHERE business_id = ?')
+      .get('biz_school_authz') as { count: number }).count, 0);
+
     const mainConsignmentBatch = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/consignment/batches', {
       branch_id: 'main',
       isbn_entry_id: 'isbn_shared_school',
@@ -376,23 +393,6 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_consignment_batches\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length, 0);
-
-    const foreignCourseItem = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/courses', {
-      branch_id: 'main', id: 'course_main_bad', catalogue_code: 'CBC-MAIN-BAD',
-      title: 'Invalid Main List', class_or_course_name: 'Grade 4',
-      items: [{ item_kind: 'STATIONERY', item_label: 'Foreign exercise book', stationery_item_id: branchBItemId }],
-    }, { idemKey: 'course-foreign-stationery' });
-    assert.equal(foreignCourseItem.status, 404);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM bookshop_course_catalogues WHERE business_id = ? AND id = ?')
-      .get('biz_school_authz', 'course_main_bad') as { count: number }).count, 0);
-
-    const foreignCatalogueOrder = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/school-orders', {
-      branch_id: 'main', school_name: 'Main Branch School', catalogue_id: 'course_branch_b',
-      lines: [{ item_kind: 'ISBN_BOOK', description: 'CBC book', qty_ordered: 1, unit_price_minor: 1000, unit_cost_minor: 500 }],
-    }, { idemKey: 'order-foreign-course' });
-    assert.equal(foreignCatalogueOrder.status, 404);
-    assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM bookshop_school_orders WHERE business_id = ?')
-      .get('biz_school_authz') as { count: number }).count, 0);
 
     const orderB = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/school-orders', {
       branch_id: 'branch_b', school_name: 'Branch B School',
