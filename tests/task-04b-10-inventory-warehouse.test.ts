@@ -778,6 +778,30 @@ test('reservation capacity triggers reject stale concurrent reservations across 
     Number((second.sqlite.prepare(`SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = 'biz_hw_capacity'`).get() as { n: number }).n),
     1
   );
+
+  const releasedHwNow = new Date().toISOString();
+  await runBatches(second.env.DB, [
+    second.env.DB.prepare(`INSERT INTO hw_stock_reservations (
+      id, business_id, branch_id, warehouse_id, quotation_id, project_id,
+      sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
+    ) VALUES ('hw_res_reactivate', 'biz_hw_capacity', 'branch_a', 'default', 'quote_reactivate', NULL, 'sku_shared', 'Shared SKU', 3000, 'RELEASED', ?, 'biz_hw_capacity', ?, ?)`)
+      .bind(new Date(Date.now() + 3600_000).toISOString(), releasedHwNow, releasedHwNow),
+  ]);
+  await assert.rejects(
+    runBatches(second.env.DB, [
+      second.env.DB.prepare(`UPDATE hw_stock_reservations SET status = 'ACTIVE'
+        WHERE business_id = 'biz_hw_capacity' AND id = 'hw_res_reactivate'`),
+    ]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    String((second.sqlite.prepare(`SELECT status FROM hw_stock_reservations
+      WHERE business_id = 'biz_hw_capacity' AND id = 'hw_res_reactivate'`).get() as { status: string }).status),
+    'RELEASED'
+  );
 });
 
 function stockReservationFor(
