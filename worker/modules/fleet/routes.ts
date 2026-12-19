@@ -3543,6 +3543,16 @@ export const fleetModule: WorkerModule = {
         const journalCount = pending.out.pendingJournals.length;
         const ticketJournalResults = journalResults.slice(journalOffset, journalOffset + journalCount);
         journalOffset += journalCount;
+        if (claimedSeatsInBatch.has(pending.batchSeatKey)) {
+          resultsByIndex[pending.resultIndex] = {
+            ticket_uuid: pending.ticketUuid,
+            status: 'CONFLICT',
+            error_code: 'SEAT_TAKEN',
+            error_message: 'Seat already claimed in sync batch.',
+          };
+          continue;
+        }
+
         const failedJournal = ticketJournalResults.find((result) => !result.ok);
         if (failedJournal && !failedJournal.ok) {
           const error = failedJournal.error;
@@ -3555,16 +3565,6 @@ export const fleetModule: WorkerModule = {
             status: code === 'SEAT_TAKEN' ? 'CONFLICT' : 'FAILED',
             error_code: code,
             error_message: error instanceof Error ? error.message : 'Failed to prepare ticket journals.',
-          };
-          continue;
-        }
-
-        if (claimedSeatsInBatch.has(pending.batchSeatKey)) {
-          resultsByIndex[pending.resultIndex] = {
-            ticket_uuid: pending.ticketUuid,
-            status: 'CONFLICT',
-            error_code: 'SEAT_TAKEN',
-            error_message: 'Seat already claimed in sync batch.',
           };
           continue;
         }
