@@ -1700,7 +1700,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Market Prices</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
         </button>
         <button type="button" onClick={() => setSubTab('events')} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
-          <img src={VISUAL_BANNERS.businessStore} alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
+          <img src="/assets/event-backdrop.webp" alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
           <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
           <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Events</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
         </button>
