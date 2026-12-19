@@ -751,3 +751,87 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
     assert.ok(eventTypes.has(expected), `Expected history event ${expected}`);
   }
 });
+
+
+test('admin deep summary bulk-hydrates missing vendor quota snapshots', async () => {
+  const { sqlite, env, queryLog } = createMigratedTestEnv();
+  const nowIso = new Date().toISOString();
+  const vendorUids = ['summary_vendor_a', 'summary_vendor_b', 'summary_vendor_c'];
+  try {
+    seedAccount(sqlite, {
+      uid: 'summary_admin',
+      username: 'summaryadmin',
+      token: 'summary_admin_token',
+      role: 'admin',
+    });
+    for (let i = 0; i < vendorUids.length; i += 1) {
+      const uid = vendorUids[i];
+      seedAccount(sqlite, { uid, username: `summaryvendor${i + 1}`, token: `summary_vendor_token_${i + 1}` });
+      sqlite.prepare(
+        'INSERT INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)'
+      ).run(
+        uid,
+        JSON.stringify({
+          skus: [{ id: `sku_${uid}` }],
+          subscription_tier: 'free',
+          subscription_billing: 'monthly',
+          subscription_paid_until: null,
+        }),
+        nowIso
+      );
+      sqlite.prepare(
+        `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+         VALUES (?, ?, ?, 'manager', 'salt', 'hash', 1, 'active', ?),
+                (?, ?, ?, 'cashier', 'salt', 'hash', 1, 'active', ?)`
+      ).run(
+        `mgr_${uid}`, uid, `Manager ${uid}`, nowIso,
+        `cash_${uid}`, uid, `Cashier ${uid}`, nowIso
+      );
+      sqlite.prepare('DELETE FROM vendor_quota_snapshot WHERE uid = ?').run(uid);
+    }
+
+    const before = queryLog.length;
+    const response = await reqJson<{ ok?: boolean }>(
+      env,
+      'summary_admin_token',
+      'GET',
+      '/api/admin/deep-summary'
+    );
+    assert.equal(response.status, 200);
+
+    const summaryQueries = queryLog.slice(before);
+    assert.equal(
+      summaryQueries.filter((sql) => /FROM vendor_states\s+WHERE uid IN/i.test(sql)).length,
+      1,
+      'Missing vendor states should be hydrated with one bounded read.'
+    );
+    assert.equal(
+      summaryQueries.filter((sql) => /FROM shop_staff\s+WHERE shop_uid IN/i.test(sql)).length,
+      1,
+      'Missing staff counts should be hydrated with one grouped aggregate.'
+    );
+    assert.equal(
+      summaryQueries.filter((sql) => /FROM vendor_states\s+WHERE uid = \?/i.test(sql)).length,
+      0,
+      'The normal path must not load vendor state once per vendor.'
+    );
+    assert.equal(
+      summaryQueries.filter((sql) => /FROM shop_staff\s+WHERE shop_uid = \?/i.test(sql)).length,
+      0,
+      'The normal path must not load staff rows once per vendor.'
+    );
+    const snapshots = sqlite.prepare(
+      `SELECT uid, sku_count, staff_count, manager_count
+       FROM vendor_quota_snapshot WHERE uid IN (?, ?, ?) ORDER BY uid`
+    ).all(...vendorUids) as Array<{
+      uid: string; sku_count: number; staff_count: number; manager_count: number;
+    }>;
+    assert.equal(snapshots.length, 3);
+    assert.ok(snapshots.every((row) => row.sku_count === 1));
+    assert.ok(snapshots.every((row) => row.staff_count === 2));
+    assert.ok(snapshots.every((row) => row.manager_count === 1));
+  } finally {
+    sqlite.close();
+  }
+});
+
