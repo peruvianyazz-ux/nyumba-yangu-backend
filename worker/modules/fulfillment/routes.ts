@@ -31,7 +31,7 @@ import {
   loadOperationsRules,
   nextId,
   readJsonBody,
-  receiveSkuStockForOperation,
+  receiveSkuStockForOperationsBatch,
   requireIdempotencyKey,
   resolveBranchId,
   resolveBusinessId,
@@ -1303,6 +1303,31 @@ export const fulfillmentModule: WorkerModule = {
         const deliveredMinor = nextStatus === 'DELIVERED' ? Number(dn.total_cost_minor || 0) : 0;
         const returnedMinor = nextStatus === 'RETURNED' ? Number(dn.total_cost_minor || 0) : 0;
 
+        const returnReceipts = nextStatus === 'RETURNED'
+          ? dnLines
+              .map((line) => ({
+                skuId: line.sku_id,
+                qty: Number(line.qty_dispatched),
+                unitCostMinor: Number(line.unit_cost_minor || 0),
+                receiptId: dn.id,
+                sourceType: 'FULFILLMENT_RETURN',
+                lotOrSerial: line.lot_or_serial,
+              }))
+              .filter((receipt) => receipt.qty > 0)
+          : [];
+        if (returnReceipts.length > 0) {
+          const received = await receiveSkuStockForOperationsBatch(env.DB, {
+            businessId,
+            branchId: dn.branch_id,
+            warehouseId: dn.warehouse_id,
+            receiptDate: eventDate,
+            actorUid: actor,
+            nowIso,
+            receipts: returnReceipts,
+          });
+          stmts.push(...received.persist_statements);
+        }
+
         for (const ln of dnLines) {
           const qtyDel = nextStatus === 'DELIVERED' ? Number(ln.qty_dispatched) : 0;
           const qtyRet = nextStatus === 'RETURNED' ? Number(ln.qty_dispatched) : 0;
@@ -1315,23 +1340,6 @@ export const fulfillmentModule: WorkerModule = {
               )
               .bind(qtyDel, qtyRet, businessId, ln.id)
           );
-          if (qtyRet > 0) {
-            const received = await receiveSkuStockForOperation(env.DB, {
-              businessId,
-              branchId: dn.branch_id,
-              warehouseId: dn.warehouse_id,
-              skuId: ln.sku_id,
-              qty: qtyRet,
-              unitCostMinor: Number(ln.unit_cost_minor || 0),
-              receiptDate: eventDate,
-              receiptId: dn.id,
-              sourceType: 'FULFILLMENT_RETURN',
-              lotOrSerial: ln.lot_or_serial,
-              actorUid: actor,
-              nowIso,
-            });
-            stmts.push(...received.persist_statements);
-          }
         }
 
         if (dn.dispatch_journal_id && (deliveredMinor > 0 || returnedMinor > 0)) {

@@ -11,6 +11,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -18,12 +19,14 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return wrapStmt(sql, values);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      queryLog.push(sql);
       const row = sqlite.prepare(sql).get(...(bound as never[])) as Record<string, unknown> | undefined;
       if (!row) return null;
       if (colName) return (row[colName] ?? null) as T;
       return { ...row } as T;
     },
     async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      queryLog.push(sql);
       const rows = sqlite.prepare(sql).all(...(bound as never[])) as Array<Record<string, unknown>>;
       return { results: rows.map((r) => ({ ...r }) as T) };
     },
@@ -39,6 +42,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      for (const statement of statements) queryLog.push(statement.sql);
       sqlite.exec('BEGIN');
       try {
         for (const st of statements) {
@@ -59,6 +63,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
         throw err;
       }
     },
+    getQueryLog() {
+      return [...queryLog];
+    },
   };
 }
 
@@ -67,7 +74,7 @@ function createMigratedTestEnv() {
   applySqliteMigrations(sqlite);
   const db = createSqliteD1Adapter(sqlite);
   const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
-  return { sqlite, env };
+  return { sqlite, db, env };
 }
 
 function seedVendorTenant(
@@ -206,7 +213,7 @@ async function callApi(
 }
 
 test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Production WIP->FG+Variances, Projects & Tenancy', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_alpha', username: 'alpha', token: 'tok_alpha' });
   seedVendorTenant(sqlite, { uid: 'biz_beta', username: 'beta', token: 'tok_beta' });
 
@@ -329,6 +336,88 @@ test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Pro
   assert.equal(dlvRes.status, 200);
   assert.equal(dlvRes.data.status, 'DELIVERED');
   assert.ok(dlvRes.data.delivery_journal_id);
+
+  // 3b. Return a two-line delivery with the same SKU; receipt valuation must accumulate both lines.
+  const returnPick = await callApi(env, 'tok_alpha', 'POST', '/api/v2/fulfillment/pick-lists', {
+    customer_name: 'Karanja Builders Return',
+    lines: [
+      { sku_id: 'sku_steel', sku_code: 'STL-12', sku_name: 'Steel Rod 12mm', requested_qty: 2 },
+      { sku_id: 'sku_steel', sku_code: 'STL-12', sku_name: 'Steel Rod 12mm', requested_qty: 3 },
+    ],
+  }, 'idem_pick_return_batch');
+  assert.equal(returnPick.status, 201);
+  const returnPickId = (returnPick.data.pick_list as { id: string }).id;
+  const returnPickGet = await callApi(env, 'tok_alpha', 'GET', '/api/v2/fulfillment/pick-lists');
+  const returnPickRecord = (
+    (returnPickGet.data.pick_lists as Array<{ id: string; lines: Array<{ id: string; requested_qty: number }> }>)
+  ).find((pick) => pick.id === returnPickId);
+  assert.ok(returnPickRecord);
+  const returnConfirm = await callApi(
+    env,
+    'tok_alpha',
+    'POST',
+    `/api/v2/fulfillment/pick-lists/${returnPickId}/confirm`,
+    {
+      lines: returnPickRecord!.lines.map((line) => ({
+        line_id: line.id,
+        picked_qty: line.requested_qty,
+      })),
+    }
+  );
+  assert.equal(returnConfirm.status, 200);
+  const returnPack = await callApi(env, 'tok_alpha', 'POST', '/api/v2/fulfillment/pack-lists', {
+    pick_list_id: returnPickId,
+    package_count: 1,
+  });
+  assert.equal(returnPack.status, 201);
+  const returnPackId = (returnPack.data.pack_list as { id: string }).id;
+  const returnDn = await callApi(env, 'tok_alpha', 'POST', '/api/v2/fulfillment/delivery-notes', {
+    pick_list_id: returnPickId,
+    pack_list_id: returnPackId,
+    recipient_name: 'Karanja Builders Return',
+    delivery_address: 'Kiambu Rd',
+  });
+  assert.equal(returnDn.status, 201);
+  const returnDnId = (returnDn.data.delivery_note as { id: string }).id;
+  const returnDispatch = await callApi(
+    env,
+    'tok_alpha',
+    'POST',
+    `/api/v2/fulfillment/delivery-notes/${returnDnId}/dispatch`,
+    { driver_name: 'Kamau', vehicle_reg: 'KDD 400B' }
+  );
+  assert.equal(returnDispatch.status, 200);
+  const stockBeforeReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_alpha' AND sku_id = 'sku_steel'`
+    ).get() as { qty: number }).qty
+  );
+  const returnReadStart = db.getQueryLog().length;
+  const returnTrack = await callApi(
+    env,
+    'tok_alpha',
+    'POST',
+    `/api/v2/fulfillment/delivery-notes/${returnDnId}/track`,
+    { event_type: 'RETURNED', location_name: 'Kiambu Depot' }
+  );
+  assert.equal(returnTrack.status, 200, JSON.stringify(returnTrack.data));
+  const returnReadSql = db.getQueryLog().slice(returnReadStart);
+  assert.equal(
+    returnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
+    1,
+    'return valuation should prefetch the distinct SKU set once'
+  );
+  assert.equal(
+    returnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
+    0,
+    'return valuation must not read SKU metadata once per returned line'
+  );
+  const stockAfterReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_alpha' AND sku_id = 'sku_steel'`
+    ).get() as { qty: number }).qty
+  );
+  assert.equal(stockAfterReturn, stockBeforeReturn + 5, 'both returned lines for the same SKU must be received');
 
   // 4. BOM & Production Order Flow: Raw (1300) -> WIP (1345) -> FG (1300) + Cost Variances (5112)
   const bomRes = await callApi(env, 'tok_alpha', 'POST', '/api/v2/manufacturing/boms', {
