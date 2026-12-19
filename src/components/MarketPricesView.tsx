@@ -114,7 +114,7 @@ import { PriceAlertsPanel } from './priceIntelligence/PriceAlertsPanel.tsx';
 import { PriceHistoryAndFreshnessCard } from './priceIntelligence/PriceHistoryAndFreshnessCard.tsx';
 import { VISUAL_BANNERS, MALL_CAMPAIGN_BANNERS } from '../lib/visualAssets.ts';
 
-type MarketSubTab = 'market' | 'share' | 'vendors' | 'promotions' | 'events' | 'food';
+type MarketSubTab = 'landing' | 'market' | 'share' | 'vendors' | 'promotions' | 'events' | 'food';
 const CATALOG_PAGE_SIZE = 40;
 
 function safeExternalLink(raw?: string): string | null {
@@ -247,7 +247,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   onModerateAd,
   onDeleteAd,
 }) => {
-  const [subTab, setSubTabState] = useState<MarketSubTab>('vendors');
+  const [subTab, setSubTabState] = useState<MarketSubTab>('landing');
   const setSubTab = (next: MarketSubTab) => {
     setSubTabState(next);
     notifyMallSubTabChange(next);
@@ -255,7 +255,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   useEffect(() => {
     const onRestore = (ev: Event) => {
       const next = (ev as CustomEvent<string>).detail;
-      if (next === 'market' || next === 'share' || next === 'vendors' || next === 'promotions' || next === 'events' || next === 'food') {
+      if (next === 'landing' || next === 'market' || next === 'share' || next === 'vendors' || next === 'promotions' || next === 'events' || next === 'food') {
         setSubTabState(next);
       }
     };
@@ -1677,7 +1677,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   return (
 
     <div id="market-prices-main" className="space-y-4 sm:space-y-5 overflow-x-clip min-w-0">
-      <section aria-label="Explore Maze Mall" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {subTab === 'landing' && <section aria-label="Explore Maze Mall" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <button type="button" onClick={() => setSubTab('vendors')} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
           <img src={VISUAL_BANNERS.freshMarket} alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
           <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
@@ -1698,9 +1698,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
           <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Promos &amp; Offers</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
         </button>
-      </section>
+      </section>}
+      {subTab !== 'landing' && <button type="button" onClick={() => setSubTab('landing')} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface)] px-4 text-sm font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"><ArrowRight className="h-4 w-4 rotate-180" aria-hidden="true" />Back to Explore</button>}
       {/* LIVE SHELF PRICES STOREFRONT (Vendor Prices) */}
-      {subTab === 'vendors' && (
+      {(subTab === 'vendors' || subTab === 'food') && (
         <section
           aria-label="Maze Supermarket Vendor Prices"
           className="rounded-xl bg-[var(--maze-surface)] text-[var(--maze-text)] border border-[var(--maze-border)] overflow-x-clip shadow-xs"
@@ -2331,7 +2332,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       )}
 
       {/* Community Marketplace Body (Market, Share & Promotions) */}
-      {subTab !== 'vendors' && (() => {
+      {subTab !== 'vendors' && subTab !== 'food' && subTab !== 'events' && subTab !== 'landing' && (() => {
         const activeDeptCfg = department !== 'All' ? getBusinessVertical(department) : null;
         return (
           <div className="bg-[var(--maze-surface)] text-[var(--maze-text)] border border-[var(--maze-border)] rounded-2xl overflow-x-clip min-w-0 p-3 sm:p-5">
@@ -2347,13 +2348,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    { id: 'vendors' as const, label: 'Store Shelves' },
-                    {
-                      id: 'promotions' as const,
-                      label: totalPromoCount > 0 ? `Promos (${totalPromoCount})` : 'Promos',
-                    },
-                    { id: 'market' as const, label: 'Market Catalog' },
-                    { id: 'share' as const, label: 'Share Price' },
+                    { id: 'market' as const, label: 'Market Estimates' },
+                    { id: 'share' as const, label: 'User Published' },
                   ] as const
                 ).map((btn) => {
                   const active = subTab === btn.id;
@@ -4331,7 +4327,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       })()}
 
       {/* Expandable Sponsored Promotions Grid (Market & Share Views) */}
-      {subTab !== 'vendors' && subTab !== 'promotions' && activeAds.length > 0 && (
+      {subTab !== 'vendors' && subTab !== 'promotions' && subTab !== 'events' && subTab !== 'food' && subTab !== 'landing' && activeAds.length > 0 && (
         <SponsoredAdBanner
           ads={activeAds}
           heading="Sponsored Offers"
@@ -4341,7 +4337,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       )}
 
       {/* Upcoming Local Events Strip */}
-      <div id="market-prices-events" className="scroll-mt-24">
+      {subTab === 'events' && <div id="market-prices-events" className="scroll-mt-24">
       <EventsSection
         events={events}
         token={token}
