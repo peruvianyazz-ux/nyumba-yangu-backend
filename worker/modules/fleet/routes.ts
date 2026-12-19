@@ -3374,8 +3374,15 @@ export const fleetModule: WorkerModule = {
       const claimedSeatsInBatch = new Set<string>();
       const results: FleetOfflineBatchSyncResult[] = [];
       const allStmts: D1Statement[] = [];
+      const pendingTicketBuilds: Array<{
+        resultIndex: number;
+        ticketUuid: string;
+        batchSeatKey: string;
+        out: Awaited<ReturnType<typeof issueTicketStatements>>;
+      }> = [];
 
-      for (const normalized of normalizedItems) {
+      for (let normalizedIndex = 0; normalizedIndex < normalizedItems.length; normalizedIndex += 1) {
+        const normalized = normalizedItems[normalizedIndex];
         const { item, ticketUuid, tripId, seatNo } = normalized;
         try {
           const existingByUuid = existingTicketsByUuid
@@ -3394,15 +3401,6 @@ export const fleetModule: WorkerModule = {
           }
 
           const batchSeatKey = `${tripId}::${seatNo}`;
-          if (claimedSeatsInBatch.has(batchSeatKey)) {
-            results.push({
-              ticket_uuid: ticketUuid,
-              status: 'CONFLICT',
-              error_code: 'SEAT_TAKEN',
-              error_message: `Seat ${seatNo} already claimed in sync batch.`,
-            });
-            continue;
-          }
 
           if (!tripCache.has(tripId)) {
             tripCache.set(
@@ -3492,14 +3490,9 @@ export const fleetModule: WorkerModule = {
             issuedOffline: 1,
             idempotencyKey: `${idempotencyKey}:batch`,
             existingSeatsByTripSeat,
+            deferJournalBuild: true,
           });
-          claimedSeatsInBatch.add(batchSeatKey);
-          allStmts.push(...out.stmts);
-          results.push({
-            ticket_uuid: ticketUuid,
-            status: 'SYNCED',
-            ticket: out.ticket,
-          });
+          pendingTicketBuilds.push({ resultIndex: normalizedIndex, ticketUuid, batchSeatKey, out });
         } catch (err) {
           const code =
             err && typeof err === 'object' && 'code' in err
