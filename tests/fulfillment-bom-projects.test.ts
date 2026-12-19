@@ -489,13 +489,13 @@ test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Pro
   assert.equal(compRes.status, 200);
   const completionQueries = db.getQueryLog().slice(completionQueryStart);
   const completionPeriodReads = completionQueries.filter((sql) =>
-    /FROM accounting_periods\\s+WHERE business_id = \\? AND period_ym IN/i.test(sql)
+    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN/i.test(sql)
   );
   const completionDuplicateBatchReads = completionQueries.filter((sql) =>
-    /SELECT idempotency_key FROM journal_entries\\s+WHERE business_id = \\? AND idempotency_key IN/i.test(sql)
+    /SELECT idempotency_key FROM journal_entries\s+WHERE business_id = \? AND idempotency_key IN/i.test(sql)
   );
   const completionDuplicateSingleReads = completionQueries.filter((sql) =>
-    /SELECT id FROM journal_entries\\s+WHERE business_id = \\? AND idempotency_key = \\?/i.test(sql)
+    /SELECT id FROM journal_entries\s+WHERE business_id = \? AND idempotency_key = \?/i.test(sql)
   );
   assert.equal(completionPeriodReads.length, 1, 'completion and variance journals should share one period read');
   assert.equal(completionDuplicateBatchReads.length, 1, 'completion and variance keys should be checked together');
