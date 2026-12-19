@@ -797,6 +797,8 @@ export interface SkuStockIssueBatchInput {
   qty: number;
   issueId: string;
   lotOrSerial?: string | null;
+  /** Cap this issue to remaining in-memory stock for partial-consumption workflows. */
+  allowPartial?: boolean;
 }
 
 export async function issueSkuStockForOperationsBatch(
@@ -815,6 +817,7 @@ export async function issueSkuStockForOperationsBatch(
     issueId: string;
     total_cost_minor: number | null;
     unit_cost_minor: number | null;
+    qty_issued: number;
     error?: unknown;
   }>;
   persist_statements: D1Statement[];
@@ -831,11 +834,13 @@ export async function issueSkuStockForOperationsBatch(
     issueId: string;
     total_cost_minor: number | null;
     unit_cost_minor: number | null;
+    qty_issued: number;
     error?: unknown;
   }> = opts.issues.map((issue) => ({
     issueId: issue.issueId,
     total_cost_minor: null,
     unit_cost_minor: null,
+    qty_issued: 0,
   }));
   const issuesBySku = new Map<string, Array<{ issue: SkuStockIssueBatchInput; index: number }>>();
   opts.issues.forEach((issue, index) => {
@@ -855,12 +860,17 @@ export async function issueSkuStockForOperationsBatch(
     let changed = false;
     for (const { issue, index } of groupedIssues) {
       try {
+        const requestedQty = Math.max(0, Number(issue.qty || 0));
+        const qtyToIssue = issue.allowPartial
+          ? Math.min(requestedQty, Math.max(0, Number(state.qty_on_hand || 0)))
+          : requestedQty;
+        if (qtyToIssue <= 0.0001) continue;
         const applied = applyIssueToValuationState(
           state,
           {
             issue_id: issue.issueId,
             issue_date: opts.issueDate,
-            qty: issue.qty,
+            qty: qtyToIssue,
             lot_or_serial: issue.lotOrSerial || null,
             created_by: opts.actorUid,
           },
@@ -870,6 +880,7 @@ export async function issueSkuStockForOperationsBatch(
         changed = true;
         results[index].total_cost_minor = applied.cogs_minor;
         results[index].unit_cost_minor = applied.unit_cost_minor;
+        results[index].qty_issued = qtyToIssue;
       } catch (error) {
         results[index].error = error;
       }

@@ -60,6 +60,7 @@ import {
   cleanText,
   effectiveActorUid,
   issueSkuStockForOperation,
+  issueSkuStockForOperationsBatch,
   loadSkuValuationState,
   nextId,
   readJsonBody,
@@ -568,42 +569,37 @@ async function executeAutomaticIngredientDeduction(
 
   const statements: D1Statement[] = [];
   let totalCogsMinor = 0;
+  const issueReqs = reqs.filter((req) => req.theoretical_qty > 0);
+  const issueBatch = await issueSkuStockForOperationsBatch(db, {
+    businessId: opts.businessId,
+    branchId: opts.branchId,
+    warehouseId: opts.warehouseId,
+    issueDate: opts.order.order_date,
+    actorUid: opts.actorUid,
+    nowIso: opts.nowIso,
+    issues: issueReqs.map((req) => ({
+      skuId: req.material_sku_id,
+      qty: req.theoretical_qty,
+      issueId: `${opts.order.id}_${req.material_sku_id}`,
+      allowPartial: true,
+    })),
+  });
+  statements.push(...issueBatch.persist_statements);
+  const issueResultBySku = new Map(
+    issueReqs.map((req, index) => [req.material_sku_id, issueBatch.results[index]])
+  );
 
   for (const req of reqs) {
     let deductedQtyMilli = 0;
     let actualUnitCostMinor = req.std_unit_cost_minor;
     let actualTotalMinor = 0;
-
-    if (req.theoretical_qty > 0) {
-      const loaded = await loadSkuValuationState(db, {
-        businessId: opts.businessId,
-        branchId: opts.branchId,
-        warehouseId: opts.warehouseId,
-        skuId: req.material_sku_id,
-        asOfDate: opts.order.order_date,
-      });
-
-      const availableQty = Math.max(0, Number(loaded.state.qty_on_hand || 0));
-      const qtyToIssue = Math.min(req.theoretical_qty, availableQty);
-
-      if (qtyToIssue > 0.0001) {
-        const issued = await issueSkuStockForOperation(db, {
-          businessId: opts.businessId,
-          branchId: opts.branchId,
-          warehouseId: opts.warehouseId,
-          skuId: req.material_sku_id,
-          qty: Math.round(qtyToIssue * 1000) / 1000,
-          issueDate: opts.order.order_date,
-          issueId: `${opts.order.id}_${req.material_sku_id}`,
-          actorUid: opts.actorUid,
-          nowIso: opts.nowIso,
-        });
-        statements.push(...issued.persist_statements);
-        deductedQtyMilli = Math.round(qtyToIssue * 1000);
-        actualUnitCostMinor = issued.unit_cost_minor || req.std_unit_cost_minor;
-        actualTotalMinor = issued.total_cost_minor;
-        totalCogsMinor += issued.total_cost_minor;
-      }
+    const issueResult = issueResultBySku.get(req.material_sku_id);
+    if (issueResult?.error) throw issueResult.error;
+    if (issueResult && issueResult.qty_issued > 0.0001) {
+      deductedQtyMilli = Math.round(issueResult.qty_issued * 1000);
+      actualUnitCostMinor = issueResult.unit_cost_minor || req.std_unit_cost_minor;
+      actualTotalMinor = issueResult.total_cost_minor || 0;
+      totalCogsMinor += actualTotalMinor;
     }
 
     statements.push(
