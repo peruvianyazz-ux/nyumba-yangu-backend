@@ -429,6 +429,28 @@ async function loadHardwareSkuBranches(
   return bySku;
 }
 
+async function loadHardwareResourceBranches(
+  db: Env['DB'],
+  businessId: string,
+  table: HardwareBranchResourceTable,
+  ids: string[]
+): Promise<Map<string, string>> {
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  const branchById = new Map<string, string>();
+  const chunks = chunkHardwareKeys(uniqueIds);
+  const results = await Promise.all(chunks.map(async (chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    return db.prepare(
+      `SELECT id, branch_id FROM ${table}
+       WHERE business_id = ? AND id IN (${placeholders})`
+    ).bind(businessId, ...chunk).all<{ id: string; branch_id: string }>();
+  }));
+  for (const result of results) {
+    for (const row of result.results || []) branchById.set(row.id, row.branch_id);
+  }
+  return branchById;
+}
+
 async function loadHardwareStockRows(
   db: Env['DB'],
   businessId: string,
@@ -1571,13 +1593,33 @@ export const hardwareModule: WorkerModule = {
         throw new GuardError(400, 'EMPTY_BOQ_LINES', 'At least one BOQ material line is required.');
       }
       // Validate every client-supplied parent reference before an idempotent replay can return a prior result.
-      for (const rawLine of rawLines.slice(0, 100)) {
+      const boqValidationLines = rawLines.slice(0, 100).map((rawLine) => {
         const line = rawLine as Record<string, unknown>;
-        const skuId = cleanText(line.sku_id, 64);
-        if (skuId) await assertHardwareSkuBranchIfExists(env.DB, businessId, skuId, branchId);
-        const preferredSupplierId = cleanText(line.preferred_supplier_id, 64);
-        if (preferredSupplierId) {
-          await assertHardwareResourceBranch(env.DB, businessId, 'hw_supplier_quotes', preferredSupplierId, branchId);
+        return {
+          skuId: cleanText(line.sku_id, 64),
+          preferredSupplierId: cleanText(line.preferred_supplier_id, 64),
+        };
+      });
+      const [skuBranchesById, supplierBranchesById] = await Promise.all([
+        loadHardwareSkuBranches(env.DB, businessId, boqValidationLines.map((line) => line.skuId)),
+        loadHardwareResourceBranches(
+          env.DB,
+          businessId,
+          'hw_supplier_quotes',
+          boqValidationLines.map((line) => line.preferredSupplierId)
+        ),
+      ]);
+      for (const line of boqValidationLines) {
+        if (line.skuId) {
+          const branches = skuBranchesById.get(line.skuId);
+          if (branches?.size && !branches.has(branchId)) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+          }
+        }
+        if (line.preferredSupplierId) {
+          if (supplierBranchesById.get(line.preferredSupplierId) !== branchId) {
+            throw new GuardError(404, 'HARDWARE_RESOURCE_NOT_FOUND', 'Hardware resource not found in this branch.');
+          }
         }
       }
       const requestKey = requireIdempotencyKey(request, body);
@@ -2006,8 +2048,17 @@ export const hardwareModule: WorkerModule = {
         .all<HardwareBoqLineRecord>();
       const lines = linesRes.results || [];
       if (lines.length === 0) throw new GuardError(400, 'EMPTY_BOQ', 'BOQ has no lines.');
+      const lineSkuBranches = await loadHardwareSkuBranches(
+        env.DB,
+        businessId,
+        lines.map((line) => line.sku_id || '')
+      );
       for (const line of lines) {
-        if (line.sku_id) await assertHardwareSkuBranchIfExists(env.DB, businessId, line.sku_id, branchId);
+        if (!line.sku_id) continue;
+        const branches = lineSkuBranches.get(line.sku_id);
+        if (branches?.size && !branches.has(branchId)) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+        }
       }
       const replay = await checkHardwareBranchReplay(env.DB, businessId, requestKey, 'hw_quotations', branchId, 'boq-create-quotation');
       if (replay) return jsonResponse(replay);
