@@ -475,6 +475,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
             sku_id: 'sku_biz_pos_a_1',
             qty: 1,
             unit_price: 100,
+            catalog_unit_price: 110,
             payment_method: 'split',
             cash_amount: 0,
             mpesa_amount: 102,
@@ -487,6 +488,16 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   assert.equal(resSplit.status, 200);
   assert.equal(vendorStateReadCount() - readsBeforeSale, 1, 'POS sale should reuse its initial vendor-state snapshot for the CAS commit');
   const saleQueries = db.getQueryLog().slice(queryLogBeforeSale);
+  assert.equal(
+    saleQueries.filter((sql) => /SELECT COUNT.* AS cnt FROM business_rules WHERE business_id = \?/i.test(sql)).length,
+    1,
+    'discount and sale governance should seed/check business rules once per request'
+  );
+  assert.equal(
+    saleQueries.filter((sql) => /SELECT id, business_id, branch_id, flow, name, metric, op, threshold, action/i.test(sql)).length,
+    1,
+    'discount and sale governance should share one business-rule snapshot'
+  );
   assert.equal(
     saleQueries.some((sql) => /FROM vendor_subscription_overrides WHERE uid = \?/i.test(sql)),
     false,
