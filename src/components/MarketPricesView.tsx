@@ -4343,7 +4343,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         <SponsoredAdBanner
           ads={activeAds}
           heading="Sponsored Offers"
-          accent="neutral"
+          accent="blue"
           onMessageUser={onMessageUser}
         />
       )}
@@ -4358,7 +4358,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         userAdmin={isAdmin}
         isAuthenticated={Boolean(username)}
         compact
-        accent="blue"
+        accent="neutral"
         onEventsUpdated={(next) => onEventsUpdated?.(next)}
       />
       </div>}
