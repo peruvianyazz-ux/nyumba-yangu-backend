@@ -46,6 +46,8 @@ import { MallDealTiles } from './storefront/MallDealTiles.tsx';
 import { StorefrontSelect } from './storefront/StorefrontSelect.tsx';
 import { MALL_SORT_OPTIONS, type MallSortValue } from '../lib/mallFilters.ts';
 import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
+import { MallFeed } from './storefront/MallFeed.tsx';
+import { hasLiveSponsoredAds } from './storefront/mallFeed.ts';
 import { ProductDetailView } from './storefront/ProductDetailView.tsx';
 import { ProductReviewsPanel } from './storefront/ProductReviewsPanel.tsx';
 import { FloatingNav } from './ui/FloatingNav.tsx';
@@ -252,14 +254,6 @@ function effectiveListingUnitPrice(listing: VendorListing): {
   };
 }
 
-function chunkMallRows<T>(items: T[], size = 12): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    out.push(items.slice(i, i + size));
-  }
-  return out;
-}
-
 function getStockStatusMeta(listing: VendorListing): {
   label: string;
   inStock: boolean;
@@ -360,6 +354,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
 
   const [mallGridColumns, setMallGridColumns] = useState(2);
+  const mallFeedSeed = useMemo(() => new Date().toISOString().slice(0, 10), []);
   useEffect(() => {
     const updateColumns = () => {
       const width = window.innerWidth;
@@ -956,44 +951,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const sortedListings = useMemo(() => {
     const ordered = sortMallItems(listings);
     if (!dealsOnly) return ordered;
-
-    // Fetch the full catalog and filter locally so promoted listings and ordinary offers coexist.
-    const eligible = ordered.filter((item) =>
-      item.is_sponsored || effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
+    return ordered.filter((item) =>
+      item.is_sponsored ||
+      effectiveListingUnitPrice(item).hasDeal ||
+      Boolean(item.promo_label?.trim())
     );
-
-    // Keep the offer feed mixed, but give paid placements a clear majority near the top.
-    // A day-seeded stable shuffle avoids reshuffling on every render or scroll.
-    const dayKey = new Date().toISOString().slice(0, 10);
-    const stableShuffle = (items: VendorListing[]) =>
-      [...items].sort((a, b) => {
-        const score = (id: string) => {
-          let hash = 2166136261;
-          for (const char of `${dayKey}:${id}`) {
-            hash ^= char.charCodeAt(0);
-            hash = Math.imul(hash, 16777619);
-          }
-          return hash >>> 0;
-        };
-        return score(a.id) - score(b.id);
-      });
-    const paid = stableShuffle(eligible.filter((item) => item.is_sponsored));
-    const regularOffers = stableShuffle(
-      eligible.filter((item) => !item.is_sponsored && (
-        effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
-      ))
-    );
-
-    const mixed: VendorListing[] = [];
-    let paidIndex = 0;
-    let offerIndex = 0;
-    while (paidIndex < paid.length || offerIndex < regularOffers.length) {
-      for (let slot = 0; slot < 2 && paidIndex < paid.length; slot += 1) {
-        mixed.push(paid[paidIndex++]);
-      }
-      if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);
-    }
-    return mixed;
   }, [listings, sortMallItems, dealsOnly]);
   const sortedStoreListings = useMemo(
     () => sortMallItems(storeListings),
@@ -1047,7 +1009,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     return selectedTown ? `${selectedCounty} • ${selectedTown}` : selectedCounty;
   }, [selectedCounty, selectedTown]);
 
-  const renderProductCard = (item: VendorListing, storeNameOverride?: string) => {
+  const renderProductCard = (item: VendorListing, storeNameOverride?: string, offerTagOverride?: string) => {
     const pr = effectiveListingUnitPrice(item);
     const isSaved = wishlistIds.includes(item.id);
     const justAdded = justAddedListingId === item.id;
@@ -1072,7 +1034,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         amountMinor={amountMinor}
         oldAmountMinor={oldAmountMinor}
         unit={item.unit}
-        offerTag={offerTag}
+        offerTag={offerTagOverride || offerTag}
         actionKind="bag"
         justAdded={justAdded}
         isSaved={isSaved}
@@ -1809,7 +1771,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     Retry
                   </button>
                 </div>
-              ) : sortedListings.length === 0 ? (
+              ) : sortedListings.length === 0 && !hasLiveSponsoredAds(ads) ? (
                 <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center space-y-3">
                   <p className="text-sm font-semibold text-[#141414] dark:text-white">
                     No matching products found
@@ -1838,7 +1800,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   listings={sortedListings}
                   ads={ads}
                   filter={dealsOnly ? 'promos-offers' : 'all'}
-                  seed={new Date().toISOString().slice(0, 10)}
+                  seed={mallFeedSeed}
                   columns={Math.min(mallGridColumns, 6)}
                   county={selectedCounty !== 'All' ? selectedCounty : undefined}
                   town={selectedTown || undefined}
