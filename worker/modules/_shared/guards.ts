@@ -200,7 +200,7 @@ async function resolveStaffInputs(
   request: Request,
   env: Pick<Env, 'REQUIRE_STAFF_TOKEN'>,
   ownerUid: string
-): Promise<{ staffId: string; staffRole: string; viaToken: boolean }> {
+): Promise<{ staffId: string; staffRole: string; viaToken: boolean; tokenCv: number | null }> {
   const headerStaffId = String(request.headers.get('x-staff-id') || '').trim().slice(0, 96);
   const headerStaffRole = String(request.headers.get('x-staff-role') || '').trim().toLowerCase();
   const staffToken = String(request.headers.get('x-staff-token') || '').trim();
@@ -215,7 +215,7 @@ async function resolveStaffInputs(
       throw new GuardError(403, 'STAFF_IDENTITY_MISMATCH', 'Staff header does not match the staff session.');
     }
     // A verified signed token is authoritative; ignore any accompanying client role header.
-    return { staffId: claims.sid, staffRole: '', viaToken: true };
+    return { staffId: claims.sid, staffRole: '', viaToken: true, tokenCv: claims.cv ?? null };
   }
 
   // Client-supplied staff IDs and roles are never an identity source.
@@ -223,7 +223,7 @@ async function resolveStaffInputs(
   if (headerStaffId || headerStaffRole) {
     throw new GuardError(401, 'STAFF_TOKEN_REQUIRED', 'Staff session required. Enter your PIN again.');
   }
-  return { staffId: '', staffRole: '', viaToken: false };
+  return { staffId: '', staffRole: '', viaToken: false, tokenCv: null };
 }
 
 function isMissingTableError(err: unknown): boolean {
@@ -287,6 +287,53 @@ interface ShopStaffRow {
   role: string;
   active: number;
   status: string | null;
+  credentials_version?: number | null;
+}
+
+/**
+ * Loads a staff row including credentials_version. Falls back to the legacy column set
+ * (version 1) only when the column does not exist yet.
+ */
+export async function selectShopStaffRow(
+  db: Env['DB'],
+  shopUid: string,
+  staffId: string
+): Promise<ShopStaffRow | null> {
+  try {
+    return await db
+      .prepare(
+        'SELECT id, shop_uid, role, active, status, credentials_version FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1'
+      )
+      .bind(shopUid, staffId)
+      .first<ShopStaffRow>();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (/no such column/i.test(msg) && /credentials_version/i.test(msg)) {
+      return db
+        .prepare('SELECT id, shop_uid, role, active, status FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
+        .bind(shopUid, staffId)
+        .first<ShopStaffRow>();
+    }
+    throw err;
+  }
+}
+
+/**
+ * A staff token is only valid while the staff member's credentials (PIN, role, active state)
+ * are unchanged. Tokens without a cv claim are accepted only for rows still at version 1.
+ */
+export function assertStaffTokenCredentialsFresh(
+  row: Pick<ShopStaffRow, 'credentials_version'>,
+  tokenCv: number | null,
+  viaToken: boolean
+): void {
+  if (!viaToken) return;
+  const raw = Number(row.credentials_version ?? 1);
+  const rowCv = Number.isInteger(raw) && raw >= 1 ? raw : 1;
+  const ok = tokenCv === null ? rowCv === 1 : tokenCv === rowCv;
+  if (!ok) {
+    throw new GuardError(401, 'STAFF_TOKEN_REVOKED', 'Staff credentials changed. Enter your PIN again.');
+  }
 }
 
 interface AssignmentJoinedRow {
@@ -423,14 +470,10 @@ export async function resolveStaffActorForBusiness(
   const isDbAdmin = Boolean(user.admin);
 
   if (staffIdHdr) {
-    const shopStaffRow = await db
-      .prepare('SELECT id, shop_uid, role, active, status FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
-      .bind(user.uid, staffIdHdr)
-      .first<ShopStaffRow>()
-      .catch((err) => {
-        if (isMissingTableError(err)) return null;
-        throw err;
-      });
+    const shopStaffRow = await selectShopStaffRow(db, user.uid, staffIdHdr).catch((err) => {
+      if (isMissingTableError(err)) return null;
+      throw err;
+    });
 
     if (!shopStaffRow) {
       throw new GuardError(
@@ -445,6 +488,7 @@ export async function resolveStaffActorForBusiness(
     ) {
       throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership is inactive or revoked.');
     }
+    assertStaffTokenCredentialsFresh(shopStaffRow, inputs.tokenCv, inputs.viaToken);
 
     const assignRows = await db
       .prepare(
@@ -622,15 +666,10 @@ export async function requireBusiness(
           throw err;
         }),
       staffIdHdr
-        ? env.DB.prepare(
-            'SELECT id, shop_uid, role, active, status FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1'
-          )
-            .bind(user.uid, staffIdHdr)
-            .first<ShopStaffRow>()
-            .catch((err) => {
-              if (isMissingTableError(err)) return null;
-              throw err;
-            })
+        ? selectShopStaffRow(env.DB, user.uid, staffIdHdr).catch((err) => {
+            if (isMissingTableError(err)) return null;
+            throw err;
+          })
         : Promise.resolve(null),
     ]);
 
@@ -667,6 +706,7 @@ export async function requireBusiness(
       ) {
         throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership is inactive or revoked.');
       }
+      assertStaffTokenCredentialsFresh(shopStaffRow, staffInputs.tokenCv, staffInputs.viaToken);
 
       if (allAssignRows.length > 0 && activeAssignRows.length === 0) {
         throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff role assignment has been revoked.');

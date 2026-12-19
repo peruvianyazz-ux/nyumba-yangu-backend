@@ -2380,6 +2380,7 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'ALTER TABLE ads ADD COLUMN valid_until TEXT',
     'ALTER TABLE market_prices ADD COLUMN image_url TEXT',
     "ALTER TABLE shop_staff ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+    'ALTER TABLE shop_staff ADD COLUMN credentials_version INTEGER NOT NULL DEFAULT 1',
     "ALTER TABLE mpesa_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION'",
     "ALTER TABLE subscription_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'SUBSCRIPTION'",
     'ALTER TABLE vendor_subscription_overrides ADD COLUMN lifetime_founding INTEGER NOT NULL DEFAULT 0',
@@ -9941,8 +9942,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const pinSalt = pinRaw ? randomHex(8) : existing!.pin_salt;
         const pinHash = pinRaw ? await hashStaffPinEdge(pinRaw, pinSalt) : existing!.pin_hash;
+        const credentialsChanged =
+          Boolean(existing) &&
+          (Boolean(pinRaw) || existing!.role !== role || Boolean(existing!.active) !== Boolean(active));
+        const existingVersion = Number((existing as { credentials_version?: number | null } | null)?.credentials_version ?? 1) || 1;
+        // New rows start at an epoch-based version so a re-created id can never revive an old token.
+        const nextVersion = existing
+          ? credentialsChanged
+            ? existingVersion + 1
+            : existingVersion
+          : Math.max(2, Math.floor(Date.now() / 1000));
         await env.DB.prepare(
-          'INSERT OR REPLACE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR REPLACE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
           .bind(
             id,
@@ -9953,7 +9964,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             pinHash,
             active,
             active ? 'active' : 'inactive',
-            existing?.created || stamp
+            existing?.created || stamp,
+            nextVersion
           )
           .run();
         if (active) {
@@ -10020,6 +10032,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           sid: matched.id,
           uid: user.uid,
           exp: staffTokenExp,
+          cv: Number((matched as { credentials_version?: number | null }).credentials_version ?? 1) || 1,
         });
         return json({
           ok: true,
@@ -10064,6 +10077,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           sid: lockRow.id,
           uid: user.uid,
           exp: lockExp,
+          cv: Number((lockRow as { credentials_version?: number | null }).credentials_version ?? 1) || 1,
         });
         return json({
           ok: true,
