@@ -902,7 +902,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   assert.equal(report.total_clicks, 1);
   assert.equal(report.total_conversions, 4);
   const hubPerf = report.partners.find((p) => p.partner_code === 'NAIROBIHUB')!;
-  assert.equal(hubPerf.r2_synced_images_count, 1);
+  assert.equal(hubPerf.r2_synced_images_count, 4); // One original image plus the three-image batch below.
   assert.equal(hubPerf.clicks_count, 1);
   assert.equal(hubPerf.conversions_count, 4);
   assert.equal(hubPerf.net_commission_minor, 33000); // 9000 (ORD-EXT-EXPIRED) + 9000 + 15000 (ORD-EXT-101 reversed to 0)
