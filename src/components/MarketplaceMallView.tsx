@@ -1035,6 +1035,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         oldAmountMinor={oldAmountMinor}
         unit={item.unit}
         offerTag={offerTagOverride || offerTag}
+        inStock={getStockStatusMeta(item).inStock}
         actionKind="bag"
         justAdded={justAdded}
         isSaved={isSaved}
