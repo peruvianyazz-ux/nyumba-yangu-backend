@@ -16536,14 +16536,43 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const createdOrders: MarketplaceOrder[] = [];
         const darajaKek = await resolveWorkerDarajaKekSecret(env);
 
+        // A multi-vendor checkout needs one user and one vendor-state snapshot per
+        // distinct vendor, not two sequential reads for every checkout group.
+        const checkoutBusinessIds = [...new Set(
+          groups
+            .map((grp) => String(grp.business_id || '').trim())
+            .filter((bizUid) => Boolean(bizUid))
+        )];
+        const checkoutUsers = new Map<string, DbUserRow>();
+        const checkoutStates = new Map<string, VendorStateDoc>();
+        for (let offset = 0; offset < checkoutBusinessIds.length; offset += 80) {
+          const chunk = checkoutBusinessIds.slice(offset, offset + 80);
+          const placeholders = chunk.map(() => '?').join(', ');
+          const [usersRes, statesRes] = await Promise.all([
+            env.DB.prepare(
+              `SELECT uid, username, vendor_profile FROM users
+               WHERE pending = 0 AND uid IN (${placeholders})`
+            )
+              .bind(...chunk)
+              .all<DbUserRow>(),
+            env.DB.prepare(
+              `SELECT uid, payload FROM vendor_states WHERE uid IN (${placeholders})`
+            )
+              .bind(...chunk)
+              .all<{ uid: string; payload: string }>(),
+          ]);
+          for (const row of usersRes.results || []) checkoutUsers.set(row.uid, row);
+          for (const row of statesRes.results || []) {
+            checkoutStates.set(row.uid, parseVendorStateDoc(row.payload));
+          }
+        }
+
         for (const grp of groups) {
           const bizUid = String(grp.business_id || '').trim();
           if (!bizUid || !Array.isArray(grp.items) || !grp.items.length) continue;
-          const [vUser, vState] = await Promise.all([
-            env.DB.prepare('SELECT uid, username, vendor_profile FROM users WHERE uid = ? AND pending = 0').bind(bizUid).first<DbUserRow>(),
-            loadVendorState(env.DB, bizUid),
-          ]);
+          const vUser = checkoutUsers.get(bizUid);
           if (!vUser) continue;
+          const vState = checkoutStates.get(bizUid) || emptyVendorStateDoc();
           const vProf = parseVendorProfile(vUser.vendor_profile);
           const slug = vProf?.store_slug || normalizeStoreSlug(undefined, vProf?.shop_name || vUser.username, vUser.uid);
 
