@@ -168,6 +168,7 @@ export default function App() {
   );
   const [mallInitialTab, setMallInitialTab] = useState<'home' | 'explore'>('home');
   const mallReturnPathRef = useRef<string | null>(null);
+  const mallChatReturnRef = useRef(false);
   const [portal, setPortal] = useState<PortalKind>(() => {
     if (IS_BUSINESS_FLAVOR) return 'vendor';
     if (IS_CONSUMER_FLAVOR) return 'consumer';
@@ -1463,7 +1464,8 @@ export default function App() {
               closeMarketplaceMall();
               return;
             }
-            closeMarketplaceMall();
+            mallChatReturnRef.current = true;
+            setMallRoute({ open: false, storeSlug: null });
             setChatInitialTopic('');
             setChatOpen(true);
             refreshChat();
@@ -1474,7 +1476,8 @@ export default function App() {
               notify('Sign in to send a direct encrypted message to this store.');
               return;
             }
-            closeMarketplaceMall();
+            mallChatReturnRef.current = true;
+            setMallRoute({ open: false, storeSlug: null });
             handleOpenDirectChat(
               listing.vendor_uid,
               listing.vendor_username || listing.shop_name,
@@ -2404,7 +2407,14 @@ export default function App() {
       {/* Direct & Support Chat Modal */}
       <SupportChatModal
         open={chatOpen}
-        onClose={() => setChatOpen(false)}
+        onClose={() => {
+          setChatOpen(false);
+          if (mallChatReturnRef.current) {
+            mallChatReturnRef.current = false;
+            setMallInitialTab('home');
+            setMallRoute({ open: true, storeSlug: null });
+          }
+        }}
         token={session.token}
         myUid={session.uid}
         isAdmin={session.admin}
