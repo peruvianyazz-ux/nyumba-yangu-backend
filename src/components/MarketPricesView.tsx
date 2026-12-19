@@ -1761,7 +1761,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </select>
               </div>
 
-              <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
+              <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[#A3A3A3]/40">
                 <select
                   value={townFilter}
                   onChange={(e) => setTownFilter(e.target.value)}
@@ -1803,11 +1803,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     void handleRunBasketOptimizer();
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-full bg-[#C94F03] hover:bg-[#B84300] border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors tabular-nums shadow-xs"
+                className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-full bg-[var(--maze-accent)] hover:bg-[#000000] border border-[#A3A3A3] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors tabular-nums shadow-xs"
               >
                 <ShoppingCart className="w-4 h-4" />
                 <span>Basket</span>
-                <span className="px-1.5 py-0.5 rounded-full bg-[#C94F03] text-white text-[10px] font-bold leading-none">
+                <span className="px-1.5 py-0.5 rounded-full bg-[var(--maze-accent)] text-white text-[10px] font-bold leading-none">
                   {activeTripItemCount}
                 </span>
               </button>
@@ -1840,7 +1840,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   disabled={gpsLoading}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)] text-[var(--maze-text)] text-xs font-semibold min-w-0 disabled:opacity-60"
                 >
-                  <Navigation className="w-3 h-3 text-[#C94F03]" />
+                  <Navigation className="w-3 h-3 text-[var(--maze-accent)]" />
                   <span>
                     {gpsLoading
                       ? 'Locating...'
@@ -1851,7 +1851,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </button>
 
                 <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/95 text-[var(--maze-text)] text-xs font-semibold min-w-0">
-                  <MapPin className="w-3 h-3 text-[#C94F03] min-w-0" />
+                  <MapPin className="w-3 h-3 text-[var(--maze-accent)] min-w-0" />
                   <select
                     value={countyFilter}
                     onChange={(e) => {
@@ -1891,7 +1891,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   onClick={() => setVendorDealsOnly((prev) => !prev)}
                   className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold min-w-0 transition-colors ${
                     vendorDealsOnly
-                      ? 'bg-[#C94F03] text-white border border-[#FDBA74]'
+                      ? 'bg-[var(--maze-accent)] text-white border border-[#A3A3A3]'
                       : 'bg-[var(--maze-surface)]/20 text-white border border-white/40'
                   }`}
                 >
@@ -1952,7 +1952,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     onClick={() => setSubTab(btn.id)}
                     className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors min-w-0 truncate text-center ${
                       subTab === btn.id
-                        ? 'bg-[#C94F03] text-white border border-[#FDBA74] shadow-xs'
+                        ? 'bg-[var(--maze-accent)] text-white border border-[#A3A3A3] shadow-xs'
                         : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)] hover:bg-[var(--maze-surface)]'
                     }`}
                   >
@@ -1981,8 +1981,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   onClick={() => setVendorDealsOnly((prev) => !prev)}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold whitespace-nowrap transition-colors ${
                     vendorDealsOnly
-                      ? 'bg-[#C94F03] border-[#C94F03] text-white'
-                      : 'bg-[var(--maze-surface)] border-[#FDBA74] text-[#C94F03] hover:bg-[#FFF1E6]'
+                      ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
+                      : 'bg-[var(--maze-surface)] border-[#A3A3A3] text-[var(--maze-accent)] hover:bg-[#F0F0F2]'
                   }`}
                 >
                   <Tag className="w-3 h-3" />
@@ -1994,7 +1994,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   disabled={gpsLoading}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)] font-semibold whitespace-nowrap disabled:opacity-60"
                 >
-                  <Navigation className="w-3 h-3 text-[#C94F03]" />
+                  <Navigation className="w-3 h-3 text-[var(--maze-accent)]" />
                   {gpsLoading
                     ? 'Locating...'
                     : consumerLocation
@@ -2051,7 +2051,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
 
             {gpsError && (
-              <p className="text-[11px] font-medium text-[#9A3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg px-3 py-1.5">
+              <p className="text-[11px] font-medium text-[#9A3412] bg-[#F0F0F2] border border-[#A3A3A3] rounded-lg px-3 py-1.5">
                 {gpsError}
               </p>
             )}
@@ -2089,7 +2089,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <button
                   type="button"
                   onClick={handleSaveManualLocation}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#B84300] min-h-[34px]"
+                  className="px-3.5 py-1.5 rounded-lg bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[#000000] min-h-[34px]"
                 >
                   Save Location
                 </button>
@@ -2193,10 +2193,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           let pillClasses = 'bg-[#DCFCE7] text-[#15803D]';
                           if (discountPct > 0) {
                             pillLabel = `${discountPct}% Off`;
-                            pillClasses = 'bg-[#FFEDD5] text-[#C2410C]';
+                            pillClasses = 'bg-[#F0F0F2] text-[var(--maze-price)]';
                           } else if (v.promo_label?.trim() || hasPromoPrice) {
                             pillLabel = v.promo_label?.trim() || 'Deal';
-                            pillClasses = 'bg-[#FFEDD5] text-[#C2410C]';
+                            pillClasses = 'bg-[#F0F0F2] text-[var(--maze-price)]';
                           } else if (rawBadge.tier === 'out') {
                             pillLabel = 'Out of Stock';
                             pillClasses = 'bg-[#FEE2E2] text-[#B91C1C]';
@@ -2265,7 +2265,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                     className={`absolute bottom-1.5 right-1.5 z-10 w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shadow-sm hover:scale-105 transition-transform ${
                                       justAddedKey === `ven:${v.id}`
                                         ? 'bg-[#15803D] text-white'
-                                        : 'bg-[#C94F03] text-white'
+                                        : 'bg-[var(--maze-accent)] text-white'
                                     }`}
                                   >
                                     {justAddedKey === `ven:${v.id}` ? (
@@ -2293,14 +2293,14 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         )}
                                       </>
                                     ) : (
-                                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C2410C]">
+                                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--maze-price)]">
                                         <Lock className="w-3 h-3" />
                                         In-store price
                                       </span>
                                     )}
                                   </div>
 
-                                  <h3 className="text-xs sm:text-sm font-medium text-[var(--maze-text)] leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[#C94F03] transition-colors">
+                                  <h3 className="text-xs sm:text-sm font-medium text-[var(--maze-text)] leading-snug line-clamp-2 min-h-[2.4em] group-hover:text-[var(--maze-accent)] transition-colors">
                                     {v.product}
                                     {v.brand ? (
                                       <span className="text-[var(--maze-text-muted)] font-normal"> · {v.brand}</span>
@@ -2393,8 +2393,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${
                         active
                           ? btn.id === 'promotions'
-                            ? 'bg-[#C94F03] border-[#FDBA74] text-white'
-                            : 'bg-[#C94F03] border-[#C94F03] text-white'
+                            ? 'bg-[var(--maze-accent)] border-[#A3A3A3] text-white'
+                            : 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
                           : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'
                       }`}
                     >
@@ -2412,7 +2412,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] text-xs font-semibold text-[var(--maze-text)] hover:bg-[#E2E8F0]/60 min-h-[34px] whitespace-nowrap shrink-0 transition-colors"
                   >
-                    <Megaphone className="w-3.5 h-3.5 text-[#C94F03]" strokeWidth={1.75} />
+                    <Megaphone className="w-3.5 h-3.5 text-[var(--maze-accent)]" strokeWidth={1.75} />
                     Manage Ads
                   </button>
                 )}
@@ -2449,7 +2449,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         type="button"
                         onClick={handleUseGpsLocation}
                         disabled={gpsLoading}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[#C94F03] text-white text-[11px] font-semibold hover:bg-[#B84300] disabled:opacity-60 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[var(--maze-accent)] text-white text-[11px] font-semibold hover:bg-[#000000] disabled:opacity-60 whitespace-nowrap"
                       >
                         <Navigation className="w-3 h-3" />
                         {gpsLoading ? 'Locating...' : 'Use GPS Location'}
@@ -2498,7 +2498,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                               }}
                               className={`px-2.5 py-1 rounded-[4px] text-[11px] font-semibold whitespace-nowrap transition-colors ${
                                 locScope === opt.id
-                                  ? 'bg-[#C94F03] text-white'
+                                  ? 'bg-[var(--maze-accent)] text-white'
                                   : 'text-[var(--maze-text-muted)] hover:text-[var(--maze-text)]'
                               }`}
                             >
@@ -2522,7 +2522,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 onClick={() => setGpsRadiusKm(r.km)}
                                 className={`px-2 py-1 rounded-[4px] text-[10px] font-semibold whitespace-nowrap transition-colors ${
                                   gpsRadiusKm === r.km
-                                    ? 'bg-[#C94F03] text-white'
+                                    ? 'bg-[var(--maze-accent)] text-white'
                                     : 'text-[var(--maze-text)] hover:bg-[#F6F6F4]'
                                 }`}
                               >
@@ -2564,7 +2564,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         setBasketOptimizerOpen(true);
                         void handleRunBasketOptimizer();
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#C94F03] hover:bg-[#B84300] text-white text-[11px] font-semibold whitespace-nowrap transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[var(--maze-accent)] hover:bg-[#000000] text-white text-[11px] font-semibold whitespace-nowrap transition-colors"
                     >
                       <Calculator className="w-3.5 h-3.5" />
                       Optimize Basket
@@ -2573,7 +2573,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </div>
 
                 {gpsError && (
-                  <p className="text-[11px] font-medium text-[#92400E] bg-[#FEF3C7] border border-[#FCD34D] rounded-[6px] px-3 py-1.5">
+                  <p className="text-[11px] font-medium text-[#141414] bg-[#FDE68A] border border-[#FCD34D] rounded-[6px] px-3 py-1.5">
                     {gpsError}
                   </p>
                 )}
@@ -2611,7 +2611,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     <button
                       type="button"
                       onClick={handleSaveManualLocation}
-                      className="px-3.5 py-1.5 rounded-[6px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#B84300] min-h-[34px]"
+                      className="px-3.5 py-1.5 rounded-[6px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[#000000] min-h-[34px]"
                     >
                       Save Location
                     </button>
@@ -2648,7 +2648,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       setPage(1);
                     }}
                     placeholder="Search product, brand, or scan barcode..."
-                    className="w-full min-h-[40px] rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] pl-9 pr-24 py-2 text-sm text-[var(--maze-text)] placeholder:text-[var(--maze-text-muted)] focus:border-[#C94F03] focus:outline-none"
+                    className="w-full min-h-[40px] rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] pl-9 pr-24 py-2 text-sm text-[var(--maze-text)] placeholder:text-[var(--maze-text-muted)] focus:border-[var(--maze-accent)] focus:outline-none"
                   />
                   <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                     {search && (
@@ -2668,7 +2668,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       type="button"
                       onClick={() => setScannerOpen(true)}
                       title="Scan Barcode to compare store prices"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-[#C94F03] hover:bg-[#B84300] text-white text-[11px] font-semibold transition-colors"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-[var(--maze-accent)] hover:bg-[#000000] text-white text-[11px] font-semibold transition-colors"
                     >
                       <ScanBarcode className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Scan</span>
@@ -2700,7 +2700,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     }}
                     className={`px-3.5 py-2 rounded-[6px] border text-xs font-semibold transition-colors whitespace-nowrap font-mono tabular-nums ${
                       crowdOnly
-                        ? 'bg-[#C94F03] border-[#C94F03] text-white'
+                        ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
                         : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[#F6F6F4]'
                     }`}
                   >
@@ -2819,7 +2819,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                             specs_note: `${routeFareEstimate.operatorHint} · ~${routeFareEstimate.distanceKm} km`,
                           })
                         }
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#C2410C] font-mono tabular-nums"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[var(--maze-price)] font-mono tabular-nums"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Add Round-Trip Fare ({formatKes(routeFareEstimate.oneWayFareKes * 2)}) to Trip
@@ -2954,7 +2954,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         ...(estDuration ? { specs_note: `Est. ${estDuration}` } : {}),
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[#C94F03] text-white text-[11px] font-semibold hover:bg-[#C2410C]"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[var(--maze-accent)] text-white text-[11px] font-semibold hover:bg-[var(--maze-price)]"
                                   >
                                     {justAddedKey === `trv:${op.id}` ? (
                                       <>
@@ -2986,7 +2986,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         }
                                       )
                                     }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[#C94F03] text-white text-[11px] font-semibold hover:bg-[#B84300]"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[var(--maze-accent)] text-white text-[11px] font-semibold hover:bg-[#000000]"
                                   >
                                     <MessageCircle className="w-3 h-3" />
                                     Book / Ask
@@ -3031,7 +3031,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       return (
                         <div
                           key={entry.id}
-                          className="p-3 sm:p-3.5 rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] space-y-3 hover:border-[#C94F03]/40 transition-colors"
+                          className="p-3 sm:p-3.5 rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] space-y-3 hover:border-[var(--maze-accent)]/40 transition-colors"
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="min-w-0 flex-1 flex items-center gap-3">
@@ -3096,7 +3096,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                       })
                                     }
                                     title="Add to Shopping Trip in Planner"
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#C2410C] min-h-[34px]"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[var(--maze-price)] min-h-[34px]"
                                   >
                                     {justAddedKey === `mp:${entry.id}` ? (
                                       <>
@@ -3213,7 +3213,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                       })
                                     }
                                     title="Report listing"
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] text-xs font-medium text-[var(--maze-text-muted)] hover:text-[#C94F03] hover:border-[#FED7AA] hover:bg-[#FFF7ED] min-h-[34px]"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] text-xs font-medium text-[var(--maze-text-muted)] hover:text-[var(--maze-accent)] hover:border-[#A3A3A3] hover:bg-[#F0F0F2] min-h-[34px]"
                                   >
                                     <Flag className="w-3.5 h-3.5" />
                                     Report
@@ -3232,7 +3232,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         error: '',
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] border border-[#FED7AA] bg-[#FFF7ED] text-xs font-medium text-[#C94F03] hover:bg-[#FFEDD5] min-h-[34px]"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] border border-[#A3A3A3] bg-[#F0F0F2] text-xs font-medium text-[var(--maze-accent)] hover:bg-[#F0F0F2] min-h-[34px]"
                                   >
                                     <ShieldAlert className="w-3.5 h-3.5" />
                                     Moderate
@@ -3354,7 +3354,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   <button
                                     type="submit"
                                     disabled={editPriceEntry.saving}
-                                    className="px-3.5 py-1.5 rounded-[6px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#B84300] disabled:opacity-50"
+                                    className="px-3.5 py-1.5 rounded-[6px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[#000000] disabled:opacity-50"
                                   >
                                     {editPriceEntry.saving ? 'Saving...' : 'Save Changes'}
                                   </button>
@@ -3451,8 +3451,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                     key={item.id}
                                     className={`p-3 rounded-[10px] border flex flex-col justify-between gap-2.5 transition-all min-w-0 shadow-xs ${
                                       item.verified
-                                        ? 'bg-[#F8FDF9] border-[#A7F3D0] hover:border-[#C94F03]'
-                                        : 'bg-[var(--maze-surface)] border-[#EDE8DF] hover:border-[#C94F03]/40'
+                                        ? 'bg-[#F8FDF9] border-[#A7F3D0] hover:border-[var(--maze-accent)]'
+                                        : 'bg-[var(--maze-surface)] border-[#EDE8DF] hover:border-[var(--maze-accent)]/40'
                                     }`}
                                   >
                                     <div className="flex items-center gap-3 min-w-0">
@@ -3474,7 +3474,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                               {item.verified_count && item.verified_count > 1 ? ` ×${item.verified_count}` : ''}
                                             </span>
                                           ) : (
-                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#FFF7ED] border border-[#FED7AA] text-[10px] font-sans font-semibold text-[#C2410C] shrink-0">
+                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#F0F0F2] border border-[#A3A3A3] text-[10px] font-sans font-semibold text-[var(--maze-price)] shrink-0">
                                               Unverified Est.
                                             </span>
                                           )}
@@ -3538,7 +3538,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                                 ...(item.specs ? { specs_note: item.specs } : {}),
                                               })
                                             }
-                                            className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-[6px] bg-[#C94F03] text-[11px] font-semibold text-white hover:bg-[#C2410C] transition-colors"
+                                            className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-[6px] bg-[var(--maze-accent)] text-[11px] font-semibold text-white hover:bg-[var(--maze-price)] transition-colors"
                                           >
                                             {justAddedKey === `cat:${item.id}` ? (
                                               <>
@@ -3678,7 +3678,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         {/* SUB-TAB 2: SHARE PRICES (From Planner / Purchases with unselect OR Manual Entry) */}
         {subTab === 'share' && (
           <div className="mt-5 space-y-4">
-            <div className="rounded-[8px] border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-xs text-[#9A3412]">
+            <div className="rounded-[8px] border border-[#A3A3A3] bg-[#F0F0F2] px-3.5 py-2.5 text-xs text-[#9A3412]">
               Community Privacy Rule: Share only product names, brands, stores, and prices. Never post personal phone numbers, home addresses, or private household details.
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -3795,7 +3795,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     onClick={() => setBulkShareAnonymous(false)}
                     className={`py-2 px-2.5 rounded-[6px] border text-xs font-semibold ${
                       !bulkShareAnonymous
-                        ? 'bg-[#C94F03] border-[#C94F03] text-white'
+                        ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
                         : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)]'
                     }`}
                   >
@@ -3806,7 +3806,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     onClick={() => setBulkShareAnonymous(true)}
                     className={`py-2 px-2.5 rounded-[6px] border text-xs font-semibold ${
                       bulkShareAnonymous
-                        ? 'bg-[#C94F03] border-[#C94F03] text-white'
+                        ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
                         : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)]'
                     }`}
                   >
@@ -3817,7 +3817,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   type="button"
                   disabled={bulkSharing || selectedCandidateKeys.size === 0}
                   onClick={handleBulkShareSelected}
-                  className="w-full min-h-[40px] rounded-[6px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#B84300] disabled:opacity-50"
+                  className="w-full min-h-[40px] rounded-[6px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[#000000] disabled:opacity-50"
                 >
                   {bulkSharing
                     ? 'Publishing...'
@@ -3985,7 +3985,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   onClick={() => setShareForm((s) => ({ ...s, anonymous: false }))}
                   className={`py-2 px-2.5 rounded-[6px] border text-xs font-semibold ${
                     !shareForm.anonymous
-                      ? 'bg-[#C94F03] border-[#C94F03] text-white'
+                      ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
                       : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)]'
                   }`}
                 >
@@ -3996,7 +3996,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   onClick={() => setShareForm((s) => ({ ...s, anonymous: true }))}
                   className={`py-2 px-2.5 rounded-[6px] border text-xs font-semibold ${
                     shareForm.anonymous
-                      ? 'bg-[#C94F03] border-[#C94F03] text-white'
+                      ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
                       : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)]'
                   }`}
                 >
@@ -4007,7 +4007,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               <button
                 type="submit"
                 disabled={shareForm.saving}
-                className="w-full min-h-[40px] rounded-[6px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#B84300] disabled:opacity-60"
+                className="w-full min-h-[40px] rounded-[6px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[#000000] disabled:opacity-60"
               >
                 {shareForm.saving ? 'Publishing...' : 'Publish Price to Community'}
               </button>
@@ -4019,7 +4019,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         {/* SUB-TAB 4: PROMOTIONS & OFFERS DIRECTORY */}
         {subTab === 'promotions' && (
           <div className="mt-4 space-y-5">
-            <div className="rounded-[12px] bg-[#C94F03] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+            <div className="rounded-[12px] bg-[var(--maze-accent)] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
               <div className="space-y-1">
                 <h3 className="text-sm sm:text-base font-extrabold text-white">
                   Business Promotions &amp; Live Store Offers
@@ -4035,14 +4035,14 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   value={promoSearch}
                   onChange={(e) => setPromoSearch(e.target.value)}
                   placeholder="Filter deals, shops, towns..."
-                  className="w-full min-h-[38px] rounded-[8px] border border-white/60 bg-[var(--maze-surface)] text-[var(--maze-text)] pl-9 pr-3 text-xs focus:border-[#C94F03] focus:outline-none"
+                  className="w-full min-h-[38px] rounded-[8px] border border-white/60 bg-[var(--maze-surface)] text-[var(--maze-text)] pl-9 pr-3 text-xs focus:border-[var(--maze-accent)] focus:outline-none"
                 />
               </div>
             </div>
 
             {filteredPromoAds.length === 0 && filteredPromoSkuOffers.length === 0 ? (
               <div className="py-12 text-center rounded-[12px] bg-[var(--maze-surface)] border border-[#EDE8DF] space-y-2">
-                <Megaphone className="w-8 h-8 text-[#C94F03] mx-auto" />
+                <Megaphone className="w-8 h-8 text-[var(--maze-accent)] mx-auto" />
                 <p className="text-sm font-semibold text-[var(--maze-text)]">
                   No promotions or special offers match this filter yet.
                 </p>
@@ -4061,8 +4061,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       {filteredPromoAds.map((ad, idx) => {
                         const extUrl = safeExternalLink(ad.link_url);
                         const cardAccent = [
-                          'bg-[#FFFDF9] border-[#FDE2C8] hover:border-[#C94F03]',
-                          'bg-[#F8FDF9] border-[#CBEBD8] hover:border-[#C94F03]',
+                          'bg-[#FFFDF9] border-[#F0F0F2] hover:border-[var(--maze-accent)]',
+                          'bg-[#F8FDF9] border-[#CBEBD8] hover:border-[var(--maze-accent)]',
                           'bg-[#F0F9FF] border-[#BAE6FD] hover:border-[#0284C7]',
                         ][idx % 3];
                         return (
@@ -4072,7 +4072,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           >
                             <div className="space-y-2.5">
                               <div className="flex items-start justify-between gap-2">
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#C94F03] text-white text-[10px] font-sans font-bold">
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[var(--maze-accent)] text-white text-[10px] font-sans font-bold">
                                   Business Offer
                                 </span>
                                 {ad.updated && (
@@ -4156,7 +4156,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                       }
                                     )
                                   }
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[7px] bg-[#C94F03] hover:bg-[#B84300] text-white text-xs font-semibold"
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[7px] bg-[var(--maze-accent)] hover:bg-[#000000] text-white text-xs font-semibold"
                                 >
                                   <MessageCircle className="w-3.5 h-3.5" />
                                   Message Shop
@@ -4226,7 +4226,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   {v.promo_price && v.promo_price > 0 && v.price > v.promo_price ? (
                                     <>
                                       <div className="flex items-baseline justify-end gap-1.5">
-                                        <span className="font-mono text-sm font-extrabold text-[#C94F03]">
+                                        <span className="font-mono text-sm font-extrabold text-[var(--maze-accent)]">
                                           {formatMoney(dealPrice)}
                                         </span>
                                         <span className="font-mono text-[10px] text-[#94A3B8] line-through">
@@ -4281,7 +4281,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   stockBadge.tier === 'out'
                                     ? 'bg-[#475569] text-white'
                                     : stockBadge.tier === 'critical' || stockBadge.tier === 'moderate'
-                                      ? 'bg-[#EA580C] text-white'
+                                      ? 'bg-[var(--maze-price)] text-white'
                                       : 'bg-[#15803D] text-white'
                                 }`}
                               >
@@ -4306,7 +4306,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         ...(v.specs ? { specs_note: v.specs } : {}),
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#C2410C]"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[7px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[var(--maze-price)]"
                                   >
                                     {justAddedKey === `promo:${v.id}` ? (
                                       <>
@@ -4336,7 +4336,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                         }
                                       )
                                     }
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[7px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#B84300]"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[7px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[#000000]"
                                   >
                                     <MessageCircle className="w-3.5 h-3.5" />
                                     Message
@@ -4472,7 +4472,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           >
             <div className="p-5 border-b border-[var(--maze-border)] flex items-center justify-between shrink-0">
               <h3 className="text-base font-semibold text-[var(--maze-text)] flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-[#C94F03]" />
+                <ShieldAlert className="w-4 h-4 text-[var(--maze-accent)]" />
                 Remove &amp; Notify Author
               </h3>
               <button
@@ -4607,7 +4607,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   : ad.status === 'suspended'
                                     ? 'text-[#DC2626]'
                                     : ad.status === 'pending' || ad.status === 'unpaid'
-                                      ? 'text-[#C94F03]'
+                                      ? 'text-[var(--maze-accent)]'
                                       : 'text-[var(--maze-text-muted)]'
                               }`}
                             >
@@ -4640,7 +4640,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           >
                             {live ? (
                               <>
-                                <PauseCircle className="w-3.5 h-3.5 text-[#C94F03]" />
+                                <PauseCircle className="w-3.5 h-3.5 text-[var(--maze-accent)]" />
                                 Suspend
                               </>
                             ) : (
@@ -4804,7 +4804,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               <button
                 type="submit"
                 disabled={adForm.saving}
-                className="px-4 py-2 rounded-[6px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#B84300] disabled:opacity-60 min-h-[40px] whitespace-nowrap"
+                className="px-4 py-2 rounded-[6px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[#000000] disabled:opacity-60 min-h-[40px] whitespace-nowrap"
               >
                 {adForm.saving ? 'Saving...' : adForm.id ? 'Save Ad' : 'Publish Ad'}
               </button>
@@ -4822,7 +4822,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           >
             <div className="p-5 border-b border-[var(--maze-border)] flex items-center justify-between shrink-0">
               <h3 className="text-base font-semibold text-[var(--maze-text)] flex items-center gap-2">
-                <Flag className="w-4 h-4 text-[#C94F03]" />
+                <Flag className="w-4 h-4 text-[var(--maze-accent)]" />
                 Report Price Listing
               </h3>
               <button
@@ -4887,7 +4887,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               <button
                 type="submit"
                 disabled={reportModal.saving}
-                className="px-4 py-2 rounded-[6px] bg-[#C94F03] text-white text-xs font-semibold hover:bg-[#C2410C] disabled:opacity-60 min-h-[40px]"
+                className="px-4 py-2 rounded-[6px] bg-[var(--maze-accent)] text-white text-xs font-semibold hover:bg-[var(--maze-price)] disabled:opacity-60 min-h-[40px]"
               >
                 {reportModal.saving ? 'Reporting...' : 'Submit Report'}
               </button>
@@ -5105,7 +5105,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               <button
                 type="submit"
                 disabled={verifyModal.saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[#C94F03] hover:bg-[#B84300] text-white text-xs font-semibold disabled:opacity-60 min-h-[40px]"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[var(--maze-accent)] hover:bg-[#000000] text-white text-xs font-semibold disabled:opacity-60 min-h-[40px]"
               >
                 <ShieldCheck className="w-4 h-4" />
                 {verifyModal.saving ? 'Saving...' : 'Verify & Update Directory'}
@@ -5217,9 +5217,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       rawBadge.tier === 'out'
                         ? 'bg-[#475569] text-white'
                         : rawBadge.tier === 'critical'
-                          ? 'bg-[#EA580C] text-white'
+                          ? 'bg-[var(--maze-price)] text-white'
                           : rawBadge.tier === 'moderate'
-                            ? 'bg-[#D97706] text-white'
+                            ? 'bg-[#141414] text-white'
                             : 'bg-[#15803D] text-white'
                     }`}
                   >
@@ -5277,7 +5277,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           </div>
                         )
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#FFF7ED] border border-[#FED7AA] text-xs font-semibold text-[#C2410C]">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#F0F0F2] border border-[#A3A3A3] text-xs font-semibold text-[var(--maze-price)]">
                           <Lock className="w-3.5 h-3.5" />
                           {priceVis.reason || 'In-store price'}
                         </span>
@@ -5365,8 +5365,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         }
                         className={`flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-[8px] text-xs font-bold transition-colors min-h-[42px] ${
                           justAddedKey === `ven:${qv.id}`
-                            ? 'bg-[#C94F03] text-white'
-                            : 'bg-[#C94F03] hover:bg-[#C2410C] text-white'
+                            ? 'bg-[var(--maze-accent)] text-white'
+                            : 'bg-[var(--maze-accent)] hover:bg-[var(--maze-price)] text-white'
                         }`}
                       >
                         {justAddedKey === `ven:${qv.id}` ? (
@@ -5398,7 +5398,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           );
                           setQuickViewListing(null);
                         }}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-[8px] bg-[#C94F03] hover:bg-[#B84300] text-white text-xs font-bold transition-colors min-h-[42px]"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-[8px] bg-[var(--maze-accent)] hover:bg-[#000000] text-white text-xs font-bold transition-colors min-h-[42px]"
                       >
                         <MessageCircle className="w-4 h-4" />
                         Message Vendor
