@@ -899,3 +899,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added `--maze-price` and promoted-banner semantic tokens; contrast calculation: light price red on white 5.03:1, dark price red on black 7.60:1, promoted dark text on yellow 14.79:1.
 - Added the documented `.maze-specular` masked 1px edge utility, applied to active Mall filter states and the active bottom-navigation state; reduced-motion and forced-colors use a plain border.
 - Rebased the integration by creating a fresh branch from current `main` and carrying forward MALL-7 changes, avoiding the older branch's five-commit divergence. The original `ui/mall7-orange-specular` branch remains untouched.
+
+- MALL-7 CI remediation: corrected the Events Explore JSX conditional, replaced remaining orange Mall/Market Prices/Event accents with neutral controls, removed decorative gradients from the touched Events surface, and limited the token audit's gradient exception to the documented masked `.maze-specular` border.
+- Updated affected regression assertions to verify the new user-specified filter layout, four Explore destinations, two-category Market Prices navigation, semantic offer-red token, and neutral specular primary actions. No functionality was intentionally removed.
