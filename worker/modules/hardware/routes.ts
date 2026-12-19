@@ -52,6 +52,7 @@ import {
   cleanText,
   effectiveActorUid,
   issueSkuStockForOperation,
+  issueSkuStockForOperationsBatch,
   nextId,
   readJsonBody,
   requireIdempotencyKey,
@@ -2475,35 +2476,53 @@ export const hardwareModule: WorkerModule = {
 
       let totalMaterialCostMinor = 0;
       const issueStock = body.issue_stock !== false;
+      const invoiceLines = linesRes.results || [];
+      const stockSkuIds = issueStock
+        ? [...new Set(invoiceLines
+          .map((line) => line.sku_id)
+          .filter((skuId): skuId is string => Boolean(skuId)))]
+        : [];
+      const stockBySku = issueStock
+        ? await loadHardwareStockRows(env.DB, businessId, quote.branch_id, quote.warehouse_id, stockSkuIds)
+        : new Map<string, { qty: number; reserved_qty: number }>();
+      const issueCandidates = invoiceLines.filter((line) => {
+        if (!issueStock || !line.sku_id) return false;
+        const stockRow = stockBySku.get(line.sku_id);
+        return Boolean(stockRow && Number(stockRow.qty || 0) >= line.qty_milli / 1000);
+      });
+      const issueResultsById = new Map<string, {
+        total_cost_minor: number | null;
+        unit_cost_minor: number | null;
+        error?: unknown;
+      }>();
+      if (issueCandidates.length > 0) {
+        try {
+          const batchIssues = await issueSkuStockForOperationsBatch(env.DB, {
+            businessId,
+            branchId: quote.branch_id,
+            warehouseId: quote.warehouse_id,
+            issueDate: invoiceDate,
+            actorUid: actor,
+            nowIso,
+            issues: issueCandidates.map((line) => ({
+              skuId: line.sku_id!,
+              qty: line.qty_milli / 1000,
+              issueId: `${invoiceId}_${line.id}`,
+            })),
+          });
+          stmts.push(...batchIssues.persist_statements);
+          for (const result of batchIssues.results) issueResultsById.set(result.issueId, result);
+        } catch {
+          // Fall back to the quote line unit cost if the valuation batch cannot be loaded.
+        }
+      }
 
-      for (const l of linesRes.results || []) {
+      for (const l of invoiceLines) {
         let lineCostMinor = Math.round((l.qty_milli * l.unit_cost_minor) / 1000);
         if (issueStock && l.sku_id) {
-          const stockRow = await env.DB
-            .prepare(
-              'SELECT qty FROM vendor_stock_levels WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? LIMIT 1'
-            )
-            .bind(businessId, l.sku_id, quote.branch_id, quote.warehouse_id)
-            .first<{ qty: number }>()
-            .catch(() => null);
-          if (stockRow && Number(stockRow.qty || 0) >= l.qty_milli / 1000) {
-            try {
-              const issued = await issueSkuStockForOperation(env.DB, {
-                businessId,
-                branchId: quote.branch_id,
-                warehouseId: quote.warehouse_id,
-                skuId: l.sku_id,
-                qty: l.qty_milli / 1000,
-                issueDate: invoiceDate,
-                issueId: `${invoiceId}_${l.id}`,
-                actorUid: actor,
-                nowIso,
-              });
-              stmts.push(...issued.persist_statements);
-              if (issued.total_cost_minor > 0) lineCostMinor = issued.total_cost_minor;
-            } catch {
-              // Fall back to line unit_cost_minor if valuation layer is absent
-            }
+          const issued = issueResultsById.get(`${invoiceId}_${l.id}`);
+          if (issued && !issued.error && Number(issued.total_cost_minor || 0) > 0) {
+            lineCostMinor = Number(issued.total_cost_minor);
           }
         }
         totalMaterialCostMinor += lineCostMinor;

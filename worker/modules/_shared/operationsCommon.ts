@@ -619,6 +619,272 @@ export async function loadSkuValuationState(
   };
 }
 
+
+async function loadSkuValuationStates(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    skuIds: string[];
+    asOfDate: string;
+  }
+): Promise<Map<string, LoadedSkuValuation>> {
+  const skuIds = [...new Set(opts.skuIds.filter(Boolean))];
+  const chunks: string[][] = [];
+  for (let i = 0; i < skuIds.length; i += 90) chunks.push(skuIds.slice(i, i + 90));
+  if (chunks.length === 0) return new Map();
+
+  const queryChunks = async <T>(
+    buildSql: (placeholders: string) => string,
+    prefixValues: unknown[],
+    failOpen = false
+  ): Promise<T[]> => {
+    const results = await Promise.all(chunks.map(async (chunk) => {
+      const placeholders = chunk.map(() => '?').join(', ');
+      const query = db.prepare(buildSql(placeholders)).bind(...prefixValues, ...chunk);
+      if (failOpen) {
+        return query.all<T>().catch(() => ({ results: [] as T[] }));
+      }
+      return query.all<T>();
+    }));
+    return results.flatMap((result) => result.results || []);
+  };
+
+  const [skuRows, stockRows, policyRes, standardRows, layerRows, maxSeqRows] = await Promise.all([
+    queryChunks<{ id: string; category: string; cost_price_minor: number }>(
+      (p) => `SELECT id, category, cost_price_minor FROM vendor_skus
+              WHERE business_id = ? AND id IN (${p})`,
+      [opts.businessId],
+      true
+    ),
+    queryChunks<{ sku_id: string; qty: number }>(
+      (p) => `SELECT sku_id, qty FROM vendor_stock_levels
+              WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+                AND deleted_at IS NULL AND sku_id IN (${p})`,
+      [opts.businessId, opts.branchId, opts.warehouseId],
+      true
+    ),
+    db.prepare(
+      `SELECT id, business_id, category, method, effective_from, effective_to,
+              verification_status, reason, created_by, created_at, updated_at
+       FROM inventory_valuation_policies
+       WHERE business_id = ?
+       ORDER BY effective_from DESC
+       LIMIT 50`
+    ).bind(opts.businessId).all<InventoryValuationPolicyRecord>(),
+    queryChunks<StandardCostRuleRecord>(
+      (p) => `SELECT * FROM (
+                SELECT rule.*,
+                       ROW_NUMBER() OVER (PARTITION BY rule.sku_id ORDER BY rule.effective_from DESC) AS row_num
+                FROM inventory_standard_costs rule
+                WHERE rule.business_id = ? AND rule.sku_id IN (${p})
+              ) ranked
+              WHERE row_num <= 20`,
+      [opts.businessId]
+    ),
+    queryChunks<InventoryCostLayer>(
+      (p) => `SELECT * FROM (
+                SELECT layer.*,
+                       ROW_NUMBER() OVER (
+                         PARTITION BY layer.sku_id
+                         ORDER BY layer.receipt_date ASC, layer.seq ASC
+                       ) AS row_num
+                FROM inventory_cost_layers layer
+                WHERE layer.business_id = ? AND layer.branch_id = ?
+                  AND layer.warehouse_id = ? AND layer.status != 'EXHAUSTED'
+                  AND layer.sku_id IN (${p})
+              ) ranked
+              WHERE row_num <= 250
+              ORDER BY sku_id, receipt_date ASC, seq ASC`,
+      [opts.businessId, opts.branchId, opts.warehouseId]
+    ),
+    queryChunks<{ sku_id: string; max_seq: number }>(
+      (p) => `SELECT sku_id, COALESCE(MAX(seq), 0) AS max_seq
+              FROM inventory_cost_layers
+              WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+                AND sku_id IN (${p})
+              GROUP BY sku_id`,
+      [opts.businessId, opts.branchId, opts.warehouseId],
+      true
+    ),
+  ]);
+
+  const skuById = new Map(skuRows.map((row) => [row.id, row]));
+  const stockById = new Map(stockRows.map((row) => [row.sku_id, row]));
+  const standardBySku = new Map<string, StandardCostRuleRecord[]>();
+  for (const row of standardRows) {
+    const list = standardBySku.get(row.sku_id) || [];
+    list.push(row);
+    standardBySku.set(row.sku_id, list);
+  }
+  const layersBySku = new Map<string, InventoryCostLayer[]>();
+  for (const row of layerRows) {
+    const list = layersBySku.get(row.sku_id) || [];
+    list.push({
+      ...row,
+      seq: Number(row.seq || 1),
+      unit_cost_minor: Number(row.unit_cost_minor || 0),
+      landed_addon_minor: Number(row.landed_addon_minor || 0),
+      original_qty: Number(row.original_qty || 0),
+      remaining_qty: Number(row.remaining_qty || 0),
+      remaining_value_minor: Number(row.remaining_value_minor || 0),
+    });
+    layersBySku.set(row.sku_id, list);
+  }
+  const maxSeqBySku = new Map(maxSeqRows.map((row) => [row.sku_id, Number(row.max_seq || 0)]));
+  const policies = policyRes.results || [];
+  const loaded = new Map<string, LoadedSkuValuation>();
+
+  for (const skuId of skuIds) {
+    const skuRow = skuById.get(skuId);
+    const stockRow = stockById.get(skuId);
+    const category = cleanText(skuRow?.category, 64) || 'General';
+    const policy = resolveEffectiveValuationPolicy(policies, {
+      business_id: opts.businessId,
+      category,
+      as_of_date: opts.asOfDate,
+    });
+    const standardRule = resolveEffectiveStandardCost(standardBySku.get(skuId) || [], {
+      business_id: opts.businessId,
+      sku_id: skuId,
+      as_of_date: opts.asOfDate,
+    });
+    const state = createEmptySkuValuationState({
+      business_id: opts.businessId,
+      branch_id: opts.branchId,
+      warehouse_id: opts.warehouseId,
+      sku_id: skuId,
+      category,
+      method: policy.method,
+      standard_cost_minor: standardRule ? Number(standardRule.standard_cost_minor) : null,
+    });
+    const activeLayers = layersBySku.get(skuId) || [];
+    state.next_seq = (maxSeqBySku.get(skuId) || 0) + 1;
+    const fallbackUnitMinor = Math.max(0, Math.trunc(Number(skuRow?.cost_price_minor || 0)));
+
+    if (activeLayers.length > 0) {
+      state.layers = activeLayers.map((layer) => ({ ...layer }));
+      state.qty_on_hand = activeLayers.reduce((sum, layer) => sum + layer.remaining_qty, 0);
+      state.total_value_minor = activeLayers.reduce((sum, layer) => sum + layer.remaining_value_minor, 0);
+      state.avg_unit_cost_minor =
+        state.method === 'STANDARD_COST' && state.standard_cost_minor !== null
+          ? state.standard_cost_minor
+          : state.qty_on_hand > 0
+            ? Math.round(state.total_value_minor / state.qty_on_hand)
+            : fallbackUnitMinor;
+    } else if (stockRow && Number(stockRow.qty || 0) > 0) {
+      const qty = Number(stockRow.qty);
+      const unitCost =
+        state.method === 'STANDARD_COST' && state.standard_cost_minor !== null
+          ? state.standard_cost_minor
+          : fallbackUnitMinor;
+      state.qty_on_hand = qty;
+      state.avg_unit_cost_minor = unitCost;
+      state.total_value_minor = Math.round(qty * unitCost);
+    }
+
+    loaded.set(skuId, {
+      state,
+      prevLayers: activeLayers,
+      skuCostMinor: fallbackUnitMinor,
+    });
+  }
+  return loaded;
+}
+
+export interface SkuStockIssueBatchInput {
+  skuId: string;
+  qty: number;
+  issueId: string;
+  lotOrSerial?: string | null;
+}
+
+export async function issueSkuStockForOperationsBatch(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    issueDate: string;
+    actorUid: string;
+    nowIso: string;
+    issues: SkuStockIssueBatchInput[];
+  }
+): Promise<{
+  results: Array<{
+    issueId: string;
+    total_cost_minor: number | null;
+    unit_cost_minor: number | null;
+    error?: unknown;
+  }>;
+  persist_statements: D1Statement[];
+}> {
+  if (opts.issues.length === 0) return { results: [], persist_statements: [] };
+  const loadedBySku = await loadSkuValuationStates(db, {
+    businessId: opts.businessId,
+    branchId: opts.branchId,
+    warehouseId: opts.warehouseId,
+    skuIds: opts.issues.map((issue) => issue.skuId),
+    asOfDate: opts.issueDate,
+  });
+  const results: Array<{
+    issueId: string;
+    total_cost_minor: number | null;
+    unit_cost_minor: number | null;
+    error?: unknown;
+  }> = opts.issues.map((issue) => ({
+    issueId: issue.issueId,
+    total_cost_minor: null,
+    unit_cost_minor: null,
+  }));
+  const issuesBySku = new Map<string, Array<{ issue: SkuStockIssueBatchInput; index: number }>>();
+  opts.issues.forEach((issue, index) => {
+    const group = issuesBySku.get(issue.skuId) || [];
+    group.push({ issue, index });
+    issuesBySku.set(issue.skuId, group);
+  });
+
+  const persistStatements: D1Statement[] = [];
+  for (const [skuId, groupedIssues] of issuesBySku) {
+    const loaded = loadedBySku.get(skuId);
+    if (!loaded) {
+      for (const entry of groupedIssues) results[entry.index].error = new Error('SKU valuation state unavailable.');
+      continue;
+    }
+    let state = loaded.state;
+    let changed = false;
+    for (const { issue, index } of groupedIssues) {
+      try {
+        const applied = applyIssueToValuationState(
+          state,
+          {
+            issue_id: issue.issueId,
+            issue_date: opts.issueDate,
+            qty: issue.qty,
+            lot_or_serial: issue.lotOrSerial || null,
+            created_by: opts.actorUid,
+          },
+          { now_iso: opts.nowIso }
+        );
+        state = applied.next_state;
+        changed = true;
+        results[index].total_cost_minor = applied.cogs_minor;
+        results[index].unit_cost_minor = applied.unit_cost_minor;
+      } catch (error) {
+        results[index].error = error;
+      }
+    }
+    if (changed) {
+      persistStatements.push(
+        ...buildValuationStatePersistStatements(db, loaded.prevLayers, state, opts.nowIso)
+      );
+    }
+  }
+
+  return { results, persist_statements: persistStatements };
+}
+
 export function buildValuationStatePersistStatements(
   db: Env['DB'],
   prevLayers: readonly InventoryCostLayer[],
