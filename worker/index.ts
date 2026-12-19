@@ -291,7 +291,6 @@ import {
   assertAccountingPeriodOpen,
   createAccountingPeriodGuard,
   findExistingJournalId,
-  findExistingJournalIds,
   prepareBalancedJournalRecordStatements,
 } from './modules/accounting/posting.ts';
 import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
@@ -2685,7 +2684,8 @@ async function assertAccountingPeriodOpenEdge(
 async function postBalancedJournalEdge(
   db: D1Database,
   entry: (JournalEntryRecord & { idempotency_key?: string; entry_kind?: JournalEntryKind }) | null,
-  coa: CoaAccount[]
+  coa: CoaAccount[],
+  periodGuard?: { assertOpen(periodYm: string): Promise<void> }
 ): Promise<void> {
   if (!entry || !entry.lines || entry.lines.length < 2) return;
   await ensureExtendedTables(db);
@@ -2693,9 +2693,20 @@ async function postBalancedJournalEdge(
   if (existingId) return;
 
   const periodYm = entry.period_ym || periodYmFromDate(entry.entry_date);
-  await assertAccountingPeriodOpenEdge(db, entry.business_id, periodYm, {
-    entryKind: entry.entry_kind,
-  });
+  if (periodGuard) {
+    try {
+      await periodGuard.assertOpen(periodYm);
+    } catch (err) {
+      if (err instanceof GuardError || err instanceof JournalPostingError) {
+        throw new EdgeApiError(err.status, err.message, err.code);
+      }
+      throw err;
+    }
+  } else {
+    await assertAccountingPeriodOpenEdge(db, entry.business_id, periodYm, {
+      entryKind: entry.entry_kind,
+    });
+  }
 
   let stmts: D1PreparedStatement[];
   try {
@@ -16455,37 +16466,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
         }
 
-        // Resolve journal idempotency once for the bounded asset set. Posting remains
-        // sequential per asset so a failure cannot partially post later assets.
-        const existingJournalIds = await findExistingJournalIds(
-          env.DB as unknown as Env['DB'],
-          depreciationCandidates.map(({ entry }) => entry)
-        );
+        // Keep a fresh journal idempotency read immediately before each post: a
+        // stale batch snapshot could miss a concurrent posting and double-increment
+        // account_balances. The accounting-period snapshot is safe to reuse.
         let postedCount = 0;
         let totalDepKes = 0;
         for (const candidate of depreciationCandidates) {
-          if (!existingJournalIds.has(candidate.entry.id)) {
-            try {
-              await periodGuard.assertOpen(periodYm);
-              const prepared = prepareBalancedJournalRecordStatements(
-                env.DB as unknown as Env['DB'],
-                candidate.entry,
-                coa
-              );
-              if (typeof env.DB.batch === 'function') {
-                await env.DB.batch(prepared.statements as unknown as D1PreparedStatement[]);
-              } else {
-                for (const statement of prepared.statements) {
-                  await statement.run();
-                }
-              }
-            } catch (err) {
-              if (err instanceof GuardError || err instanceof JournalPostingError) {
-                throw new EdgeApiError(err.status, err.message, err.code);
-              }
-              throw err;
-            }
-          }
+          await postBalancedJournalEdge(env.DB, candidate.entry, coa, periodGuard);
 
           await env.DB
             .prepare('UPDATE fixed_assets SET accumulated_dep_kes = ?, last_depreciated_ym = ?, status = ?, updated_at = ? WHERE id = ? AND business_id = ?')
