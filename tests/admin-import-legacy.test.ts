@@ -53,6 +53,8 @@ test('admin legacy import batches local existence reads while preserving first-w
     { uid: 'legacy_u2', username: 'legacy_two', salt: 's3', hash: 'h3' },
     { uid: 'legacy_u3', username: 'legacy_three', salt: 's4', hash: 'h4' },
     { uid: 'legacy_u1', username: 'legacy_one_duplicate', salt: 's5', hash: 'h5' },
+    { uid: 'legacy_existing_name', username: 'ALREADY_IMPORTED', salt: 's6', hash: 'h6' },
+    { uid: 'legacy_u1_case', username: 'LEGACY_ONE', salt: 's7', hash: 'h7' },
   ];
   const marketEntries = [
     { id: 'price_new_1', product: 'Maize Flour 1', qty: 1, unit: 'kg', store: 'Shop 1', price: 100, display_name: 'Maize Flour 1', date: '2026-12-19' },
@@ -103,7 +105,7 @@ test('admin legacy import batches local existence reads while preserving first-w
     };
     assert.equal(response.status, 200);
     assert.equal(payload.imported_users, 3);
-    assert.equal(payload.imported_ledgers, 3);
+    assert.equal(payload.imported_ledgers, 5);
     assert.equal(payload.imported_market_prices, 3);
 
     const userRows = sqlite.prepare('SELECT uid, username FROM users WHERE uid LIKE \'legacy_%\' ORDER BY uid').all() as Array<{ uid: string; username: string }>;
@@ -112,7 +114,7 @@ test('admin legacy import batches local existence reads while preserving first-w
       { uid: 'legacy_u2', username: 'legacy_two' },
       { uid: 'legacy_u3', username: 'legacy_three' },
     ]);
-    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM household_ledgers WHERE uid LIKE \'legacy_%\'').get()?.count, 3);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM household_ledgers WHERE uid LIKE \'legacy_%\'').get()?.count, 5);
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM market_prices WHERE id LIKE \'price_new_%\'').get()?.count, 3);
     assert.equal(requestedKeys.filter((key) => key.startsWith('hh:data:')).length, users.length);
 
