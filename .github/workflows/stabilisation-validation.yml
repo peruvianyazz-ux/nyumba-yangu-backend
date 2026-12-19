@@ -53,6 +53,11 @@ jobs:
       - name: Database migration check
         run: npm run check:migrations
 
+      - name: Apply and verify migrations on isolated local Cloudflare D1
+        run: |
+          npx --no-install wrangler d1 migrations apply maze-db --local --persist-to /tmp/maze-d1-parity
+          npx --no-install wrangler d1 migrations list maze-db --local --persist-to /tmp/maze-d1-parity
+
       - name: Firestore security rules lint
         run: npx eslint firestore.rules
 
