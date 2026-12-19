@@ -222,7 +222,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               amountMinor={amountMinor}
               oldAmountMinor={hasValidOldPrice ? oldAmountMinor : undefined}
               unit={unit}
-              className="min-w-0 flex-nowrap whitespace-nowrap text-[12px] sm:text-[13px] [&>span]:truncate"
+              className="min-w-0 !flex-nowrap whitespace-nowrap text-[12px] sm:text-[13px] [&>span]:min-w-0 [&>span]:truncate"
             />
           </div>
           <button
