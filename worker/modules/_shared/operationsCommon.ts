@@ -33,7 +33,6 @@ import {
   type BusinessContext,
 } from './guards.ts';
 import { buildPostingD1Statements, ensureBusinessCoa } from '../accounting/posting.ts';
-import { loadSkuValuationStates } from './skuValuationBatch.ts';
 import type { WorkerModule } from '../registry.ts';
 
 export type D1Statement = ReturnType<Env['DB']['prepare']>;
