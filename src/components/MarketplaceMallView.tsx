@@ -1432,7 +1432,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleMessageSpecificStore(storeDetail)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--maze-accent)] border border-[#A3A3A3] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-xs font-semibold hover:bg-[#000000]"
+                    className="maze-specular inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--maze-accent)] border border-[#A3A3A3] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45)] text-white dark:text-[#141414] text-xs font-semibold hover:bg-[#000000] dark:hover:bg-white"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
                     Message Shop
@@ -2529,7 +2529,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   type="submit"
                   form="mall-checkout-form"
                   disabled={checkoutBusy}
-                  className="w-full py-3 rounded-full bg-[var(--maze-accent)] border border-[#A3A3A3] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] text-white text-sm font-semibold hover:bg-[#000000] disabled:opacity-50"
+                  className="maze-specular w-full py-3 rounded-full bg-[var(--maze-accent)] border border-[#A3A3A3] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45)] text-white dark:text-[#141414] text-sm font-semibold hover:bg-[#000000] dark:hover:bg-white disabled:opacity-50"
                 >
                   {checkoutBusy ? 'Placing Order...' : 'Confirm Order'}
                 </button>
