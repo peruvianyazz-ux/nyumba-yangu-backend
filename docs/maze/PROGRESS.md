@@ -874,3 +874,13 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Replaced repeated neutral storefront, Market Prices, messaging and ERP palette literals with the existing semantic surface, text and border tokens in the affected views. Brand/status accent colours and business-specific green actions remain unchanged.
 - Files: `src/styles/tokens.css`, `tests/dark-contrast.test.ts`, `src/components/MarketplaceMallView.tsx`, `src/components/MarketPricesView.tsx`, `src/components/SupportChatModal.tsx`, `src/components/BusinessErpPanel.tsx`, `docs/maze/PROGRESS.md`.
 - Validation: source-level contrast matrix independently calculated; GitHub Actions / lint / full test suite / build not yet verified in this session.
+
+
+## DBE-2026-12-19 — partner, workflow and document-intelligence N+1 reductions
+- **PR #173 (merged):** remove the duplicate partner conversion lookup during cancellation/return report imports and reuse the request-authorized partner record. Keep tenant/branch predicates, fresh reversal-state reads, sequential journal posting and replay semantics.
+- **PR #178 (merged):** share partner rules, commission schedules, tax rules and recent-click context across a bounded partner report import. Keep per-row conversion existence checks for idempotency and per-row journal ordering.
+- **PR #181 (merged):** replace per-step workflow ownership SELECTs with one bounded statement for up to 10 step IDs. Preserve cross-business collision detection and duplicate step-number validation.
+- **PR #183 (merged):** replace per-extraction document lookups in the 50-row document-intelligence list with one tenant-scoped document join and request-scoped signed URL generation.
+- Added query-count regression coverage for the partner import, workflow definition and document-intelligence list paths. Removed the two resolved dynamic-query findings from the tenant SQL baseline and reduced its permitted count from 146 to 144; security lint remains active.
+- Exact-head full CI passed for all four PRs. The post-merge main CI after PR #181 passed. The latest Cloudflare deployment workflow passed validation/readiness/deploy jobs but reported a Dashboard Git Integration handoff; direct Wrangler deployment and D1 migration steps were skipped, so live Worker rollout is not independently verified.
+- No D1 schema migrations were added. Query-count reductions are source-level/test-verified; no production latency improvement is claimed without D1/Worker telemetry.
