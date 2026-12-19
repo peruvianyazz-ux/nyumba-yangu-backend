@@ -115,6 +115,9 @@ describe('ProductCard', () => {
       />
     );
     assert.ok(html.includes('aspect-[4/3]'));
+    assert.ok(html.includes('absolute right-2 top-2'));
+    assert.ok(html.includes('absolute left-2 top-2'));
+    assert.ok(html.includes('data-product-meta-row="store-stock-rating"'));
     assert.ok(html.includes('max-h-[112px]'));
     assert.ok(html.includes('truncate whitespace-nowrap'));
     assert.ok(html.includes('In Stock'));
@@ -169,6 +172,7 @@ describe('PromotedListingRow', () => {
     assert.ok(html.includes('KSh 90'));
     assert.ok(html.includes('KSh 120'));
     assert.ok(html.includes('line-through'));
+    assert.ok(html.includes('data-promoted-meta-row="store-rating"'));
     assert.ok(html.includes('-25%'));
     assert.ok(html.includes('View Nordic Oak Dining Table details'));
     assert.ok(html.includes('Add Nordic Oak Dining Table to bag'));
