@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTestD1Database } from './helpers/testDb.ts';
-import { applyTursoMigrations } from './helpers/tursoMigrations.ts';
 
 const enabled = process.env.MAZE_TURSO_SCALE === '1';
 const BUSINESS_COUNT = 100;
@@ -33,8 +32,11 @@ test('WP03 synthetic retail scale: tenant-bounded SKU and POS line reads stay wi
   });
 
   try {
-    const applied = await applyTursoMigrations(handle.db);
-    assert.ok(applied.length > 80, `expected full migration set, got ${applied.length}`);
+    // The preceding parity step applies the full migration set to this same ephemeral sqld service.
+    const schemaReady = await handle.db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'vendor_skus'"
+    ).first<{ name: string }>();
+    assert.deepEqual(schemaReady, { name: 'vendor_skus' });
 
     const skuStatements: Statement[] = [];
     const saleStatements: Statement[] = [];
