@@ -30,7 +30,7 @@ test('Mall feed uses a reusable composer and inserts paid rows at the responsive
   const feed = fs.readFileSync(new URL('../src/components/storefront/MallFeed.tsx', import.meta.url), 'utf8');
   const composer = fs.readFileSync(new URL('../src/components/storefront/mallFeed.ts', import.meta.url), 'utf8');
   assert.ok(mall.includes('<MallFeed'));
-  assert.ok(mall.includes('columns={Math.min(mallGridColumns, 6)}'));
+  assert.ok(feed.includes('columns = 2'));
   assert.ok(composer.includes('Math.max(1, Math.round(columns)) * 3'));
   assert.ok(composer.includes("type: 'promoted-row'"));
 });
