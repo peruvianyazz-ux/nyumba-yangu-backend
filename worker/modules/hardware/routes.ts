@@ -48,6 +48,7 @@ import {
 import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
   buildIdempotencyStatement,
+  buildReservedQtyIncrementStatements,
   buildJournalStatementsForBusiness,
   cleanText,
   effectiveActorUid,
@@ -1830,6 +1831,13 @@ export const hardwareModule: WorkerModule = {
       const quoteNo = genDocNo('QTE');
       const nowIso = new Date().toISOString();
       const stmts: D1Statement[] = [];
+      const reservationRows: Array<{
+        id: string;
+        skuId: string;
+        itemName: string;
+        qtyMilli: number;
+      }> = [];
+      const reservedQtyBySku = new Map<string, number>();
       let subtotalMinor = 0;
       let taxMinor = 0;
       let totalMinor = 0;
@@ -1861,6 +1869,7 @@ export const hardwareModule: WorkerModule = {
             `Insufficient unreserved stock for ${requested.itemName} (available ${available.toFixed(2)}, requested ${requested.qty.toFixed(2)}).`
           );
         }
+        reservedQtyBySku.set(skuId, requested.qty);
       }
 
       for (let i = 0; i < opts.lines.length; i += 1) {
@@ -1884,46 +1893,14 @@ export const hardwareModule: WorkerModule = {
 
         let reservedQtyMilli = 0;
         if (opts.reserveStock && l.sku_id) {
-          const stockRow = stockBySku.get(l.sku_id);
-          const requestedQty = l.qty_milli / 1000;
-          if (stockRow) {
-            stmts.push(
-              opts.db
-                .prepare(
-                  `UPDATE vendor_stock_levels
-                   SET reserved_qty = COALESCE(reserved_qty, 0) + ?, rev = rev + 1, updated_at = ?
-                   WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ?`
-                )
-                .bind(requestedQty, nowIso, opts.businessId, l.sku_id, opts.branchId, opts.warehouseId)
-            );
-          }
-
           reservedQtyMilli = l.qty_milli;
           reservedLines += 1;
-          stmts.push(
-            opts.db
-              .prepare(
-                `INSERT INTO hw_stock_reservations (
-                  id, business_id, branch_id, warehouse_id, quotation_id, project_id,
-                  sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?)`
-              )
-              .bind(
-                nextId('hwres'),
-                opts.businessId,
-                opts.branchId,
-                opts.warehouseId,
-                quoteId,
-                opts.projectId,
-                l.sku_id,
-                l.item_name,
-                l.qty_milli,
-                resExpiresAt,
-                opts.actor,
-                nowIso,
-                nowIso
-              )
-          );
+          reservationRows.push({
+            id: nextId('hwres'),
+            skuId: l.sku_id,
+            itemName: l.item_name,
+            qtyMilli: l.qty_milli,
+          });
         }
 
         stmts.push(
@@ -2001,6 +1978,53 @@ export const hardwareModule: WorkerModule = {
             nowIso
           )
       );
+
+      const reservationStmts: D1Statement[] = [];
+      for (let offset = 0; offset < reservationRows.length; offset += 7) {
+        const chunk = reservationRows.slice(offset, offset + 7);
+        const valuesSql = chunk
+          .map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?)")
+          .join(', ');
+        reservationStmts.push(
+          opts.db
+            .prepare(
+              `INSERT INTO hw_stock_reservations (
+                id, business_id, branch_id, warehouse_id, quotation_id, project_id,
+                sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
+              ) VALUES ${valuesSql}`
+            )
+            .bind(
+              ...chunk.flatMap((row) => [
+                row.id,
+                opts.businessId,
+                opts.branchId,
+                opts.warehouseId,
+                quoteId,
+                opts.projectId,
+                row.skuId,
+                row.itemName,
+                row.qtyMilli,
+                resExpiresAt,
+                opts.actor,
+                nowIso,
+                nowIso,
+              ])
+            )
+        );
+      }
+      reservationStmts.push(
+        ...buildReservedQtyIncrementStatements(opts.db, {
+          businessId: opts.businessId,
+          branchId: opts.branchId,
+          warehouseId: opts.warehouseId,
+          quantitiesBySku: reservedQtyBySku,
+          nowIso,
+          incrementRev: true,
+        })
+      );
+      if (reservationStmts.length > 0) {
+        stmts.splice(1, 0, ...reservationStmts);
+      }
 
       if (opts.boqId) {
         stmts.push(
@@ -2270,6 +2294,14 @@ export const hardwareModule: WorkerModule = {
       const nowIso = new Date().toISOString();
       const actor = effectiveActorUid(ctx);
       const stmts: D1Statement[] = [];
+      const reservationRows: Array<{
+        id: string;
+        lineId: string;
+        skuId: string;
+        itemName: string;
+        qtyMilli: number;
+      }> = [];
+      const reservedQtyBySku = new Map<string, number>();
       let reservedCount = 0;
 
       const quoteLines = linesRes.results || [];
@@ -2299,53 +2331,84 @@ export const hardwareModule: WorkerModule = {
             `Insufficient unreserved stock for ${requested.itemName} (available ${available.toFixed(2)}, requested ${requested.qty.toFixed(2)}).`
           );
         }
+        reservedQtyBySku.set(skuId, requested.qty);
       }
 
       for (const l of quoteLines) {
         if (!l.sku_id) continue;
-        const stockRow = stockBySku.get(l.sku_id);
-        const reqQty = l.qty_milli / 1000;
-        if (stockRow) {
-          stmts.push(
-            env.DB
-              .prepare(
-                `UPDATE vendor_stock_levels
-                 SET reserved_qty = COALESCE(reserved_qty, 0) + ?, rev = rev + 1, updated_at = ?
-                 WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ?`
-              )
-              .bind(reqQty, nowIso, businessId, l.sku_id, quote.branch_id, quote.warehouse_id)
-          );
-        }
-
         reservedCount += 1;
-        stmts.push(
+        reservationRows.push({
+          id: nextId('hwres'),
+          lineId: l.id,
+          skuId: l.sku_id,
+          itemName: l.item_name,
+          qtyMilli: l.qty_milli,
+        });
+      }
+
+      const reservationStmts: D1Statement[] = [];
+      for (let offset = 0; offset < reservationRows.length; offset += 7) {
+        const chunk = reservationRows.slice(offset, offset + 7);
+        const valuesSql = chunk
+          .map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?)")
+          .join(', ');
+        reservationStmts.push(
           env.DB
             .prepare(
               `INSERT INTO hw_stock_reservations (
                 id, business_id, branch_id, warehouse_id, quotation_id, project_id,
                 sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?)`
+              ) VALUES ${valuesSql}`
             )
             .bind(
-              nextId('hwres'),
-              businessId,
-              quote.branch_id,
-              quote.warehouse_id,
-              quote.id,
-              quote.project_id ?? null,
-              l.sku_id,
-              l.item_name,
-              l.qty_milli,
-              expiresAt,
-              actor,
-              nowIso,
-              nowIso
-            ),
-          env.DB
-            .prepare('UPDATE hw_quotation_lines SET reserved_qty_milli = ? WHERE business_id = ? AND quotation_id = ? AND id = ?')
-            .bind(l.qty_milli, businessId, quote.id, l.id)
+              ...chunk.flatMap((row) => [
+                row.id,
+                businessId,
+                quote.branch_id,
+                quote.warehouse_id,
+                quote.id,
+                quote.project_id ?? null,
+                row.skuId,
+                row.itemName,
+                row.qtyMilli,
+                expiresAt,
+                actor,
+                nowIso,
+                nowIso,
+              ])
+            )
         );
       }
+      reservationStmts.push(
+        ...buildReservedQtyIncrementStatements(env.DB, {
+          businessId,
+          branchId: quote.branch_id,
+          warehouseId: quote.warehouse_id,
+          quantitiesBySku: reservedQtyBySku,
+          nowIso,
+          incrementRev: true,
+        })
+      );
+      for (let offset = 0; offset < reservationRows.length; offset += 30) {
+        const chunk = reservationRows.slice(offset, offset + 30);
+        const caseSql = chunk.map(() => 'WHEN ? THEN ?').join(' ');
+        const idPlaceholders = chunk.map(() => '?').join(', ');
+        reservationStmts.push(
+          env.DB
+            .prepare(
+              `UPDATE hw_quotation_lines
+               SET reserved_qty_milli = CASE id ${caseSql} ELSE reserved_qty_milli END
+               WHERE business_id = ? AND quotation_id = ? AND id IN (${idPlaceholders})`
+            )
+            .bind(
+              ...chunk.flatMap((row) => [row.lineId, row.qtyMilli]),
+              businessId,
+              quote.id,
+              ...chunk.map((row) => row.lineId)
+            )
+        );
+      }
+      if (reservationStmts.length > 0) stmts.unshift(...reservationStmts);
 
       stmts.push(
         env.DB
