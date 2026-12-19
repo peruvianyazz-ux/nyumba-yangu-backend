@@ -15,12 +15,12 @@ export interface MallFeedProps {
   listings: VendorListing[];
   ads: SponsoredAd[];
   filter: MallFeedFilter;
-  seed: string;
+  seed?: string;
   columns: number;
   county?: string;
   town?: string;
   query?: string;
-  renderProductCard: (item: VendorListing, label?: string) => React.ReactNode;
+  renderProductCard: (item: VendorListing) => React.ReactNode;
   onOpenListing: (item: VendorListing) => void;
   onAddListing: (item: VendorListing) => void;
   onMessageAd: (
@@ -36,7 +36,7 @@ export const MallFeed: React.FC<MallFeedProps> = ({
   listings,
   ads,
   filter,
-  seed,
+  seed = 'maze-mall',
   columns,
   county,
   town,
@@ -128,14 +128,9 @@ export const MallFeed: React.FC<MallFeedProps> = ({
               );
             }
 
-            const label = block.item.is_sponsored
-              ? 'Promoted'
-              : block.variant === 'offer'
-                ? block.item.promo_label?.trim() || 'Offer'
-                : undefined;
             return (
               <div key={`listing-${block.item.id}`} className="min-w-0">
-                {renderProductCard(block.item, label)}
+                {renderProductCard(block.item)}
               </div>
             );
           })}
