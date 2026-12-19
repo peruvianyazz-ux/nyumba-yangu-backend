@@ -47,6 +47,82 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           npx --no-install wrangler d1 migrations list maze-db --remote --env="" | tee /tmp/production-d1-migrations.txt
+      - name: Inspect production schema metadata only (read-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          cat > /tmp/maze-schema-metadata.sql <<'SQL'
+          SELECT 'object' AS record_type, type AS object_type, name AS object_name,
+                 tbl_name AS table_name, COALESCE(sql, '') AS detail
+          FROM sqlite_master
+          WHERE tbl_name IN (
+            'business_profile_pages', 'role_assignments', 'org_departments',
+            'approval_grants', 'professional_licences', 'shop_staff',
+            'ad_campaigns', 'ad_campaign_versions', 'events', 'tenant_usage_daily',
+            'sessions', 'stock_reservations', 'hw_stock_reservations',
+            'vendor_stock_levels'
+          )
+          OR name IN ('v_active_stock_reservations',
+            'trg_stock_reservations_capacity_insert',
+            'trg_stock_reservations_capacity_update',
+            'trg_hw_stock_reservations_capacity_insert',
+            'trg_hw_stock_reservations_capacity_update')
+          UNION ALL
+          SELECT 'column', 'table', 'role_assignments', name, type FROM pragma_table_info('role_assignments')
+          UNION ALL
+          SELECT 'column', 'table', 'shop_staff', name, type FROM pragma_table_info('shop_staff')
+          UNION ALL
+          SELECT 'column', 'table', 'ad_campaigns', name, type FROM pragma_table_info('ad_campaigns')
+          UNION ALL
+          SELECT 'column', 'table', 'events', name, type FROM pragma_table_info('events')
+          UNION ALL
+          SELECT 'column', 'table', 'sessions', name, type FROM pragma_table_info('sessions')
+          UNION ALL
+          SELECT 'column', 'table', 'business_profile_pages', name, type FROM pragma_table_info('business_profile_pages')
+          UNION ALL
+          SELECT 'column', 'table', 'stock_reservations', name, type FROM pragma_table_info('stock_reservations')
+          UNION ALL
+          SELECT 'column', 'table', 'hw_stock_reservations', name, type FROM pragma_table_info('hw_stock_reservations')
+          ORDER BY record_type, table_name, object_name;
+          SQL
+          npx --no-install wrangler d1 execute maze-db --remote --env="" --file=/tmp/maze-schema-metadata.sql --json > /tmp/maze-schema-metadata.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const output = fs.readFileSync('/tmp/maze-schema-metadata.json', 'utf8');
+          const jsonStart = output.indexOf('[');
+          if (jsonStart < 0) {
+            console.error('Wrangler did not return a JSON schema result payload.');
+            console.error(output.slice(-2000));
+            process.exit(1);
+          }
+          let raw;
+          try {
+            raw = JSON.parse(output.slice(jsonStart).trim());
+          } catch (error) {
+            console.error('Could not parse Wrangler schema JSON payload:', error);
+            console.error(output.slice(jsonStart, jsonStart + 2000));
+            process.exit(1);
+          }
+          const rows = Array.isArray(raw)
+            ? raw.flatMap((entry) => Array.isArray(entry?.results) ? entry.results : [])
+            : [];
+          if (rows.length === 0) {
+            console.error('Schema query returned no metadata rows; refusing to report an empty schema as success.');
+            process.exit(1);
+          }
+          console.log('Production schema metadata (object definitions and column names/types only):');
+          for (const row of rows) {
+            console.log(JSON.stringify({
+              record_type: row.record_type,
+              object_type: row.object_type,
+              object_name: row.object_name,
+              table_name: row.table_name,
+              detail: row.detail,
+            }));
+          }
+          console.log('No application rows, credential values, or secret values were selected.');
+          NODE
       - name: Inspect legacy key record existence only (read-only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
