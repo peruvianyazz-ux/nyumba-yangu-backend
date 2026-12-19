@@ -293,10 +293,10 @@ test('04B-12 fleet offline ticket sync prefetches existing UUIDs in one tenant-s
   assert.ok(handler.includes('ticket_uuid IN ('));
   assert.ok(handler.includes('WHERE business_id = ? AND ticket_uuid IN'));
   assert.ok(handler.includes('existingTicketsByUuid.get(ticketUuid)'));
-  assert.equal(
+  assert.ok(handler.includes('existingTicketsByUuid = null'));
+  assert.ok(
     handler.includes("SELECT * FROM fleet_tickets WHERE business_id = ? AND ticket_uuid = ? LIMIT 1"),
-    false,
-    'the per-ticket existence SELECT must not return'
+    'bulk UUID lookup failures must retain the isolated per-ticket fallback'
   );
 });
 
