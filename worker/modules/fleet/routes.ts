@@ -63,6 +63,7 @@ import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
   buildIdempotencyStatement,
   buildJournalStatementsForBusiness,
+  buildJournalStatementsForBusinessBatchSettled,
   checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
@@ -75,6 +76,8 @@ import {
   rethrowDomainError,
   runBatches,
   todayIsoDate,
+  type BusinessJournalBuildInput,
+  type BusinessJournalBuildResult,
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -2661,7 +2664,13 @@ export const fleetModule: WorkerModule = {
       issuedOffline: number;
       idempotencyKey: string;
       existingSeatsByTripSeat?: Map<string, { id: string; ticket_uuid: string }>;
-    }): Promise<{ ticket: FleetTicketRecord; stmts: D1Statement[] }> {
+      deferJournalBuild?: boolean;
+    }): Promise<{
+      ticket: FleetTicketRecord;
+      stmts: D1Statement[];
+      pendingJournals: BusinessJournalBuildInput[];
+      journalSlots: Array<{ journalIndex: number; beforeStatementIndex: number }>;
+    }> {
       const seatNo = cleanText(opts.payload.seat_no, 16);
       const passengerName = cleanText(opts.payload.passenger_name, 80);
       if (!seatNo || !passengerName) {
