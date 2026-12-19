@@ -817,3 +817,12 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added end-to-end query-count assertions for both assembly and disassembly, requiring one set-wise SKU metadata read and no per-component SKU lookup.
 - Files: `worker/modules/homeKitchenFurniture/routes.ts`, `tests/home-kitchen-furniture.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — commerce stock return valuation batching
+- Replaced per-line valuation reads in sales returns and van returns with the shared bounded set-wise receipt loader.
+- Applies multiple same-SKU return lines sequentially before persisting the final valuation state once per distinct SKU.
+- Van return validation now updates its in-request returned/damaged quantities as each line is processed, preventing duplicate SKU lines from each validating against the same stale remaining quantity.
+- Preserved per-line return records, receipt identifiers, return costs, damage accounting, journal construction, and idempotency.
+- Added integration assertions for same-SKU sales returns, multi-SKU van returns, combined stock restoration, and one set-wise valuation lookup.
+- Files: `worker/modules/commerce/routes.ts`, `worker/modules/commerce/vanRoutes.ts`, `tests/commerce-engine.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted.
