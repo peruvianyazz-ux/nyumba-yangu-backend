@@ -200,6 +200,10 @@ describe('Mall storefront layout and contrast', () => {
     assert.ok(mallFeed.includes('min-[769px]:grid-cols-[repeat(auto-fill,minmax(min(100%,208px),1fr))]'));
     assert.ok(mallFeed.includes('min-[1600px]:mx-auto'));
     assert.ok(mallFeed.includes('min-[1600px]:max-w-[1360px]'));
+    const mallView = fs.readFileSync(new URL('../MarketplaceMallView.tsx', import.meta.url), 'utf8');
+    assert.ok(mallView.includes('new ResizeObserver(updateColumns)'));
+    assert.ok(mallView.includes('window.innerWidth <= 768'));
+    assert.ok(mallView.includes('Math.floor((width + 14) / 222)'));
   });
 
   it('keeps light and dark text, offer and stock token pairs above 4.5:1 contrast', () => {
