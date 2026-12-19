@@ -107,7 +107,7 @@ test('admin legacy import batches local existence reads while preserving first-w
     assert.equal(payload.imported_market_prices, 3);
 
     const userRows = sqlite.prepare('SELECT uid, username FROM users WHERE uid LIKE \'legacy_%\' ORDER BY uid').all() as Array<{ uid: string; username: string }>;
-    assert.deepEqual(userRows, [
+    assert.deepEqual(userRows.map((row) => ({ uid: row.uid, username: row.username })), [
       { uid: 'legacy_u1', username: 'legacy_one' },
       { uid: 'legacy_u2', username: 'legacy_two' },
       { uid: 'legacy_u3', username: 'legacy_three' },
