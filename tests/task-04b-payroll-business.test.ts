@@ -412,6 +412,7 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 2. POST /api/v2/business/push
   {
+    const pushQueryStart = db.getQueryLog().length;
     const okPush = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/push',
@@ -451,6 +452,18 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
       },
     });
     assert.equal(okPush.status, 200);
+
+    const pushSql = db.getQueryLog().slice(pushQueryStart);
+    assert.equal(
+      pushSql.filter((sql) => /SELECT period_ym, status FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN \(/i.test(sql)).length,
+      1,
+      'business sync push should prefetch distinct accounting periods with one set-wise read'
+    );
+    assert.equal(
+      pushSql.filter((sql) => /SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)).length,
+      0,
+      'business sync push must not perform a single-period lookup for each period'
+    );
 
     // Cross-tenant query/body denied
     const xTenant = await reqJson(env, {
@@ -543,6 +556,7 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
           branch_id: 'br_west',
           total_minor: 15000,
           payment_method: 'cash',
+          sale_date: new Date(Date.UTC(2024, index, 15)).toISOString().slice(0, 10),
           created_at: nowIso,
           lines: [{ sku_id: 'sku_a_1', qty: 1, unit_price_minor: 15000, line_total_minor: 15000 }],
         })),
@@ -559,6 +573,17 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
       offlineSyncSql.filter((sql) => /SELECT id FROM journal_entries\s+WHERE business_id = \? AND \(id = \? OR idempotency_key = \? OR \(source_type = \? AND source_id = \?\)\)/i.test(sql)).length,
       0,
       'offline sale sync must not issue one journal duplicate lookup per sale'
+    );
+
+    assert.equal(
+      offlineSyncSql.filter((sql) => /SELECT period_ym, status FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN \(/i.test(sql)).length,
+      1,
+      '25 distinct sale months should be checked with one bounded accounting-period read'
+    );
+    assert.equal(
+      offlineSyncSql.filter((sql) => /SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)).length,
+      0,
+      'offline sale sync must not issue one accounting-period lookup per distinct month'
     );
 
     // Cross-tenant denied
