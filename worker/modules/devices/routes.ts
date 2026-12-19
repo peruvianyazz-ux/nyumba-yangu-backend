@@ -12,7 +12,7 @@ import type { CoaAccount, JournalEntryRecord, SalePaymentMethod } from '../../..
 import type { Env } from '../../index.ts';
 import { loadBusinessCoaWithRoles } from '../accounting/coa.ts';
 import {
-  assertAccountingPeriodOpen,
+  createAccountingPeriodGuard,
   findExistingJournalIds,
   prepareBalancedJournalRecordStatements,
 } from '../accounting/posting.ts';
@@ -643,6 +643,13 @@ export const devicesSyncModule: WorkerModule = {
         });
       }
       const existingJournalIds = await findExistingJournalIds(env.DB, journalCandidates);
+      const periodGuard = await createAccountingPeriodGuard(
+        env.DB,
+        businessId,
+        parsedSales
+          .filter((sale) => candidateSaleUuids.has(sale.sale_uuid))
+          .map((sale) => periodYmFromDate(sale.sale_date))
+      );
 
       const results: Array<{
         sale_uuid: string;
@@ -702,14 +709,14 @@ export const devicesSyncModule: WorkerModule = {
           } else {
             const pYm = entryToPost.period_ym || periodYmFromDate(entryToPost.entry_date);
             if (!seenPeriods.has(pYm)) {
-              await assertAccountingPeriodOpen(env.DB, businessId, pYm);
+              await periodGuard.assertOpen(pYm);
               seenPeriods.add(pYm);
             }
           }
         } else {
           const pYm = periodYmFromDate(posting.saleHeader.sale_date);
           if (!seenPeriods.has(pYm)) {
-            await assertAccountingPeriodOpen(env.DB, businessId, pYm);
+            await periodGuard.assertOpen(pYm);
             seenPeriods.add(pYm);
           }
         }
