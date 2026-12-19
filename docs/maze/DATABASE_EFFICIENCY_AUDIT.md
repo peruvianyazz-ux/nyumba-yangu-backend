@@ -284,9 +284,10 @@ The next review should focus on any remaining true multi-record journal-build lo
 ### 4.14 Session-scope migration deployment gate — 2026-12-19
 
 - **PR #156** merged migration 0094, adding `sessions.scope` with a default of `full` and the allowed values `full` and `signin`. Main validation completed successfully.
-- The main deployment workflow selected the Cloudflare Dashboard Git Integration handoff. The `Apply target D1 migrations (fail-closed before Worker deploy)` step was skipped, along with the Wrangler Worker deploy step.
+- The main deployment workflow initially selected the Cloudflare Dashboard Git Integration handoff. Its direct D1 migration-apply and Wrangler Worker deploy steps were skipped.
+- **PR #209 gates only the GitHub Actions deployment workflow.** Cloudflare Workers Builds Git integration is a separate system and automatically deploys on pushes; a failed GitHub readiness job does not, by itself, prove that Cloudflare's independent build trigger is disabled. Production Git integration must be paused/disabled or separately configured to respect the migration gate until reconciliation is complete.
 - Therefore the repository proves that migration 0094 is present and passes local migration validation, but it does **not** prove that production D1 has applied it. Production schema state remains unverified until the remote D1 migration ledger and the `sessions` table column are checked through Cloudflare.
-- Do not treat sign-in-only session functionality as production-ready, and do not infer migration application from the successful GitHub deployment workflow status.
+- Do not treat sign-in-only session functionality as production-ready, and do not infer that a failed GitHub deployment workflow prevents an independent Cloudflare Git integration deployment.
 
 ### 4.15 Warehouse multi-period journal batches — 2026-12-19
 
