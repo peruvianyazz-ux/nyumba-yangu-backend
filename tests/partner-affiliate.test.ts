@@ -849,6 +849,32 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   assert.equal(hubPerf.net_commission_minor, 33000); // 9000 (ORD-EXT-EXPIRED) + 9000 + 15000 (ORD-EXT-101 reversed to 0)
   assert.equal(hubPerf.settled_commission_minor, 24000);
 
+  const cancellationReport = [
+    'external_order_id,order_total_minor,commission_minor,category,status,converted_at,notes',
+    `ORD-RPT-201,100000,0,General,RETURNED,${nowIso},Customer return`,
+    `ORD-RPT-202,200000,0,Electronics,CANCELLED,${nowIso},Order cancelled`,
+  ].join('\n');
+  const cancellationImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/conversions/import`, {
+    token: 'tok_a',
+    body: { format: 'CSV', payload: cancellationReport, idempotency_key: 'idem_imp_conv_cancel' },
+  });
+  assert.equal(cancellationImport.status, 201);
+  assert.equal(cancellationImport.json.reversed_count, 2);
+  const cancelledConversions = sqlite
+    .prepare(`SELECT external_order_id, status FROM partner_conversions WHERE partner_id = ? AND external_order_id IN (?, ?) ORDER BY external_order_id`)
+    .all(partnerA.id, 'ORD-RPT-201', 'ORD-RPT-202') as Array<{ external_order_id: string; status: string }>;
+  assert.deepEqual(cancelledConversions.map((row) => ({ ...row })), [
+    { external_order_id: 'ORD-RPT-201', status: 'REVERSED' },
+    { external_order_id: 'ORD-RPT-202', status: 'REVERSED' },
+  ]);
+  const repeatedCancellationImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/conversions/import`, {
+    token: 'tok_a',
+    body: { format: 'CSV', payload: cancellationReport, idempotency_key: 'idem_imp_conv_cancel_replay' },
+  });
+  assert.equal(repeatedCancellationImport.status, 201);
+  assert.equal(repeatedCancellationImport.json.reversed_count, 0);
+
+
   sqlite.close();
 });
 
