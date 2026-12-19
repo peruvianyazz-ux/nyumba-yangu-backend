@@ -478,6 +478,7 @@ test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Pro
   assert.equal(labRes.status, 201);
   assert.equal(labRes.data.labour_cost_minor, 550_000);
 
+  const completionQueryStart = db.getQueryLog().length;
   const compRes = await callApi(
     env,
     'tok_alpha',
@@ -486,6 +487,19 @@ test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Pro
     { produced_qty: 5, post_variance: true }
   );
   assert.equal(compRes.status, 200);
+  const completionQueries = db.getQueryLog().slice(completionQueryStart);
+  const completionPeriodReads = completionQueries.filter((sql) =>
+    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN/i.test(sql)
+  );
+  const completionDuplicateBatchReads = completionQueries.filter((sql) =>
+    /SELECT idempotency_key FROM journal_entries\s+WHERE business_id = \? AND idempotency_key IN/i.test(sql)
+  );
+  const completionDuplicateSingleReads = completionQueries.filter((sql) =>
+    /SELECT id FROM journal_entries\s+WHERE business_id = \? AND idempotency_key = \?/i.test(sql)
+  );
+  assert.equal(completionPeriodReads.length, 1, 'completion and variance journals should share one period read');
+  assert.equal(completionDuplicateBatchReads.length, 1, 'completion and variance keys should be checked together');
+  assert.equal(completionDuplicateSingleReads.length, 0, 'completion should not issue per-journal duplicate reads');
   assert.equal(compRes.data.status, 'COMPLETED');
   assert.equal(compRes.data.finished_goods_value_minor, 1_000_000); // 500k mat + 500k std lab
   assert.equal((compRes.data.variances as { total_variance_minor: number }).total_variance_minor, 50_000);

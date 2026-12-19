@@ -23,6 +23,7 @@ import {
   assertEngineEnabled,
   buildIdempotencyStatement,
   buildJournalStatementsForBusiness,
+  buildJournalStatementsForBusinessBatch,
   checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
@@ -1151,22 +1152,29 @@ export const manufacturingModule: WorkerModule = {
         rethrowDomainError(err);
       }
 
-      const compJRes = await buildJournalStatementsForBusiness(
+      const journalBuildInputs = [
+        {
+          journalInput: plan.completion_journal.journal_input,
+          idempotencyKey: `${scopedIdempotencyKey}:pcomp`,
+        },
+        ...(plan.variance_journal
+          ? [{
+              journalInput: plan.variance_journal.journal_input,
+              idempotencyKey: `${scopedIdempotencyKey}:pvar`,
+            }]
+          : []),
+      ];
+      const journalBuilds = await buildJournalStatementsForBusinessBatch(
         env.DB,
         businessId,
-        plan.completion_journal.journal_input,
-        `${scopedIdempotencyKey}:pcomp`
+        journalBuildInputs
       );
+      const compJRes = journalBuilds[0];
       stmts.push(...compJRes.statements);
 
       let varJournalId: string | null = null;
       if (plan.variance_journal) {
-        const varJRes = await buildJournalStatementsForBusiness(
-          env.DB,
-          businessId,
-          plan.variance_journal.journal_input,
-          `${scopedIdempotencyKey}:pvar`
-        );
+        const varJRes = journalBuilds[1];
         varJournalId = varJRes.journal_id;
         stmts.push(...varJRes.statements);
       }
