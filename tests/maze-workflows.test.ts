@@ -5823,7 +5823,7 @@ test('Maze Mall 4K storefront & crisp WebP compression constants are properly co
   assert.equal(mallSrc.includes('ProductStudioImage'), true);
 });
 
-test('Consumer Vendor Prices uses Crisp Supermarket header, 6-col/2-col grid, and Quick-View Modal', async () => {
+test('Consumer Vendor Prices uses neutral theme controls, responsive product grid, and Quick-View Modal', async () => {
   const viewSrc = fs.readFileSync(
     path.join(process.cwd(), 'src/components/MarketPricesView.tsx'),
     'utf8'
@@ -5833,8 +5833,9 @@ test('Consumer Vendor Prices uses Crisp Supermarket header, 6-col/2-col grid, an
     'utf8'
   );
 
-  // Warm Vermilion Supermarket Header + Sub-bar
-  assert.equal(viewSrc.includes('bg-[#C94F03]'), true);
+  // Neutral Maze controls; orange treatment is not permitted.
+  assert.equal(viewSrc.includes('accentTone="neutral"'), true);
+  assert.equal(viewSrc.includes('accentTone="orange"'), false);
   assert.equal(viewSrc.includes('Search products, stores, or towns...'), true);
   assert.equal(viewSrc.includes('Active Deals Only'), true);
   assert.equal(viewSrc.includes('Sort by:'), true);
