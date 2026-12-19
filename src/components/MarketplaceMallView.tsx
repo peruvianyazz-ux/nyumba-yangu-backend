@@ -14,6 +14,7 @@ import {
   Home,
   HeartPulse,
   MapPin,
+  Navigation,
   MessageCircle,
   Minus,
   Plus,
@@ -75,7 +76,7 @@ import {
   saveMarketplaceCart,
   type MarketplaceCartEntry,
 } from '../lib/localCache.ts';
-import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
+import { KENYA_COUNTIES, detectBrowserKenyanLocation, townsForCounty } from '../shared/kenyaLocations.ts';
 import { computePromoSavings } from '../shared/syncCore.ts';
 import type {
   AffiliateAttributionRecord,
@@ -1187,6 +1188,22 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const detected = await detectBrowserKenyanLocation();
+                        setSelectedCounty(detected.county);
+                        setSelectedTown(detected.town || '');
+                        setLocationPickerOpen(false);
+                      } catch (error) {
+                        onNotify?.(error instanceof Error ? error.message : 'GPS location unavailable. Choose County and Town manually.', 'err');
+                      }
+                    }}
+                    className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-3 text-xs font-semibold text-[var(--maze-text)] hover:bg-black/5 dark:hover:bg-white/10"
+                  >
+                    <Navigation className="h-3.5 w-3.5" aria-hidden="true" />GPS
+                  </button>
                   <div className="space-y-2">
                     <div>
                       <label className="block text-[11px] font-medium text-[var(--maze-text-muted)] mb-1">
@@ -1591,10 +1608,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            <div className={getCollapsibleBannerClassName(headerCollapsed)}>
-              <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
-            </div>
-
             {/* Mall section heading */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
@@ -1646,6 +1659,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               </div>
             </section>
+
+            <div className={getCollapsibleBannerClassName(headerCollapsed)}>
+              <MallDealTiles onExploreDeals={() => { setActiveMallTab('explore'); mallNavRef.current?.push({ kind: 'explore' }); }} />
+            </div>
 
             <MallFilterBar
               selectedCategory={selectedCategory}
