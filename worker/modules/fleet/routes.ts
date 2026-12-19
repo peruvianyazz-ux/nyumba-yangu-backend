@@ -3372,7 +3372,7 @@ export const fleetModule: WorkerModule = {
       }
 
       const claimedSeatsInBatch = new Set<string>();
-      const results: FleetOfflineBatchSyncResult[] = [];
+      const resultsByIndex: Array<FleetOfflineBatchSyncResult | null> = new Array(normalizedItems.length).fill(null);
       const allStmts: D1Statement[] = [];
       const pendingTicketBuilds: Array<{
         resultIndex: number;
@@ -3392,11 +3392,11 @@ export const fleetModule: WorkerModule = {
               ).bind(businessId, ticketUuid).first<FleetTicketRecord>();
           if (existingByUuid) {
             assertFleetParentBranch(ctx, branchId, existingByUuid.branch_id, 'Ticket');
-            results.push({
+            resultsByIndex[normalizedIndex] = {
               ticket_uuid: ticketUuid,
               status: 'SYNCED',
               ticket: existingByUuid,
-            });
+        };
             continue;
           }
 
@@ -3413,12 +3413,12 @@ export const fleetModule: WorkerModule = {
           }
           const trip = tripCache.get(tripId) || null;
           if (!trip) {
-            results.push({
+            resultsByIndex[normalizedIndex] = {
               ticket_uuid: ticketUuid,
               status: 'FAILED',
               error_code: 'TRIP_NOT_FOUND',
               error_message: 'Trip not found.',
-            });
+        };
             continue;
           }
 
@@ -3462,12 +3462,12 @@ export const fleetModule: WorkerModule = {
           const vehicle = vehicleCache.get(trip.vehicle_id) || null;
           const route = routeCache.get(trip.route_id) || null;
           if (!vehicle || !route || (trip.driver_id && !driverCache.get(trip.driver_id))) {
-            results.push({
+            resultsByIndex[normalizedIndex] = {
               ticket_uuid: ticketUuid,
               status: 'FAILED',
               error_code: 'ROUTE_OR_VEHICLE_MISSING',
               error_message: 'Trip vehicle or route missing.',
-            });
+        };
             continue;
           }
 
@@ -3499,14 +3499,98 @@ export const fleetModule: WorkerModule = {
               ? String((err as { code: unknown }).code)
               : 'SYNC_ERROR';
           const message = err instanceof Error ? err.message : 'Failed to sync offline ticket.';
-          results.push({
+          resultsByIndex[normalizedIndex] = {
             ticket_uuid: ticketUuid,
             status: code === 'SEAT_TAKEN' ? 'CONFLICT' : 'FAILED',
             error_code: code,
             error_message: message,
-          });
+        };
         }
       }
+
+      const journalRequests = pendingTicketBuilds.flatMap(({ out }) => out.pendingJournals);
+      let journalResults: BusinessJournalBuildResult[] = [];
+      if (journalRequests.length > 0) {
+        try {
+          journalResults = await buildJournalStatementsForBusinessBatchSettled(
+            env.DB,
+            businessId,
+            journalRequests
+          );
+        } catch {
+          // If shared context cannot be loaded, retain per-ticket failure isolation
+          // with the original single-journal builder as a bounded fallback.
+          for (const pending of pendingTicketBuilds) {
+            for (const entry of pending.out.pendingJournals) {
+              try {
+                const built = await buildJournalStatementsForBusiness(
+                  env.DB,
+                  businessId,
+                  entry.journalInput,
+                  entry.idempotencyKey
+                );
+                journalResults.push({ ok: true, ...built });
+              } catch (error) {
+                journalResults.push({ ok: false, error });
+              }
+            }
+          }
+        }
+      }
+
+      let journalOffset = 0;
+      for (const pending of pendingTicketBuilds) {
+        const journalCount = pending.out.pendingJournals.length;
+        const ticketJournalResults = journalResults.slice(journalOffset, journalOffset + journalCount);
+        journalOffset += journalCount;
+        const failedJournal = ticketJournalResults.find((result) => !result.ok);
+        if (failedJournal && !failedJournal.ok) {
+          const error = failedJournal.error;
+          const code =
+            error && typeof error === 'object' && 'code' in error
+              ? String((error as { code: unknown }).code)
+              : 'SYNC_ERROR';
+          resultsByIndex[pending.resultIndex] = {
+            ticket_uuid: pending.ticketUuid,
+            status: code === 'SEAT_TAKEN' ? 'CONFLICT' : 'FAILED',
+            error_code: code,
+            error_message: error instanceof Error ? error.message : 'Failed to prepare ticket journals.',
+          };
+          continue;
+        }
+
+        if (claimedSeatsInBatch.has(pending.batchSeatKey)) {
+          resultsByIndex[pending.resultIndex] = {
+            ticket_uuid: pending.ticketUuid,
+            status: 'CONFLICT',
+            error_code: 'SEAT_TAKEN',
+            error_message: 'Seat already claimed in sync batch.',
+          };
+          continue;
+        }
+
+        const ticketStatements = [...pending.out.stmts];
+        for (const slot of [...pending.out.journalSlots].sort(
+          (left, right) => right.beforeStatementIndex - left.beforeStatementIndex
+        )) {
+          const built = ticketJournalResults[slot.journalIndex];
+          if (built?.ok) {
+            ticketStatements.splice(slot.beforeStatementIndex, 0, ...built.statements);
+          }
+        }
+
+        claimedSeatsInBatch.add(pending.batchSeatKey);
+        allStmts.push(...ticketStatements);
+        resultsByIndex[pending.resultIndex] = {
+          ticket_uuid: pending.ticketUuid,
+          status: 'SYNCED',
+          ticket: pending.out.ticket,
+        };
+      }
+
+      const results = resultsByIndex.filter(
+        (result): result is FleetOfflineBatchSyncResult => result !== null
+      );
 
       const nowIso = new Date().toISOString();
       const responseObj = {
