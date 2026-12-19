@@ -210,7 +210,7 @@ async function apiCall(
 
 
 test('School & Bookshop: branch isolation, operation-scoped replay, linked ownership and consolidated ISBN controls', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, env, queryLog } = createMigratedTestEnv();
   try {
     seedBookshopTenant(sqlite, { uid: 'biz_school_authz', username: 'schoolshop', token: 'tok_school_authz' });
     const user = sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get('biz_school_authz') as { vendor_profile: string };
