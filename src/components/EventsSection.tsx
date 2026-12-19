@@ -26,7 +26,7 @@ interface EventsSectionProps {
   isAuthenticated: boolean;
   defaultCounty?: string;
   compact?: boolean;
-  accent?: 'blue' | 'green' | 'orange';
+  accent?: 'blue' | 'green' | 'neutral';
   onEventsUpdated: (next: LocalEvent[]) => void;
   onRequireAuth?: () => void;
 }
@@ -97,8 +97,8 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
   }, [events, countyFilter]);
 
   const isGreen = accent === 'green';
-  const primaryBtn = accent === 'orange'
-    ? 'bg-[#C94F03] hover:bg-[#B84300] text-white'
+  const primaryBtn = accent === 'neutral'
+    ? 'bg-[#141414] hover:bg-black/90 text-white dark:bg-white dark:text-[#141414]'
     : isGreen
       ? 'bg-[#2EAB48] hover:bg-[#248F3B] text-white'
       : 'bg-[#1F5FCF] hover:bg-[#194EB0] text-white';
