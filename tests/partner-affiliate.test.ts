@@ -1119,7 +1119,7 @@ test('Partner image feed batches bounded image-sync job enqueues', async () => {
         const n = index + 1;
         return `BATCH-IMG-${n},4006381333931,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://partner.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
       }),
-    ].join('\\n');
+    ].join('\n');
     const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
     const imageImport = await callApi(env, 'POST', `/api/v2/partners/${partner.id}/feeds/import`, {
       token: 'tok_partner_image_batch',
