@@ -1987,11 +1987,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 }`}
               >
                 <span className={`relative flex h-6 w-7 items-center justify-center rounded-[7px] ${
-                  active ? 'bg-[#FFF1E6] dark:bg-[#3A1D0B]' : ''
+                  active ? 'bg-[var(--maze-accent-soft)]' : ''
                 }`}>
                   <Icon className="h-[18px] w-[18px]" strokeWidth={1.5} />
                   {id === 'cart' && totalBagCount > 0 ? (
-                    <span className="absolute -right-1.5 -top-1 min-w-[14px] rounded-full bg-[#C94F03] px-1 text-[8px] leading-[14px] text-white tabular-nums">{totalBagCount}</span>
+                    <span className="absolute -right-1.5 -top-1 min-w-[14px] rounded-full bg-[var(--maze-accent)] px-1 text-[8px] leading-[14px] text-white tabular-nums">{totalBagCount}</span>
                   ) : null}
                 </span>
                 {label}
