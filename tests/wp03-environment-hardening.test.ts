@@ -793,13 +793,15 @@ test('J: deployment readiness fails closed on unknown targets, unprovisioned sta
   assert.equal(prodManualUnverified.dashboardGitFallbackEligible, false);
   assert.ok(prodManualUnverified.items.some((i) => i.status === 'UNVERIFIED'));
 
-  // Push-to-main production without CLOUDFLARE_API_TOKEN -> eligible for Dashboard Git Integration skip ONLY
+  // Push-to-main production without CLOUDFLARE_API_TOKEN -> eligible for Dashboard Git Integration
+  // only after production D1 migration state has been explicitly reconciled.
   const prodPushFallback = evaluateDeployReadiness({
     target: 'production',
     mode: 'push',
     tomlText: realWrangler,
     runtimeSecretsVerified: false,
     runtimeSecretNames: null,
+    prodMigrationsReconciled: true,
   });
   assert.equal(prodPushFallback.ready, false);
   assert.equal(prodPushFallback.dashboardGitFallbackEligible, true);
