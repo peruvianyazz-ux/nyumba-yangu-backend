@@ -902,3 +902,27 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 - MALL-7 CI remediation: corrected the Events Explore JSX conditional, replaced remaining orange Mall/Market Prices/Event accents with neutral controls, removed decorative gradients from the touched Events surface, and limited the token audit's gradient exception to the documented masked `.maze-specular` border.
 - Updated affected regression assertions to verify the new user-specified filter layout, four Explore destinations, two-category Market Prices navigation, semantic offer-red token, and neutral specular primary actions. No functionality was intentionally removed.
+
+## DBE-2026-12-19 — marketplace, admin hydration, entitlement and partner media
+- **PR #186 (merged):** multi-vendor checkout deduplicates business IDs and prefetches eligible vendor users and state snapshots in bounded chunks of 80. Group order and missing-vendor behaviour remain unchanged.
+- **PR #191 (merged):** admin deep-summary hydration uses one bounded vendor-state query and one grouped staff aggregate, then batches quota-snapshot upserts. Failure-only fallbacks preserve recovery behaviour.
+- **PR #194 (merged):** legacy entitlement pause/restore writes are grouped by tenant and target state in chunks of 80. This reduces SQL statement count, not D1 round trips.
+- **PR #195 (merged):** partner image sync prefetches existing same-business canonical media once per bounded image batch; foreign-owner checks and failure-only fallbacks remain.
+- Exact-head CI passed for these changes. Post-merge GitHub deployment handoff does not independently verify live Worker deployment or workflows.
+
+## DBE-2026-12-19 — fixed-asset depreciation idempotency correction (PR #206)
+- Retain one request-scoped accounting-period guard but restore a fresh journal-existence check immediately before each sequential asset journal post.
+- A stale journal prefetch could miss a concurrent insert and allow a duplicate account-balance increment because journal insertion and balance updates are separate operations.
+- Per-asset updates and posting order remain unchanged. PR #206 passed exact-head CI and is merged.
+
+## DBE-2026-12-19 — migration 0094 production release gate (PR #156 / #208 / #209)
+- PR #156 merged migration 0094 adding `sessions.scope`; PR #208 preserves full-login compatibility on a legacy schema and fails closed for sign-in-only sessions until the column exists.
+- PR #209 gates the GitHub Actions Dashboard fallback behind explicit `PROD_MIGRATIONS_RECONCILED=true` attestation.
+- Cloudflare Workers Builds Git integration is separate from GitHub Actions. Its build checks show it remains independently active; the GitHub gate alone does not prove Cloudflare auto-deploy is blocked.
+- Production D1 migration 0094 remains unverified. Confirm the remote migration ledger and `sessions.scope` column before treating sign-in-only sessions as production-ready.
+
+## DBE-2026-12-19 — warehouse periods and School Bookshop
+- **PR #204 (merged):** warehouse multi-period journal preparation bulk-loads distinct accounting periods in tenant-scoped chunks of 80; failure-only per-period fallback remains.
+- **PR #205 (merged):** School Bookshop course, order and fulfilment linked-resource checks are batched across stationery, ISBN and consignment IDs. Exact-head full CI passed.
+- **PR #208 (merged):** legacy session-schema compatibility guard passed exact-head CI.
+- **PR #209 (merged):** production deployment fallback requires migration reconciliation attestation; remote D1 application still requires explicit verification.

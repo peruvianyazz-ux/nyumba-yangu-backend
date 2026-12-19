@@ -265,3 +265,38 @@ The next review should focus on any remaining true multi-record journal-build lo
 - All four PRs passed exact-head full CI before merge. No schema migrations were added. The tenant-SQL baseline was reduced from 146 to 144 after removing the two resolved dynamic-query findings; the lint test remains enabled.
 - **Measurement boundary:** these are tested source-level query-count/round-trip reductions, not measured production latency claims. Representative D1 rows-read/written, Worker CPU and p50/p95 telemetry are still needed. The remaining per-row conversion existence check and per-journal sequencing are retained intentionally for idempotency and accounting correctness.
 - **Deployment boundary:** the post-merge GitHub deployment workflow passed its validation, readiness and deploy jobs, but the deploy job reported a Cloudflare Dashboard Git Integration handoff; its direct Wrangler deploy and D1 migration steps were skipped. This is not independent confirmation of a live Worker version or end-to-end application behaviour.
+
+
+### 4.12 Marketplace, admin hydration, entitlement and partner-media reductions — 2026-12-19
+
+- **PR #186 — multi-vendor marketplace checkout:** deduplicates checkout business IDs and prefetches eligible vendor user records and vendor-state payloads in bounded IN chunks (maximum 80 IDs per query). Checkout groups continue to be processed in their original order, and missing vendors retain the existing skip behaviour. This replaces two vendor-specific reads per group on the normal path; no cross-request cache is introduced.
+- **PR #191 — admin deep-summary hydration:** replaces per-vendor vendor-state and staff reads for missing quota snapshots with one bounded vendor-state query and one grouped staff aggregate. Snapshot upserts are issued in bounded batches, with per-vendor fallback reads only when the relevant bulk read fails and per-statement fallback if a batch write fails.
+- **PR #194 — legacy entitlement transitions:** replaces per-staff downgrade/restore UPDATE statements with tenant-scoped grouped updates in chunks of 80 IDs, while preserving pause-before-restore ordering, exact status values and per-person failure fallback. This reduces SQL statement count, not D1 round trips.
+- **PR #195 — partner image canonical media:** prefetches existing same-business canonical media for the bounded image job in one query. Global canonical-ID uniqueness and foreign-business ownership checks remain intact; missing/foreign rows retain the guarded insert/re-read path, and bulk-read failure retains the original per-item lookup fallback.
+- All four merged changes have query-count or behaviour regression coverage. Post-merge main CI and deployment workflows were triggered. Dashboard Git Integration handoff means the GitHub deployment job does not independently prove the live Worker version or application workflows.
+
+### 4.13 Accounting idempotency safety correction — 2026-12-19
+
+- **PR #189** initially shared the accounting-period read and prefetched journal-existence markers for a bounded fixed-asset depreciation batch.
+- A subsequent concurrency review identified that journal-existence markers must be fresh immediately before each asset's journal write: a stale prefetch could miss a concurrent journal while journal insertion and account-balance updates are separate operations, risking a duplicate balance increment.
+- The correction retains the request-scoped accounting-period guard but restores a fresh findExistingJournalId check for each sequential asset post. Per-asset fixed-asset updates and posting order are unchanged.
+- **PR #206 (merged):** carries this correction on current main after exact-head full CI passed. The earlier PR #189 journal-prefetch behaviour is not the final design for fixed-asset depreciation.
+
+### 4.14 Session-scope migration deployment gate — 2026-12-19
+
+- **PR #156** merged migration 0094, adding `sessions.scope` with a default of `full` and the allowed values `full` and `signin`. Main validation completed successfully.
+- The main deployment workflow initially selected the Cloudflare Dashboard Git Integration handoff. Its direct D1 migration-apply and Wrangler Worker deploy steps were skipped.
+- **PR #209 gates only the GitHub Actions deployment workflow.** Cloudflare Workers Builds Git integration is a separate system and automatically deploys on pushes; a failed GitHub readiness job does not, by itself, prove that Cloudflare's independent build trigger is disabled. Production Git integration must be paused/disabled or separately configured to respect the migration gate until reconciliation is complete.
+- Therefore the repository proves that migration 0094 is present and passes local migration validation, but it does **not** prove that production D1 has applied it. Production schema state remains unverified until the remote D1 migration ledger and the `sessions` table column are checked through Cloudflare.
+- Do not treat sign-in-only session functionality as production-ready, and do not infer that a failed GitHub deployment workflow prevents an independent Cloudflare Git integration deployment.
+- GitHub check-run records show successful Cloudflare Workers and Pages build checks for the PR #156 merge commit, the PR #209 merge commit, and the PR #205 merge commit. This confirms the separate Cloudflare integration is running independently of the GitHub Actions readiness job; it does not establish that D1 migration 0094 was applied or that the live workflows are correct.
+
+### 4.15 Warehouse multi-period journal batches — 2026-12-19
+
+- **PR #204 (merged):** `prepareValidatedJournalStatementsBatch` now loads distinct accounting periods in bounded tenant-scoped IN chunks of 80 rather than one SELECT per distinct period. The per-period lookup remains only as a failure-only fallback; journal preparation order and per-journal posting validation remain unchanged. A regression test covers three distinct periods with one normal-path read.
+
+### 4.16 Latest validated merges and remaining release gate — 2026-12-19
+
+- **PR #205 (merged):** School Bookshop course catalogue, school-order creation and fulfilment now share bounded, deduplicated lookups for stationery, ISBN and consignment references. Exact-head full CI passed after test-only fixture corrections; query-count assertions cover all three workflows.
+- **PR #208 (merged):** legacy-session compatibility preserves full login if `sessions.scope` is absent and fails closed for sign-in-only login. This is a compatibility safeguard, not a replacement for migration 0094. Exact-head CI passed after covering both SQLite missing-column error forms.
+- **PR #209 (merged after exact-head CI):** production Dashboard Git Integration fallback now requires explicit `PROD_MIGRATIONS_RECONCILED=true` attestation. The attestation must be set only after remote D1 migrations have actually been applied and verified; it does not itself apply or inspect remote migrations.
