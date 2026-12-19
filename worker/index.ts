@@ -2386,6 +2386,7 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
   }
 
   const alterColumns = [
+    'ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT \'full\' CHECK (scope IN (\'full\', \'signin\'))',
     'ALTER TABLE users ADD COLUMN firebase_uid TEXT',
     'ALTER TABLE users ADD COLUMN phone_number TEXT',
     "ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'",
