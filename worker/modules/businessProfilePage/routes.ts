@@ -14,7 +14,7 @@ export const businessProfilePageModule: WorkerModule = {
         `SELECT p.slug, p.headline, p.tagline, p.about, p.theme_json, p.sections_json, p.public_fields_json
          FROM business_profile_pages p
          JOIN businesses b ON b.id = p.business_id
-         WHERE p.slug = ? AND p.published = 1 AND UPPER(COALESCE(b.status, 'ACTIVE')) = 'ACTIVE'
+         WHERE p.slug = ? AND p.business_id = b.id AND p.published = 1 AND UPPER(COALESCE(b.status, 'ACTIVE')) = 'ACTIVE'
          LIMIT 1`
       )
         .bind(slug)
@@ -40,7 +40,7 @@ export const businessProfilePageModule: WorkerModule = {
       if (!checked.ok) throw new GuardError(400, checked.code, checked.message);
       const v = checked.value;
       if (v.slug) {
-        const taken = await env.DB.prepare('SELECT business_id FROM business_profile_pages WHERE slug = ? LIMIT 1')
+        const taken = await env.DB.prepare('SELECT business_id FROM business_profile_pages WHERE slug = ? AND business_id IS NOT NULL LIMIT 1')
           .bind(v.slug).first<{ business_id: string }>();
         if (taken && taken.business_id !== ctx.business_id) {
           throw new GuardError(409, 'SLUG_TAKEN', 'This address is already used.');
