@@ -60,7 +60,23 @@ jobs:
           npx --no-install wrangler d1 execute maze-db --remote --env="" --file=/tmp/maze-key-presence.sql --json > /tmp/maze-key-presence.json
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
-          const raw = JSON.parse(fs.readFileSync('/tmp/maze-key-presence.json', 'utf8'));
+          const output = fs.readFileSync('/tmp/maze-key-presence.json', 'utf8');
+          // Wrangler may emit human-readable progress lines even with --json.
+          // Find the JSON array payload rather than parsing the progress prefix.
+          const jsonStart = output.indexOf('[');
+          if (jsonStart < 0) {
+            console.error('Wrangler did not return a JSON result payload.');
+            console.error(output.slice(-2000));
+            process.exit(1);
+          }
+          let raw;
+          try {
+            raw = JSON.parse(output.slice(jsonStart).trim());
+          } catch (error) {
+            console.error('Could not parse Wrangler JSON result payload:', error);
+            console.error(output.slice(jsonStart, jsonStart + 2000));
+            process.exit(1);
+          }
           const rows = Array.isArray(raw) ? raw.flatMap((entry) => Array.isArray(entry?.results) ? entry.results : []) : [];
           const present = new Set(rows.map((row) => String(row?.k || '')));
           for (const key of ['sys:daraja_kek', 'sys:card_ecr_kek', 'sys:etims_kek', 'sys:license_hmac_key', 'sys:r2_signing_hmac_key']) {
