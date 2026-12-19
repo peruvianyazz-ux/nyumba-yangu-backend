@@ -4,3 +4,4 @@ export * from './sizes.ts';
 export * from './conflicts.ts';
 export * from './verticals.ts';
 export * from './effective.ts';
+export * from './profilePage.ts';
