@@ -2,7 +2,7 @@
 ## Deliverable 5: Sequenced Database Remediation Plan (WP02 – WP05)
 
 - **Document ID**: `MAZE-WP01-DRP`
-- **Status**: Proposed Execution Plan (Awaiting Approval Before Implementation)
+- **Status**: Approved for phased execution; WP03 implementation in progress
 - **Strategic Rule**: Cloudflare D1 (`maze-db`) remains the sole production database. Turso is introduced exclusively for isolated development, automated testing, integration testing, and load/stress testing.
 
 ---
@@ -111,3 +111,17 @@ No remediation step may weaken or defer consistency for:
 | **WP03** | WP02 green | `@libsql/client` isolated strictly to dev/test; 0 duplicated `createSqliteD1Adapter` copies; Tier 2 Turso (`sqld`) + Tier 3 `wrangler d1 --local` gates green in CI; guard tests prove prod D1 ID/URL rejected by Turso runner |
 | **WP04** | WP03 green & baseline benchmarks captured on Turso | POS sale `<= 5` reads / `<= 2` batches; `requireBusiness` `<= 2–3` queries; zero regressions on auth/RBAC, payment idempotency, stock accuracy, or double-entry GL trial balance across concurrency stress tests |
 | **WP05** | WP04 green | Structured D1 telemetry active on Worker routes & cron; CI fails automatically on query-budget or table-scan regressions |
+
+---
+
+## 4. Execution checkpoint — 2026-12-19
+
+The user has authorized continuation into WP03. The production architecture remains Cloudflare Workers + D1; Turso/libSQL is restricted to isolated development, automated tests, integration tests and synthetic load testing.
+
+- **WP03 adapter/isolation foundation:** the pinned `@libsql/client`, shared SQLite/Turso D1 adapter, and fail-closed test-environment boundary checks are already present.
+- **Local Cloudflare D1 migration gate (PR #216, merged):** main validation and deployment validation now apply migrations using an isolated `wrangler d1 --local` database. A follow-up verifier is being added to assert every migration file is marked applied, rather than merely trusting a successful CLI exit code.
+- **Turso/libSQL parity (PR #217, merged):** a disposable `sqld` CI service applies the ordered migration set and exercises FTS5, atomic batch rollback and compare-and-swap contention. The workflow runs on pull requests, main pushes, nightly schedule and manual dispatch.
+- **Shared test adapter consolidation:** PR #219 is merged; PRs #218 and #220 are undergoing full validation. Only mechanically identical test shims are being replaced in small batches. Custom query-log fixtures and specialized adapters are retained until their semantics are separately reviewed.
+- **Remaining WP03 work:** finish the shared-adapter migration, add the isolated synthetic scale dataset/benchmark suite, and add deterministic query-plan guards. WP03 must not be marked complete until those acceptance criteria pass.
+- **Production release boundary:** local migration tests do not attest production D1. The Cloudflare deployment readiness gate still blocks deployment until the Cloudflare API token is configured and remote D1 migrations are actually reconciled and attested.
+
