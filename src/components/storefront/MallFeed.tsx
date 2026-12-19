@@ -16,7 +16,7 @@ export interface MallFeedProps {
   ads: SponsoredAd[];
   filter: MallFeedFilter;
   seed?: string;
-  columns: number;
+  columns?: number;
   county?: string;
   town?: string;
   query?: string;
@@ -37,7 +37,7 @@ export const MallFeed: React.FC<MallFeedProps> = ({
   ads,
   filter,
   seed = 'maze-mall',
-  columns,
+  columns = 2,
   county,
   town,
   query,
