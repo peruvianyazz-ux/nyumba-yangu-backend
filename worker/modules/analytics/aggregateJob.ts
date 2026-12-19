@@ -375,15 +375,19 @@ export async function applyPendingAnalyticsForBusiness(
     try {
       const parsed = JSON.parse(job.payload) as { event?: AnalyticsAggregateEventInput };
       if (!parsed?.event) continue;
+      const hasExactEventKey = Boolean(
+        parsed.event.business_id && parsed.event.event_type && parsed.event.event_id
+      );
+      const usePrefetchedMarkers = appliedMarkerPrefetchSucceeded && hasExactEventKey;
       const key = eventKey(parsed.event);
-      const alreadyApplied = appliedMarkerPrefetchSucceeded && processedEventKeys.has(key);
+      const alreadyApplied = usePrefetchedMarkers && processedEventKeys.has(key);
       const built = alreadyApplied
         ? { alreadyApplied: true, statements: [] as D1Statement[] }
         : await buildAnalyticsAggregateStatements(
             db,
             parsed.event,
             opts.nowIso,
-            appliedMarkerPrefetchSucceeded ? { skipAppliedCheck: true } : undefined
+            usePrefetchedMarkers ? { skipAppliedCheck: true } : undefined
           );
       const stmts: D1Statement[] = [
         ...built.statements,
@@ -410,7 +414,7 @@ export async function applyPendingAnalyticsForBusiness(
           .bind(opts.nowIso, opts.nowIso, job.id),
       ];
       await runBatches(db, stmts);
-      if (appliedMarkerPrefetchSucceeded) processedEventKeys.add(key);
+      if (usePrefetchedMarkers) processedEventKeys.add(key);
       jobsProcessed += 1;
     } catch {
       // Leave failed job for retry/cron
