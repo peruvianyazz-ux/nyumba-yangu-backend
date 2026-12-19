@@ -146,17 +146,20 @@ async function requireConsumerSession(
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
   const user = await env.DB.prepare(
-    `SELECT u.uid, u.username, u.role, u.admin, u.pending, u.approved
+    `SELECT u.uid, u.username, u.role, u.admin, u.pending, u.approved, s.scope AS session_scope
      FROM sessions s
      JOIN users u ON s.uid = u.uid
      WHERE s.digest = ? AND s.expires > ?
      LIMIT 1`
   )
     .bind(digest, nowSec)
-    .first<ConsumerSessionUser & { pending?: number; approved?: number }>();
+    .first<ConsumerSessionUser & { pending?: number; approved?: number; session_scope?: string }>();
 
   if (!user) {
     throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
+  }
+  if (user.session_scope === 'signin') {
+    throw new GuardError(403, 'SIGNIN_REQUIRED', 'Sign in with your role to continue.');
   }
   assertTestAccountEnabledForAuth(user.uid, env);
   if (user.pending || user.approved === 0) {

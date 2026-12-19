@@ -1412,7 +1412,12 @@ async function gateLoginLimit(req: Request, db: D1Database, identifier: string) 
 }
 
 // ---------- Auth, Session & OTP Helpers ----------
-async function createSession(req: Request, db: D1Database, uid: string): Promise<string> {
+async function createSession(
+  req: Request,
+  db: D1Database,
+  uid: string,
+  scope: 'full' | 'signin' = 'full'
+): Promise<string> {
   const token = randomHex(24);
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
@@ -1426,16 +1431,18 @@ async function createSession(req: Request, db: D1Database, uid: string): Promise
   }
   await db
     .prepare(
-      'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .bind(
       digest,
       digest.slice(0, 12),
       uid,
-      nowSec + TOKEN_DAYS * 86_400,
+      // A sign-in-only session is short lived: it only has to survive until a role signs in.
+      nowSec + (scope === 'signin' ? 12 * 3600 : TOKEN_DAYS * 86_400),
       deviceLabelFromReq(req),
       stamp,
-      stamp
+      stamp,
+      scope
     )
     .run();
   return token;
@@ -1444,7 +1451,8 @@ async function createSession(req: Request, db: D1Database, uid: string): Promise
 async function requireSession(
   req: Request,
   env: Env,
-  parsedBody?: Record<string, unknown>
+  parsedBody?: Record<string, unknown>,
+  opts?: { allowSignin?: boolean }
 ): Promise<{ user: DbUserRow; token: string; body: Record<string, unknown> }> {
   const { token, viaCookie } = extractToken(req);
   if (!token) throw new EdgeApiError(401, 'Please sign in again');
@@ -1452,11 +1460,14 @@ async function requireSession(
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
   const user = await env.DB.prepare(
-    'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?'
+    'SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?'
   )
     .bind(digest, nowSec)
-    .first<DbUserRow>();
+    .first<DbUserRow & { session_scope?: string }>();
   if (!user) throw new EdgeApiError(401, 'Please sign in again');
+  if (user.session_scope === 'signin' && !opts?.allowSignin) {
+    throw new EdgeApiError(403, 'Sign in with your role to continue.', 'SIGNIN_REQUIRED');
+  }
   assertTestAccountEnabledForAuth(user.uid, env);
   if (user.pending || user.approved === 0) throw new EdgeApiError(401, 'Please sign in again');
   return { user, token, body: parsedBody || {} };
@@ -4407,10 +4418,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const digest = await sha256Hex(token);
         const nowSec = Math.floor(Date.now() / 1000);
         const user = await env.DB.prepare(
-          'SELECT u.* FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?'
+          'SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?'
         )
           .bind(digest, nowSec)
-          .first<DbUserRow>();
+          .first<DbUserRow & { session_scope?: string }>();
         if (!user) {
           return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
         }
@@ -4426,6 +4437,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         if (user.pending || user.approved === 0) {
           return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
+        }
+        if (user.session_scope === 'signin') {
+          // No vault envelope and no data until a role signs in.
+          return json({ ...formatSessionReply(user, token, null), signin_only: true });
         }
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
         return json(formatSessionReply(user, token, vaultEnv));
@@ -4566,10 +4581,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (mailerConfigured(env) && !user.email_verified) {
           throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
         }
-        const token = await createSession(request, env.DB, user.uid);
+        const signinOnly = body.dashboard_only === true;
+        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
+        }
+        if (signinOnly) {
+          return json({ ...formatSessionReply(user, token, null), signin_only: true }, 200, headers);
         }
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
         return json(formatSessionReply(user, token, vaultEnv), 200, headers);
@@ -10029,10 +10048,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/staff/verify-pin' && request.method === 'POST') {
-        const { user, token } = await requireSession(request, env, body);
+        const { user, token } = await requireSession(request, env, body, { allowSignin: true });
+        const upgradeSession = async () => {
+          await env.DB.prepare("UPDATE sessions SET scope = 'full', expires = MAX(expires, ?) WHERE digest = ? AND scope = 'signin'")
+            .bind(Math.floor(Date.now() / 1000) + 12 * 3600, await sha256Hex(token))
+            .run();
+        };
         if (typeof body.password === 'string' && body.password.length > 0) {
           const verified = await verifyCredentials(env.DB, user.username, body.password, true, env);
           if (!verified) return json({ error: 'Incorrect owner password' }, 401);
+          await upgradeSession();
           return json({ ok: true, unlocked_owner: true, staff: null });
         }
         const pin = String(body.pin || '').trim();
@@ -10043,7 +10068,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           // A-3b: the person names themselves; their PIN is checked against their own row only.
           const staffKey = `staffpin:${user.uid}:s:${namedStaffId}`;
           const deviceId = String(request.headers.get('x-device-id') || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);
-          const keys: Array<[string, number]> = [[pinKey, STAFF_PIN_ATTEMPT_LIMIT], [staffKey, STAFF_PIN_ATTEMPT_LIMIT]];
+          // No business-wide key here: one person's wrong PINs lock only their own staff id (and the till they used).
+          const keys: Array<[string, number]> = [[staffKey, STAFF_PIN_ATTEMPT_LIMIT]];
           if (deviceId) keys.push([`staffpin:${user.uid}:d:${deviceId}`, STAFF_PIN_DEVICE_ATTEMPT_LIMIT]);
           const wait = await checkRateLimit(env.DB, keys);
           if (wait > 0) {
@@ -10077,6 +10103,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return json({ error: 'That role is not assigned to you.' }, 403);
           }
           await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${staffKey}`).run();
+          await upgradeSession();
           const namedExp = Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS;
           const namedToken = await signStaffToken(await sha256Hex(token), {
             sid: matchedRow.id,
@@ -10126,6 +10153,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'Invalid 4-digit Till PIN' }, 401);
         }
         await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${pinKey}`).run();
+        await upgradeSession();
         const staffTokenExp = Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS;
         const staffToken = await signStaffToken(await sha256Hex(token), {
           sid: matched.id,

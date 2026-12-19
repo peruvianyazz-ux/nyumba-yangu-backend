@@ -268,6 +268,7 @@ test('wrong PINs lock that staff id after 10 tries, even with the right PIN, wit
   for (let i = 0; i < 10; i += 1) assert.equal((await signIn({ staff_id: 'st_cash', pin: '0000' })).status, 401);
   const locked = await signIn({ staff_id: 'st_cash', pin: CASHIER_PIN });
   assert.equal(locked.status, 429);
+  assert.equal((await signIn({ staff_id: 'st_mgr', pin: OTHER_PIN })).status, 200, 'a colleague is not locked out');
   seedWorkerAccount(sqlite, { uid: 'biz_free', username: 'freeowner', token: 'tok_free' });
   seedWorkerStaff(sqlite, { businessId: 'biz_free', staffId: 'st_cash_free', name: 'Cash', role: 'cashier', pin: CASHIER_PIN });
   const free = await workerReq(env, { method: 'POST', path: '/api/business/staff/verify-pin', token: 'tok_free', body: { staff_id: 'st_cash_free', pin: CASHIER_PIN } });
