@@ -16,6 +16,11 @@ import {
   buildJournalForPosSalesBatch,
 } from '../src/shared/erpAccounting.ts';
 import { BUSINESS_VERTICALS } from '../src/shared/businessVerticals.ts';
+import {
+  buildPaymentReferenceIndex,
+  findDuplicatePaymentReference,
+} from '../src/shared/etimsCrypto.ts';
+import type { VendorSale } from '../src/shared/types.ts';
 import workerApp from '../worker/index.ts';
 
 class MemoryKvClient implements KvClient {
@@ -538,4 +543,61 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   assert.equal(taxExJournals.length, 1);
   assert.equal(taxExJournals[0].total_debit_minor, 16600);
   assert.equal(taxExJournals[0].total_credit_minor, 16600);
+});
+
+test('payment-reference index preserves linear duplicate detection semantics', () => {
+  const sales = [
+    {
+      id: 'sale_1',
+      receipt_id: 'receipt_1',
+      payment_reference: 'Ref-001',
+      c2b_trans_id: 'C2B-001',
+      payment_method: 'mpesa',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'sale_2',
+      receipt_id: 'receipt_2',
+      payment_reference: 'REF-001',
+      payment_method: 'cash',
+      rcpt_ty_cd: 'S',
+    },
+    {
+      id: 'refund_1',
+      receipt_id: 'receipt_refund',
+      payment_reference: 'REF-REFUND',
+      payment_method: 'cash',
+      rcpt_ty_cd: 'R',
+    },
+  ] as unknown as VendorSale[];
+
+  const index = buildPaymentReferenceIndex(sales);
+  assert.equal(
+    findDuplicatePaymentReference(sales, ' ref-001 ', 'receipt_new', 'mpesa', index)?.id,
+    'sale_1'
+  );
+  assert.equal(
+    findDuplicatePaymentReference(sales, 'ref-001', 'receipt_1', 'mpesa', index),
+    undefined,
+    'the index must preserve receipt exclusion and payment-method matching'
+  );
+  assert.equal(
+    findDuplicatePaymentReference(sales, 'ref-001', 'receipt_1', 'split', index)?.id,
+    'sale_2',
+    'split tenders retain the existing cross-method duplicate rule'
+  );
+  assert.equal(
+    findDuplicatePaymentReference(sales, 'c2b-001', 'receipt_new', 'mpesa', index)?.id,
+    'sale_1'
+  );
+  assert.equal(
+    findDuplicatePaymentReference(sales, 'ref-refund', 'receipt_new', 'cash', index),
+    undefined,
+    'refund receipts remain excluded'
+  );
+  assert.equal(
+    findDuplicatePaymentReference(sales, 'ref-001', 'receipt_new', 'mpesa')?.id,
+    'sale_1',
+    'the original linear fallback remains backward compatible'
+  );
 });
