@@ -47,7 +47,6 @@ import { StorefrontSelect } from './storefront/StorefrontSelect.tsx';
 import { MALL_SORT_OPTIONS, type MallSortValue } from '../lib/mallFilters.ts';
 import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
 import { MallFeed } from './storefront/MallFeed.tsx';
-import { hasLiveSponsoredAds } from './storefront/mallFeed.ts';
 import { ProductDetailView } from './storefront/ProductDetailView.tsx';
 import { ProductReviewsPanel } from './storefront/ProductReviewsPanel.tsx';
 import { FloatingNav } from './ui/FloatingNav.tsx';
@@ -354,7 +353,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
 
   const [mallGridColumns, setMallGridColumns] = useState(2);
-  const mallFeedSeed = useMemo(() => new Date().toISOString().slice(0, 10), []);
   useEffect(() => {
     const updateColumns = () => {
       const width = window.innerWidth;
@@ -948,15 +946,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds]
   );
 
-  const sortedListings = useMemo(() => {
-    const ordered = sortMallItems(listings);
-    if (!dealsOnly) return ordered;
-    return ordered.filter((item) =>
-      item.is_sponsored ||
-      effectiveListingUnitPrice(item).hasDeal ||
-      Boolean(item.promo_label?.trim())
-    );
-  }, [listings, sortMallItems, dealsOnly]);
+  const sortedListings = useMemo(
+    () => sortMallItems(listings),
+    [listings, sortMallItems]
+  );
   const sortedStoreListings = useMemo(
     () => sortMallItems(storeListings),
     [storeListings, sortMallItems]
@@ -1009,7 +1002,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     return selectedTown ? `${selectedCounty} • ${selectedTown}` : selectedCounty;
   }, [selectedCounty, selectedTown]);
 
-  const renderProductCard = (item: VendorListing, storeNameOverride?: string, offerTagOverride?: string) => {
+  const renderProductCard = (item: VendorListing, storeNameOverride?: string) => {
     const pr = effectiveListingUnitPrice(item);
     const stockMeta = getStockStatusMeta(item);
     const isSaved = wishlistIds.includes(item.id);
@@ -1023,7 +1016,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     const displayShopName = storeNameOverride || item.shop_name;
     const amountMinor = Math.round(pr.effective * 100);
     const oldAmountMinor = pr.hasDeal && pr.regular > pr.effective ? Math.round(pr.regular * 100) : undefined;
-    const offerTag = item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined);
+    const offerTag = item.is_sponsored ? 'Promoted' : item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined);
 
     return (
       <ProductCard
@@ -1035,7 +1028,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         amountMinor={amountMinor}
         oldAmountMinor={oldAmountMinor}
         unit={item.unit}
-        offerTag={offerTagOverride || offerTag}
+        offerTag={offerTag}
         inStock={stockMeta.inStock && stockMeta.label !== 'Partner Link'}
         actionKind="bag"
         justAdded={justAdded}
@@ -1773,7 +1766,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     Retry
                   </button>
                 </div>
-              ) : sortedListings.length === 0 && !hasLiveSponsoredAds(ads) ? (
+              ) : sortedListings.length === 0 && ads.length === 0 ? (
                 <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center space-y-3">
                   <p className="text-sm font-semibold text-[#141414] dark:text-white">
                     No matching products found
@@ -1802,12 +1795,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   listings={sortedListings}
                   ads={ads}
                   filter={dealsOnly ? 'promos-offers' : 'all'}
-                  seed={mallFeedSeed}
+                  seed="maze-mall"
                   columns={Math.min(mallGridColumns, 6)}
                   county={selectedCounty !== 'All' ? selectedCounty : undefined}
                   town={selectedTown || undefined}
                   query={query.trim() || undefined}
-                  renderProductCard={(item, label) => renderProductCard(item, undefined, label)}
+                  renderProductCard={renderProductCard}
                   onOpenListing={(item) => openProductDetail(item, 'details')}
                   onAddListing={(item) => handleAddToBag(item, 1)}
                   onMessageAd={handlePromoAdMessage}
