@@ -14933,6 +14933,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
           const existingUserUids = new Set<string>();
           const existingUsernames = new Set<string>();
+          // SQLite's users.username column is UNIQUE COLLATE NOCASE (ASCII case-folding).
+          const usernameKey = (value: string) => value.replace(/[A-Z]/g, (char) => char.toLowerCase());
 
           // Prefetch both uniqueness dimensions in bounded reads. Keep insertion order
           // and in-memory sets so duplicate legacy rows retain the old first-wins behavior.
@@ -14947,7 +14949,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ).bind(...uids, ...usernames).all<{ uid: string; username: string }>();
             for (const row of rows.results || []) {
               existingUserUids.add(row.uid);
-              existingUsernames.add(row.username);
+              existingUsernames.add(usernameKey(row.username));
             }
           }
 
@@ -14962,7 +14964,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
 
           for (const lu of legacyUsers) {
-            if (!existingUserUids.has(lu.uid) && !existingUsernames.has(lu.username)) {
+            if (!existingUserUids.has(lu.uid) && !existingUsernames.has(usernameKey(lu.username))) {
               await env.DB.prepare(
                 'INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?, 0, NULL, ?, ?, ?)'
               )
@@ -14984,7 +14986,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 .run();
               importedUsers += 1;
               existingUserUids.add(lu.uid);
-              existingUsernames.add(lu.username);
+              existingUsernames.add(usernameKey(lu.username));
             }
             // Keep legacy Upstash requests and writes in their original order; only
             // the local existence checks are batched above.
