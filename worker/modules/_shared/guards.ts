@@ -590,7 +590,35 @@ export async function resolveStaffActorForBusiness(
   };
 }
 
-export async function requireBusiness(
+const businessContextRequestCache = new WeakMap<
+  Request,
+  WeakMap<Env, Promise<BusinessContext>>
+>();
+
+/**
+ * Reuse verified business context only within the same Request and Env objects.
+ * This deduplicates authorizeRoute + handler checks without caching auth state
+ * across requests. Failed resolutions are evicted so retries revalidate.
+ */
+export function requireBusiness(request: Request, env: Env): Promise<BusinessContext> {
+  let envCache = businessContextRequestCache.get(request);
+  if (!envCache) {
+    envCache = new WeakMap<Env, Promise<BusinessContext>>();
+    businessContextRequestCache.set(request, envCache);
+  }
+
+  const cached = envCache.get(env);
+  if (cached) return cached;
+
+  const pending = resolveBusinessContext(request, env);
+  envCache.set(env, pending);
+  void pending.catch(() => {
+    if (envCache?.get(env) === pending) envCache.delete(env);
+  });
+  return pending;
+}
+
+async function resolveBusinessContext(
   request: Request,
   env: Env
 ): Promise<BusinessContext> {
