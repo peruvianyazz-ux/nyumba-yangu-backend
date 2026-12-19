@@ -58,6 +58,7 @@ import {
   cleanText,
   effectiveActorUid,
   issueSkuStockForOperation,
+  issueSkuStockForOperationsBatch,
   loadSkuValuationState,
   nextId,
   readJsonBody,
@@ -2479,77 +2480,83 @@ export const salonModule: WorkerModule = {
         consumablesByService.set(c.service_id, list);
       }
 
+      const consumptionPlans = apptLines.flatMap((line) =>
+        (consumablesByService.get(line.service_id) || []).map((item) => ({
+          line,
+          item,
+          theoQty: item.qty_per_service_milli / 1000,
+        }))
+      );
+      const issuePlanEntries = consumptionPlans
+        .map((plan, planIndex) => ({ ...plan, planIndex }))
+        .filter((plan) => plan.theoQty > 0);
+      const issueBatch = await issueSkuStockForOperationsBatch(env.DB, {
+        businessId,
+        branchId: appt.branch_id,
+        warehouseId: appt.warehouse_id,
+        issueDate: completionDate,
+        actorUid: actor,
+        nowIso,
+        issues: issuePlanEntries.map(({ item, theoQty }) => ({
+          skuId: item.material_sku_id,
+          qty: theoQty,
+          issueId: `${appt.id}_${item.id}`,
+          allowPartial: true,
+        })),
+      });
+      stmts.push(...issueBatch.persist_statements);
+      const issueResultByPlanIndex = new Map(
+        issuePlanEntries.map((entry, index) => [entry.planIndex, issueBatch.results[index]])
+      );
+
       let totalActualCogsMinor = 0;
-      for (const line of apptLines) {
-        const items = consumablesByService.get(line.service_id) || [];
-        for (const item of items) {
-          const theoQty = item.qty_per_service_milli / 1000;
-          let actualQtyMilli = 0;
-          let actualUnitCostMinor = item.std_unit_cost_minor;
-          let actualTotalMinor = 0;
+      for (let planIndex = 0; planIndex < consumptionPlans.length; planIndex += 1) {
+        const { line, item, theoQty } = consumptionPlans[planIndex];
+        let actualQtyMilli = 0;
+        let actualUnitCostMinor = item.std_unit_cost_minor;
+        let actualTotalMinor = 0;
+        const issueResult = issueResultByPlanIndex.get(planIndex);
+        if (issueResult?.error) throw issueResult.error;
 
-          if (theoQty > 0) {
-            const loaded = await loadSkuValuationState(env.DB, {
-              businessId,
-              branchId: appt.branch_id,
-              warehouseId: appt.warehouse_id,
-              skuId: item.material_sku_id,
-              asOfDate: completionDate,
-            });
-            const availableQty = Math.max(0, Number(loaded.state.qty_on_hand || 0));
-            const qtyToIssue = Math.min(theoQty, availableQty);
-            if (qtyToIssue > 0.0001) {
-              const issued = await issueSkuStockForOperation(env.DB, {
-                businessId,
-                branchId: appt.branch_id,
-                warehouseId: appt.warehouse_id,
-                skuId: item.material_sku_id,
-                qty: Math.round(qtyToIssue * 1000) / 1000,
-                issueDate: completionDate,
-                issueId: `${appt.id}_${item.id}`,
-                actorUid: actor,
-                nowIso,
-              });
-              stmts.push(...issued.persist_statements);
-              actualQtyMilli = Math.round(qtyToIssue * 1000);
-              actualUnitCostMinor = issued.unit_cost_minor || item.std_unit_cost_minor;
-              actualTotalMinor = issued.total_cost_minor;
-            } else if (item.std_unit_cost_minor > 0) {
-              actualQtyMilli = item.qty_per_service_milli;
-              actualTotalMinor = Math.round((item.qty_per_service_milli * item.std_unit_cost_minor) / 1000);
-            }
-          }
-          totalActualCogsMinor += actualTotalMinor;
-
-          stmts.push(
-            env.DB
-              .prepare(
-                `INSERT INTO salon_service_consumptions (
-                  id, business_id, branch_id, warehouse_id, appointment_id, appointment_date,
-                  service_id, material_sku_id, material_sku_code, material_sku_name, unit,
-                  theoretical_qty_milli, actual_qty_milli, unit_cost_minor, total_cost_minor, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-              )
-              .bind(
-                nextId('scns'),
-                businessId,
-                appt.branch_id,
-                appt.warehouse_id,
-                appt.id,
-                completionDate,
-                line.service_id,
-                item.material_sku_id,
-                item.material_sku_code,
-                item.material_sku_name,
-                item.unit,
-                item.qty_per_service_milli,
-                actualQtyMilli,
-                actualUnitCostMinor,
-                actualTotalMinor,
-                nowIso
-              )
-          );
+        if (issueResult && issueResult.qty_issued > 0.0001) {
+          actualQtyMilli = Math.round(issueResult.qty_issued * 1000);
+          actualUnitCostMinor = issueResult.unit_cost_minor || item.std_unit_cost_minor;
+          actualTotalMinor = issueResult.total_cost_minor || 0;
+        } else if (theoQty > 0 && item.std_unit_cost_minor > 0) {
+          // Preserve the existing standard-cost fallback when no stock is available.
+          actualQtyMilli = item.qty_per_service_milli;
+          actualTotalMinor = Math.round((item.qty_per_service_milli * item.std_unit_cost_minor) / 1000);
         }
+        totalActualCogsMinor += actualTotalMinor;
+
+        stmts.push(
+          env.DB
+            .prepare(
+              `INSERT INTO salon_service_consumptions (
+                id, business_id, branch_id, warehouse_id, appointment_id, appointment_date,
+                service_id, material_sku_id, material_sku_code, material_sku_name, unit,
+                theoretical_qty_milli, actual_qty_milli, unit_cost_minor, total_cost_minor, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              nextId('scns'),
+              businessId,
+              appt.branch_id,
+              appt.warehouse_id,
+              appt.id,
+              completionDate,
+              line.service_id,
+              item.material_sku_id,
+              item.material_sku_code,
+              item.material_sku_name,
+              item.unit,
+              item.qty_per_service_milli,
+              actualQtyMilli,
+              actualUnitCostMinor,
+              actualTotalMinor,
+              nowIso
+            )
+        );
       }
 
       // Apply held deposits
