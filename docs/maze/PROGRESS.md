@@ -850,6 +850,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - The trigger raises a stable capacity error inside the D1 transaction; shared and warehouse-local batch helpers map it to HTTP 409 `INSUFFICIENT_AVAILABLE_STOCK`.
 - Fulfillment, hardware quotation creation/reservation, and warehouse transfer-order reservation rows are inserted in bounded multi-row statements, with reserved-quantity counters updated set-wise. Reservation statements are kept together at the start of the D1 batch so a capacity failure rolls back the complete reservation set.
 - Warehouse single-reservation updates now increment the current counter instead of writing a preflight-derived absolute value; transfer-order reservation idempotency keys remain unique per line.
-- Added regression coverage for stale concurrent reservations, cross-domain stock-versus-hardware conflicts, rejected reactivation, and rollback of failed reservation/counter changes.
+- Added regression coverage for stale competing preflight attempts in both directions (stock against hardware and hardware against stock), stock and hardware reactivation, and rollback of failed reservation/counter changes.
 - Files: `migrations/0092_stock_reservation_capacity_guards.sql`, `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `worker/modules/hardware/routes.ts`, `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
