@@ -873,7 +873,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
 
 
 test('Partner & Affiliate resource authorization isolates branch-owned partners, schedules, conversions and settlements', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, env, db } = createMigratedTestEnv();
   try {
     seedAccount(sqlite, { uid: 'biz_partner_branch', username: 'partnerbranch', token: 'tok_partner_branch' });
     const nowIso = new Date().toISOString();
@@ -1073,6 +1073,50 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
       body: { branch_id: 'branch_b', amount_minor: 5000, settlement_channel: 'bank', idempotency_key: 'branch-b-settle' },
     });
     assert.equal(branchBSettle.status, 200, JSON.stringify(branchBSettle.json));
+
+    // Use a checksum-valid GTIN and a dedicated verified canonical item to isolate image-job batching.
+    sqlite.prepare(
+      `INSERT INTO canonical_catalog (
+        id, name, standard_name, canonical_key, department, category, brand,
+        unit, unit_of_measure, specs, ref_price, ref_price_minor, barcode, gtin,
+        verification_status, status, created_at, updated_at
+      ) VALUES (
+        'canon_partner_image_batch', 'Synthetic Partner Image Batch', 'Synthetic Partner Image Batch',
+        'synthetic_partner_image_batch', 'Accessories', 'Accessories', 'BatchBrand',
+        'unit', 'unit', 'test', 10, 1000, '6901234567892', '6901234567892',
+        'VERIFIED', 'ACTIVE', ?, ?
+      )`
+    ).run(nowIso, nowIso);
+
+    const multiImageFeed = [
+      'sku,gtin,title,brand,category,unit,price,stock,url,image_url',
+      ...Array.from({ length: 11 }, (_, index) => {
+        const n = index + 1;
+        return `BATCH-IMG-${n},6901234567892,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://nairobihub.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
+      }),
+    ].join('\\n');
+    const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
+    const multiImageImport = await callApi(env, 'POST', `/api/v2/partners/${mainPartner.id}/feeds/import`, {
+      token: 'tok_partner_branch',
+      body: { format: 'CSV', payload: multiImageFeed, idempotency_key: 'idem_feed_multi_image_batch' },
+    });
+    assert.equal(multiImageImport.status, 201, JSON.stringify(multiImageImport.json));
+    assert.equal(multiImageImport.json.images_queued, 11);
+    const imageJobIds = multiImageImport.json.image_sync_job_ids as string[];
+    assert.equal(imageJobIds.length, 3, 'eleven images should retain three five-item-bounded image jobs');
+    assert.equal(
+      db.getTelemetry().batchesExecuted - batchesBeforeImageImport,
+      2,
+      'one feed persistence batch plus one bounded image-job enqueue batch should serve the import'
+    );
+    const persistedImageJobs = sqlite.prepare(
+      `SELECT id, payload FROM jobs WHERE id IN (${imageJobIds.map(() => '?').join(', ')})`
+    ).all(...imageJobIds) as Array<{ id: string; payload: string }>;
+    assert.equal(persistedImageJobs.length, 3);
+    assert.equal(
+      persistedImageJobs.reduce((total, job) => total + (JSON.parse(job.payload) as { item_ids: string[] }).item_ids.length, 0),
+      11
+    );
   } finally {
     sqlite.close();
   }
