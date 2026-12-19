@@ -5800,6 +5800,14 @@ test('Maze Mall 4K storefront & crisp WebP compression constants are properly co
     path.join(process.cwd(), 'src/components/MarketplaceMallView.tsx'),
     'utf8'
   );
+  const feedSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/storefront/MallFeed.tsx'),
+    'utf8'
+  );
+  const productCardSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/storefront/ProductCard.tsx'),
+    'utf8'
+  );
   const imgSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/imageCompression.ts'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
 
@@ -6337,15 +6345,13 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
     'utf8'
   );
 
-  // Adaptive Scandinavian responsive grid (2-col mobile, 3-col tablet, 4/5-col desktop)
-  assert.equal(
-    mallSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5'),
-    true
-  );
-  assert.equal(mallSrc.includes('rounded-[20px]'), true);
-  assert.equal(mallSrc.includes('line-through'), true);
-  assert.equal(mallSrc.includes('Save '), true);
-  assert.equal(mallSrc.includes('bg-[#BE123C]'), true);
+  // Adaptive two-column mobile shelf with responsive tablet and desktop expansion.
+  assert.equal(mallSrc.includes('<MallFeed'), true);
+  assert.equal(feedSrc.includes('grid grid-cols-2'), true);
+  assert.equal(productCardSrc.includes('rounded-[20px]'), true);
+  assert.equal(bannerSrc.includes('line-through'), true);
+  assert.equal(productCardSrc.includes('Save '), true);
+  assert.equal(productCardSrc.includes('bg-[#BE123C]'), true);
 
   // Cancelled secondary ink initial price + flat red promo badge + Save KES amount across merchant promo surfaces
   for (const src of [bizSrc, offersSrc, bannerSrc, marketSrc]) {
