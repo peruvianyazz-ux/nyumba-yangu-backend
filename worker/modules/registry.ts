@@ -241,6 +241,15 @@ export class ModuleRouter {
         return errorResponse(500, err.code, err.message);
       }
       console.error('[worker/module]', err);
+      // A missing table or column means production D1 has not had the latest migrations applied.
+      // Say so (503) instead of a generic 500 so the owner can tell a pending migration from a code bug.
+      if (/no such (table|column)/i.test(err instanceof Error ? err.message : String(err))) {
+        return errorResponse(
+          503,
+          'SCHEMA_MIGRATION_REQUIRED',
+          'This feature is waiting on a database update. Please try again later.'
+        );
+      }
       return errorResponse(500, 'INTERNAL_ERROR', 'Something went wrong. Please try again.');
     }
   }
