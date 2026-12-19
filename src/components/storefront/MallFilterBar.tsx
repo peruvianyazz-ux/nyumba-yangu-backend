@@ -19,7 +19,7 @@ export const MallFilterBar: React.FC<MallFilterBarProps> = ({
   selectedCategory, onSelectCategory, onOpenBusinessTypePicker, storesCount,
   storesDropdownOpen, onToggleStoresDropdown, itemCount, verifiedStoresDropdown,
 }) => (
-  <div className="space-y-2">
+  <div className="sticky top-14 z-30 -mx-3.5 bg-[#F8F8F8] px-3.5 py-2 dark:bg-black sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:py-0">
     <div className="flex min-w-0 items-center gap-2">
       <button type="button" onClick={() => onSelectCategory('All')} title={MALL_LABELS.all}
         aria-pressed={selectedCategory === 'All'}
@@ -42,6 +42,5 @@ export const MallFilterBar: React.FC<MallFilterBarProps> = ({
         </button>{verifiedStoresDropdown}
       </div>
     </div>
-    <p className="text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums"><strong className="text-[#141414] dark:text-white">{itemCount}</strong>{' '}{itemCount === 1 ? 'item' : 'items'}</p>
   </div>
 );
