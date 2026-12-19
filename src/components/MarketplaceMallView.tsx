@@ -1146,7 +1146,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         spacerClassName={MALL_HEADER_SPACER_CLASS}
       >
           {/* Left: Back (optional) + Marketplace Wordmark + Delivery Area Pill */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-nowrap">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             {onBack && (
               <button
                 type="button"
@@ -1161,10 +1161,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <MallHeaderBrand collapsed={headerCollapsed} onHomeClick={exitStoreToMall} />
 
             {/* Location Selector Pill */}
-            <div className="relative min-w-0" ref={locationPickerRef}>
+            <div className="relative z-30 min-w-0" ref={locationPickerRef}>
               <button
                 type="button"
-                onClick={() => setLocationPickerOpen((o) => !o)}
+                onClick={() => { setStoresDropdownOpen(false); setBusinessTypePickerOpen(false); setLocationPickerOpen((o) => !o); }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-[175px] sm:max-w-[215px]"
               >
                 <MapPin className="w-3.5 h-3.5 text-[#7A7A7E] dark:text-neutral-400 shrink-0" />
@@ -1173,7 +1173,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </button>
 
               {locationPickerOpen && (
-                <div className="absolute left-0 mt-2 w-72 rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-black/10 dark:border-neutral-800 p-4 z-50 space-y-3">
+                <div className="absolute left-0 top-full z-[80] mt-2 w-72 max-w-[calc(100vw-24px)] rounded-[20px] border border-[var(--maze-border)] bg-[var(--maze-surface)] p-4 shadow-xl space-y-3">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold text-[#141414] dark:text-white">
                       Browse Area
@@ -1254,7 +1254,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           </div>
 
           {/* Center: Desktop/Tablet Pill-Shaped Global Search Bar (>= 768px) */}
-          <div className="hidden md:flex flex-1 max-w-[480px] mx-2">
+          <div className="hidden md:flex min-w-0 w-full max-w-[560px] justify-self-center px-2">
             <SearchWidget
               variant="storefront"
               mode="inline"
@@ -1268,12 +1268,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               label="Search products, brands, stores"
               ariaLabel="Search products, brands, or stores"
               clearButtonLabel="Clear search"
-              className="w-full"
+              className="w-full min-w-0"
               trailingAction={
                 <button
                   type="button"
                   onClick={() => void loadDirectory()}
-                  className="px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[11px] font-semibold shrink-0"
+                  className="inline-flex h-9 min-w-[68px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#141414] px-3 text-xs font-semibold leading-none text-white dark:bg-white dark:text-black"
                 >
                   Search
                 </button>
@@ -1282,7 +1282,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           </div>
 
           {/* Right: Search (mobile), Wishlist, Vouchers, Cart trigger, Account */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 md:col-start-3">
             <SearchWidget
               variant="storefront"
               mode="popover"
@@ -1301,6 +1301,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               ariaLabel="Toggle search"
               clearButtonLabel="Clear search"
               className="md:hidden"
+              triggerClassName="!h-11 !min-h-11 !w-11 !min-w-11 !p-0 shrink-0"
+              expandedClassName="min-h-11"
               trailingAction={
                 <button
                   type="button"
@@ -1655,12 +1657,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 setWishlistOnly(false);
               }}
               onOpenBusinessTypePicker={() => {
+                setLocationPickerOpen(false);
+                setStoresDropdownOpen(false);
                 setBusinessTypePickerOpen(true);
                 mallNavRef.current?.push({ kind: 'business-type-picker' });
               }}
               storesCount={stores.length}
               storesDropdownOpen={storesDropdownOpen}
               onToggleStoresDropdown={() => {
+                setLocationPickerOpen(false);
+                setBusinessTypePickerOpen(false);
                 setStoresDropdownOpen((o) => {
                   const next = !o;
                   if (next) mallNavRef.current?.push({ kind: 'filters', panel: 'stores' });
@@ -1680,8 +1686,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               itemCount={sortedListings.length}
               verifiedStoresDropdown={
                 storesDropdownOpen && (
-                  <div ref={storesDropdownRef}>
-                    <div className="absolute left-0 mt-2 w-[min(92vw,420px)] rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-black/10 dark:border-neutral-800 p-4 z-40 space-y-3">
+                  <div className="relative z-40" ref={storesDropdownRef}>
+                    <div className="absolute left-0 top-full z-[80] mt-2 w-[min(92vw,420px)] max-w-[calc(100vw-24px)] rounded-[20px] border border-[var(--maze-border)] bg-[var(--maze-surface)] p-4 shadow-xl space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <p className="text-xs font-bold text-[#141414] dark:text-white">
