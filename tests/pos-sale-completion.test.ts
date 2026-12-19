@@ -489,7 +489,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   assert.equal(vendorStateReadCount() - readsBeforeSale, 1, 'POS sale should reuse its initial vendor-state snapshot for the CAS commit');
   const saleQueries = db.getQueryLog().slice(queryLogBeforeSale);
   assert.equal(
-    saleQueries.filter((sql) => /SELECT COUNT\\(\\*\\) AS cnt FROM business_rules WHERE business_id = \\?/i.test(sql)).length,
+    saleQueries.filter((sql) => /SELECT COUNT.* AS cnt FROM business_rules WHERE business_id = \?/i.test(sql)).length,
     1,
     'discount and sale governance should seed/check business rules once per request'
   );
