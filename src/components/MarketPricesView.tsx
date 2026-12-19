@@ -265,6 +265,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [businessTypeMenuOpen, setBusinessTypeMenuOpen] = useState(false);
   const businessTypeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [search, setSearch] = useState('');
+  const [exploreSearch, setExploreSearch] = useState('');
   const [department, setDepartment] = useState<MarketplaceDepartment>('All');
   const [crowdOnly, setCrowdOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -1700,6 +1701,31 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         </button>
       </section>}
       {subTab !== 'landing' && <button type="button" onClick={() => setSubTab('landing')} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface)] px-4 text-sm font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"><ArrowRight className="h-4 w-4 rotate-180" aria-hidden="true" />Back to Explore</button>}
+      {subTab !== 'landing' && (
+        <div className="grid min-w-0 grid-cols-2 gap-2 rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-2">
+          <div className="min-w-0">
+            <SearchWidget
+              variant="storefront"
+              mode="inline"
+              value={exploreSearch}
+              onChange={(value) => {
+                setExploreSearch(value);
+                if (subTab === 'vendors' || subTab === 'food') setVendorSearch(value);
+                else if (subTab === 'promotions') setPromoSearch(value);
+                else setSearch(value);
+              }}
+              placeholder="Search product"
+              label="Search product"
+              ariaLabel="Search product"
+              clearButtonLabel="Clear product search"
+              className="w-full min-w-0"
+            />
+          </div>
+          <button type="button" onClick={() => { setScannerTarget('radar'); setScannerOpen(true); }} className="inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-2 text-sm font-semibold text-[var(--maze-text)] hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)]">
+            <ScanBarcode className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="truncate">Scan barcode</span>
+          </button>
+        </div>
+      )}
       {/* LIVE SHELF PRICES STOREFRONT (Vendor Prices) */}
       {(subTab === 'vendors' || subTab === 'food') && (
         <section
@@ -4339,7 +4365,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       {/* Upcoming Local Events Strip */}
       {subTab === 'events' && <div id="market-prices-events" className="scroll-mt-24">
       <EventsSection
-        events={events}
+        events={events.filter((event) => !exploreSearch.trim() || `${event.title} ${event.venue} ${event.description}`.toLowerCase().includes(exploreSearch.trim().toLowerCase()))}
         token={token}
         userUid={userUid}
         username={username}
