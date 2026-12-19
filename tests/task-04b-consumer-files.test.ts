@@ -6,54 +6,10 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
+import { createSqliteD1Adapter } from './helpers/testDb.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
-}
-
-function createSqliteD1Adapter(sqlite: DatabaseSync) {
-  const wrap = (sql: string, bound: unknown[] = []) => ({
-    sql,
-    bound,
-    bind(...values: unknown[]) { return wrap(sql, values); },
-    async first<T = Record<string, unknown>>(column?: string): Promise<T | null> {
-      const row = sqlite.prepare(sql).get(...(bound as never[])) as Record<string, unknown> | undefined;
-      if (!row) return null;
-      return (column ? row[column] ?? null : { ...row }) as T;
-    },
-    async all<T = Record<string, unknown>>() {
-      const rows = sqlite.prepare(sql).all(...(bound as never[])) as Array<Record<string, unknown>>;
-      return { results: rows.map((row) => ({ ...row }) as T) };
-    },
-    async run() {
-      const result = sqlite.prepare(sql).run(...(bound as never[])) as { changes?: number };
-      return { success: true, meta: { changes: Number(result.changes ?? 0) } };
-    },
-  });
-  return {
-    prepare(sql: string) { return wrap(sql); },
-    async batch(statements: ReturnType<typeof wrap>[]) {
-      sqlite.exec('BEGIN');
-      try {
-        const results = [];
-        for (const statement of statements) {
-          const select = /^\s*(SELECT|WITH|PRAGMA)\b/i.test(statement.sql) || /\bRETURNING\b/i.test(statement.sql);
-          if (select) {
-            const rows = sqlite.prepare(statement.sql).all(...(statement.bound as never[]));
-            results.push({ success: true, results: rows });
-          } else {
-            const result = sqlite.prepare(statement.sql).run(...(statement.bound as never[])) as { changes?: number };
-            results.push({ success: true, meta: { changes: Number(result.changes ?? 0) } });
-          }
-        }
-        sqlite.exec('COMMIT');
-        return results;
-      } catch (error) {
-        sqlite.exec('ROLLBACK');
-        throw error;
-      }
-    },
-  };
 }
 
 function createEnv() {
