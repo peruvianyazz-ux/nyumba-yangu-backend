@@ -1591,62 +1591,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            {/* Mall section heading */}
-            <section className="space-y-3">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--maze-text-muted)] truncate">
-                    {selectedCategory !== 'All' ? selectedCategory : 'Marketplace'}
-                  </p>
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--maze-text)] truncate">
-                      {activeAisleId !== 'all'
-                        ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label || 'Maze Mall'
-                        : 'Maze Mall'}
-                    </h2>
-                    <span className="text-xs font-medium text-[var(--maze-text-muted)] tabular-nums shrink-0">
-                      {sortedListings.length} {sortedListings.length === 1 ? 'item' : 'items'}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <StorefrontSelect
-                    ariaLabel="Sort listings"
-                    value={mallSortBy}
-                    options={MALL_SORT_OPTIONS}
-                    onChange={(value) => setMallSortBy(value as MallSortValue)}
-                  />
-                  {onOpenDownloads && (
-                    <button
-                      type="button"
-                      onClick={onOpenDownloads}
-                      className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Get App
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDealsOnly(false);
-                      setWishlistOnly(false);
-                      setActiveAisleId('all');
-                      setSelectedCategory('All');
-                      setQuery('');
-                    }}
-                    className="text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
-                  >
-                    See all
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            <div className={getCollapsibleBannerClassName(headerCollapsed)}>
-              <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
-            </div>
-
             <MallFilterBar
               selectedCategory={selectedCategory}
               onSelectCategory={(category) => {
@@ -1787,6 +1731,58 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 )
               }
             />
+
+            {/* Mall section heading */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div className="min-w-0">
+                  
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--maze-text)] truncate">
+                      Discover Products
+                    </h2>
+                    <span className="text-xs font-medium text-[var(--maze-text-muted)] tabular-nums shrink-0">
+                      {sortedListings.length} {sortedListings.length === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <StorefrontSelect
+                    ariaLabel="Sort listings"
+                    value={mallSortBy}
+                    options={MALL_SORT_OPTIONS}
+                    onChange={(value) => setMallSortBy(value as MallSortValue)}
+                  />
+                  {onOpenDownloads && (
+                    <button
+                      type="button"
+                      onClick={onOpenDownloads}
+                      className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Get App
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDealsOnly(false);
+                      setWishlistOnly(false);
+                      setActiveAisleId('all');
+                      setSelectedCategory('All');
+                      setQuery('');
+                    }}
+                    className="text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
+                  >
+                    See all
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <div className={getCollapsibleBannerClassName(headerCollapsed)}>
+              <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
+            </div>
 
             <BusinessTypePickerModal
               open={businessTypePickerOpen}
