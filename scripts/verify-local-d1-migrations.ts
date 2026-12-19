@@ -1,35 +1,54 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const listPath = process.argv[2];
-if (!listPath) {
-  throw new Error('Usage: bun scripts/verify-local-d1-migrations.ts <wrangler-list-output>');
+export function verifyLocalD1MigrationLedger(output: string, expected: string[]): number {
+  // Wrangler can emit ANSI cursor/color sequences around its table. Strip
+  // terminal controls, then identify rows by migration filename and status.
+  const clean = output
+    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\\\))/g, '')
+    .replace(/\r/g, '\n');
+  const statusByName = new Map<string, 'applied' | 'pending'>();
+  for (const line of clean.split(/\n/)) {
+    const match = line.match(/\b(\d{4}_[A-Za-z0-9_.-]+\.sql)\b/);
+    if (!match) continue;
+    if (line.includes('✅') || /\bapplied\b/i.test(line)) {
+      statusByName.set(match[1], 'applied');
+    } else if (line.includes('🕒') || /\bpending\b/i.test(line)) {
+      statusByName.set(match[1], 'pending');
+    }
+  }
+
+  const expectedSet = new Set(expected);
+  const missing = expected.filter((name) => !statusByName.has(name));
+  const pending = expected.filter((name) => statusByName.get(name) !== 'applied');
+  const unexpected = [...statusByName.keys()].filter((name) => !expectedSet.has(name));
+
+  if (missing.length || pending.length || unexpected.length || statusByName.size !== expected.length) {
+    const details = [
+      missing.length ? `Missing from Wrangler ledger: ${missing.join(', ')}` : '',
+      pending.length ? `Not marked applied: ${pending.join(', ')}` : '',
+      unexpected.length ? `Unexpected ledger entries: ${unexpected.join(', ')}` : '',
+    ].filter(Boolean);
+    throw new Error(`Local D1 migration ledger verification failed. ${details.join(' | ')}`);
+  }
+
+  return expected.length;
 }
 
-const migrationsDir = path.resolve(process.cwd(), 'migrations');
-const expected = fs
-  .readdirSync(migrationsDir)
-  .filter((name) => name.endsWith('.sql'))
-  .sort();
-const output = fs.readFileSync(listPath, 'utf8').replace(/\u001b\[[0-9;]*m/g, '');
-const statusByName = new Map<string, string>();
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
+if (invokedPath === fileURLToPath(import.meta.url)) {
+  const listPath = process.argv[2];
+  if (!listPath) {
+    throw new Error('Usage: bun scripts/verify-local-d1-migrations.ts <wrangler-list-output>');
+  }
 
-for (const line of output.split(/\r?\n/)) {
-  const match = line.match(/│\s*(\d{4}_[^│]+\.sql)\s*│\s*(.*?)\s*│/);
-  if (match) statusByName.set(match[1].trim(), match[2].trim());
+  const migrationsDir = path.resolve(process.cwd(), 'migrations');
+  const expected = fs
+    .readdirSync(migrationsDir)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  const output = fs.readFileSync(listPath, 'utf8');
+  const verified = verifyLocalD1MigrationLedger(output, expected);
+  console.log(`Local D1 migration ledger verified: ${verified}/${expected.length} migrations applied.`);
 }
-
-const missing = expected.filter((name) => !statusByName.has(name));
-const pending = expected.filter((name) => !statusByName.get(name)?.includes('✅'));
-const unexpected = [...statusByName.keys()].filter((name) => !expected.includes(name));
-
-if (missing.length || pending.length || unexpected.length || statusByName.size !== expected.length) {
-  const details = [
-    missing.length ? `Missing from Wrangler ledger: ${missing.join(', ')}` : '',
-    pending.length ? `Not marked applied: ${pending.join(', ')}` : '',
-    unexpected.length ? `Unexpected ledger entries: ${unexpected.join(', ')}` : '',
-  ].filter(Boolean);
-  throw new Error(`Local D1 migration ledger verification failed. ${details.join(' | ')}`);
-}
-
-console.log(`Local D1 migration ledger verified: ${expected.length}/${expected.length} migrations applied.`);
