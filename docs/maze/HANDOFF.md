@@ -1,3 +1,13 @@
+# Current repository operating model — 2026-12-19
+
+- **GitHub `main` is the source of truth.** Make changes on focused branches, open pull requests, run the complete CI pipeline, and merge only after validation and conflict checks.
+- **AI Studio workspaces are retired for this project** because the repository exceeds their practical context limits. Do not ask the user to re-import the project into AI Studio, treat an AI Studio workspace as authoritative, or copy untracked workspace changes back into GitHub.
+- Keep all changes compatible with the existing Cloudflare Workers + D1 production architecture. Preserve existing features, workflows, accounting, inventory, integrations, offline behavior and UI unless a scoped change explicitly requires otherwise.
+- **A merge is not proof of production deployment.** The current deployment workflow delegates production deployment to Cloudflare Dashboard Git Integration; the Wrangler CLI deploy and D1 migration steps are skipped by its readiness gate. Check the workflow result and Cloudflare deployment status separately before claiming a release.
+- Prefer bounded set-based reads, JOINs, grouped aggregates and D1 batches over per-record query loops. Retain single-row queries where the operation is genuinely singular or a sequential state transition is required. Preserve tenant/branch filters and idempotency.
+
+---
+
 # Handoff: Maze authorization work (WP04 / 04B) — read this first
 
 Any Claude agent (or person) can resume from this file. Update the STATUS table in the same commit as the work.
