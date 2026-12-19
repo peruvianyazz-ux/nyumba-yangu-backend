@@ -5844,7 +5844,7 @@ test('Consumer Vendor Prices uses Crisp Supermarket header, 6-col/2-col grid, an
     viewSrc.includes('grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'),
     true
   );
-  assert.equal(viewSrc.includes('border-[#E5E7EB]'), true);
+  assert.equal(viewSrc.includes('border-[var(--maze-border)]') || viewSrc.includes('border-[#E5E7EB]'), true);
   assert.equal(viewSrc.includes('ProductStudioImage'), true);
   assert.equal(thumbSrc.includes('export const ProductStudioImage'), true);
   assert.equal(thumbSrc.includes('crisp-studio-img'), true);
@@ -6357,7 +6357,7 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
   // Cancelled secondary ink initial price + flat red promo badge + Save KES amount across merchant promo surfaces
   for (const src of [bizSrc, offersSrc, bannerSrc, marketSrc]) {
     assert.equal(src.includes('line-through'), true);
-    assert.equal(src.includes('text-[#6B7280]'), true);
+    assert.equal(src.includes('text-[var(--maze-text-muted)]') || src.includes('text-[#6B7280]'), true);
     assert.equal(src.includes('bg-[#DC2626]'), true);
     assert.equal(src.includes('Save '), true);
   }
