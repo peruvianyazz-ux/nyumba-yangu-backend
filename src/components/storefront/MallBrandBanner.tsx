@@ -7,6 +7,7 @@ export interface MallBrandBannerProps {
   onClick: () => void;
 }
 
+// SponsoredSlotItem currently has no admin colour or top-brand flag; keep the banner on accessible Maze theme tokens and render only its supplied label.
 export const MallBrandBanner: React.FC<MallBrandBannerProps> = ({ banner, onClick }) => (
   <button
     type="button"
