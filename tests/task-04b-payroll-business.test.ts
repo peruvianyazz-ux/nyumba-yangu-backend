@@ -11,6 +11,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -18,6 +19,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return wrapStmt(sql, values);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
       if (!row) return null;
@@ -25,6 +27,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return { ...row } as T;
     },
     async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
       return { results: rows.map((r) => ({ ...r }) as T) };
@@ -42,6 +45,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      for (const statement of statements) queryLog.push(statement.sql);
       sqlite.exec('BEGIN');
       try {
         for (const st of statements) {
@@ -67,6 +71,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
         sqlite.exec('ROLLBACK');
         throw err;
       }
+    },
+    getQueryLog() {
+      return [...queryLog];
     },
   };
 }
@@ -274,7 +281,7 @@ async function reqJson(
 }
 
 test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 routes enforce tenant, branch, and parent/ID ownership', async () => {
-  const { sqlite, env } = createTestEnv();
+  const { sqlite, db, env } = createTestEnv();
   const nowIso = '2026-06-15T10:00:00.000Z';
 
   // Use two tenants sharing an 8-char prefix (`biz_scop`)
@@ -521,6 +528,7 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 3. POST /api/v2/business/offline-sales/sync
   {
+    const offlineSyncQueryStart = db.getQueryLog().length;
     const okOff = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/offline-sales/sync',
@@ -529,19 +537,29 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
       body: {
         branch_id: 'br_west',
         device_id: 'dev_a_west',
-        sales: [
-          {
-            sale_uuid: 'off_uuid_west_1',
-            branch_id: 'br_west',
-            total_minor: 15000,
-            payment_method: 'cash',
-            created_at: nowIso,
-            lines: [{ sku_id: 'sku_a_1', qty: 1, unit_price_minor: 15000, line_total_minor: 15000 }],
-          },
-        ],
+        sales: Array.from({ length: 25 }, (_, index) => ({
+          sale_id: `offline_receipt_${index + 1}`,
+          sale_uuid: `off_uuid_west_${index + 1}`,
+          branch_id: 'br_west',
+          total_minor: 15000,
+          payment_method: 'cash',
+          created_at: nowIso,
+          lines: [{ sku_id: 'sku_a_1', qty: 1, unit_price_minor: 15000, line_total_minor: 15000 }],
+        })),
       },
     });
     assert.equal(okOff.status, 200);
+    const offlineSyncSql = db.getQueryLog().slice(offlineSyncQueryStart);
+    assert.equal(
+      offlineSyncSql.filter((sql) => /SELECT id, idempotency_key, source_type, source_id FROM journal_entries/i.test(sql)).length,
+      1,
+      'all 25 offline sale journals should be checked with one bounded duplicate lookup'
+    );
+    assert.equal(
+      offlineSyncSql.filter((sql) => /SELECT id FROM journal_entries\s+WHERE business_id = \? AND \(id = \? OR idempotency_key = \? OR \(source_type = \? AND source_id = \?\)\)/i.test(sql)).length,
+      0,
+      'offline sale sync must not issue one journal duplicate lookup per sale'
+    );
 
     // Cross-tenant denied
     const xTenant = await reqJson(env, {

@@ -793,3 +793,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added regression coverage for 40-stop route saves, cross-route stop rejection, and multi-corridor branch validation query counts.
 - Files: `worker/modules/fleet/routes.ts`, `tests/fleet-transport.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — offline POS journal duplicate prefetch
+- Replaced per-sale journal duplicate SELECTs in offline sales sync with a bounded set-wise lookup, grouped by tenant and source type and chunked at 25 candidates.
+- Preserved legacy-schema fallback behavior when `idempotency_key` is unavailable, including the prior fail-open behavior if both lookup forms are unavailable.
+- The request still checks branch ownership, sale UUID idempotency, and accounting period locks before posting; journal statements and sale order are unchanged.
+- Added a 25-sale integration regression assertion that the maximum offline batch performs one journal duplicate lookup rather than one lookup per sale.
+- Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head CI pending; no production deployment attempted.
