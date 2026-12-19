@@ -337,10 +337,10 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     }, { idemKey: 'order-main-batch-validation' });
     assert.equal(batchSchoolOrder.status, 201);
     const schoolOrderQueries = queryLog.slice(beforeSchoolOrderValidation);
-    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\\s+WHERE business_id = \\? AND branch_id = \\?\\s+AND id IN/i.test(sql)).length, 1);
-    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\\s+WHERE business_id = \\?\\s+AND id IN/i.test(sql)).length, 1);
-    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\\s+WHERE business_id = \\? AND branch_id = \\? AND id = \\?/i.test(sql)).length, 0);
-    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\\s+WHERE business_id = \\? AND id = \\?/i.test(sql)).length, 0);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \?\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length, 0);
     const batchSchoolOrderId = (batchSchoolOrder.json.order as { id: string }).id;
 
     const beforeFulfillmentValidation = queryLog.length;
@@ -354,10 +354,10 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     );
     assert.equal(batchSchoolFulfillment.status, 200);
     const fulfillmentQueries = queryLog.slice(beforeFulfillmentValidation);
-    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\\s+WHERE business_id = \\? AND branch_id = \\?\\s+AND id IN/i.test(sql)).length, 1);
-    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\\s+WHERE business_id = \\?\\s+AND id IN/i.test(sql)).length, 1);
-    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\\s+WHERE business_id = \\? AND branch_id = \\? AND id = \\?/i.test(sql)).length, 0);
-    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\\s+WHERE business_id = \\? AND id = \\?/i.test(sql)).length, 0);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \?\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length, 0);
 
     const foreignCourseItem = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/courses', {
       branch_id: 'main', id: 'course_main_bad', catalogue_code: 'CBC-MAIN-BAD',
