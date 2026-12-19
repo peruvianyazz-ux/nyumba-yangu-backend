@@ -324,6 +324,41 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
       'The normal course path must not issue one ISBN lookup per item.'
     );
 
+    const beforeSchoolOrderValidation = queryLog.length;
+    const batchSchoolOrder = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/school-orders', {
+      branch_id: 'main',
+      school_name: 'Main Branch Batch School',
+      lines: [
+        { item_kind: 'STATIONERY', description: 'Exercise book', stationery_item_id: mainItemId, qty_ordered: 1, unit_price_minor: 150, unit_cost_minor: 100 },
+        { item_kind: 'STATIONERY', description: 'Drawing book', stationery_item_id: 'main_item_two', qty_ordered: 1, unit_price_minor: 180, unit_cost_minor: 120 },
+        { item_kind: 'ISBN_BOOK', description: 'Reference book', isbn_entry_id: 'isbn_shared_school', qty_ordered: 1, unit_price_minor: 1000, unit_cost_minor: 500 },
+        { item_kind: 'STATIONERY', description: 'Exercise book repeat', stationery_item_id: mainItemId, qty_ordered: 1, unit_price_minor: 150, unit_cost_minor: 100 },
+      ],
+    }, { idemKey: 'order-main-batch-validation' });
+    assert.equal(batchSchoolOrder.status, 201);
+    const schoolOrderQueries = queryLog.slice(beforeSchoolOrderValidation);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\\s+WHERE business_id = \\? AND branch_id = \\?\\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\\s+WHERE business_id = \\?\\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\\s+WHERE business_id = \\? AND branch_id = \\? AND id = \\?/i.test(sql)).length, 0);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\\s+WHERE business_id = \\? AND id = \\?/i.test(sql)).length, 0);
+    const batchSchoolOrderId = (batchSchoolOrder.json.order as { id: string }).id;
+
+    const beforeFulfillmentValidation = queryLog.length;
+    const batchSchoolFulfillment = await apiCall(
+      env,
+      'tok_school_authz',
+      'POST',
+      `/api/v2/school-bookshop/school-orders/${batchSchoolOrderId}/fulfill`,
+      {},
+      { idemKey: 'order-main-batch-fulfill' }
+    );
+    assert.equal(batchSchoolFulfillment.status, 200);
+    const fulfillmentQueries = queryLog.slice(beforeFulfillmentValidation);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\\s+WHERE business_id = \\? AND branch_id = \\?\\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\\s+WHERE business_id = \\?\\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\\s+WHERE business_id = \\? AND branch_id = \\? AND id = \\?/i.test(sql)).length, 0);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\\s+WHERE business_id = \\? AND id = \\?/i.test(sql)).length, 0);
+
     const foreignCourseItem = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/courses', {
       branch_id: 'main', id: 'course_main_bad', catalogue_code: 'CBC-MAIN-BAD',
       title: 'Invalid Main List', class_or_course_name: 'Grade 4',
