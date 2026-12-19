@@ -279,7 +279,7 @@ The next review should focus on any remaining true multi-record journal-build lo
 - **PR #189** initially shared the accounting-period read and prefetched journal-existence markers for a bounded fixed-asset depreciation batch.
 - A subsequent concurrency review identified that journal-existence markers must be fresh immediately before each asset's journal write: a stale prefetch could miss a concurrent journal while journal insertion and account-balance updates are separate operations, risking a duplicate balance increment.
 - The correction retains the request-scoped accounting-period guard but restores a fresh findExistingJournalId check for each sequential asset post. Per-asset fixed-asset updates and posting order are unchanged.
-- **PR #198** carries this correction on current main. It is awaiting exact-head full CI; do not treat the earlier PR #189 journal-prefetch behaviour as the final safe design until #198 passes and merges.
+- **PR #206** carries this correction on current main. It is awaiting exact-head full CI; do not treat the earlier PR #189 journal-prefetch behaviour as the final safe design until #198 passes and merges.
 
 ### 4.14 Session-scope migration deployment gate — 2026-12-19
 
@@ -287,3 +287,13 @@ The next review should focus on any remaining true multi-record journal-build lo
 - The main deployment workflow selected the Cloudflare Dashboard Git Integration handoff. The `Apply target D1 migrations (fail-closed before Worker deploy)` step was skipped, along with the Wrangler Worker deploy step.
 - Therefore the repository proves that migration 0094 is present and passes local migration validation, but it does **not** prove that production D1 has applied it. Production schema state remains unverified until the remote D1 migration ledger and the `sessions` table column are checked through Cloudflare.
 - Do not treat sign-in-only session functionality as production-ready, and do not infer migration application from the successful GitHub deployment workflow status.
+
+### 4.15 Warehouse multi-period journal batches — 2026-12-19
+
+- **PR #204 (merged):** `prepareValidatedJournalStatementsBatch` now loads distinct accounting periods in bounded tenant-scoped IN chunks of 80 rather than one SELECT per distinct period. The per-period lookup remains only as a failure-only fallback; journal preparation order and per-journal posting validation remain unchanged. A regression test covers three distinct periods with one normal-path read.
+
+### 4.16 Current validation queue — 2026-12-19
+
+- **PR #205:** School Bookshop course catalogue, school-order creation and fulfilment now share bounded, deduplicated lookups for stationery, ISBN and consignment references. The exact-head run initially exposed only a test expectation mismatch (fulfilment returns 201, not 200); the assertion was corrected and the corrected run is pending.
+- **PR #208:** legacy-session compatibility preserves full login if `sessions.scope` is absent and fails closed for sign-in-only login. This is a compatibility safeguard, not a replacement for migration 0094. The SQLite missing-column insert matcher was corrected to cover both `no such column` and `no column named` error forms; exact-head CI is pending.
+- **PR #209:** production Dashboard Git Integration fallback now requires explicit `PROD_MIGRATIONS_RECONCILED=true` attestation. The attestation must be set only after remote D1 migrations have actually been applied and verified; it does not itself apply or inspect remote migrations.
