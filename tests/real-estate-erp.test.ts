@@ -457,10 +457,10 @@ test('E2E Real Estate ERP: listings-only enforcement, leases/deposits, scheduled
   assert.equal(scRes.status, 201);
   const serviceChargeSql = db.getQueryLog();
   const periodReads = serviceChargeSql.filter((sql: string) =>
-    /FROM accounting_periods\\s+WHERE business_id = \\?/i.test(sql)
+    /FROM accounting_periods\s+WHERE business_id = \?/i.test(sql)
   );
   const journalIdempotencyReads = serviceChargeSql.filter((sql: string) =>
-    /FROM journal_entries\\s+WHERE business_id = \\? AND idempotency_key/i.test(sql)
+    /FROM journal_entries\s+WHERE business_id = \? AND idempotency_key/i.test(sql)
   );
   assert.equal(periodReads.length, 1, 'multiple service-charge journals should share one accounting-period read');
   assert.equal(journalIdempotencyReads.length, 1, 'multiple service-charge journals should share one duplicate-key read');
