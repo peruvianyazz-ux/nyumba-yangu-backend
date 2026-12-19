@@ -2594,20 +2594,23 @@ export const warehouseModule: WorkerModule = {
         if (replay) return jsonResponse({ ...replay, idempotent_replay: true });
 
         const lines = linesRes.results || [];
-        const loadedPairs = await Promise.all(
-          lines
-            .filter((l) => l.counted_qty !== null && l.counted_qty !== undefined)
-            .map(async (line) => ({
-              line,
-              loaded: await loadWarehouseSkuState(env.DB, {
-                businessId,
-                branchId,
-                warehouseId: session.warehouse_id,
-                skuId: line.sku_id,
-                asOfDate: session.count_date,
-              }),
-            }))
+        const countedLines = lines.filter(
+          (line) => line.counted_qty !== null && line.counted_qty !== undefined
         );
+        const loadedBySku = await loadWarehouseSkuStates(env.DB, {
+          businessId,
+          branchId,
+          warehouseId: session.warehouse_id,
+          skuIds: countedLines.map((line) => line.sku_id),
+          asOfDate: session.count_date,
+        });
+        const loadedPairs = countedLines.map((line) => {
+          const loaded = loadedBySku.get(line.sku_id);
+          if (!loaded) {
+            throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+          }
+          return { line, loaded };
+        });
 
         const nowIso = new Date().toISOString();
         const actorUid = effectiveActorUid(ctx);
@@ -2637,7 +2640,7 @@ export const warehouseModule: WorkerModule = {
           );
         }
 
-        const loadedBySku = new Map(loadedPairs.map((p) => [p.line.sku_id, p.loaded]));
+
         for (const adj of plan.adjusted_lines) {
           const prev = loadedBySku.get(adj.sku_id)!;
           stmts.push(...buildStatePersistStatements(env.DB, prev.prevLayers, adj.next_state, nowIso));
