@@ -1781,7 +1781,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             </section>
 
             <div className={getCollapsibleBannerClassName(headerCollapsed)}>
-              <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
+              <MallDealTiles onExploreDeals={() => { setActiveMallTab('explore'); mallNavRef.current?.push({ kind: 'explore' }); }} />
             </div>
 
             <BusinessTypePickerModal
@@ -1809,15 +1809,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             {/* Screen 2: Product Discovery Grid */}
             <section id="mall-catalog-grid" className="space-y-4">
               <div className="flex items-baseline justify-between gap-4">
-                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--maze-text)]">
-                  {wishlistOnly
-                    ? 'Saved Wishlist'
-                    : query.trim()
-                      ? `Results for "${query.trim()}"`
-                      : dealsOnly
-                        ? 'Promos & Offers'
-                        : 'Discover Products'}
-                </h2>
+                {(wishlistOnly || query.trim() || dealsOnly) && (
+                  <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--maze-text)]">
+                    {wishlistOnly
+                      ? 'Saved Wishlist'
+                      : query.trim()
+                        ? `Results for "${query.trim()}"`
+                        : dealsOnly
+                          ? 'Promos & Offers'
+                          : 'Discover Products'}
+                  </h2>
+                )}
                 {(query.trim() ||
                   dealsOnly ||
                   wishlistOnly ||
