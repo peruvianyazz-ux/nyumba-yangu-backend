@@ -55,6 +55,7 @@ import { appendAuditEventD1 } from '../governance/enforce.ts';
 import type { WorkerModule } from '../registry.ts';
 import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 import { loadSkuValuationStates } from '../_shared/skuValuationBatch.ts';
+import { buildReservedQtyIncrementStatements } from '../_shared/operationsCommon.ts';
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -201,12 +202,24 @@ async function runBatches(db: Env['DB'], statements: D1Statement[]): Promise<voi
   if (statements.length === 0) return;
   for (let i = 0; i < statements.length; i += MAX_D1_BATCH) {
     const chunk = statements.slice(i, i + MAX_D1_BATCH);
-    if (typeof db.batch === 'function') {
-      await db.batch(chunk);
-    } else {
-      for (const stmt of chunk) {
-        await stmt.run();
+    try {
+      if (typeof db.batch === 'function') {
+        await db.batch(chunk);
+      } else {
+        for (const stmt of chunk) {
+          await stmt.run();
+        }
       }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes('STOCK_RESERVATION_CAPACITY_EXCEEDED')) {
+        throw new GuardError(
+          409,
+          'INSUFFICIENT_AVAILABLE_STOCK',
+          'Stock availability changed while reserving. Refresh stock and retry.'
+        );
+      }
+      throw err;
     }
   }
 }
@@ -1077,10 +1090,10 @@ export const warehouseModule: WorkerModule = {
           ),
           env.DB.prepare(
             `UPDATE vendor_stock_levels
-             SET reserved_qty = ?, updated_at = ?, rev = rev + 1
+             SET reserved_qty = COALESCE(reserved_qty, 0) + ?, updated_at = ?, rev = rev + 1
              WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ?`
           ).bind(
-            validation.reserved_after,
+            reservation.qty_reserved,
             nowIso,
             businessId,
             skuId,
@@ -1222,9 +1235,17 @@ export const warehouseModule: WorkerModule = {
         const lines: StockTransferLineRecord[] = [];
         const stmts: D1Statement[] = [];
         const reservationIds: string[] = [];
+        const reservationRows: Array<{
+          id: string;
+          skuId: string;
+          qty: number;
+          idempotencyKey: string;
+        }> = [];
+        const reservedQtyBySku = new Map<string, number>();
         let totalReqQty = 0;
 
-        for (const item of rawLines) {
+        for (let lineIndex = 0; lineIndex < rawLines.length; lineIndex += 1) {
+          const item = rawLines[lineIndex];
           const rec = item as Record<string, unknown>;
           const skuId = cleanText(rec.sku_id, 64);
           const qtyReq = Number(rec.qty_requested ?? rec.qty ?? 0);
@@ -1246,31 +1267,15 @@ export const warehouseModule: WorkerModule = {
             srcStock.reserved_qty = val.reserved_after;
             const resvId = nextId('resv');
             reservationIds.push(resvId);
-            stmts.push(
-              env.DB.prepare(
-                `INSERT INTO stock_reservations (
-                  id, business_id, branch_id, warehouse_id, sku_id, reference_type, reference_id,
-                  qty_reserved, qty_fulfilled, status, note, created_by, idempotency_key, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'TRANSFER_ORDER', ?, ?, 0, 'ACTIVE', ?, ?, ?, ?, ?)`
-              ).bind(
-                resvId,
-                businessId,
-                fromBranchId,
-                fromWarehouseId,
-                skuId,
-                transferId,
-                val.qty_reserved,
-                `Transfer ${transferNo}`,
-                effectiveActorUid(ctx),
-                `${scopedIdempotencyKey}:resv:${skuId}`,
-                nowIso,
-                nowIso
-              ),
-              env.DB.prepare(
-                `UPDATE vendor_stock_levels
-                 SET reserved_qty = ?, updated_at = ?, rev = rev + 1
-                 WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ?`
-              ).bind(val.reserved_after, nowIso, businessId, skuId, fromBranchId, fromWarehouseId)
+            reservationRows.push({
+              id: resvId,
+              skuId,
+              qty: val.qty_reserved,
+              idempotencyKey: `${scopedIdempotencyKey}:resv:${skuId}:${lineIndex}`,
+            });
+            reservedQtyBySku.set(
+              skuId,
+              (reservedQtyBySku.get(skuId) || 0) + val.qty_reserved
             );
           }
 
@@ -1377,6 +1382,53 @@ export const warehouseModule: WorkerModule = {
             order.updated_at
           )
         );
+
+        const reservationStmts: D1Statement[] = [];
+        for (let offset = 0; offset < reservationRows.length; offset += 6) {
+          const chunk = reservationRows.slice(offset, offset + 6);
+          const valuesSql = chunk
+            .map(() => "(?, ?, ?, ?, ?, 'TRANSFER_ORDER', ?, ?, 0, 'ACTIVE', ?, ?, ?, ?, ?)")
+            .join(', ');
+          reservationStmts.push(
+            env.DB
+              .prepare(
+                `INSERT INTO stock_reservations (
+                  id, business_id, branch_id, warehouse_id, sku_id, reference_type, reference_id,
+                  qty_reserved, qty_fulfilled, status, note, created_by, idempotency_key, created_at, updated_at
+                ) VALUES ${valuesSql}`
+              )
+              .bind(
+                ...chunk.flatMap((row) => [
+                  row.id,
+                  businessId,
+                  fromBranchId,
+                  fromWarehouseId,
+                  row.skuId,
+                  transferId,
+                  row.qty,
+                  `Transfer ${transferNo}`,
+                  effectiveActorUid(ctx),
+                  row.idempotencyKey,
+                  nowIso,
+                  nowIso,
+                ])
+              )
+          );
+        }
+        reservationStmts.push(
+          ...buildReservedQtyIncrementStatements(env.DB, {
+            businessId,
+            branchId: fromBranchId,
+            warehouseId: fromWarehouseId,
+            quantitiesBySku: reservedQtyBySku,
+            nowIso,
+            incrementRev: true,
+          })
+        );
+        if (reservationStmts.length > 0) {
+          stmts.splice(1, 0, ...reservationStmts);
+        }
+
         stmts.push(
           buildIdempotencyStatement(
             env.DB,
