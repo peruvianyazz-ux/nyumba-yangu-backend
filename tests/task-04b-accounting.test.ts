@@ -960,4 +960,9 @@ test('accounting schedule release derives next pending line in its atomic schedu
     false,
     'schedule release must not perform one next-line SELECT per posted line'
   );
+  assert.match(
+    implementation,
+    /ROW_NUMBER\(\) OVER \(PARTITION BY l\.schedule_id/,
+    'bulk schedule release must cap due lines per schedule in one bounded read per ID chunk'
+  );
 });
