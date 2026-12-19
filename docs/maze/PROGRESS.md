@@ -922,7 +922,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Production D1 application of migration 0094 is unverified. Confirm the remote D1 migration ledger and `sessions.scope` column in Cloudflare before treating the session-scope feature as live or production-ready.
 ## DBE-2026-12-19 — warehouse periods, School Bookshop and migration release gates
 - **PR #204 (merged):** warehouse multi-journal preparation now bulk-loads distinct accounting periods in tenant-scoped IN chunks of 80; per-period fallback remains failure-only. Three distinct periods are covered by a one-query regression test.
-- **PR #205 (pending):** School Bookshop course, school-order and fulfilment linked-resource validation is batched across stationery, ISBN and consignment IDs in chunks of 80. Earlier test-only fixture issues were corrected; the latest exact-head full CI is pending.
+- **PR #205 (merged):** School Bookshop course, school-order and fulfilment linked-resource validation is batched across stationery, ISBN and consignment IDs in chunks of 80. Exact-head full CI passed after test-only fixture corrections.
 - **PR #206 (merged):** restored fresh per-asset depreciation journal idempotency reads while retaining one request-scoped accounting-period guard. Exact-head CI passed.
 - **PR #208 (merged):** preserves full login on legacy D1 sessions schema and fails closed for sign-in-only sessions until migration 0094 is present. Exact-head CI passed.
 - **PR #209 (merged after exact-head CI):** blocks production Dashboard Git Integration fallback unless `PROD_MIGRATIONS_RECONCILED=true` is attested after actual remote migration verification.
