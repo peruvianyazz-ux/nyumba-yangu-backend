@@ -385,12 +385,12 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   assert.equal(asmRes.data.assembled_stock_qty, 2);
   const assembleReadSql = db.getQueryLog().slice(assembleReadStart);
   assert.equal(
-    assembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    assembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
     1,
     'assembly should prefetch component SKU metadata with one set-wise query'
   );
   assert.equal(
-    assembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    assembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
     0,
     'assembly must not read component SKU metadata once per component'
   );
@@ -404,12 +404,12 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   assert.equal(disRes.data.assembled_stock_qty, 1);
   const disassembleReadSql = db.getQueryLog().slice(disassembleReadStart);
   assert.equal(
-    disassembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    disassembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
     1,
     'disassembly should prefetch component SKU metadata with one set-wise query'
   );
   assert.equal(
-    disassembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    disassembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
     0,
     'disassembly must not read component SKU metadata once per component'
   );
