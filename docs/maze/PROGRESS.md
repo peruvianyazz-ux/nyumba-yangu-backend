@@ -924,6 +924,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - **PR #204 (merged):** warehouse multi-journal preparation now bulk-loads distinct accounting periods in tenant-scoped IN chunks of 80; per-period fallback remains failure-only. Three distinct periods are covered by a one-query regression test.
 - **PR #205 (pending):** School Bookshop course, school-order and fulfilment linked-resource validation is batched across stationery, ISBN and consignment IDs in chunks of 80. Exact-head validation is pending after correcting the fulfilment success-status assertion.
 - **PR #206 (merged):** restored fresh per-asset depreciation journal idempotency reads while retaining one request-scoped accounting-period guard. Exact-head CI passed.
-- **PR #208 (pending):** preserves full login on legacy D1 sessions schema and fails closed for sign-in-only sessions until migration 0094 is present.
+- **PR #208 (merged):** preserves full login on legacy D1 sessions schema and fails closed for sign-in-only sessions until migration 0094 is present. Exact-head CI passed.
 - **PR #209 (pending):** blocks production Dashboard Git Integration fallback unless `PROD_MIGRATIONS_RECONCILED=true` is attested after actual remote migration verification.
 - **Production gate:** PR #156 is merged, but the main deployment workflow used Dashboard Git Integration and skipped its D1 migration-apply step. Production `sessions.scope` remains unverified.
