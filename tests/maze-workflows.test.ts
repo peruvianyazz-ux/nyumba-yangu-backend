@@ -6353,7 +6353,7 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
   assert.equal(productCardSrc.includes('rounded-[18px]'), true);
   assert.equal(bannerSrc.includes('line-through'), true);
   assert.equal(productCardSrc.includes('Save '), true);
-  assert.equal(productCardSrc.includes('bg-[var(--red-surface)]'), true);
+  assert.equal(productCardSrc.includes('bg-[var(--maze-price)]'), true);
 
   // Cancelled secondary ink initial price + flat red promo badge + Save KES amount across merchant promo surfaces
   for (const src of [bizSrc, offersSrc, bannerSrc, marketSrc]) {
