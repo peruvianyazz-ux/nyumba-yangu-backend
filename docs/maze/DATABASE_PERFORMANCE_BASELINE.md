@@ -121,3 +121,27 @@ To close the `[UNKNOWN / TELEMETRY NEEDED]` gap cleanly in WP02 without exposing
 | **Profile B: Multi-Branch Supermarket** | 10 businesses × 5 branches × 2,500 SKUs × 90 days sales (~400 sales/day/branch = 1.8M lines), 20 cashiers/biz | Concurrent multi-cashier `POST /api/business/sales` CAS stress, eTIMS queue bursts, shift Z-reports, GL trial balance |
 | **Profile C: B2B Wholesaler & Marketplace** | 25 wholesalers × 1,000 SKUs, `vendor_listings` + `vendor_listings_fts` = 50,000 rows, 500 `partners`, 2,000 `re_leases`, 5,000 `price_alerts` | `/api/catalog/search`, `/api/market/prices`, `/api/consumer/basket-optimize`, bulk 500-SKU price updates, 5-min cron benchmark |
 | **Profile D: Nightly & Festive Peak Spike** | 500 active businesses, 10,000 `fixed_assets`, 1,000 `recurring_journal_templates`, 500 queued `jobs` | `00:05 EAT` nightly cron window burst, `aggregateJob` catch-up backfill, concurrent `claimDueJobs` across overlapping cron invocations |
+
+
+---
+
+## 5. WP03 Synthetic Scale Benchmark — Initial CI Harness
+
+The isolated wp03-scale-benchmark.test.ts suite seeds deterministic synthetic records into the ephemeral local sqld service after applying the complete migration set:
+
+| Record type | Synthetic count |
+|---|---:|
+| Synthetic business tenant IDs | 100 |
+| vendor_skus | 15,000 |
+| vendor_sales | 3,000 |
+| vendor_sale_lines | 9,000 |
+| **Total operational rows** | **27,000** |
+
+The measured tenant workload is intentionally narrow and enforceable:
+- Read up to 100 SKU revision rows for one business.
+- Read 10 sale IDs for that business, then fetch their 30 sale lines.
+- Assert exactly **3 SQL reads**, zero writes during the measured section, and zero SELECT * statements.
+- Assert the SKU and sale-line plans use idx_vendor_skus_biz_rev and idx_vendor_sale_lines_sale.
+- Print seed duration, measured read duration, query count and returned-row count as CI diagnostics.
+
+**Scope limitation:** this is the first deterministic synthetic scale smoke benchmark, not completion of every proposed WP01 Profile A–D workload. Its latency values are CI-runner diagnostics, not production D1 p95 measurements or hard latency SLOs. Additional cron, concurrency, marketplace/FTS and accounting workload profiles remain separate follow-up coverage. All data is generated in the disposable local sqld service; no hosted Turso credentials or production D1 access are used.
