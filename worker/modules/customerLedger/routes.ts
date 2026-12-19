@@ -2048,6 +2048,14 @@ export const customerLedgerModule: WorkerModule = {
       const actorUid = ctx.staff_id || ctx.uid;
       const queuedLogs: ArDunningLogRecord[] = [];
       const stmts: D1Statement[] = [];
+      const pendingJobs: Array<{
+        invoice: ArInvoiceRecord & { customer_phone: string | null };
+        rule: ArDunningRuleRow;
+        rendered: ReturnType<typeof buildDunningMessageAndLink>;
+        channel: 'sms' | 'whatsapp_link';
+        daysOverdue: number;
+        itemKey: string;
+      }> = [];
 
       for (const inv of overdueRes.results || []) {
         const daysOverdue = Math.max(1, diffIsoDays(inv.due_date, asOfDate));
@@ -2076,71 +2084,89 @@ export const customerLedgerModule: WorkerModule = {
               : [rule.channel];
 
         for (const ch of channelsToQueue) {
-          const itemKey = `${idempotencyKey}:${inv.id}:${ch}`.slice(0, 128);
-          const { job } = await bus.enqueue({
-            business_id: businessId,
-            branch_id: inv.branch_id || branchId,
-            type: 'notify_sms',
-            payload: {
-              phone: rendered.normalized_phone,
-              template: `ar_dunning:${rule.stage_code}`,
-              channel: ch,
-              mode: 'text_only_no_live_send',
-              customer_id: inv.customer_id,
-              invoice_id: inv.id,
-              invoice_no: inv.invoice_no,
-              days_overdue: daysOverdue,
-              message_text: rendered.message_text,
-              whatsapp_link: ch === 'whatsapp_link' ? rendered.whatsapp_link : null,
-            },
-            idempotency_key: `dun_${itemKey}`,
-          });
-
-          const log: ArDunningLogRecord = {
-            id: nextId('dunlog'),
-            business_id: businessId,
-            branch_id: inv.branch_id || branchId,
-            customer_id: inv.customer_id,
-            customer_name: inv.customer_name,
-            invoice_id: inv.id,
-            rule_id: rule.id,
+          pendingJobs.push({
+            invoice: inv,
+            rule,
+            rendered,
             channel: ch,
-            phone: rendered.normalized_phone,
-            message_text: rendered.message_text,
-            whatsapp_link: ch === 'whatsapp_link' ? rendered.whatsapp_link : null,
-            job_id: job.id,
-            status: 'QUEUED',
-            idempotency_key: itemKey,
-            created_by: actorUid,
-            created_at: nowIso,
-          };
-          queuedLogs.push(log);
-
-          stmts.push(
-            env.DB.prepare(
-              `INSERT OR IGNORE INTO ar_dunning_logs (
-                id, business_id, branch_id, customer_id, invoice_id, rule_id, channel,
-                phone, message_text, whatsapp_link, job_id, status, idempotency_key,
-                created_by, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', ?, ?, ?)`
-            ).bind(
-              log.id,
-              businessId,
-              log.branch_id,
-              log.customer_id,
-              log.invoice_id,
-              log.rule_id,
-              log.channel,
-              log.phone,
-              log.message_text,
-              log.whatsapp_link,
-              log.job_id,
-              log.idempotency_key,
-              actorUid,
-              nowIso
-            )
-          );
+            daysOverdue,
+            itemKey: `${idempotencyKey}:${inv.id}:${ch}`.slice(0, 128),
+          });
         }
+      }
+
+      // The endpoint caps overdue invoices at 25 and each invoice at two channels,
+      // so the maximum 50 job inputs fit D1JobBus.enqueueBatch's bounded contract.
+      const enqueued = await bus.enqueueBatch(
+        pendingJobs.map(({ invoice, rule, rendered, channel, daysOverdue, itemKey }) => ({
+          business_id: businessId,
+          branch_id: invoice.branch_id || branchId,
+          type: 'notify_sms' as const,
+          payload: {
+            phone: rendered.normalized_phone,
+            template: `ar_dunning:${rule.stage_code}`,
+            channel,
+            mode: 'text_only_no_live_send',
+            customer_id: invoice.customer_id,
+            invoice_id: invoice.id,
+            invoice_no: invoice.invoice_no,
+            days_overdue: daysOverdue,
+            message_text: rendered.message_text,
+            whatsapp_link: channel === 'whatsapp_link' ? rendered.whatsapp_link : null,
+          },
+          idempotency_key: `dun_${itemKey}`,
+        }))
+      );
+
+      for (let i = 0; i < pendingJobs.length; i += 1) {
+        const pending = pendingJobs[i];
+        const result = enqueued[i];
+        if (!result) throw new Error('AR dunning batch returned an incomplete job result set.');
+        const { invoice: inv, rule, rendered, channel: ch, daysOverdue, itemKey } = pending;
+        const log: ArDunningLogRecord = {
+          id: nextId('dunlog'),
+          business_id: businessId,
+          branch_id: inv.branch_id || branchId,
+          customer_id: inv.customer_id,
+          customer_name: inv.customer_name,
+          invoice_id: inv.id,
+          rule_id: rule.id,
+          channel: ch,
+          phone: rendered.normalized_phone,
+          message_text: rendered.message_text,
+          whatsapp_link: ch === 'whatsapp_link' ? rendered.whatsapp_link : null,
+          job_id: result.job.id,
+          status: 'QUEUED',
+          idempotency_key: itemKey,
+          created_by: actorUid,
+          created_at: nowIso,
+        };
+        queuedLogs.push(log);
+
+        stmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO ar_dunning_logs (
+              id, business_id, branch_id, customer_id, invoice_id, rule_id, channel,
+              phone, message_text, whatsapp_link, job_id, status, idempotency_key,
+              created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', ?, ?, ?)`
+          ).bind(
+            log.id,
+            businessId,
+            log.branch_id,
+            log.customer_id,
+            log.invoice_id,
+            log.rule_id,
+            log.channel,
+            log.phone,
+            log.message_text,
+            log.whatsapp_link,
+            log.job_id,
+            log.idempotency_key,
+            actorUid,
+            nowIso
+          )
+        );
       }
 
       const payload = {
