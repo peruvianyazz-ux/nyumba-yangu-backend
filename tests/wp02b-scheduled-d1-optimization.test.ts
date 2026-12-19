@@ -4,7 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { computeRetryBackoffSeconds } from '../src/shared/jobs/types.ts';
 import type { Env } from '../worker/index.ts';
+import type { JobRecord } from '../src/shared/jobs/types.ts';
 import { D1JobBus } from '../worker/modules/jobs/d1JobBus.ts';
+import { executeJobIdempotently, loadExistingJobExecutions } from '../worker/modules/jobs/handlers.ts';
 import { runScheduledJobsBatch } from '../worker/modules/jobs/scheduled.ts';
 import { enqueueMonthlyModelBacktestJobs } from '../worker/modules/modelGovernance/monthlyBacktestJob.ts';
 import { enqueueDuePartnerFeedSyncJobs } from '../worker/modules/partnerAffiliate/jobs.ts';
@@ -1248,4 +1250,61 @@ test('accounting schedule next-pending lookup uses the dedicated business/schedu
   );
   assert.equal(plan.some((detail) => detail.includes('USE TEMP B-TREE FOR ORDER BY')), false);
   sqlite.close();
+});
+
+
+test('9. Scheduled job idempotency markers are prefetched once for a claimed batch', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const { db, metrics, resetMetrics } = createInstrumentedD1(sqlite);
+  const env = makeTestEnv(db);
+  const nowIso = '2026-12-19T10:00:00.000Z';
+  const jobs: JobRecord[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `job_prefetch_${index}`,
+    business_id: `biz_prefetch_${index % 2}`,
+    branch_id: 'main',
+    type: 'gl_integrity_check',
+    payload: JSON.stringify({ period_ym: '2026-12' }),
+    status: 'running',
+    attempts: 1,
+    max_attempts: 5,
+    next_run_at: nowIso,
+    idempotency_key: `idem_prefetch_${index}`,
+    last_error: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  }));
+
+  for (const job of jobs) {
+    sqlite.prepare(
+      `INSERT INTO job_executions (
+        business_id, job_type, idempotency_key, job_id, status, output_json, executed_at
+      ) VALUES (?, ?, ?, ?, 'completed', ?, ?)`
+    ).run(
+      job.business_id,
+      job.type,
+      job.idempotency_key,
+      job.id,
+      JSON.stringify({ completed: true, job_id: job.id }),
+      nowIso
+    );
+  }
+
+  resetMetrics();
+  const existingExecutions = await loadExistingJobExecutions(db, jobs);
+  assert.equal(metrics.readQueries, 1, '10 composite execution markers should require one bounded read');
+  assert.equal(metrics.sqlLog.filter((sql) => sql.includes('FROM job_executions')).length, 1);
+
+  const results = await Promise.all(jobs.map((job) =>
+    executeJobIdempotently({
+      env,
+      job,
+      handlers: new Map(),
+      nowIso,
+      existingExecutions,
+    })
+  ));
+  assert.equal(results.length, 10);
+  assert.ok(results.every((result) => result.skipped_duplicate));
+  assert.equal(metrics.readQueries, 1, 'prefetched execution markers must prevent per-job fallback SELECTs');
 });
