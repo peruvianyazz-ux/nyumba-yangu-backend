@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import type { Env } from '../worker/index.ts';
 import { loadSkuValuationStates } from '../worker/modules/inventory/routes.ts';
-import { applySqliteMigrations, createSqliteD1Adapter } from './helpers/testDb.ts';
+import { createSqliteD1Adapter } from './helpers/testDb.ts';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 
 test('bulk SKU valuation loader uses a fixed six-read set-based plan and preserves per-SKU state', async () => {
   const sqlite = new DatabaseSync(':memory:');
