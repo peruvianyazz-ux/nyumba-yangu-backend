@@ -160,6 +160,118 @@ async function assertBookshopStationeryInBranch(
   if (!row) throw new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found in this branch.');
 }
 
+async function loadBookshopLinkedItemReferences(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  items: Array<Record<string, unknown>>
+): Promise<{ consignmentBatchesById: Map<string, ConsignmentBatchRecord> }> {
+  const stationeryIds = [...new Set(
+    items.map((item) => cleanText(item.stationery_item_id, 64)).filter((id): id is string => Boolean(id))
+  )];
+  const isbnEntryIds = [...new Set(
+    items.map((item) => cleanText(item.isbn_entry_id, 64)).filter((id): id is string => Boolean(id))
+  )];
+  const consignmentBatchIds = [...new Set(
+    items.map((item) => cleanText(item.consignment_batch_id, 64)).filter((id): id is string => Boolean(id))
+  )];
+
+  const stationeryFound = new Set<string>();
+  const stationeryErrors = new Map<string, unknown>();
+  for (let offset = 0; offset < stationeryIds.length; offset += 80) {
+    const chunk = stationeryIds.slice(offset, offset + 80);
+    try {
+      const rows = await db.prepare(
+        `SELECT id FROM bookshop_stationery_items
+         WHERE business_id = ? AND branch_id = ?
+           AND id IN (${chunk.map(() => '?').join(', ')})`
+      ).bind(businessId, branchId, ...chunk).all<{ id: string }>();
+      for (const row of rows.results || []) stationeryFound.add(row.id);
+    } catch {
+      // Preserve the original per-item lookup only if the bounded query fails.
+      for (const id of chunk) {
+        try {
+          await assertBookshopStationeryInBranch(db, businessId, branchId, id);
+          stationeryFound.add(id);
+        } catch (err) {
+          stationeryErrors.set(id, err);
+        }
+      }
+    }
+  }
+
+  const isbnFound = new Set<string>();
+  const isbnErrors = new Map<string, unknown>();
+  for (let offset = 0; offset < isbnEntryIds.length; offset += 80) {
+    const chunk = isbnEntryIds.slice(offset, offset + 80);
+    try {
+      const rows = await db.prepare(
+        `SELECT id FROM bookshop_isbn_catalogue
+         WHERE business_id = ?
+           AND id IN (${chunk.map(() => '?').join(', ')})`
+      ).bind(businessId, ...chunk).all<{ id: string }>();
+      for (const row of rows.results || []) isbnFound.add(row.id);
+    } catch {
+      // Preserve the original per-item lookup only if the bounded query fails.
+      for (const id of chunk) {
+        try {
+          await assertBookshopIsbnExists(db, businessId, id);
+          isbnFound.add(id);
+        } catch (err) {
+          isbnErrors.set(id, err);
+        }
+      }
+    }
+  }
+
+  const consignmentBatchesById = new Map<string, ConsignmentBatchRecord>();
+  const consignmentErrors = new Map<string, unknown>();
+  for (let offset = 0; offset < consignmentBatchIds.length; offset += 80) {
+    const chunk = consignmentBatchIds.slice(offset, offset + 80);
+    try {
+      const rows = await db.prepare(
+        `SELECT * FROM bookshop_consignment_batches
+         WHERE business_id = ? AND branch_id = ?
+           AND id IN (${chunk.map(() => '?').join(', ')})`
+      ).bind(businessId, branchId, ...chunk).all<ConsignmentBatchRecord>();
+      for (const row of rows.results || []) consignmentBatchesById.set(row.id, row);
+    } catch {
+      // Preserve the original per-item lookup only if the bounded query fails.
+      for (const id of chunk) {
+        try {
+          consignmentBatchesById.set(
+            id,
+            await assertBookshopConsignmentInBranch(db, businessId, branchId, id)
+          );
+        } catch (err) {
+          consignmentErrors.set(id, err);
+        }
+      }
+    }
+  }
+
+  // Preserve input order and the original stationery -> ISBN -> consignment error precedence.
+  for (const item of items) {
+    const stationeryId = cleanText(item.stationery_item_id, 64);
+    const isbnEntryId = cleanText(item.isbn_entry_id, 64);
+    const consignmentBatchId = cleanText(item.consignment_batch_id, 64);
+    if (stationeryId && !stationeryFound.has(stationeryId)) {
+      throw stationeryErrors.get(stationeryId) ||
+        new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found in this branch.');
+    }
+    if (isbnEntryId && !isbnFound.has(isbnEntryId)) {
+      throw isbnErrors.get(isbnEntryId) ||
+        new GuardError(404, 'ISBN_NOT_FOUND', 'ISBN entry not found in this business catalogue.');
+    }
+    if (consignmentBatchId && !consignmentBatchesById.has(consignmentBatchId)) {
+      throw consignmentErrors.get(consignmentBatchId) ||
+        new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found in this branch.');
+    }
+  }
+
+  return { consignmentBatchesById };
+}
+
 async function assertBookshopConsignmentInBranch(
   db: Env['DB'],
   businessId: string,
@@ -1090,12 +1202,7 @@ export const schoolBookshopModule: WorkerModule = {
       const nowIso = new Date().toISOString();
 
       const itemsRaw = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
-      await Promise.all(itemsRaw.slice(0, 80).map(async (item) => {
-        const stationeryId = cleanText(item.stationery_item_id, 64);
-        const isbnEntryId = cleanText(item.isbn_entry_id, 64);
-        if (stationeryId) await assertBookshopStationeryInBranch(env.DB, businessId, branchId, stationeryId);
-        if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
-      }));
+      await loadBookshopLinkedItemReferences(env.DB, businessId, branchId, itemsRaw.slice(0, 80));
       const codeOwner = await env.DB.prepare(
         'SELECT id, branch_id FROM bookshop_course_catalogues WHERE business_id = ? AND catalogue_code = ? LIMIT 1'
       ).bind(businessId, code).first<{ id: string; branch_id: string }>();
@@ -1860,11 +1967,10 @@ export const schoolBookshopModule: WorkerModule = {
         consignment_batch_id: cleanText(l.consignment_batch_id, 64),
       }));
 
-      await Promise.all(normalizedInputLines.map(async (line) => {
-        if (line.stationery_item_id) await assertBookshopStationeryInBranch(env.DB, businessId, branchId, line.stationery_item_id);
-        if (line.isbn_entry_id) await assertBookshopIsbnExists(env.DB, businessId, line.isbn_entry_id);
+      const linkedItemRefs = await loadBookshopLinkedItemReferences(env.DB, businessId, branchId, normalizedInputLines);
+      for (const line of normalizedInputLines) {
         if (line.consignment_batch_id) {
-          const batch = await assertBookshopConsignmentInBranch(env.DB, businessId, branchId, line.consignment_batch_id);
+          const batch = linkedItemRefs.consignmentBatchesById.get(line.consignment_batch_id)!;
           if (!line.is_consignment) throw new GuardError(400, 'CONSIGNMENT_FLAG_REQUIRED', 'Consignment batch lines must be marked as consignment.');
           if (line.isbn_entry_id && batch.isbn_entry_id && line.isbn_entry_id !== batch.isbn_entry_id) {
             throw new GuardError(409, 'CONSIGNMENT_ISBN_MISMATCH', 'Consignment batch does not match the selected ISBN entry.');
@@ -1874,7 +1980,7 @@ export const schoolBookshopModule: WorkerModule = {
             throw new GuardError(409, 'CONSIGNMENT_ISBN_MISMATCH', 'Consignment batch does not match the selected ISBN.');
           }
         }
-      }));
+      }
       const replay = await checkIdempotencyReplay(env.DB, businessId, idemKey);
       if (replay) return jsonResponse(replay);
 
@@ -2224,19 +2330,26 @@ export const schoolBookshopModule: WorkerModule = {
         );
       }
 
-      await Promise.all(lines.map(async (line) => {
-        const stationeryId = line.stationery_item_id ? String(line.stationery_item_id) : '';
+      const linkedItemRefs = await loadBookshopLinkedItemReferences(
+        env.DB,
+        businessId,
+        order.branch_id,
+        lines.map((line) => ({
+          stationery_item_id: line.stationery_item_id,
+          isbn_entry_id: line.isbn_entry_id,
+          consignment_batch_id: line.consignment_batch_id,
+        }))
+      );
+      for (const line of lines) {
         const isbnEntryId = line.isbn_entry_id ? String(line.isbn_entry_id) : '';
         const consignmentBatchId = line.consignment_batch_id ? String(line.consignment_batch_id) : '';
-        if (stationeryId) await assertBookshopStationeryInBranch(env.DB, businessId, order.branch_id, stationeryId);
-        if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
         if (consignmentBatchId) {
-          const batch = await assertBookshopConsignmentInBranch(env.DB, businessId, order.branch_id, consignmentBatchId);
+          const batch = linkedItemRefs.consignmentBatchesById.get(consignmentBatchId)!;
           if (isbnEntryId && batch.isbn_entry_id && isbnEntryId !== batch.isbn_entry_id) {
             throw new GuardError(409, 'CONSIGNMENT_ISBN_MISMATCH', 'Consignment batch does not match the order line ISBN entry.');
           }
         }
-      }));
+      }
 
       const finalMethod = parsePaymentMethod(body.final_payment_method, order.payment_method || 'credit');
 
