@@ -781,7 +781,7 @@ test('reservation capacity triggers reject stale concurrent reservations across 
 });
 
 function stockReservationFor(
-  db: TestEnv['env']['DB'],
+  db: TestEnv['DB'],
   businessId: string,
   id: string
 ) {
