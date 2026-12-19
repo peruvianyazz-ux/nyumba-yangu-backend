@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { stockLevel, type StockLevel } from './storefront/stockLevel.ts';
 import {
   ArrowLeft,
   ArrowRight,
@@ -52,8 +53,6 @@ import {
 } from '../lib/mallNavStack.ts';
 import {
   getCollapsibleBannerClassName,
-  getMallHeaderLayoutClasses,
-  MALL_HEADER_SPACER_CLASS,
   MallHeaderBrand,
 } from './storefront/MallHeader.tsx';
 import { MallFilterBar } from './storefront/MallFilterBar.tsx';
@@ -65,7 +64,6 @@ import { ProductCard, type ProductActionKind } from './storefront/ProductCard.ts
 import { MallFeed } from './storefront/MallFeed.tsx';
 import { ProductDetailView } from './storefront/ProductDetailView.tsx';
 import { ProductReviewsPanel } from './storefront/ProductReviewsPanel.tsx';
-import { FloatingNav } from './ui/FloatingNav.tsx';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { getFocusableElements, handleFocusTrapKeyDown } from '../lib/focusTrap.ts';
 import { loadWishlistIds, saveWishlistIds, toggleWishlistId } from '../lib/wishlist.ts';
@@ -273,21 +271,23 @@ function getStockStatusMeta(listing: VendorListing): {
   label: string;
   inStock: boolean;
   dotColor: string;
+  level: StockLevel;
 } {
   if (listing.listing_type === 'affiliate') {
-    return { label: 'Partner Link', inStock: true, dotColor: 'bg-[#22C55E]' };
+    return { label: 'Partner Link', inStock: true, dotColor: 'bg-[#22C55E]', level: 'in' };
   }
   if (listing.listing_type === 'partner' || listing.platform_controlled_stock === false) {
-    return { label: 'Available in store', inStock: true, dotColor: 'bg-[#22C55E]' };
+    return { label: 'Available in store', inStock: true, dotColor: 'bg-[#22C55E]', level: 'in' };
   }
   const rem = Number(listing.units_remaining ?? 0);
   if (rem <= 0) {
-    return { label: 'Out of stock', inStock: false, dotColor: 'bg-[#BE123C]' };
+    return { label: 'Out of stock', inStock: false, dotColor: 'bg-[#BE123C]', level: 'out' };
   }
   return {
     label: `In stock, ${rem} available`,
     inStock: true,
     dotColor: 'bg-[#22C55E]',
+    level: stockLevel(rem),
   };
 }
 
@@ -356,7 +356,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [justAddedListingId, setJustAddedListingId] = useState<string | null>(null);
 
   // Adaptive header UI state
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [storesDropdownOpen, setStoresDropdownOpen] = useState(false);
   const [businessTypePickerOpen, setBusinessTypePickerOpen] = useState(false);
@@ -1122,7 +1121,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         oldAmountMinor={oldAmountMinor}
         unit={item.unit}
         offerTag={offerTag}
-        inStock={stockMeta.inStock && stockMeta.label !== 'Partner Link'}
+        stockLevel={stockMeta.label === 'Partner Link' ? null : stockMeta.level}
         actionKind="bag"
         justAdded={justAdded}
         isSaved={isSaved}
@@ -1141,13 +1140,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   return (
     <div data-header-collapsed={headerCollapsed ? 'true' : 'false'} className="min-h-[100dvh] [overflow-anchor:none] bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased">
       {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
-      <FloatingNav
-        ariaLabel="Storefront navigation"
-        barClassName={getMallHeaderLayoutClasses(headerCollapsed).barClassName}
-        spacerClassName={MALL_HEADER_SPACER_CLASS}
+      <header
+        aria-label="Storefront navigation"
+        className="sticky top-0 z-30 border-b border-[var(--maze-border)] bg-[#F8F8F8]/95 pt-[env(safe-area-inset-top)] backdrop-blur dark:bg-black/95"
       >
+        <div className="mx-auto flex w-full max-w-[1920px] flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 sm:px-5 lg:px-8">
           {/* Left: Back (optional) + Marketplace Wordmark + Delivery Area Pill */}
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="order-1 flex min-w-0 max-w-full items-center gap-2 sm:gap-3">
             {onBack && (
               <button
                 type="button"
@@ -1159,14 +1158,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 <X className="w-4 h-4" />
               </button>
             )}
-            <MallHeaderBrand collapsed={headerCollapsed} onHomeClick={exitStoreToMall} />
+            <div className="hidden shrink-0 sm:block"><MallHeaderBrand collapsed={headerCollapsed} onHomeClick={exitStoreToMall} /></div>
 
             {/* Location Selector Pill */}
-            <div className="relative z-30 min-w-0" ref={locationPickerRef}>
+            <div className="relative z-30 min-w-0 max-w-[46vw] sm:max-w-none" ref={locationPickerRef}>
               <button
                 type="button"
                 onClick={() => { setStoresDropdownOpen(false); setBusinessTypePickerOpen(false); setLocationPickerOpen((o) => !o); }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--maze-surface-muted)] hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-[175px] sm:max-w-[215px]"
+                className="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap px-3 py-1.5 rounded-full bg-[var(--maze-surface-muted)] hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-[175px] sm:max-w-[215px]"
               >
                 <MapPin className="w-3.5 h-3.5 text-[var(--maze-text-muted)] shrink-0" />
                 <span className="truncate">{locationPillLabel}</span>
@@ -1271,7 +1270,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           </div>
 
           {/* Center: Desktop/Tablet Pill-Shaped Global Search Bar (>= 768px) */}
-          <div className="hidden md:flex min-w-0 w-full max-w-[560px] justify-self-center px-2">
+          <div className="order-2 hidden min-w-0 flex-1 justify-center px-2 md:flex">
             <SearchWidget
               variant="storefront"
               mode="inline"
@@ -1299,37 +1298,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           </div>
 
           {/* Right: Search (mobile), Wishlist, Vouchers, Cart trigger, Account */}
-          <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 md:col-start-3">
-            <SearchWidget
-              variant="storefront"
-              mode="popover"
-              compactTrigger
-              popoverAlign="right"
-              open={mobileSearchOpen}
-              onOpenChange={setMobileSearchOpen}
-              value={query}
-              onChange={(next) => {
-                setQuery(next);
-                if (activeStoreSlug) exitStoreToMall();
-              }}
-              onSubmit={() => void loadDirectory()}
-              placeholder="Search products, brands, or stores..."
-              label="Search"
-              ariaLabel="Toggle search"
-              clearButtonLabel="Clear search"
-              className="md:hidden"
-              triggerClassName="!h-11 !min-h-11 !w-11 !min-w-11 !p-0 shrink-0"
-              expandedClassName="min-h-11"
-              trailingAction={
-                <button
-                  type="button"
-                  onClick={() => void loadDirectory()}
-                  className="px-3 py-1 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-xs font-semibold shrink-0"
-                >
-                  Search
-                </button>
-              }
-            />
+          <div className="order-1 ml-auto flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 md:order-3">
 
             <button
               type="button"
@@ -1398,7 +1367,36 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </button>
             )}
           </div>
-      </FloatingNav>
+
+          {/* Mobile: full-width search row with black Search button */}
+          <div className="order-4 w-full min-w-0 md:hidden">
+            <SearchWidget
+              variant="storefront"
+              mode="inline"
+              value={query}
+              onChange={(next) => {
+                setQuery(next);
+                if (activeStoreSlug) exitStoreToMall();
+              }}
+              onSubmit={() => void loadDirectory()}
+              placeholder="Search products, brands or stores…"
+              label="Search products, brands, stores"
+              ariaLabel="Search products, brands, or stores"
+              clearButtonLabel="Clear search"
+              className="w-full min-w-0"
+              trailingAction={
+                <button
+                  type="button"
+                  onClick={() => void loadDirectory()}
+                  className="inline-flex h-9 min-w-[68px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#141414] px-3 text-xs font-semibold text-white"
+                >
+                  Search
+                </button>
+              }
+            />
+          </div>
+        </div>
+      </header>
 
       {/* ---------------- MAIN CONTAINER ---------------- */}
       <main style={overscroll.style} className="w-full max-w-[1920px] mx-auto px-3.5 sm:px-6 2xl:px-10 py-3 sm:py-5 pb-24 space-y-5">

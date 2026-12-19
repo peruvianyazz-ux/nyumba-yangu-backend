@@ -108,7 +108,8 @@ test('Mall product cards use compact media, one-line content and tokenized actio
   assert.ok(card.includes('max-h-[112px]'));
   assert.ok(card.includes('truncate whitespace-nowrap'));
   assert.ok(card.includes('absolute right-2 top-2'));
-  assert.ok(card.includes('bg-[var(--green-surface)]'));
+  assert.ok(card.includes('StockDot'));
+  assert.ok(!card.includes('In Stock'));
   assert.ok(card.includes('bg-[var(--maze-price)]'));
   assert.ok(card.includes('bg-[var(--accent)] text-[var(--surface-1)]'));
   assert.ok(card.includes('motion-reduce:transition-none'));
@@ -289,7 +290,8 @@ test('Mall header keeps search controls stable and all disclosure panels mutuall
   const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx', import.meta.url), 'utf8');
   const layout = fs.readFileSync(new URL('../src/lib/mallHeaderLayout.ts', import.meta.url), 'utf8');
   assert.ok(layout.includes('md:grid-cols-[minmax(220px,auto)_minmax(0,1fr)_auto]'));
-  assert.ok(mall.includes('triggerClassName="!h-11 !min-h-11 !w-11 !min-w-11 !p-0 shrink-0"'));
+  assert.ok(mall.includes('sticky top-0 z-30'));
+  assert.ok(mall.includes('whitespace-nowrap px-3 py-1.5 rounded-full'));
   assert.ok(mall.includes('inline-flex h-9 min-w-[68px] shrink-0 items-center justify-center whitespace-nowrap'));
   assert.ok(mall.includes('setStoresDropdownOpen(false); setBusinessTypePickerOpen(false); setLocationPickerOpen'));
   assert.ok(mall.includes('setLocationPickerOpen(false);\n                setStoresDropdownOpen(false);\n                setBusinessTypePickerOpen(true)'));

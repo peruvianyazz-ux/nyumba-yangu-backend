@@ -213,7 +213,7 @@ test('All 10 priority search bars are migrated to SearchWidget with original sta
     },
     {
       file: 'src/components/MarketPricesView.tsx',
-      patterns: [/SearchWidget/, /value=\{vendorSearch\}/, /onChange=\{setVendorSearch\}/],
+      patterns: [/SearchWidget/, /value=\{exploreSearch\}/, /setVendorSearch\(value\)/],
     },
     {
       file: 'src/components/PurchasesView.tsx',
