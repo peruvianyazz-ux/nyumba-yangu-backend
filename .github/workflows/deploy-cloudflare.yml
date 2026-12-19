@@ -162,6 +162,7 @@ jobs:
           MODE: ${{ needs.validate.outputs.mode }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROD_MIGRATIONS_RECONCILED: ${{ vars.PROD_MIGRATIONS_RECONCILED }}
         run: |
           set +e
           REPORT_JSON=$(bun scripts/check-deploy-readiness.ts --target "$TARGET" --mode "$MODE" --json)
