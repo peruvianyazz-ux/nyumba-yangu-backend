@@ -801,3 +801,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added a 25-sale integration regression assertion that the maximum offline batch performs one journal duplicate lookup rather than one lookup per sale.
 - Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — fulfillment return receipt batching
+- Replaced per-delivery-line SKU valuation reads for RETURNED delivery notes with the existing bounded set-wise valuation loader.
+- Applies repeated receipts for the same SKU sequentially to one in-memory valuation state, then persists once per distinct SKU. This prevents the last duplicate line from overwriting earlier returned quantity.
+- Preserves line-level quantities, unit costs, lot/serial values, receipt metadata, and the delivery-note return journal flow.
+- Added an end-to-end duplicate-SKU return regression that checks both combined stock restoration and set-wise SKU metadata reads.
+- Files: `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `tests/fulfillment-bom-projects.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted.
