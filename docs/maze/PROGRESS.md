@@ -750,3 +750,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Removed the duplicate `All` filter row and kept the listing sort control in the Mall heading.
 - Reused Maze's existing category-specific vector illustrations in the business-type picker instead of generic category glyphs.
 - CI and responsive visual validation remain required before merge.
+
+## MALL-2 — deterministic Mall feed composition (2026-12-19)
+- Added a pure seeded feed composer for existing `VendorListing`, live `SponsoredAd` and admin-managed `SponsoredSlotItem` records. Organic listings retain their sorted order; paid items enter after each three responsive product rows. Promos & Offers uses a seeded 3:1 paid-first mix, and featured-tier ads retain the wide template.
+- Replaced the inline Marketplace Mall feed with a focused `MallFeed` component. Reused the existing sponsored-placement fetch and impression/click tracking; the combined featured-event/store slots now render in the feed without duplicate placement fetches or an empty banner slot.
+- Added compact promoted listing rows, promoted ad row/card presentations and a thin admin-campaign banner. Organic offers keep the Offer treatment; paid items use Promoted. No existing product, store, message, cart, wishlist, voucher, navigation or review actions were removed.
+- Existing listing/ad contracts do not expose a reliable review-rating summary or admin-selected banner colour. No ratings or colour settings were fabricated; campaign labels, imagery, shop names and CTA data are shown only when supplied.
+- Added deterministic composition tests for cadence, responsive column count, unpaid-offer separation, paid-first filtering, featured tier, zero banners, banner spacing, stable seeds and empty/single-item inputs. `MarketPricesView.tsx`, Worker/server, permissions, migrations, dependencies and infrastructure were not changed.
+- Validation status at commit: GitHub Actions pending; local `npm run lint`, `npm test`, `npm run build` NOT RUN (no repository checkout/runtime available in this session). Browser widths 320/375/768/1280: NOT RUN.
