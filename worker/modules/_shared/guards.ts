@@ -590,32 +590,42 @@ export async function resolveStaffActorForBusiness(
   };
 }
 
-const businessContextRequestCache = new WeakMap<
+const authorizedBusinessContextRequestCache = new WeakMap<
   Request,
   WeakMap<Env, Promise<BusinessContext>>
 >();
 
 /**
- * Reuse verified business context only within the same Request and Env objects.
- * This deduplicates authorizeRoute + handler checks without caching auth state
- * across requests. Failed resolutions are evicted so retries revalidate.
+ * Prime a one-use context handoff from authorizeRoute to the route handler.
+ * The handler's first requireBusiness() reuses this exact request's result;
+ * subsequent calls and all standalone calls revalidate normally.
  */
-export function requireBusiness(request: Request, env: Env): Promise<BusinessContext> {
-  let envCache = businessContextRequestCache.get(request);
+function authorizeBusinessContext(request: Request, env: Env): Promise<BusinessContext> {
+  let envCache = authorizedBusinessContextRequestCache.get(request);
   if (!envCache) {
     envCache = new WeakMap<Env, Promise<BusinessContext>>();
-    businessContextRequestCache.set(request, envCache);
+    authorizedBusinessContextRequestCache.set(request, envCache);
   }
-
-  const cached = envCache.get(env);
-  if (cached) return cached;
-
   const pending = resolveBusinessContext(request, env);
   envCache.set(env, pending);
   void pending.catch(() => {
     if (envCache?.get(env) === pending) envCache.delete(env);
   });
   return pending;
+}
+
+/**
+ * Consume only the authorization-to-handler handoff for this exact request.
+ * Direct calls and any later calls retain the original fresh-check behavior.
+ */
+export function requireBusiness(request: Request, env: Env): Promise<BusinessContext> {
+  const envCache = authorizedBusinessContextRequestCache.get(request);
+  const cached = envCache?.get(env);
+  if (cached) {
+    envCache?.delete(env);
+    return cached;
+  }
+  return resolveBusinessContext(request, env);
 }
 
 async function resolveBusinessContext(
@@ -1409,7 +1419,7 @@ export async function authorizeRoute(
     return { kind: 'delegated', policy };
   }
 
-  const ctx = await requireBusiness(request, env);
+  const ctx = await authorizeBusinessContext(request, env);
   const url = route.url ?? new URL(request.url);
   const body = await peekJsonObject(request);
 
