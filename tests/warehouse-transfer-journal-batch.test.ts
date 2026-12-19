@@ -78,7 +78,7 @@ function journal(index: number, entryDate = '2026-12-19'): PostingJournalInput {
   };
 }
 
-test('warehouse transfer journal batch shares one period read for same-period entries', async () => {
+test('warehouse multi-journal batch shares one period read for same-period entries', async () => {
   const { db, getPeriodReadCount } = createPeriodReadDb();
   const entries = [0, 1, 2].map((index) => ({
     input: journal(index),
@@ -92,7 +92,7 @@ test('warehouse transfer journal batch shares one period read for same-period en
   assert.equal(getPeriodReadCount(), 1, 'three journals in one accounting period must share one D1 read');
 });
 
-test('warehouse transfer journal batch still rejects a locked accounting period', async () => {
+test('warehouse multi-journal batch still rejects a locked accounting period', async () => {
   const { db, getPeriodReadCount } = createPeriodReadDb('LOCKED');
   await assert.rejects(
     () => prepareValidatedJournalStatementsBatch(db, coa, [
