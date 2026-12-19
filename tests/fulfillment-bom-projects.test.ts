@@ -11,6 +11,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -18,12 +19,14 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return wrapStmt(sql, values);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      queryLog.push(sql);
       const row = sqlite.prepare(sql).get(...(bound as never[])) as Record<string, unknown> | undefined;
       if (!row) return null;
       if (colName) return (row[colName] ?? null) as T;
       return { ...row } as T;
     },
     async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      queryLog.push(sql);
       const rows = sqlite.prepare(sql).all(...(bound as never[])) as Array<Record<string, unknown>>;
       return { results: rows.map((r) => ({ ...r }) as T) };
     },
@@ -39,6 +42,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      for (const statement of statements) queryLog.push(statement.sql);
       sqlite.exec('BEGIN');
       try {
         for (const st of statements) {
@@ -59,6 +63,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
         throw err;
       }
     },
+    getQueryLog() {
+      return [...queryLog];
+    },
   };
 }
 
@@ -67,7 +74,7 @@ function createMigratedTestEnv() {
   applySqliteMigrations(sqlite);
   const db = createSqliteD1Adapter(sqlite);
   const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
-  return { sqlite, env };
+  return { sqlite, db, env };
 }
 
 function seedVendorTenant(
@@ -206,7 +213,7 @@ async function callApi(
 }
 
 test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Production WIP->FG+Variances, Projects & Tenancy', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_alpha', username: 'alpha', token: 'tok_alpha' });
   seedVendorTenant(sqlite, { uid: 'biz_beta', username: 'beta', token: 'tok_beta' });
 
