@@ -11,7 +11,7 @@ export function getMallHeaderLayoutClasses(collapsed: boolean): {
   // Layout height is intentionally invariant across expanded/collapsed states
   // to prevent scroll flutter. Only transform and opacity change on collapse.
   const barClassName = [
-    'px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-1.5 sm:gap-2.5 flex-nowrap overflow-hidden',
+    'w-full px-3 sm:px-5 lg:px-8 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(220px,auto)_minmax(0,1fr)_auto] items-center gap-x-2 sm:gap-x-3',
     MALL_HEADER_HEIGHT_CLASS,
   ].join(' ');
 
