@@ -345,13 +345,13 @@ test('E2E ISP & Fibre ERP: plans, subscribers, CPE serials, deferred billing, si
   const releaseQueries = db.getQueryLog().slice(releaseQueryStart);
   const coaReads = releaseQueries.filter((sql) =>
     /SELECT business_id, account_code, name, account_type, normal_side/i.test(sql) &&
-    /FROM coa_accounts\\s+WHERE business_id = \\?/i.test(sql)
+    /FROM coa_accounts\s+WHERE business_id = \?/i.test(sql)
   );
   const periodReads = releaseQueries.filter((sql) =>
-    /FROM accounting_periods\\s+WHERE business_id = \\? AND period_ym = \\?/i.test(sql)
+    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)
   );
   const duplicateReads = releaseQueries.filter((sql) =>
-    /SELECT idempotency_key FROM journal_entries\\s+WHERE business_id = \\? AND idempotency_key IN/i.test(sql)
+    /SELECT idempotency_key FROM journal_entries\s+WHERE business_id = \? AND idempotency_key IN/i.test(sql)
   );
   assert.equal(coaReads.length, 1, 'deferred release should load the business chart once for all journals');
   assert.equal(periodReads.length, 1, 'deferred release should load the shared accounting period once');
