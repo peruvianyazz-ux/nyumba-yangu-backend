@@ -1442,7 +1442,7 @@ async function createSession(
       .run();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err || '');
-    if (!/no such column/i.test(message) || !/scope/i.test(message)) throw err;
+    if (!/(?:no such column|no column named)/i.test(message) || !/scope/i.test(message)) throw err;
 
     // Legacy production D1 may not yet have migration 0094. Full sessions remain
     // compatible with the old schema; sign-in-only sessions fail closed rather
