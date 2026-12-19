@@ -1696,7 +1696,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
     <div id="market-prices-main" className="space-y-4 sm:space-y-5 overflow-x-clip min-w-0">
       {subTab === 'landing' && <section aria-label="Explore Maze Mall" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <button type="button" onClick={() => setSubTab('vendors')} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
+        <button type="button" onClick={() => { setDepartment('All'); setSubTab('vendors'); }} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
           <img src={VISUAL_BANNERS.freshMarket} alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
           <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
           <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Market Prices</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
@@ -1711,7 +1711,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
           <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Food</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>
         </button>
-        <button type="button" onClick={() => setSubTab('promotions')} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
+        <button type="button" onClick={() => { setDepartment('All'); setSubTab('promotions'); }} className="group relative flex min-h-[132px] min-w-0 items-end overflow-hidden rounded-2xl border border-[var(--maze-border)] bg-[#141414] p-4 text-left text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--maze-accent)] sm:min-h-[160px]">
           <img src={MALL_CAMPAIGN_BANNERS.offers} alt="" aria-hidden="true" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
           <span className="absolute inset-0 bg-black/50" aria-hidden="true" />
           <span className="relative z-10 flex w-full items-center justify-between gap-3"><span className="text-lg font-bold">Promos &amp; Offers</span><ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" /></span>

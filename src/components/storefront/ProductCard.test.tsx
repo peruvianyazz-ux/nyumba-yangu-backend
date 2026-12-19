@@ -162,19 +162,19 @@ describe('ProductCard', () => {
 });
 
 describe('PromotedListingRow', () => {
-  it('keeps the promoted row compact and shows current, old and discounted prices', () => {
+  it('renders the reference-style promoted banner with current, old and discounted prices', () => {
     const html = renderToStaticMarkup(
       <PromotedListingRow item={sampleListing()} onOpen={noop} onAdd={noop} />
     );
-    assert.ok(html.includes('min-h-[88px]'));
-    assert.ok(html.includes('sm:min-h-[92px]'));
+    assert.ok(html.includes('data-promoted-banner="true"'));
+    assert.ok(html.includes('min-h-[104px]'));
     assert.ok(html.includes('Promoted'));
     assert.ok(html.includes('KSh 90'));
     assert.ok(html.includes('KSh 120'));
     assert.ok(html.includes('line-through'));
     assert.ok(html.includes('data-promoted-meta-row="store-rating"'));
-    assert.ok(html.includes('-25%'));
-    assert.ok(html.includes('View Nordic Oak Dining Table details'));
+    assert.ok(html.includes('25% OFF'));
+    assert.ok(html.includes('Open Nordic Oak Dining Table'));
     assert.ok(html.includes('Add Nordic Oak Dining Table to bag'));
   });
 });
@@ -254,5 +254,24 @@ describe('CategoryStrip', () => {
     }
     const none = renderToStaticMarkup(<ProductCard title="Milk" shopName="Duka" amountMinor={10000} onOpen={noop} onAction={noop} />);
     assert.ok(!none.includes('data-stock-level'));
+  });
+
+  it('renders ratings only for valid average and count', () => {
+    const base = { title: 'Milk', shopName: 'Duka', amountMinor: 10000, onOpen: noop, onAction: noop };
+    const ok = renderToStaticMarkup(<ProductCard {...base} ratingAverage={4.66} ratingCount={198} />);
+    assert.ok(ok.includes('data-rating="true"') && ok.includes('4.7') && ok.includes('(198)'));
+    for (const [a, c] of [[null, 5], [4.5, 0], [0, 10], [Number.NaN, 3], [4.5, 2.5]] as const) {
+      const html = renderToStaticMarkup(<ProductCard {...base} ratingAverage={a} ratingCount={c} />);
+      assert.ok(!html.includes('data-rating'), `no rating for ${a}/${c}`);
+    }
+    assert.ok(ok.includes('whitespace-nowrap'));
+  });
+
+  it('shows a yellow Promoted tag for promoted listings and a red Offer tag otherwise', () => {
+    const base = { title: 'Milk', shopName: 'Duka', amountMinor: 10000, onOpen: noop, onAction: noop };
+    const promoted = renderToStaticMarkup(<ProductCard {...base} offerTag="Promoted" />);
+    assert.ok(promoted.includes('bg-[#FACC15]') && promoted.includes('Promoted'));
+    const offer = renderToStaticMarkup(<ProductCard {...base} offerTag="Offer" />);
+    assert.ok(offer.includes('bg-[var(--maze-price)]') && !offer.includes('bg-[#FACC15]'));
   });
 });

@@ -1625,12 +1625,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <StorefrontSelect
-                    ariaLabel="Sort listings"
-                    value={mallSortBy}
-                    options={MALL_SORT_OPTIONS}
-                    onChange={(value) => setMallSortBy(value as MallSortValue)}
-                  />
                   {onOpenDownloads && (
                     <button
                       type="button"
@@ -1698,6 +1692,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   setQuery('');
                 }
               }}
+              sortControl={
+                <StorefrontSelect
+                  ariaLabel="Sort listings"
+                  value={mallSortBy}
+                  options={MALL_SORT_OPTIONS}
+                  onChange={(value) => setMallSortBy(value as MallSortValue)}
+                />
+              }
               itemCount={sortedListings.length}
               verifiedStoresDropdown={
                 storesDropdownOpen && (

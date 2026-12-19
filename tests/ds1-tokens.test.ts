@@ -58,6 +58,8 @@ const EXCEPTIONS = new Set([
   'src/components/EnergyOrb.tsx',
   'src/components/equipmentRental/EquipmentRentalConsole.tsx',
   'src/index.css',
+  // Owner reference: the Promoted banner uses a pale yellow gradient (light theme only).
+  'src/components/storefront/PromotedListingRow.tsx',
   // MALL-7 permits one masked border-only highlight in the specular utility.
   'src/styles/tokens.css',
 ]);
