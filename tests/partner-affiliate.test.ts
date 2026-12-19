@@ -160,7 +160,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   seedAccount(sqlite, { uid: 'biz_b', username: 'bizb', token: 'tok_b', role: 'vendor' });
 
   const nowIso = new Date().toISOString();
-  // Seed a canonical catalog item so feeds can match GTIN 6901234567890
+  // Seed a canonical catalog item so feeds can match GTIN 6901234567892
   sqlite
     .prepare(
       `INSERT INTO canonical_catalog (
@@ -170,7 +170,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
       ) VALUES (
         'canon_a15', 'Samsung Galaxy A15 128GB', 'Samsung Galaxy A15 128GB',
         'samsung_galaxy_a15_128gb', 'Electronics', 'Smartphones', 'Samsung',
-        'unit', 'unit', '128GB', 25000, 2500000, '6901234567890', '6901234567890',
+        'unit', 'unit', '128GB', 25000, 2500000, '6901234567892', '6901234567892',
         'VERIFIED', 'ACTIVE', ?, ?
       )`
     )
@@ -277,8 +277,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   const schedElec = await callApi(env, 'POST', '/api/v2/partners/schedules', {
     token: 'tok_a',
     body: {
-      partner_id: partnerA.id,
-      category: 'Electronics',
+      partner_id: partnerA.id,      category: 'Electronics',
       rate_bps: 750,
       fixed_fee_minor: 10000,
       effective_from: '2025-01-01',
@@ -290,7 +289,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   // 4. Catalogue Feed Imports: CSV, JSON, and XML + Canonical Mapping + XXE Rejection
   const csvFeed = [
     'sku,gtin,title,brand,category,unit,price,stock,url,image_url',
-    'SKU-A15,6901234567890,"Samsung Galaxy A15 128GB",Samsung,Electronics,unit,24999.00,15,https://nairobihub.example.com/a15,https://cdn.example.com/a15.jpg',
+    'SKU-A15,6901234567892,"Samsung Galaxy A15 128GB",Samsung,Electronics,unit,24999.00,15,https://nairobihub.example.com/a15,https://cdn.example.com/a15.jpg',
     'SKU-NEW-99,,"BrandX Solar Lantern 10W",BrandX,Energy,unit,3500.00,8,https://nairobihub.example.com/lantern,',
   ].join('\n');
 
@@ -336,7 +335,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   <catalog>
     <item>
       <id>SKU-A15</id>
-      <gtin>6901234567890</gtin>
+      <gtin>6901234567892</gtin>
       <title>Samsung Galaxy A15 128GB</title>
       <brand>Samsung</brand>
       <category>Electronics</category>
@@ -367,7 +366,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   const affJson = JSON.stringify([
     {
       sku: 'AFF-A15',
-      gtin: '6901234567890',
+      gtin: '6901234567892',
       title: 'Samsung Galaxy A15 128GB',
       category: 'Electronics',
       price: 25200,
@@ -433,7 +432,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
             items: [
               {
                 sku: 'SKU-A15',
-                gtin: '6901234567890',
+                gtin: '6901234567892',
                 title: 'Samsung Galaxy A15 128GB',
                 brand: 'Samsung',
                 category: 'Electronics',
@@ -507,7 +506,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
            brand, category, unit, price_minor, currency, reported_stock_qty,
            external_url, image_source_url, canonical_id, mapping_status,
            feed_synced_at, status, created_at, updated_at
-         ) VALUES (?, 'biz_a', 'main', ?, ?, '6901234567890',
+         ) VALUES (?, 'biz_a', 'main', ?, ?, '6901234567892',
                    'Samsung Galaxy A15 128GB', 'Samsung', 'Electronics', 'unit',
                    2399900, 'KES', 10, 'https://nairobihub.example.com/a15',
                    'https://cdn.example.com/a15.jpg', 'canon_a15', 'MATCHED',
@@ -545,7 +544,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
          brand, category, unit, price_minor, currency, reported_stock_qty,
          external_url, image_source_url, canonical_id, mapping_status,
          feed_synced_at, status, created_at, updated_at
-       ) VALUES (?, 'biz_b', 'main', ?, 'SKU-B15', '6901234567890',
+       ) VALUES (?, 'biz_b', 'main', ?, 'SKU-B15', '6901234567892',
                  'Samsung Galaxy A15 128GB', 'Samsung', 'Electronics', 'unit',
                  2399900, 'KES', 10, 'https://bizb.example.com/a15',
                  'https://cdn.example.com/a15.jpg', 'canon_a15', 'MATCHED',
@@ -557,8 +556,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
       body: { item_ids: [partnerBItemId] },
     });
     assert.equal(partnerBImageSync.status, 200);
-    const partnerBImage = sqlite.prepare(
-      'SELECT image_sync_status, r2_key, canonical_media_id FROM partner_catalog_items WHERE id = ?'
+    const partnerBImage = sqlite.prepare(      'SELECT image_sync_status, r2_key, canonical_media_id FROM partner_catalog_items WHERE id = ?'
     ).get(partnerBItemId) as {
       image_sync_status: string; r2_key: string | null; canonical_media_id: string | null;
     };
@@ -837,8 +835,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   assert.equal(report.total_conversions, 4);
   const hubPerf = report.partners.find((p) => p.partner_code === 'NAIROBIHUB')!;
   assert.equal(hubPerf.r2_synced_images_count, 4); // One original image plus the three-image batch below.
-  assert.equal(hubPerf.clicks_count, 1);
-  assert.equal(hubPerf.conversions_count, 4);
+  assert.equal(hubPerf.clicks_count, 1);  assert.equal(hubPerf.conversions_count, 4);
   assert.equal(hubPerf.net_commission_minor, 33000); // 9000 (ORD-EXT-EXPIRED) + 9000 + 15000 (ORD-EXT-101 reversed to 0)
   assert.equal(hubPerf.settled_commission_minor, 24000);
 
@@ -1082,7 +1079,7 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
     ) VALUES (
       'canon_partner_image_batch', 'Synthetic Partner Image Batch', 'Synthetic Partner Image Batch',
       'synthetic_partner_image_batch', 'Accessories', 'Accessories', 'BatchBrand',
-      'unit', 'unit', 'test', 10, 1000, '6901234567890', '6901234567890',
+      'unit', 'unit', 'test', 10, 1000, '6901234567892', '6901234567892',
       'VERIFIED', 'ACTIVE', ?, ?
     )`
   ).run(nowIso, nowIso);
@@ -1091,7 +1088,7 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
     'sku,gtin,title,brand,category,unit,price,stock,url,image_url',
     ...Array.from({ length: 11 }, (_, index) => {
       const n = index + 1;
-      return `BATCH-IMG-${n},6901234567890,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://nairobihub.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
+      return `BATCH-IMG-${n},6901234567892,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://nairobihub.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
     }),
   ].join('\n');
   const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
