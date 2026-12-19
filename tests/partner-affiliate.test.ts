@@ -760,6 +760,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
   });
   assert.equal(impConvRes.status, 201);
   assert.equal(impConvRes.json.created_count, 2);
+  // Shared commission and attribution reads must not scale with imported row count.
   const sharedImportReads = [
     ['partner_rules', /FROM partner_rules/i],
     ['partner_commission_schedules', /FROM partner_commission_schedules/i],
