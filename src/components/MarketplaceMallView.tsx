@@ -1011,6 +1011,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   const renderProductCard = (item: VendorListing, storeNameOverride?: string, offerTagOverride?: string) => {
     const pr = effectiveListingUnitPrice(item);
+    const stockMeta = getStockStatusMeta(item);
     const isSaved = wishlistIds.includes(item.id);
     const justAdded = justAddedListingId === item.id;
     const storeMeta = storeByUid.get(item.vendor_uid);
@@ -1035,7 +1036,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         oldAmountMinor={oldAmountMinor}
         unit={item.unit}
         offerTag={offerTagOverride || offerTag}
-        inStock={getStockStatusMeta(item).inStock}
+        inStock={stockMeta.inStock && stockMeta.label !== 'Partner Link'}
         actionKind="bag"
         justAdded={justAdded}
         isSaved={isSaved}
