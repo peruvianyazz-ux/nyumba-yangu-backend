@@ -1033,7 +1033,7 @@ export const documentIntelligenceModule: WorkerModule = {
       const statusFilter = cleanText(url.searchParams.get('status'), 24);
       const docTypeFilter = cleanText(url.searchParams.get('document_type'), 32);
 
-      const where: string[] = ['e.business_id = ?'];
+      const where: string[] = [];
       const binds: unknown[] = [businessId];
       if (branchScope !== '__consolidated__') {
         where.push('e.branch_id = ?');
@@ -1053,7 +1053,7 @@ export const documentIntelligenceModule: WorkerModule = {
          FROM doc_intel_extractions e
          LEFT JOIN documents d
            ON d.id = e.document_id AND d.business_id = e.business_id
-         WHERE ${where.join(' AND ')}
+         WHERE e.business_id = ?${where.length ? ` AND ${where.join(' AND ')}` : ''}
          ORDER BY e.created_at DESC
          LIMIT 50`
       )
