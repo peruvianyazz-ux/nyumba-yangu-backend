@@ -93,7 +93,7 @@ async function executeD1Batches(db: Env['DB'], statements: D1Statement[]): Promi
   }
 }
 
-async function loadExistingPosSaleJournalMatches(
+export async function loadExistingPosSaleJournalMatches(
   db: Env['DB'],
   businessId: string,
   saleIds: string[]
