@@ -576,12 +576,12 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
     );
 
     assert.equal(
-      offlineSyncSql.filter((sql) => /SELECT period_ym, status FROM accounting_periods\s+WHERE business_id = \\? AND period_ym IN \\(/i.test(sql)).length,
+      offlineSyncSql.filter((sql) => /SELECT period_ym, status FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN \(/i.test(sql)).length,
       1,
       '25 distinct sale months should be checked with one bounded accounting-period read'
     );
     assert.equal(
-      offlineSyncSql.filter((sql) => /SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at FROM accounting_periods\s+WHERE business_id = \\? AND period_ym = \\?/i.test(sql)).length,
+      offlineSyncSql.filter((sql) => /SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)).length,
       0,
       'offline sale sync must not issue one accounting-period lookup per distinct month'
     );
