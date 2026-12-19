@@ -16288,9 +16288,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           user.uid,
           [periodYm]
         );
-        // Preserve the legacy route's early closed-period rejection while reusing
-        // this request-scoped snapshot for every asset below.
-        await periodGuard.assertOpen(periodYm);
+        // Preserve the legacy route's early closed-period rejection and error
+        // mapping while reusing this request-scoped snapshot for every asset below.
+        try {
+          await periodGuard.assertOpen(periodYm);
+        } catch (err) {
+          if (err instanceof GuardError || err instanceof JournalPostingError) {
+            throw new EdgeApiError(err.status, err.message, err.code);
+          }
+          throw err;
+        }
         const prof = parseVendorProfile(user.vendor_profile);
         const coa = await ensureBusinessCoaSeededEdge(env.DB, user.uid, prof?.business_type);
         const assetsRes = await env.DB
