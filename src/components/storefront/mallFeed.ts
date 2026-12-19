@@ -44,6 +44,10 @@ export function effectiveListingUnitPrice(listing: VendorListing): {
   };
 }
 
+export function hasLiveSponsoredAds(ads: readonly SponsoredAd[]): boolean {
+  return ads.some((ad) => isAdLive(ad));
+}
+
 function itemKey(item: MallFeedItem): string {
   return `${isSponsoredAd(item) ? 'ad' : 'listing'}:${item.id}`;
 }
