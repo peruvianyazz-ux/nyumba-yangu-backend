@@ -11,6 +11,7 @@ import {
   ShoppingBag,
   Store,
   Ticket,
+  Star,
 } from 'lucide-react';
 import { PriceTag } from './PriceTag';
 
@@ -36,6 +37,9 @@ export interface ProductCardProps {
   inStock?: boolean;
   /** Three-level stock dot. Takes precedence over inStock. */
   stockLevel?: StockLevel | null;
+  /** Optional review summary; nothing renders unless both are valid. */
+  ratingAverage?: number | null;
+  ratingCount?: number | null;
   actionKind?: ProductActionKind;
   justAdded?: boolean;
   onOpen: () => void;
@@ -59,6 +63,21 @@ const ACTION_CONFIG: Record<
   request: { label: 'Request', Icon: Send },
 };
 
+export function isValidRating(average: number | null | undefined, count: number | null | undefined): boolean {
+  return Number.isFinite(average) && (average as number) > 0 && Number.isInteger(count) && (count as number) > 0;
+}
+
+export const RatingBadge: React.FC<{ average: number; count: number }> = ({ average, count }) => (
+  <span
+    data-rating="true"
+    className="ml-auto inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap font-semibold text-[var(--text-1)]"
+    aria-label={`Rated ${average.toFixed(1)} from ${count} reviews`}
+  >
+    <Star className="h-3 w-3 fill-current text-[var(--maze-stock-low)]" strokeWidth={1.5} aria-hidden="true" />
+    {average.toFixed(1)} <span className="font-normal text-[var(--text-2)]">({count})</span>
+  </span>
+);
+
 export const ProductCard: React.FC<ProductCardProps> = ({
   title,
   brand,
@@ -70,6 +89,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   offerTag,
   inStock = false,
   stockLevel: stockLevelProp,
+  ratingAverage,
+  ratingCount,
   actionKind = 'bag',
   justAdded = false,
   onOpen,
@@ -101,6 +122,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const cleanBrand = typeof brand === 'string' && brand.trim().length > 0 ? brand.trim() : null;
   const cleanOffer =
     typeof offerTag === 'string' && offerTag.trim().length > 0 ? offerTag.trim() : null;
+  const hasRating = isValidRating(ratingAverage, ratingCount);
   const isPromoted = cleanOffer?.toLowerCase() === 'promoted';
 
   return (
@@ -148,7 +170,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               </span>
             ) : null}
             {cleanOffer ? (
-              <span className={`min-w-0 truncate rounded-[5px] px-1.5 py-1 text-[9px] font-bold ${isPromoted ? 'bg-[var(--maze-promo-bg)] text-[var(--maze-promo-text)]' : 'bg-[var(--maze-price)] text-white dark:text-[#141414]'}`}>
+              <span className={`min-w-0 truncate rounded-[5px] px-1.5 py-1 text-[9px] font-bold ${isPromoted ? 'bg-[#FACC15] text-[#141414]' : 'bg-[var(--maze-price)] text-white dark:text-[#141414]'}`}>
                 {cleanOffer}
               </span>
             ) : null}
@@ -207,6 +229,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           ) : (
             <span className="min-w-0 truncate whitespace-nowrap">{shopName}</span>
           )}
+          {hasRating ? <RatingBadge average={ratingAverage as number} count={ratingCount as number} /> : null}
           {onMessageStore ? (
             <button
               type="button"
