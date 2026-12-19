@@ -677,10 +677,17 @@ export const devicesSyncModule: WorkerModule = {
         }
       }
       const taxRules = taxRulesRes.results || [];
+      const candidateSaleIds: string[] = [];
+      const candidateSaleUuids = new Set<string>();
+      for (const sale of parsedSales) {
+        if (existingByUuid.has(sale.sale_uuid) || candidateSaleUuids.has(sale.sale_uuid)) continue;
+        candidateSaleUuids.add(sale.sale_uuid);
+        candidateSaleIds.push(sale.sale_id);
+      }
       const existingJournalMatches = await loadExistingPosSaleJournalMatches(
         env.DB,
         businessId,
-        parsedSales.map((sale) => sale.sale_id)
+        candidateSaleIds
       );
 
       const results: Array<{
