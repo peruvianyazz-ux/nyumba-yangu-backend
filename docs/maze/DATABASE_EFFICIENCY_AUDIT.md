@@ -202,7 +202,7 @@ The following changes have since been merged into `main`. Query reductions are s
 | Food daily-menu parent validation | PR #155 replaces per-line recipe/combo ownership reads with deduplicated, branch-scoped bulk queries and preserves first-invalid-item errors. | Merged after exact-head CI success. |
 | ISP deferred-revenue posting | PR #157 shares COA, accounting-period and journal idempotency context across due schedule lines while preserving per-line journal and schedule update order. | Merged after exact-head and post-merge CI success. |
 | Warehouse transfer and stocktake journal periods | PR #159 batches accounting-period reads for multi-journal transfer receipts and stocktake completion, retaining journal and valuation ordering. | Merged after exact-head CI success. |
-| Fleet offline ticket journal context | PR #160 shares COA, period and journal-idempotency reads across the bounded offline ticket batch; per-ticket failures, seat conflicts and result order remain isolated. | Merged after exact-head CI success; post-merge main validation is running. |
+| Fleet offline ticket journal context | PR #160 shares COA, period and journal-idempotency reads across the bounded offline ticket batch; per-ticket failures, seat conflicts and result order remain isolated. | Merged after exact-head CI; post-merge main CI and Worker dry run passed. Dashboard-side production rollout is not independently verified. |
 
 ### 4.6 Remaining high-priority work
 
@@ -231,7 +231,7 @@ The route registry has been enumerated, and static loop/query pattern scans plus
 
 The latest targeted source review confirms the following classification:
 
-- **Confirmed and merged:** POS conditional entitlement reads (#154), Food daily-menu parent validation (#155), ISP deferred-revenue journal context (#157), warehouse transfer/stocktake journal-period batching (#159), and Fleet offline ticket journal-context batching (#160).
+- **Confirmed and merged:** POS conditional entitlement reads (#154), Food daily-menu parent validation (#155), ISP deferred-revenue journal context (#157), warehouse transfer/stocktake journal-period batching (#159), and Fleet offline ticket journal-context batching (#160). PR #160's post-merge main CI and Cloudflare Worker dry run passed.
 - **Intentional sequential checks:** scheduled-job execution-marker lookups remain per job. A bulk prefetch was evaluated and rejected because jobs are processed sequentially under a five-minute lease; an earlier slow handler can allow a later job's lease to expire, making a prefetched marker stale and risking duplicate side effects. The exploratory PR #158 was closed without merging.
 - **Failure-only fallbacks:** partner-feed and fulfillment per-record lookups are retained only when their normal bulk read fails; they are not the steady-state query path.
 - **Staff entitlement reconciliation:** the current downgrade/restore path reads at most 200 staff rows once, computes transitions in memory, then batches staff status and history writes; it is not an N+1 path.
