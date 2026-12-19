@@ -1915,6 +1915,13 @@ async function mutateVendorStateEdge<T>(
     }
     const { changed, result } = mutation;
     if (!changed) {
+      if (useInitialSnapshot) {
+        const current = await db
+          .prepare('SELECT updated FROM vendor_states WHERE uid = ?')
+          .bind(uid)
+          .first<{ updated: string }>();
+        if ((current?.updated ?? null) !== prevUpdated) continue;
+      }
       return { state, result, version: prevUpdated };
     }
     const trimmed = trimVendorStateDoc(state);
