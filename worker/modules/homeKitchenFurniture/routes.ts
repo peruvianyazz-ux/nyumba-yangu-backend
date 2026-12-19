@@ -64,6 +64,7 @@ import {
   cleanText,
   effectiveActorUid,
   issueSkuStockForOperation,
+  issueSkuStockForOperations,
   nextId,
   readJsonBody,
   receiveSkuStockForOperation,
@@ -2769,44 +2770,80 @@ export const homeKitchenFurnitureModule: WorkerModule = {
       const matLines = Array.isArray(body.materials_used) ? body.materials_used : [];
       if (matLines.length > 0) {
         let computedLineMatMinor = 0;
-        for (const m of matLines) {
-          const obj = m as Record<string, unknown>;
-          const skuId = cleanText(obj.material_sku_id, 64);
-          const qty = Math.max(0.001, Number(obj.qty || 1));
-          let lineCostMinor = Math.max(0, Math.trunc(Number(obj.total_cost_minor || 0)));
-          const unitCostMinor = Math.max(0, Math.trunc(Number(obj.unit_cost_minor || 0)));
+        const materialPlans = matLines.map((raw, index) => {
+          const obj = raw as Record<string, unknown>;
+          return {
+            index,
+            skuId: cleanText(obj.material_sku_id, 64),
+            qty: Math.max(0.001, Number(obj.qty || 1)),
+            lineCostMinor: Math.max(0, Math.trunc(Number(obj.total_cost_minor || 0))),
+            unitCostMinor: Math.max(0, Math.trunc(Number(obj.unit_cost_minor || 0))),
+          };
+        });
+        const stockSkuIds = [...new Set(
+          materialPlans.map((plan) => plan.skuId).filter((skuId): skuId is string => Boolean(skuId))
+        )];
+        const stockBySku = new Map<string, number>();
+        for (let offset = 0; offset < stockSkuIds.length; offset += 80) {
+          const skuChunk = stockSkuIds.slice(offset, offset + 80);
+          const stockRes = await env.DB
+            .prepare(
+              `SELECT sku_id, qty FROM vendor_stock_levels
+               WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+                 AND deleted_at IS NULL
+                 AND sku_id IN (${skuChunk.map(() => '?').join(', ')})`
+            )
+            .bind(businessId, order.branch_id, order.warehouse_id, ...skuChunk)
+            .all<{ sku_id: string; qty: number }>();
+          for (const row of stockRes.results || []) {
+            stockBySku.set(row.sku_id, Number(row.qty || 0));
+          }
+        }
 
-          if (skuId) {
-            const stockRow = await env.DB
-              .prepare(
-                `SELECT qty FROM vendor_stock_levels
-                 WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? AND deleted_at IS NULL LIMIT 1`
-              )
-              .bind(businessId, skuId, order.branch_id, order.warehouse_id)
-              .first<{ qty: number }>()
-              .catch(() => null);
-            if (stockRow && Number(stockRow.qty || 0) >= qty) {
-              const iss = await issueSkuStockForOperation(env.DB, {
-                businessId,
-                branchId: order.branch_id,
-                warehouseId: order.warehouse_id,
-                skuId,
-                qty,
-                issueDate: workDate,
-                issueId: `${order.id}:${scopedIdem}`,
-                actorUid: actor,
-                nowIso,
-              });
-              stmts.push(...iss.persist_statements);
-              if (iss.total_cost_minor > 0) lineCostMinor = iss.total_cost_minor;
-            }
+        const issueCandidates = materialPlans.filter(
+          (plan) =>
+            plan.skuId &&
+            stockBySku.has(plan.skuId) &&
+            Number(stockBySku.get(plan.skuId) || 0) >= plan.qty
+        );
+        const issueResultsByPlanIndex = new Map<number, {
+          sku_id: string;
+          total_cost_minor: number;
+          unit_cost_minor: number;
+          qty_remaining: number;
+        }>();
+        if (issueCandidates.length > 0) {
+          const issueBatch = await issueSkuStockForOperations(env.DB, {
+            businessId,
+            branchId: order.branch_id,
+            warehouseId: order.warehouse_id,
+            issueDate: workDate,
+            actorUid: actor,
+            nowIso,
+            operations: issueCandidates.map((plan) => ({
+              skuId: plan.skuId!,
+              qty: plan.qty,
+              issueId: `${order.id}:${scopedIdem}`,
+            })),
+          });
+          stmts.push(...issueBatch.persist_statements);
+          issueCandidates.forEach((plan, index) => {
+            issueResultsByPlanIndex.set(plan.index, issueBatch.results[index]);
+          });
+        }
+
+        for (const plan of materialPlans) {
+          let lineCostMinor = plan.lineCostMinor;
+          const issued = issueResultsByPlanIndex.get(plan.index);
+          if (issued && issued.total_cost_minor > 0) {
+            lineCostMinor = issued.total_cost_minor;
           }
           if (lineCostMinor <= 0) {
-            lineCostMinor = Math.round(qty * unitCostMinor);
+            lineCostMinor = Math.round(plan.qty * plan.unitCostMinor);
           }
           computedLineMatMinor += lineCostMinor;
 
-          if (order.production_order_id && skuId) {
+          if (order.production_order_id && plan.skuId) {
             stmts.push(
               env.DB
                 .prepare(
@@ -2818,14 +2855,14 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                    WHERE business_id = ? AND production_order_id = ? AND branch_id = ? AND material_sku_id = ?`
                 )
                 .bind(
-                  qty,
-                  qty > 0 ? Math.round(lineCostMinor / qty) : unitCostMinor,
+                  plan.qty,
+                  plan.qty > 0 ? Math.round(lineCostMinor / plan.qty) : plan.unitCostMinor,
                   lineCostMinor,
                   nowIso,
                   businessId,
                   order.production_order_id,
                   branchId,
-                  skuId
+                  plan.skuId
                 )
             );
           }
