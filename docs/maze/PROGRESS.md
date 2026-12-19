@@ -884,3 +884,16 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added query-count regression coverage for the partner import, workflow definition and document-intelligence list paths. Removed the two resolved dynamic-query findings from the tenant SQL baseline and reduced its permitted count from 146 to 144; security lint remains active.
 - Exact-head full CI passed for all four PRs. The post-merge main CI after PR #181 passed. The latest Cloudflare deployment workflow passed validation/readiness/deploy jobs but reported a Dashboard Git Integration handoff; direct Wrangler deployment and D1 migration steps were skipped, so live Worker rollout is not independently verified.
 - No D1 schema migrations were added. Query-count reductions are source-level/test-verified; no production latency improvement is claimed without D1/Worker telemetry.
+
+## DBE-2026-12-19 — marketplace checkout, admin hydration and partner media
+- **PR #186 (merged):** multi-vendor checkout deduplicates vendor IDs and prefetches eligible vendor users and vendor-state snapshots in bounded chunks of 80. Group processing order and missing-vendor behaviour remain unchanged.
+- **PR #191 (merged):** admin deep-summary fallback hydration now uses one bounded vendor-state query and one grouped staff aggregate, then batches quota-snapshot upserts. Failure-only fallbacks preserve the previous per-vendor recovery path.
+- **PR #194 (merged):** legacy entitlement pause/restore status writes are grouped by tenant and target state in chunks of 80, retaining per-person failure fallback and exact statuses. This reduces SQL statement count, not D1 round trips.
+- **PR #195 (merged):** partner image sync prefetches existing same-business canonical media once for the bounded image batch; foreign-owner collision handling and failure-only per-item lookup remain.
+- Exact-head CI passed for the changes before merge. Post-merge main validation/deployment workflows were triggered; Dashboard Git Integration handoff means direct Wrangler deployment and live workflow correctness are not independently established.
+
+## DBE-2026-12-19 — depreciation idempotency safety correction (PR #198)
+- Retain the request-scoped accounting-period guard across the fixed-asset depreciation batch.
+- Restore a fresh journal-existence check immediately before each asset's sequential journal post. A stale batch prefetch could miss a concurrent journal and double-increment account balances because journal insertion and balance updates are separate operations.
+- Keep per-asset fixed-asset updates and posting order unchanged. Regression coverage asserts three fresh journal checks and one accounting-period read for three assets.
+- PR #198 is based on current main and awaiting exact-head full CI; not yet merged.
