@@ -439,6 +439,10 @@ export async function prepareValidatedJournalStatementsBatch(
   entries: Array<{ input: PostingJournalInput; idempotencyKey: string }>
 ): Promise<D1Statement[][]> {
   if (entries.length === 0) return [];
+  const businessId = entries[0].input.business_id;
+  if (entries.some(({ input }) => input.business_id !== businessId)) {
+    throw new Error('A warehouse journal batch must belong to one business.');
+  }
   const { periodYmFromDate } = await import('../../../src/shared/erpAccounting.ts');
   const periodYms = [...new Set(entries.map(({ input }) => periodYmFromDate(input.entry_date)))];
   const periodPairs = await Promise.all(periodYms.map(async (periodYm) => {
@@ -447,7 +451,7 @@ export async function prepareValidatedJournalStatementsBatch(
        FROM accounting_periods
        WHERE business_id = ? AND period_ym = ?
        LIMIT 1`
-    ).bind(entries[0].input.business_id, periodYm).first<AccountingPeriodRecord>().catch(() => null);
+    ).bind(businessId, periodYm).first<AccountingPeriodRecord>().catch(() => null);
     return [periodYm, row] as const;
   }));
   const periods = new Map(periodPairs);
