@@ -124,6 +124,7 @@ import {
 import {
   decryptEtimsCmcKey,
   encryptEtimsCmcKey,
+  buildPaymentReferenceIndex,
   findDuplicatePaymentReference,
   initOscuDeviceInfo,
   maskEtimsCmcKey,
@@ -8217,6 +8218,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         // Pre-reserve KRA invoice number outside CAS retry loop only if shop has eTIMS auto-fiscalize enabled
         const preSnapshot = await loadVendorStateWithVersion(env.DB, user.uid);
         const preState = preSnapshot.state;
+        const preSkuById = new Map<string, (typeof preState.skus)[number]>();
+        for (const sku of preState.skus) {
+          if (!preSkuById.has(sku.id)) preSkuById.set(sku.id, sku);
+        }
         const preCfg = sanitizePublicEtimsConfig(
           preState.etims_config,
           Boolean(preState.etims_cmc_enc),
@@ -8244,7 +8249,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         for (const raw of itemsRaw) {
           if (!raw || typeof raw !== 'object') continue;
           const r = raw as Record<string, unknown>;
-          const sku = preState.skus.find((k) => k.id === String(r.sku_id || '').trim());
+          const sku = preSkuById.get(String(r.sku_id || '').trim());
           if (!sku) continue;
           const qty = Math.max(0, Number(r.qty ?? 0));
           const unitPrice =
@@ -8442,11 +8447,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
             const sellerProfile = parseVendorProfile(user.vendor_profile);
             const stockDisplayMode = sellerProfile?.stock_display_mode === 'relative' ? 'relative' : 'exact';
+            const skuById = new Map<string, (typeof s.skus)[number]>();
+            for (const sku of s.skus) {
+              if (!skuById.has(sku.id)) skuById.set(sku.id, sku);
+            }
+            const activeOpenShift = (s.shifts || []).find((sh) => sh.status === 'OPEN');
+            const paymentReferenceIndex = buildPaymentReferenceIndex(s.sales || []);
             for (const raw of itemsRaw) {
               if (!raw || typeof raw !== 'object') continue;
               const r = raw as Record<string, unknown>;
               const skuId = String(r.sku_id || '').trim();
-              const sku = s.skus.find((k) => k.id === skuId);
+              const sku = skuById.get(skuId);
               if (!sku) throw new EdgeApiError(404, 'Selected SKU not found');
               const qty = Number(r.qty ?? 0);
               if (!Number.isFinite(qty) || qty <= 0) {
@@ -8578,7 +8589,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   : catalogUnitPrice > unitPrice
                     ? roundHalfUp2((catalogUnitPrice - unitPrice) * qty)
                     : 0;
-              const activeOpenShift = (s.shifts || []).find((sh) => sh.status === 'OPEN');
               const rowShiftId =
                 typeof r.shift_id === 'string' && r.shift_id.trim()
                   ? r.shift_id.trim().slice(0, 48)
@@ -8694,7 +8704,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   `Transaction ${lockRef} was already claimed by receipt ${claimedC2b.claimed_receipt_id || 'earlier checkout'}.`
                 );
               }
-              const dupSale = findDuplicatePaymentReference(s.sales, lockRef, batchReceiptId, batchPm);
+              const dupSale = findDuplicatePaymentReference(s.sales, lockRef, batchReceiptId, batchPm, paymentReferenceIndex);
               if (dupSale) {
                 throw new EdgeApiError(
                   409,
@@ -8791,7 +8801,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
 
             s.sales = [...added, ...s.sales];
-            const activeOpenShift = (s.shifts || []).find((sh) => sh.status === 'OPEN');
             const incomingAudit = sanitizeAuditEventsInput(body.audit_events, {
               shiftId: added[0]?.shift_id || activeOpenShift?.id,
               staffId: added[0]?.cashier_id,
