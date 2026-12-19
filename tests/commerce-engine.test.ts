@@ -761,7 +761,7 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
   assert.ok(exchRes.data.return_record.shrinkage_cost_minor > 0);
   assertJournalBalanced(sqlite, 'biz_com_a', exchRes.data.return_record.journal_id);
 
-  await apiJson(env, 'tok_com_a', '/api/v2/commerce/return-reasons', {
+  const goodReason = await apiJson(env, 'tok_com_a', '/api/v2/commerce/return-reasons', {
     method: 'POST',
     idempotencyKey: 'rr_good_stock',
     body: {
@@ -772,6 +772,7 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
       kra_rfd_rsn_cd: '05',
     },
   });
+  assert.equal(goodReason.status, 201);
   const oilStockBeforeReturn = Number(
     (sqlite.prepare(
       `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
