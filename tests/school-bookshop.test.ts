@@ -324,6 +324,19 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
       'The normal course path must not issue one ISBN lookup per item.'
     );
 
+    const mainConsignmentBatch = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/consignment/batches', {
+      branch_id: 'main',
+      isbn_entry_id: 'isbn_shared_school',
+      isbn_13: '9780306406157',
+      publisher_name: 'Main Branch Publisher',
+      book_title: 'Main Branch Reference Book',
+      qty_received: 5,
+      retail_unit_price_minor: 1000,
+      publisher_unit_cost_minor: 800,
+    }, { idemKey: 'consignment-main-batch-validation' });
+    assert.equal(mainConsignmentBatch.status, 201);
+    const mainConsignmentBatchId = (mainConsignmentBatch.json.batch as { id: string }).id;
+
     const beforeSchoolOrderValidation = queryLog.length;
     const batchSchoolOrder = await apiCall(env, 'tok_school_authz', 'POST', '/api/v2/school-bookshop/school-orders', {
       branch_id: 'main',
@@ -332,6 +345,7 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
         { item_kind: 'STATIONERY', description: 'Exercise book', stationery_item_id: mainItemId, qty_ordered: 1, unit_price_minor: 150, unit_cost_minor: 100 },
         { item_kind: 'STATIONERY', description: 'Drawing book', stationery_item_id: 'main_item_two', qty_ordered: 1, unit_price_minor: 180, unit_cost_minor: 120 },
         { item_kind: 'ISBN_BOOK', description: 'Reference book', isbn_entry_id: 'isbn_shared_school', qty_ordered: 1, unit_price_minor: 1000, unit_cost_minor: 500 },
+        { item_kind: 'ISBN_BOOK', description: 'Consignment reference', isbn_entry_id: 'isbn_shared_school', consignment_batch_id: mainConsignmentBatchId, is_consignment: true, qty_ordered: 1, unit_price_minor: 1000, unit_cost_minor: 800 },
         { item_kind: 'STATIONERY', description: 'Exercise book repeat', stationery_item_id: mainItemId, qty_ordered: 1, unit_price_minor: 150, unit_cost_minor: 100 },
       ],
     }, { idemKey: 'order-main-batch-validation' });
@@ -339,6 +353,7 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     const schoolOrderQueries = queryLog.slice(beforeSchoolOrderValidation);
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \?\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_consignment_batches\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length, 0);
     const batchSchoolOrderId = (batchSchoolOrder.json.order as { id: string }).id;
@@ -356,6 +371,7 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     const fulfillmentQueries = queryLog.slice(beforeFulfillmentValidation);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \?\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_consignment_batches\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length, 0);
 
