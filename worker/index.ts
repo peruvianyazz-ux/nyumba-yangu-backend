@@ -1,3 +1,4 @@
+import { firstWithSessionScope } from './modules/_shared/sessionScope.ts';
 import { deflate, inflate } from 'pako';
 import {
   Argon2BusyError,
@@ -1461,11 +1462,7 @@ async function requireSession(
   assertCsrfIfCookie(req, viaCookie);
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
-  const user = await env.DB.prepare(
-    'SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?'
-  )
-    .bind(digest, nowSec)
-    .first<DbUserRow & { session_scope?: string }>();
+  const user = await firstWithSessionScope<DbUserRow & { session_scope?: string }>(env.DB, 'SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?', [digest, nowSec]);
   if (!user) throw new EdgeApiError(401, 'Please sign in again');
   if (user.session_scope === 'signin' && !opts?.allowSignin) {
     throw new EdgeApiError(403, 'Sign in with your role to continue.', 'SIGNIN_REQUIRED');
@@ -4421,11 +4418,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!token) return json({ error: 'Not signed in' }, 401);
         const digest = await sha256Hex(token);
         const nowSec = Math.floor(Date.now() / 1000);
-        const user = await env.DB.prepare(
-          'SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?'
-        )
-          .bind(digest, nowSec)
-          .first<DbUserRow & { session_scope?: string }>();
+        const user = await firstWithSessionScope<DbUserRow & { session_scope?: string }>(env.DB, 'SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?', [digest, nowSec]);
         if (!user) {
           return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
         }
