@@ -4343,7 +4343,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         <SponsoredAdBanner
           ads={activeAds}
           heading="Sponsored Offers"
-          accent="blue"
+          accent="neutral"
           onMessageUser={onMessageUser}
         />
       )}
