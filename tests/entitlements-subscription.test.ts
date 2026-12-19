@@ -19,6 +19,7 @@ function boundOrEmpty(bound: unknown[]): unknown[] {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -46,7 +47,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
   });
 
   return {
+    queryLog,
     prepare(sql: string) {
+      queryLog.push(sql);
       return wrapStmt(sql, []);
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
@@ -91,7 +94,7 @@ function createMigratedTestEnv() {
     MAZE_LICENSE_SECRET: 'test_maze_license_hmac_secret_32_ok',
     R2_SIGNING_SECRET: 'test_r2_signing_secret_32_ok',
   } as unknown as Parameters<typeof workerApp.fetch>[1];
-  return { sqlite, env };
+  return { sqlite, env, queryLog: db.queryLog };
 }
 
 function seedAccount(
@@ -217,7 +220,7 @@ function assertJournalBalanced(sqlite: DatabaseSync, journalId: string) {
 }
 
 test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, proration, discounts, tax rules, balanced journals & lifecycle', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, env, queryLog } = createMigratedTestEnv();
   seedAccount(sqlite, {
     uid: 'biz_alpha',
     username: 'alphamart',
@@ -551,6 +554,7 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
     )
     .run(nowIso);
 
+  const downgradeQueryStart = queryLog.length;
   const downRes = await reqJson<{
     ok: boolean;
     entitlements: {
@@ -571,6 +575,11 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(downRes.data.entitlements.plan_code, 'free');
   assert.ok(downRes.data.entitlements.credit_balance_minor > 0);
   assert.ok(downRes.data.staff_transition.pausedIds.length >= 2);
+  const downgradeStaffUpdates = queryLog
+    .slice(downgradeQueryStart)
+    .filter((sql) => /^\\s*UPDATE shop_staff SET active =/i.test(sql));
+  assert.equal(downgradeStaffUpdates.length, 1, 'downgrade should group paused staff into one bounded UPDATE');
+  assert.match(downgradeStaffUpdates[0], /id IN \\(/i);
   const keptSku = sqlite
     .prepare("SELECT published, deleted_at FROM vendor_skus WHERE id = 'sku_keep_1'")
     .get() as { published: number; deleted_at: string | null };
@@ -578,6 +587,7 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(keptSku.deleted_at, null);
 
   // Re-subscribing to Growth automatically uses credit balance & restores paused staff
+  const restoreQueryStart = queryLog.length;
   const upRestore = await reqJson<{
     ok: boolean;
     invoice: { applied_credit_balance_minor: number };
@@ -593,6 +603,11 @@ test('Entitlements & Subscription Engine: DB-driven plans, per-seat pricing, pro
   assert.equal(upRestore.status, 201);
   assert.ok(upRestore.data.invoice.applied_credit_balance_minor > 0);
   assert.ok(upRestore.data.staff_transition.restoredIds.length >= 2);
+  const restoreStaffUpdates = queryLog
+    .slice(restoreQueryStart)
+    .filter((sql) => /^\\s*UPDATE shop_staff SET active =/i.test(sql));
+  assert.equal(restoreStaffUpdates.length, 1, 'recovery should group restored staff into one bounded UPDATE');
+  assert.match(restoreStaffUpdates[0], /id IN \\(/i);
 
   // 10. Grace -> Suspension (403 for non-admin, 200 for admin) -> Reactivation -> Cancellation & Refund
   const nonAdminSusp = await reqJson(
