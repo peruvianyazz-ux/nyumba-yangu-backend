@@ -10,6 +10,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -17,6 +18,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return wrapStmt(sql, values);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
       if (!row) return null;
@@ -24,6 +26,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return { ...row } as T;
     },
     async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
       return { results: rows.map((r) => ({ ...r }) as T) };
@@ -41,6 +44,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      for (const statement of statements) queryLog.push(statement.sql);
       sqlite.exec('BEGIN');
       try {
         for (const st of statements) {
@@ -62,6 +66,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
         sqlite.exec('ROLLBACK');
         throw err;
       }
+    },
+    getQueryLog() {
+      return [...queryLog];
     },
   };
 }
@@ -204,7 +211,7 @@ async function apiCall(
 }
 
 test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/breakage, furniture BOM/WIP/warranty, reports & tenancy', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   const tokenA = 'tok_hlkf_tenant_a';
   const tokenB = 'tok_hlkf_tenant_b';
   seedTenant(sqlite, { uid: 'biz_hlkf_a', username: 'nyumba_living', token: tokenA, businessType: 'Furniture' });
@@ -369,19 +376,43 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   const kset = ksetRes.data.kitchen_set as { id: string; total_component_cost_minor: number };
   assert.equal(kset.total_component_cost_minor, 730_000);
 
+  const assembleReadStart = db.getQueryLog().length;
   const asmRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/kitchen-sets/${kset.id}/assemble`, {
     action: 'ASSEMBLE',
     qty: 2,
   });
   assert.equal(asmRes.status, 200);
   assert.equal(asmRes.data.assembled_stock_qty, 2);
+  const assembleReadSql = db.getQueryLog().slice(assembleReadStart);
+  assert.equal(
+    assembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
+    1,
+    'assembly should prefetch component SKU metadata with one set-wise query'
+  );
+  assert.equal(
+    assembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
+    0,
+    'assembly must not read component SKU metadata once per component'
+  );
 
+  const disassembleReadStart = db.getQueryLog().length;
   const disRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/kitchen-sets/${kset.id}/assemble`, {
     action: 'DISASSEMBLE',
     qty: 1,
   });
   assert.equal(disRes.status, 200);
   assert.equal(disRes.data.assembled_stock_qty, 1);
+  const disassembleReadSql = db.getQueryLog().slice(disassembleReadStart);
+  assert.equal(
+    disassembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
+    1,
+    'disassembly should prefetch component SKU metadata with one set-wise query'
+  );
+  assert.equal(
+    disassembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
+    0,
+    'disassembly must not read component SKU metadata once per component'
+  );
 
   const brkRes = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/kitchen-breakage', {
     set_id: kset.id,
