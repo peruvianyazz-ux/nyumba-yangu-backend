@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import type { Env } from '../worker/index.ts';
 import { loadSkuValuationStates } from '../worker/modules/_shared/skuValuationBatch.ts';
-import { issueSkuStockForOperations } from '../worker/modules/_shared/operationsCommon.ts';
+import { issueSkuStockForOperations, issueSkuStockForOperationsBatch } from '../worker/modules/_shared/operationsCommon.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 
@@ -201,4 +201,92 @@ test('commerce van load uses one shared valuation batch', () => {
   assert.ok(vanRoutes.includes('issueSkuStockForOperations(env.DB'));
   assert.ok(vanRoutes.includes('operations: validatedLines.map'));
   assert.ok(!vanRoutes.includes('issueSkuStockForOperation(env.DB'));
+});
+
+
+test('partial batch SKU issues cap repeated SKU demand sequentially without over-issuing stock', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const nowIso = '2026-12-19T00:00:00.000Z';
+  sqlite.prepare(
+    `INSERT INTO vendor_skus (
+      business_id, id, branch_id, sku_code, name, category, unit,
+      cost_price_minor, sell_price_minor, tax_ty_cd, updated_at
+    ) VALUES (
+      'biz_partial_batch', 'sku_partial', 'main', 'PARTIAL', 'Partial SKU', 'Pantry',
+      'unit', 900, 1500, 'NONE', ?
+    )`
+  ).run(nowIso);
+  sqlite.prepare(
+    `INSERT INTO vendor_stock_levels (
+      business_id, sku_id, branch_id, warehouse_id, qty, initial_qty, reorder_level, updated_at
+    ) VALUES ('biz_partial_batch', 'sku_partial', 'main', 'default', 10, 10, 1, ?)`
+  ).run(nowIso);
+  sqlite.prepare(
+    `INSERT INTO inventory_valuation_policies (
+      id, business_id, category, method, effective_from, verification_status,
+      created_at, updated_at
+    ) VALUES ('policy_partial', 'biz_partial_batch', 'Pantry', 'FIFO', '2026-01-01', 'VERIFIED', ?, ?)`
+  ).run(nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO inventory_cost_layers (
+      id, business_id, branch_id, warehouse_id, sku_id, category, layer_type,
+      receipt_date, seq, source_type, source_id, unit_cost_minor,
+      original_qty, remaining_qty, remaining_value_minor, status, created_at, updated_at
+    ) VALUES (
+      'layer_partial', 'biz_partial_batch', 'main', 'default', 'sku_partial',
+      'Pantry', 'FIFO', '2026-12-01', 1, 'OPENING_BALANCE', 'opening_partial',
+      1200, 10, 10, 12000, 'ACTIVE', ?, ?
+    )`
+  ).run(nowIso, nowIso);
+
+  const adapter = createSqliteD1Adapter(sqlite);
+  const queries: string[] = [];
+  const db = {
+    prepare(sql: string) {
+      queries.push(sql);
+      return adapter.prepare(sql);
+    },
+  } as unknown as Env['DB'];
+
+  try {
+    const result = await issueSkuStockForOperationsBatch(db, {
+      businessId: 'biz_partial_batch',
+      branchId: 'main',
+      warehouseId: 'default',
+      issueDate: '2026-12-19',
+      actorUid: 'staff_partial_batch',
+      nowIso,
+      issues: [
+        { skuId: 'sku_partial', qty: 8, issueId: 'partial_1', allowPartial: true },
+        { skuId: 'sku_partial', qty: 8, issueId: 'partial_2', allowPartial: true },
+      ],
+    });
+    assert.equal(queries.filter((sql) => /^\s*SELECT\b/i.test(sql)).length, 6);
+    assert.deepEqual(
+      result.results.map((row) => [row.qty_issued, row.total_cost_minor, row.unit_cost_minor, row.error]),
+      [[8, 9600, 1200, undefined], [2, 2400, 1200, undefined]]
+    );
+    assert.equal(result.persist_statements.length, 2);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('food and salon consumption use one shared partial valuation batch per operation', () => {
+  const food = readFileSync('worker/modules/food/routes.ts', 'utf8');
+  const salon = readFileSync('worker/modules/salon/routes.ts', 'utf8');
+  const foodStart = food.indexOf('async function executeAutomaticIngredientDeduction');
+  const foodEnd = food.indexOf('export const foodModule', foodStart);
+  const foodPath = food.slice(foodStart, foodEnd);
+  assert.ok(foodPath.includes('issueSkuStockForOperationsBatch(db'));
+  assert.ok(foodPath.includes('allowPartial: true'));
+  assert.ok(!foodPath.includes('issueSkuStockForOperation(db'));
+
+  const salonStart = salon.indexOf('// Deduct backbar consumables for all services + any extra consumables');
+  const salonEnd = salon.indexOf('// Apply held deposits', salonStart);
+  const salonPath = salon.slice(salonStart, salonEnd);
+  assert.ok(salonPath.includes('issueSkuStockForOperationsBatch(env.DB'));
+  assert.ok(salonPath.includes('allowPartial: true'));
+  assert.ok(!salonPath.includes('issueSkuStockForOperation(env.DB'));
 });
