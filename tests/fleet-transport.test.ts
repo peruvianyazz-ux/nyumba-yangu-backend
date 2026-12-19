@@ -347,18 +347,36 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
         issued_at: '2025-05-10T08:16:45Z',
       },
       {
+        ticket_uuid: 'off-seat-5',
+        trip_id: trip.id,
+        seat_no: '5',
+        passenger_name: 'David Mwangi',
+        payment_method: 'cash',
+        issued_at: '2025-05-10T08:17:00Z',
+      },
+      {
+        ticket_uuid: 'off-seat-5-dup',
+        trip_id: trip.id,
+        seat_no: '5',
+        passenger_name: 'Duplicate Seat Passenger',
+        payment_method: 'cash',
+        fare_band: 'PARCEL',
+        gross_fare_minor: 12_000,
+        issued_at: '2025-05-10T08:17:30Z',
+      },
+      {
         ticket_uuid: 'off-seat-1-dup',
         trip_id: trip.id,
         seat_no: '1',
         passenger_name: 'Conflicting Pax',
         payment_method: 'cash',
-        issued_at: '2025-05-10T08:17:00Z',
+        issued_at: '2025-05-10T08:18:00Z',
       },
     ],
   });
   assert.equal(syncRes.status, 200);
-  assert.equal(syncRes.data.synced_count, 2);
-  assert.equal(syncRes.data.conflict_count, 1);
+  assert.equal(syncRes.data.synced_count, 3);
+  assert.equal(syncRes.data.conflict_count, 2);
   assert.equal(syncRes.data.failed_count, 1);
   assert.deepEqual(
     (syncRes.data.results as Array<{ ticket_uuid: string; status: string }>).map((row) => [row.ticket_uuid, row.status]),
@@ -366,6 +384,8 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
       ['off-seat-2', 'SYNCED'],
       ['off-seat-3', 'SYNCED'],
       ['off-seat-parcel-invalid', 'FAILED'],
+      ['off-seat-5', 'SYNCED'],
+      ['off-seat-5-dup', 'CONFLICT'],
       ['off-seat-1-dup', 'CONFLICT'],
     ],
     'batch result order and per-ticket failure isolation must be preserved'
@@ -425,8 +445,8 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
     payout_date: '2025-05-10',
   });
   assert.equal(payoutRes.status, 200);
-  assert.equal(payoutRes.data.entries_paid, 3); // seat 1 + seats 2 and 3
-  assert.equal(payoutRes.data.payout_minor, 3_600); // 10% of 36,000
+  assert.equal(payoutRes.data.entries_paid, 4); // seat 1 + seats 2, 3 and 5
+  assert.equal(payoutRes.data.payout_minor, 4_800); // 10% of 48,000
 
   // 9. Verify double-entry journals all balanced in SQLite
   const unbalanced = sqlite
