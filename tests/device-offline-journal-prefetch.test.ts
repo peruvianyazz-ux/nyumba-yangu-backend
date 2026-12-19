@@ -50,7 +50,7 @@ test('offline POS journal duplicate lookup batches id, idempotency and source ma
   assert.ok(matches.sourceIds.has('sale_3'));
 
   const source = readFileSync(new URL('../worker/modules/devices/routes.ts', import.meta.url), 'utf8');
-  assert.match(source, /loadExistingPosSaleJournalMatches\\(\\s*env\\.DB/);
+  assert.match(source, /loadExistingPosSaleJournalMatches\(\s*env\.DB/);
   assert.ok(!source.includes('findExistingJournalId(env.DB, entryToPost)'));
 });
 
