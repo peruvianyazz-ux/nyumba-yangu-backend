@@ -1684,7 +1684,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               verifiedStoresDropdown={
                 storesDropdownOpen && (
                   <div ref={storesDropdownRef}>
-                    <div className="absolute left-0 mt-2 w-[min(92vw,420px)] rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-black/10 dark:border-neutral-800 p-4 z-40 space-y-3">
+                    <div className="absolute left-0 top-full z-[80] mt-2 w-[min(92vw,420px)] max-w-[calc(100vw-24px)] rounded-[20px] border border-[var(--maze-border)] bg-[var(--maze-surface)] p-4 shadow-xl space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <p className="text-xs font-bold text-[#141414] dark:text-white">
