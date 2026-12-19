@@ -15,7 +15,7 @@ permissions:
 jobs:
   turso-sqld-parity:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       sqld:
         image: ghcr.io/tursodatabase/libsql-server:latest
@@ -69,3 +69,12 @@ jobs:
           MAZE_TURSO_INTEGRATION: '1'
           TURSO_TEST_URL: http://127.0.0.1:8080
         run: npx --no-install tsx --test tests/wp03b-turso-sqld.test.ts
+
+      - name: Run deterministic synthetic retail scale benchmark
+        env:
+          ENVIRONMENT: test
+          NODE_ENV: test
+          MAZE_TEST_DB_PROVIDER: turso
+          MAZE_TURSO_SCALE: '1'
+          TURSO_TEST_URL: http://127.0.0.1:8080
+        run: npx --no-install tsx --test tests/wp03-scale-benchmark.test.ts
