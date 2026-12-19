@@ -3212,7 +3212,7 @@ export const fleetModule: WorkerModule = {
         const trips = [...tripRowsById.values()];
         const vehicleIds = [...new Set(trips.map((trip) => trip.vehicle_id).filter(Boolean))];
         const routeIds = [...new Set(trips.map((trip) => trip.route_id).filter(Boolean))];
-        const driverIds = [...new Set(trips.map((trip) => trip.driver_id).filter(Boolean))];
+        const driverIds = [...new Set(trips.map((trip) => trip.driver_id).filter((id): id is string => Boolean(id)))];
 
         if (vehicleIds.length > 0) {
           try {
