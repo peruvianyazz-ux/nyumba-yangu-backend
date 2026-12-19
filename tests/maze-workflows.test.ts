@@ -6328,7 +6328,8 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
   const productCardSrc = fs.readFileSync(
     path.join(process.cwd(), 'src/components/storefront/ProductCard.tsx'),
     'utf8'
-  );  const bizSrc = fs.readFileSync(
+  );
+  const bizSrc = fs.readFileSync(
     path.join(process.cwd(), 'src/components/BusinessApp.tsx'),
     'utf8'
   );
