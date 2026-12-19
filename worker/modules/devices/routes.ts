@@ -13,7 +13,7 @@ import type { Env } from '../../index.ts';
 import { loadBusinessCoaWithRoles } from '../accounting/coa.ts';
 import {
   assertAccountingPeriodOpen,
-  findExistingJournalId,
+  findExistingJournalIds,
   prepareBalancedJournalRecordStatements,
 } from '../accounting/posting.ts';
 import {
@@ -620,6 +620,29 @@ export const devicesSyncModule: WorkerModule = {
         }
       }
       const taxRules = taxRulesRes.results || [];
+      const candidateSaleUuids = new Set<string>();
+      const journalCandidates: Array<{
+        id: string;
+        business_id: string;
+        source_type: 'POS_SALE';
+        source_id: string;
+      }> = [];
+      for (const sale of parsedSales) {
+        if (
+          existingByUuid.has(sale.sale_uuid) ||
+          candidateSaleUuids.has(sale.sale_uuid)
+        ) {
+          continue;
+        }
+        candidateSaleUuids.add(sale.sale_uuid);
+        journalCandidates.push({
+          id: `j_off_${sale.sale_id}`,
+          business_id: businessId,
+          source_type: 'POS_SALE',
+          source_id: sale.sale_id,
+        });
+      }
+      const existingJournalIds = await findExistingJournalIds(env.DB, journalCandidates);
 
       const results: Array<{
         sale_uuid: string;
@@ -674,8 +697,7 @@ export const devicesSyncModule: WorkerModule = {
 
         let entryToPost = posting.entry;
         if (entryToPost) {
-          const dupJournalId = await findExistingJournalId(env.DB, entryToPost);
-          if (dupJournalId) {
+          if (existingJournalIds.has(entryToPost.id)) {
             entryToPost = null;
           } else {
             const pYm = entryToPost.period_ym || periodYmFromDate(entryToPost.entry_date);
