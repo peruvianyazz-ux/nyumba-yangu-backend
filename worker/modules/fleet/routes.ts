@@ -3133,6 +3133,39 @@ export const fleetModule: WorkerModule = {
         (existingTicketsRes.results || []).map((ticket) => [ticket.ticket_uuid, ticket])
       );
 
+      const seatPairs = [...new Map(
+        normalizedItems
+          .filter((entry) => entry.tripId && entry.seatNo)
+          .map((entry) => [
+            JSON.stringify([entry.tripId, entry.seatNo]),
+            { tripId: entry.tripId, seatNo: entry.seatNo },
+          ])
+      ).values()];
+      const seatPairChunks: Array<Array<{ tripId: string; seatNo: string }>> = [];
+      for (let i = 0; i < seatPairs.length; i += 40) {
+        seatPairChunks.push(seatPairs.slice(i, i + 40));
+      }
+      const seatLookupResults = await Promise.all(seatPairChunks.map((chunk) =>
+        env.DB.prepare(
+          `SELECT id, ticket_uuid, trip_id, seat_no
+           FROM fleet_tickets
+           WHERE business_id = ? AND branch_id = ? AND boarding_status != 'VOID'
+             AND (${chunk.map(() => '(trip_id = ? AND seat_no = ?)').join(' OR ')})`
+        ).bind(
+          businessId,
+          branchId,
+          ...chunk.flatMap((pair) => [pair.tripId, pair.seatNo])
+        ).all<{ id: string; ticket_uuid: string; trip_id: string; seat_no: string }>()
+      ));
+      const existingSeatsByTripSeat = new Map(
+        seatLookupResults
+          .flatMap((result) => result.results || [])
+          .map((ticket) => [
+            JSON.stringify([ticket.trip_id, ticket.seat_no]),
+            { id: ticket.id, ticket_uuid: ticket.ticket_uuid },
+          ])
+      );
+
       const tripCache = new Map<string, FleetTripRecord | null>();
       const vehicleCache = new Map<string, FleetVehicleRecord | null>();
       const routeCache = new Map<string, FleetRouteRecord | null>();
@@ -3254,6 +3287,7 @@ export const fleetModule: WorkerModule = {
             payload: { ...item, ticket_uuid: ticketUuid },
             issuedOffline: 1,
             idempotencyKey: `${idempotencyKey}:batch`,
+            existingSeatsByTripSeat,
           });
           claimedSeatsInBatch.add(batchSeatKey);
           allStmts.push(...out.stmts);
