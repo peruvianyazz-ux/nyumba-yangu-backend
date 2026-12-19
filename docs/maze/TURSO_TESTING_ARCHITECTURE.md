@@ -106,3 +106,18 @@ The original sections above remain the design specification. The repository now 
 - **Still outstanding:** migrate remaining duplicate adapters safely; add a repeatable D1 query-plan/EXPLAIN suite; add deterministic synthetic scale data and benchmark thresholds for the Tier 4 workload. No production Turso database or customer data is involved, and D1 remains the sole production database.
 
 Do not mark WP03 complete until the local D1 gate and sqld integration workflow pass, the remaining duplicated adapters are either migrated or explicitly justified, and the D1/Turso boundary checks remain green.
+
+
+---
+
+## 6. WP03 Implementation Checkpoint — 2026-12-20
+
+This checkpoint supersedes the earlier duplicated-adapter and missing-parity statements above where they conflict:
+
+- The shared SQLite/Turso D1 adapter and test-environment isolation guard are implemented in tests/helpers/testDb.ts and tests/helpers/tursoD1Adapter.ts.
+- Standard duplicate inline SQLite D1 adapters have been consolidated. One intentionally specialized adapter remains in tests/wp03-environment-hardening.test.ts because it has distinct minimal/no-query-log semantics; it is not a standard duplicate and should not be replaced without a separate parity test.
+- The ephemeral sqld CI workflow applies the full migration set and validates FTS5, atomic batch rollback and CAS contention.
+- The initial synthetic retail scale smoke suite seeds 100 synthetic business tenant IDs, 15,000 vendor_skus, 3,000 vendor_sales and 9,000 vendor_sale_lines. Its measured tenant read path asserts three SQL reads, expected composite-index plans and zero SELECT * queries.
+- The first successful CI benchmark sample reported 5.32 seconds to seed and 34.91 ms for the measured three-read workload. These are one CI runner's diagnostics only, not production D1 p95 or a latency SLO.
+- The first scale suite is intentionally narrower than the proposed WP01 Profiles A–D. Cron, concurrency, marketplace/FTS and accounting scale profiles remain outstanding; WP03 must not be marked fully complete until those workloads and broader acceptance checks are implemented and pass.
+- Cloudflare D1 remains the only production database. The scale suite uses the disposable loopback sqld service and synthetic data only; no hosted Turso account is required for this CI tier.
