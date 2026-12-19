@@ -410,7 +410,7 @@ test('04B-4 fulfillment list reads only child rows for returned parent documents
       id, business_id, branch_id, delivery_note_id, event_type, status_after,
       recorded_by, recorded_at, idempotency_key, created_at
     ) VALUES (?, 'biz_a', 'main', ?, 'CHECKPOINT', 'IN_TRANSIT',
-      'biz_a', '2026-01-01', ?, '2026-01-01')`
+      'biz_a', '2099-01-01', ?, '2026-01-01')`
   );
   for (let i = 0; i < 405; i += 1) {
     insertPickNoise.run(`noise_pkl_${i}`, `noise_pick_${i}`);
