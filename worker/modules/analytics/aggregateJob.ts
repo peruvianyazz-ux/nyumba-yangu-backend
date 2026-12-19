@@ -313,11 +313,88 @@ export async function applyPendingAnalyticsForBusiness(
     .all<JobRecord>()
     .catch(() => ({ results: [] as JobRecord[] }));
 
-  for (const job of pendingJobsRes.results || []) {
+  const pendingJobs = pendingJobsRes.results || [];
+  const pendingEvents: AnalyticsAggregateEventInput[] = [];
+  for (const job of pendingJobs) {
+    try {
+      const parsed = JSON.parse(job.payload) as { event?: AnalyticsAggregateEventInput };
+      if (
+        parsed?.event?.business_id === opts.businessId &&
+        parsed.event.event_type &&
+        parsed.event.event_id
+      ) {
+        pendingEvents.push(parsed.event);
+      }
+    } catch {
+      // Malformed jobs retain the existing per-job failure isolation below.
+    }
+  }
+
+  // One exact composite lookup replaces up to 15 per-job marker reads. Keep the
+  // per-job writes isolated, and only mark a duplicate key processed after its
+  // preceding job batch succeeds.
+  const eventKey = (event: AnalyticsAggregateEventInput) =>
+    JSON.stringify([event.business_id, event.event_type, event.event_id]);
+  const processedEventKeys = new Set<string>();
+  let appliedMarkerPrefetchSucceeded = false;
+  const uniquePendingEvents = [
+    ...new Map(pendingEvents.map((event) => [eventKey(event), event])).values(),
+  ];
+  if (uniquePendingEvents.length > 0) {
+    const markerWhere = uniquePendingEvents
+      .map(() => '(business_id = ? AND event_type = ? AND event_id = ?)')
+      .join(' OR ');
+    const markerBindings = uniquePendingEvents.flatMap((event) => [
+      event.business_id,
+      event.event_type,
+      event.event_id,
+    ]);
+    try {
+      const applied = await db
+        .prepare(
+          `SELECT business_id, event_type, event_id
+           FROM analytics_applied_events
+           WHERE business_id = ? AND (${markerWhere})`
+        )
+        .bind(opts.businessId, ...markerBindings)
+        .all<{ business_id: string; event_type: string; event_id: string }>();
+      for (const row of applied.results || []) {
+        processedEventKeys.add(
+          eventKey({
+            business_id: row.business_id,
+            event_type: row.event_type as AnalyticsAggregateEventInput['event_type'],
+            event_id: row.event_id,
+            branch_id: '',
+            business_date: '',
+          })
+        );
+      }
+      appliedMarkerPrefetchSucceeded = true;
+    } catch {
+      // Preserve the existing per-job marker lookup fallback on bulk-read failure.
+    }
+  }
+
+  for (const job of pendingJobs) {
     try {
       const parsed = JSON.parse(job.payload) as { event?: AnalyticsAggregateEventInput };
       if (!parsed?.event) continue;
-      const built = await buildAnalyticsAggregateStatements(db, parsed.event, opts.nowIso);
+      const hasExactEventKey = Boolean(
+        parsed.event.business_id === opts.businessId &&
+          parsed.event.event_type &&
+          parsed.event.event_id
+      );
+      const usePrefetchedMarkers = appliedMarkerPrefetchSucceeded && hasExactEventKey;
+      const key = eventKey(parsed.event);
+      const alreadyApplied = usePrefetchedMarkers && processedEventKeys.has(key);
+      const built = alreadyApplied
+        ? { alreadyApplied: true, statements: [] as D1Statement[] }
+        : await buildAnalyticsAggregateStatements(
+            db,
+            parsed.event,
+            opts.nowIso,
+            usePrefetchedMarkers ? { skipAppliedCheck: true } : undefined
+          );
       const stmts: D1Statement[] = [
         ...built.statements,
         db
@@ -343,6 +420,7 @@ export async function applyPendingAnalyticsForBusiness(
           .bind(opts.nowIso, opts.nowIso, job.id),
       ];
       await runBatches(db, stmts);
+      if (usePrefetchedMarkers) processedEventKeys.add(key);
       jobsProcessed += 1;
     } catch {
       // Leave failed job for retry/cron
