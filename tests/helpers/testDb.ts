@@ -265,6 +265,7 @@ export class SqliteD1Adapter implements D1DatabaseLike {
   readonly maxBatchStatements: number;
   private readonly recordSqlLog: boolean;
   private readonly onQuery?: (entry: TursoQueryLogEntry) => void;
+  readonly queryLog: string[] = [];
   private readonly telemetry: TursoQueryTelemetry = {
     queriesExecuted: 0,
     readQueries: 0,
@@ -558,6 +559,17 @@ export class SqliteD1Adapter implements D1DatabaseLike {
       );
       this.telemetry.queriesExecuted += count;
       this.telemetry.totalDurationMs += durationMs;
+      if (this.recordSqlLog) {
+        this.telemetry.sqlLog.push({
+          sql: sql.replace(/\s+/g, ' ').trim(),
+          via: 'exec',
+          durationMs,
+          rowsReturned: 0,
+          rowsWritten: 0,
+          success: true,
+        });
+        this.queryLog.push(sql);
+      }
       return { count, duration: durationMs };
     } catch (err) {
       this.telemetry.failedOperations += 1;
@@ -573,6 +585,15 @@ export class SqliteD1Adapter implements D1DatabaseLike {
     };
   }
 
+  getQueryLog(): string[] {
+    return [...this.queryLog];
+  }
+
+  clearQueryLog(): void {
+    this.queryLog.length = 0;
+    this.telemetry.sqlLog.length = 0;
+  }
+
   resetTelemetry(): void {
     this.telemetry.queriesExecuted = 0;
     this.telemetry.readQueries = 0;
@@ -585,6 +606,7 @@ export class SqliteD1Adapter implements D1DatabaseLike {
     this.telemetry.failedOperations = 0;
     this.telemetry.totalDurationMs = 0;
     this.telemetry.sqlLog.length = 0;
+    this.queryLog.length = 0;
   }
 
   close(): void {
@@ -633,6 +655,7 @@ export class SqliteD1Adapter implements D1DatabaseLike {
     };
     if (this.recordSqlLog) {
       this.telemetry.sqlLog.push(logEntry);
+      this.queryLog.push(entry.sql);
     }
     this.onQuery?.(logEntry);
   }
