@@ -835,3 +835,12 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added query-count assertions for 25 offline sales across 25 distinct months and the business-sync push route.
 - Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `worker/modules/businessSync/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — accounting-period read amplification reduction
+- Added `createAccountingPeriodGuard()` in the accounting posting module. It preloads distinct period statuses with tenant-scoped, 80-period-bounded `IN` queries and exposes an ordered per-period assertion callback.
+- Reused the guard in offline POS sales sync, business-sync pushes, and the normalized-sync journal posting helper. Duplicate periods are read once per request; already-checked periods are not re-read by journal posting.
+- Kept each lock decision at its previous point in the sale/mutation processing order, preserving first-error ordering. Invalid periods are still rejected when the original code reaches their assertion.
+- If a bulk read fails, only that chunk falls back to the original single-period check, including its existing fail-open behavior. No cross-request cache or financial-write changes.
+- Regression coverage exercises 25 offline sales across 25 distinct months and verifies one accounting-period read, plus the business-sync push path. Existing period-lock integration coverage remains in place.
+- Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `worker/modules/businessSync/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted.
