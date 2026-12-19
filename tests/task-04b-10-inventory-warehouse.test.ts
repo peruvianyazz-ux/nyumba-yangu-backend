@@ -810,14 +810,14 @@ test('reservation capacity triggers reject stale concurrent reservations across 
   await runBatches(third.env.DB, [
     stockReservationFor(third.env.DB, 'biz_stock_hw_capacity', 'res_stock_existing'),
   ]);
-  const hwNow = new Date().toISOString();
+  const hwCapacityNow = new Date().toISOString();
   await assert.rejects(
     runBatches(third.env.DB, [
       third.env.DB.prepare(`INSERT INTO hw_stock_reservations (
         id, business_id, branch_id, warehouse_id, quotation_id, project_id,
         sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
       ) VALUES ('hw_over_capacity', 'biz_stock_hw_capacity', 'branch_a', 'default', 'quote_over_capacity', NULL, 'sku_shared', 'Shared SKU', 3000, 'ACTIVE', ?, 'biz_stock_hw_capacity', ?, ?)`)
-        .bind(new Date(Date.now() + 3600_000).toISOString(), hwNow, hwNow),
+        .bind(new Date(Date.now() + 3600_000).toISOString(), hwCapacityNow, hwCapacityNow),
     ]),
     (error: unknown) => {
       const value = error as { status?: number; code?: string };
