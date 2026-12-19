@@ -177,6 +177,7 @@ async function loadBookshopLinkedItemReferences(
   )];
 
   const stationeryFound = new Set<string>();
+  const stationeryErrors = new Map<string, unknown>();
   for (let offset = 0; offset < stationeryIds.length; offset += 80) {
     const chunk = stationeryIds.slice(offset, offset + 80);
     try {
@@ -189,13 +190,18 @@ async function loadBookshopLinkedItemReferences(
     } catch {
       // Preserve the original per-item lookup only if the bounded query fails.
       for (const id of chunk) {
-        await assertBookshopStationeryInBranch(db, businessId, branchId, id);
-        stationeryFound.add(id);
+        try {
+          await assertBookshopStationeryInBranch(db, businessId, branchId, id);
+          stationeryFound.add(id);
+        } catch (err) {
+          stationeryErrors.set(id, err);
+        }
       }
     }
   }
 
   const isbnFound = new Set<string>();
+  const isbnErrors = new Map<string, unknown>();
   for (let offset = 0; offset < isbnEntryIds.length; offset += 80) {
     const chunk = isbnEntryIds.slice(offset, offset + 80);
     try {
@@ -208,13 +214,18 @@ async function loadBookshopLinkedItemReferences(
     } catch {
       // Preserve the original per-item lookup only if the bounded query fails.
       for (const id of chunk) {
-        await assertBookshopIsbnExists(db, businessId, id);
-        isbnFound.add(id);
+        try {
+          await assertBookshopIsbnExists(db, businessId, id);
+          isbnFound.add(id);
+        } catch (err) {
+          isbnErrors.set(id, err);
+        }
       }
     }
   }
 
   const consignmentBatchesById = new Map<string, ConsignmentBatchRecord>();
+  const consignmentErrors = new Map<string, unknown>();
   for (let offset = 0; offset < consignmentBatchIds.length; offset += 80) {
     const chunk = consignmentBatchIds.slice(offset, offset + 80);
     try {
@@ -227,10 +238,14 @@ async function loadBookshopLinkedItemReferences(
     } catch {
       // Preserve the original per-item lookup only if the bounded query fails.
       for (const id of chunk) {
-        consignmentBatchesById.set(
-          id,
-          await assertBookshopConsignmentInBranch(db, businessId, branchId, id)
-        );
+        try {
+          consignmentBatchesById.set(
+            id,
+            await assertBookshopConsignmentInBranch(db, businessId, branchId, id)
+          );
+        } catch (err) {
+          consignmentErrors.set(id, err);
+        }
       }
     }
   }
@@ -241,13 +256,16 @@ async function loadBookshopLinkedItemReferences(
     const isbnEntryId = cleanText(item.isbn_entry_id, 64);
     const consignmentBatchId = cleanText(item.consignment_batch_id, 64);
     if (stationeryId && !stationeryFound.has(stationeryId)) {
-      throw new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found in this branch.');
+      throw stationeryErrors.get(stationeryId) ||
+        new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found in this branch.');
     }
     if (isbnEntryId && !isbnFound.has(isbnEntryId)) {
-      throw new GuardError(404, 'ISBN_NOT_FOUND', 'ISBN entry not found in this business catalogue.');
+      throw isbnErrors.get(isbnEntryId) ||
+        new GuardError(404, 'ISBN_NOT_FOUND', 'ISBN entry not found in this business catalogue.');
     }
     if (consignmentBatchId && !consignmentBatchesById.has(consignmentBatchId)) {
-      throw new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found in this branch.');
+      throw consignmentErrors.get(consignmentBatchId) ||
+        new GuardError(404, 'BATCH_NOT_FOUND', 'Consignment batch not found in this branch.');
     }
   }
 
