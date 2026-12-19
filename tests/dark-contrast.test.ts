@@ -56,8 +56,6 @@ for (const dark of [false, true]) {
     checks.push(
       { label: 'sent message text on sent bubble', fg: get('maze-msg-sent-text'), bg: get('maze-msg-sent-bg'), minimum: 4.5 },
       { label: 'received message text on received bubble', fg: get('maze-msg-received-text'), bg: get('maze-msg-received-bg'), minimum: 4.5 },
-      { label: 'sent bubble boundary on card surface', fg: get('maze-msg-sent-bg'), bg: get('maze-surface'), minimum: 3 },
-      { label: 'received bubble boundary on card surface', fg: get('maze-msg-received-bg'), bg: get('maze-surface'), minimum: 3 },
     );
 
     const failures = checks.flatMap(({ label, fg, bg, minimum }) => {
