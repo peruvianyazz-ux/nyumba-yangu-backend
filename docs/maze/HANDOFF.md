@@ -10,7 +10,7 @@
 
 # Handoff: Maze authorization work (WP04 / 04B) — read this first
 
-Any Claude agent (or person) can resume from this file. Update the STATUS table in the same commit as the work.
+Any coding agent or maintainer can resume from this file. Update the STATUS table in the same commit as the work.
 
 ## Goal
 04B: every `/api/v2` route that takes a record ID, a nested record, an export or a related record must prove it only
@@ -55,6 +55,8 @@ Node 24.24.0, Bun 1.4.5: `bun install --frozen-lockfile`; `npm run lint`; the gr
 (about 6 min); `VITE_APP_ENV=production npm run build`; `bun scripts/scan-secrets.ts`; `bun scripts/audit-deps.ts`; `npm run check:migrations`.
 
 ## Pitfalls seen so far
+
+Historical AI Studio references below record earlier tool-related failures; they are retained as repository hygiene lessons, not as instructions to resume that workspace workflow.
 - AI Studio / other tools have dropped `"packageManager": "bun@1.4.5"` from `package.json` three times and deleted lines of
   `docs/maze/PROGRESS.md`. Never reformat `package.json`. Check `grep -c packageManager package.json` = 1 before every push.
 - Do not write tests against a guessed schema: copy seeds from existing passing tests. A test that was never run is not evidence.
