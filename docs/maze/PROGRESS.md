@@ -902,3 +902,21 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 - MALL-7 CI remediation: corrected the Events Explore JSX conditional, replaced remaining orange Mall/Market Prices/Event accents with neutral controls, removed decorative gradients from the touched Events surface, and limited the token audit's gradient exception to the documented masked `.maze-specular` border.
 - Updated affected regression assertions to verify the new user-specified filter layout, four Explore destinations, two-category Market Prices navigation, semantic offer-red token, and neutral specular primary actions. No functionality was intentionally removed.
+
+## DBE-2026-12-19 — marketplace checkout, admin hydration and partner media
+- **PR #186 (merged):** multi-vendor checkout deduplicates vendor IDs and prefetches eligible vendor users and vendor-state snapshots in bounded chunks of 80. Group processing order and missing-vendor behaviour remain unchanged.
+- **PR #191 (merged):** admin deep-summary fallback hydration now uses one bounded vendor-state query and one grouped staff aggregate, then batches quota-snapshot upserts. Failure-only fallbacks preserve the previous per-vendor recovery path.
+- **PR #194 (merged):** legacy entitlement pause/restore status writes are grouped by tenant and target state in chunks of 80, retaining per-person failure fallback and exact statuses. This reduces SQL statement count, not D1 round trips.
+- **PR #195 (merged):** partner image sync prefetches existing same-business canonical media once for the bounded image batch; foreign-owner collision handling and failure-only per-item lookup remain.
+- Exact-head CI passed for the changes before merge. Post-merge main validation/deployment workflows were triggered; Dashboard Git Integration handoff means direct Wrangler deployment and live workflow correctness are not independently established.
+
+## DBE-2026-12-19 — depreciation idempotency safety correction (PR #198)
+- Retain the request-scoped accounting-period guard across the fixed-asset depreciation batch.
+- Restore a fresh journal-existence check immediately before each asset's sequential journal post. A stale batch prefetch could miss a concurrent journal and double-increment account balances because journal insertion and balance updates are separate operations.
+- Keep per-asset fixed-asset updates and posting order unchanged. Regression coverage asserts three fresh journal checks and one accounting-period read for three assets.
+- PR #198 is based on current main and awaiting exact-head full CI; not yet merged.
+
+## DBE-2026-12-19 — production session migration gate
+- PR #156 merged migration 0094 (`sessions.scope`). Main CI passed.
+- The production deployment workflow handed Worker deployment to Cloudflare Dashboard Git Integration and skipped both the Wrangler D1 migration-apply step and the Wrangler Worker deploy step.
+- Production D1 application of migration 0094 is unverified. Confirm the remote D1 migration ledger and `sessions.scope` column in Cloudflare before treating the session-scope feature as live or production-ready.
