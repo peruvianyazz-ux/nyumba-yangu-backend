@@ -368,7 +368,7 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
       {},
       { idemKey: 'order-main-batch-fulfill' }
     );
-    assert.equal(batchSchoolFulfillment.status, 200);
+    assert.equal(batchSchoolFulfillment.status, 201);
     const fulfillmentQueries = queryLog.slice(beforeFulfillmentValidation);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \?\s+AND id IN/i.test(sql)).length, 1);
