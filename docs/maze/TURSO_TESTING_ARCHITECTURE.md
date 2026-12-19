@@ -2,7 +2,7 @@
 ## Deliverable 3: Turso Testing Provider Architecture Assessment
 
 - **Document ID**: `MAZE-WP01-TTA`
-- **Status**: Complete (Audit & Design Specification — Zero Packages Installed, Zero Configs Changed)
+- **Status**: Implementation in progress (adapter and isolation foundations present; CI parity tiers under validation)
 - **Strategic Boundary**:
   - **Cloudflare D1 (`maze-db`)** remains the **only** production database.
   - **Turso (`@libsql/client` / `libsql`)** is strictly for isolated development, automated CI testing, heavy integration testing, and load/stress testing. Never store production customer, business, payment, inventory, or accounting records in Turso, and never allow production credentials or D1 IDs (`05123ace-cc87-4b64-864a-cb6286bdc55b`) inside test/dev Turso configs.
@@ -90,3 +90,18 @@ Extend `scripts/check-env.ts` and test bootstrap guards (in WP02+) so Turso can 
 | **Tier 2: Turso Async Parity & Concurrency** | Every PR (via local `sqld` service container in GitHub Actions) or `main` merge (Turso CI branch) | Turso (`sqld` / libSQL) via `TursoD1Adapter` | Real FTS5 search, async `db.batch()` rollback tests, CAS race contention (`mutateVendorStateEdge`), query-budget assertions (reads/writes per op), full 5-min cron tick |
 | **Tier 3: D1 Compatibility Gate** | Every PR & pre-deploy | Local `wrangler d1 migrations apply --local` + `EXPLAIN QUERY PLAN` check | Verifies all 86+ migrations apply cleanly under real `workerd` / `wrangler` D1 SQLite engine + confirms zero accidental full-table scans on cron/hot queries |
 | **Tier 4: Turso Heavy Scale & Stress** | Nightly / `workflow_dispatch` | Turso (`maze-perf` branch) | Synthetic 100k+ row multi-tenant dataset, sustained POS checkout bursts, 500+ business nightly cron simulation, p95/p99 latency regression gate |
+
+---
+
+## 7. Implementation checkpoint — 2026-12-19
+
+The original sections above remain the design specification. The repository now contains part of the implementation; the original statements describing the absence of a shared adapter are historical baseline findings, not the current state.
+
+- **Shared adapter foundation present:** `@libsql/client` is pinned at `0.18.0` in `devDependencies` and `bun.lock`; `tests/helpers/testDb.ts` exposes the shared SQLite/Turso provider factory; `tests/helpers/tursoD1Adapter.ts` implements the async D1-shaped adapter, strict bind/parameter checks, atomic `batch(..., "write")`, RETURNING normalization, and query telemetry.
+- **Isolation foundation present:** `scripts/check-env.ts` blocks Turso imports from `src/` and `worker/`, requires explicit `test`/`local` environment selection, rejects production identifiers/endpoints, and rejects Turso configuration in strict production environments.
+- **Existing tests are only partly consolidated:** a number of test files import the shared helper, while many legacy files still define local `createSqliteD1Adapter` wrappers. These should be migrated in small, validated batches; do not replace all fixtures mechanically because some tests have custom query logs, mocks, or transaction expectations.
+- **PR #216:** adds a fresh, isolated `wrangler d1 --local` migration apply/list gate to main validation and deployment validation. Its CI result is required before merge.
+- **PR #217:** adds a disposable `sqld` service integration test for applying the full ordered migration set, exercising real FTS5 MATCH, checking atomic batch rollback, and testing competing CAS updates. It also adds a PR/main/nightly/manual workflow. The workflow result is required before merge.
+- **Still outstanding:** migrate remaining duplicate adapters safely; add a repeatable D1 query-plan/EXPLAIN suite; add deterministic synthetic scale data and benchmark thresholds for the Tier 4 workload. No production Turso database or customer data is involved, and D1 remains the sole production database.
+
+Do not mark WP03 complete until the local D1 gate and sqld integration workflow pass, the remaining duplicated adapters are either migrated or explicitly justified, and the D1/Turso boundary checks remain green.
