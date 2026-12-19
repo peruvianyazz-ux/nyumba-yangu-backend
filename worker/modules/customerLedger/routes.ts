@@ -2050,7 +2050,7 @@ export const customerLedgerModule: WorkerModule = {
       const stmts: D1Statement[] = [];
       const pendingJobs: Array<{
         invoice: ArInvoiceRecord & { customer_phone: string | null };
-        rule: DunningRuleRecord;
+        rule: ArDunningRuleRow;
         rendered: ReturnType<typeof buildDunningMessageAndLink>;
         channel: 'sms' | 'whatsapp_link';
         daysOverdue: number;
