@@ -294,7 +294,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
     'SKU-NEW-99,,"BrandX Solar Lantern 10W",BrandX,Energy,unit,3500.00,8,https://nairobihub.example.com/lantern,',
   ].join('\n');
 
-  const csvImport = await callApi(env, 'POST', `/api/v2/partners/${partnerA.id}/feeds/import`, {
+  const csvImport = await callApi(env, 'POST', `/api/v2/partners/${mainPartner.id}/feeds/import`, {
     token: 'tok_a',
     body: { format: 'CSV', payload: csvFeed, idempotency_key: 'idem_feed_csv_1' },
   });
@@ -873,7 +873,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
 
 
 test('Partner & Affiliate resource authorization isolates branch-owned partners, schedules, conversions and settlements', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, env, db } = createMigratedTestEnv();
   try {
     seedAccount(sqlite, { uid: 'biz_partner_branch', username: 'partnerbranch', token: 'tok_partner_branch' });
     const nowIso = new Date().toISOString();
