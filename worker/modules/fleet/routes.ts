@@ -3521,7 +3521,13 @@ export const fleetModule: WorkerModule = {
           // If shared context cannot be loaded, retain per-ticket failure isolation
           // with the original single-journal builder as a bounded fallback.
           for (const pending of pendingTicketBuilds) {
+            let ticketJournalFailed = false;
+            let ticketJournalError: unknown = null;
             for (const entry of pending.out.pendingJournals) {
+              if (ticketJournalFailed) {
+                journalResults.push({ ok: false, error: ticketJournalError });
+                continue;
+              }
               try {
                 const built = await buildJournalStatementsForBusiness(
                   env.DB,
@@ -3531,6 +3537,8 @@ export const fleetModule: WorkerModule = {
                 );
                 journalResults.push({ ok: true, ...built });
               } catch (error) {
+                ticketJournalFailed = true;
+                ticketJournalError = error;
                 journalResults.push({ ok: false, error });
               }
             }
