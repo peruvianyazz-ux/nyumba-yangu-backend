@@ -445,16 +445,31 @@ export async function prepareValidatedJournalStatementsBatch(
   }
   const { periodYmFromDate } = await import('../../../src/shared/erpAccounting.ts');
   const periodYms = [...new Set(entries.map(({ input }) => periodYmFromDate(input.entry_date)))];
-  const periodPairs = await Promise.all(periodYms.map(async (periodYm) => {
-    const row = await db.prepare(
-      `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
-       FROM accounting_periods
-       WHERE business_id = ? AND period_ym = ?
-       LIMIT 1`
-    ).bind(businessId, periodYm).first<AccountingPeriodRecord>().catch(() => null);
-    return [periodYm, row] as const;
-  }));
-  const periods = new Map(periodPairs);
+  const periods = new Map<string, AccountingPeriodRecord | null>();
+  for (let offset = 0; offset < periodYms.length; offset += 80) {
+    const chunk = periodYms.slice(offset, offset + 80);
+    const placeholders = chunk.map(() => '?').join(', ');
+    try {
+      const rows = await db.prepare(
+        `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+         FROM accounting_periods
+         WHERE business_id = ? AND period_ym IN (${placeholders})`
+      ).bind(businessId, ...chunk).all<AccountingPeriodRecord>();
+      for (const row of rows.results || []) periods.set(row.period_ym, row);
+    } catch {
+      // Preserve the previous per-period fail-open behavior only if the bounded query fails.
+      const fallbackPairs = await Promise.all(chunk.map(async (periodYm) => {
+        const row = await db.prepare(
+          `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+           FROM accounting_periods
+           WHERE business_id = ? AND period_ym = ?
+           LIMIT 1`
+        ).bind(businessId, periodYm).first<AccountingPeriodRecord>().catch(() => null);
+        return [periodYm, row] as const;
+      }));
+      for (const [periodYm, row] of fallbackPairs) periods.set(periodYm, row);
+    }
+  }
 
   return entries.map(({ input, idempotencyKey }) => {
     const periodYm = periodYmFromDate(input.entry_date);
