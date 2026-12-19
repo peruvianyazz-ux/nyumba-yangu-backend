@@ -114,20 +114,40 @@ async function assertWarrantyResourceBranch(
   return row;
 }
 
+async function assertWarrantySkusBranchIfExist(
+  db: Env['DB'],
+  businessId: string,
+  skuIds: Array<string | null>,
+  branchId: string
+): Promise<void> {
+  const orderedIds = skuIds.filter((id): id is string => Boolean(id));
+  const uniqueIds = [...new Set(orderedIds)];
+  const rowsById = new Map<string, { branch_id: string | null }>();
+  for (let offset = 0; offset < uniqueIds.length; offset += 80) {
+    const chunk = uniqueIds.slice(offset, offset + 80);
+    const result = await db.prepare(
+      `SELECT id, branch_id FROM vendor_skus
+       WHERE business_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`
+    ).bind(businessId, ...chunk).all<{ id: string; branch_id: string | null }>();
+    for (const row of result.results || []) rowsById.set(row.id, row);
+  }
+
+  // Preserve the prior linked-SKU then line-order validation behavior.
+  for (const skuId of orderedIds) {
+    const row = rowsById.get(skuId);
+    if (row && String(row.branch_id || 'main') !== branchId) {
+      throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
+    }
+  }
+}
+
 async function assertWarrantySkuBranchIfExists(
   db: Env['DB'],
   businessId: string,
   skuId: string | null,
   branchId: string
 ): Promise<void> {
-  if (!skuId) return;
-  const row = await db
-    .prepare('SELECT branch_id FROM vendor_skus WHERE business_id = ? AND id = ? LIMIT 1')
-    .bind(businessId, skuId)
-    .first<{ branch_id: string | null }>();
-  if (row && String(row.branch_id || 'main') !== branchId) {
-    throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU not found in this branch.');
-  }
+  return assertWarrantySkusBranchIfExist(db, businessId, [skuId], branchId);
 }
 
 async function assertWarrantySupplierBranchIfExists(
@@ -1685,10 +1705,14 @@ export const warrantyModule: WorkerModule = {
         throw new GuardError(404, 'WARRANTY_NOT_FOUND', 'Warranty registration does not belong to the selected serial unit.');
       }
       const linkedSkuId = cleanText(body.sku_id, 64) || (serialRow?.sku_id ? String(serialRow.sku_id) : null);
-      await assertWarrantySkuBranchIfExists(env.DB, businessId, linkedSkuId, branchId);
-      for (const ln of Array.isArray(body.lines) ? body.lines as Array<Record<string, unknown>> : []) {
-        await assertWarrantySkuBranchIfExists(env.DB, businessId, cleanText(ln.sku_id, 64), branchId);
-      }
+      const repairLineSkuIds = (Array.isArray(body.lines) ? body.lines as Array<Record<string, unknown>> : [])
+        .map((line) => cleanText(line.sku_id, 64));
+      await assertWarrantySkusBranchIfExist(
+        env.DB,
+        businessId,
+        [linkedSkuId, ...repairLineSkuIds],
+        branchId
+      );
       const provisionId = cleanText(body.provision_id, 64) || (warrantyRow?.provision_id ? String(warrantyRow.provision_id) : null);
       if (provisionId) await assertWarrantyResourceBranch(env.DB, businessId, 'provisions', provisionId, branchId);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
