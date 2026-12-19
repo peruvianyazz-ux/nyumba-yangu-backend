@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
+import { createSqliteD1Adapter } from './helpers/testDb.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { handleAnalyticsWorkerMessage } from '../src/analytics/worker.ts';
@@ -17,63 +18,6 @@ import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
-}
-
-function createSqliteD1Adapter(sqlite: DatabaseSync) {
-  const wrapStmt = (sql: string, bound: unknown[] = []) => ({
-    sql,
-    bound,
-    bind(...values: unknown[]) {
-      return wrapStmt(sql, values);
-    },
-    async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
-      const stmt = sqlite.prepare(sql);
-      const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
-      if (!row) return null;
-      if (colName) return (row[colName] ?? null) as T;
-      return { ...row } as T;
-    },
-    async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
-      const stmt = sqlite.prepare(sql);
-      const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
-      return { results: rows.map((r) => ({ ...r }) as T) };
-    },
-    async run(): Promise<{ success: boolean; meta?: { changes?: number } }> {
-      const stmt = sqlite.prepare(sql);
-      const info = stmt.run(...(bound as never[])) as { changes?: number };
-      return { success: true, meta: { changes: Number(info?.changes ?? 0) } };
-    },
-  });
-
-  return {
-    prepare(sql: string) {
-      return wrapStmt(sql, []);
-    },
-    async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
-      const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
-      sqlite.exec('BEGIN');
-      try {
-        for (const st of statements) {
-          const isSelect = /^\s*(SELECT|WITH|PRAGMA)\b/i.test(st.sql);
-          const hasReturning = /\bRETURNING\b/i.test(st.sql);
-          if (isSelect || hasReturning) {
-            const rows = sqlite.prepare(st.sql).all(...(st.bound as never[])) as Array<Record<string, unknown>>;
-            results.push({ success: true, results: rows.map((r) => ({ ...r })) });
-          } else {
-            const info = sqlite
-              .prepare(st.sql)
-              .run(...((Array.isArray(st.bound) ? st.bound : []) as never[])) as { changes?: number };
-            results.push({ success: true, meta: { changes: Number(info?.changes ?? 0) } });
-          }
-        }
-        sqlite.exec('COMMIT');
-        return results;
-      } catch (err) {
-        sqlite.exec('ROLLBACK');
-        throw err;
-      }
-    },
-  };
 }
 
 function createMigratedTestEnv() {
