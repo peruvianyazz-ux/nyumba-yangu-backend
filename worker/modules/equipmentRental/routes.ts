@@ -1473,6 +1473,11 @@ export const equipmentRentalModule: WorkerModule = {
           }> }));
         for (const row of skuRes.results || []) skuById.set(row.id, row);
       }
+      for (const plan of consumablePlans) {
+        if (plan.skuId && !skuById.has(plan.skuId)) {
+          throw new GuardError(404, 'SKU_NOT_FOUND', 'Selected consumable SKU was not found in this business.');
+        }
+      }
 
       const stockBySku = new Map<string, number>();
       for (let offset = 0; offset < consumableSkuIds.length; offset += 80) {

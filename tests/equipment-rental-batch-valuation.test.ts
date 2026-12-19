@@ -9,6 +9,7 @@ test('equipment rental checkout batches consumable SKU, stock and valuation read
   assert.ok(start >= 0 && end > start);
   const block = source.slice(start, end);
   assert.ok(block.includes('const consumableSkuIds = [...new Set('));
+  assert.ok(block.indexOf('for (const plan of consumablePlans)') < block.indexOf('issueSkuStockForOperations(env.DB'));
   assert.ok(block.includes('FROM vendor_skus'));
   assert.ok(block.includes('FROM vendor_stock_levels'));
   assert.ok(block.includes('issueSkuStockForOperations(env.DB'));
