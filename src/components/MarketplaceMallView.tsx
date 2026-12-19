@@ -46,6 +46,7 @@ import { MallDealTiles } from './storefront/MallDealTiles.tsx';
 import { StorefrontSelect } from './storefront/StorefrontSelect.tsx';
 import { MALL_SORT_OPTIONS, type MallSortValue } from '../lib/mallFilters.ts';
 import { ProductCard, type ProductActionKind } from './storefront/ProductCard.tsx';
+import { MallFeed } from './storefront/MallFeed.tsx';
 import { ProductDetailView } from './storefront/ProductDetailView.tsx';
 import { ProductReviewsPanel } from './storefront/ProductReviewsPanel.tsx';
 import { FloatingNav } from './ui/FloatingNav.tsx';
@@ -252,14 +253,6 @@ function effectiveListingUnitPrice(listing: VendorListing): {
   };
 }
 
-function chunkMallRows<T>(items: T[], size = 12): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    out.push(items.slice(i, i + size));
-  }
-  return out;
-}
-
 function getStockStatusMeta(listing: VendorListing): {
   label: string;
   inStock: boolean;
@@ -361,13 +354,24 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   const [mallGridColumns, setMallGridColumns] = useState(2);
   useEffect(() => {
+    const container = document.getElementById('mall-catalog-grid');
     const updateColumns = () => {
-      const width = window.innerWidth;
-      setMallGridColumns(width >= 1800 ? 8 : width >= 1536 ? 7 : width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
+      const width = container?.clientWidth || window.innerWidth;
+      const columns = window.innerWidth <= 768
+        ? 2
+        : Math.max(3, Math.min(6, Math.floor((width + 14) / 222)));
+      setMallGridColumns(columns);
     };
     updateColumns();
+    const observer = container && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(updateColumns)
+      : null;
+    if (container) observer?.observe(container);
     window.addEventListener('resize', updateColumns, { passive: true });
-    return () => window.removeEventListener('resize', updateColumns);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateColumns);
+    };
   }, []);
 
   // Storefront data
@@ -953,48 +957,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds]
   );
 
-  const sortedListings = useMemo(() => {
-    const ordered = sortMallItems(listings);
-    if (!dealsOnly) return ordered;
-
-    // Fetch the full catalog and filter locally so promoted listings and ordinary offers coexist.
-    const eligible = ordered.filter((item) =>
-      item.is_sponsored || effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
-    );
-
-    // Keep the offer feed mixed, but give paid placements a clear majority near the top.
-    // A day-seeded stable shuffle avoids reshuffling on every render or scroll.
-    const dayKey = new Date().toISOString().slice(0, 10);
-    const stableShuffle = (items: VendorListing[]) =>
-      [...items].sort((a, b) => {
-        const score = (id: string) => {
-          let hash = 2166136261;
-          for (const char of `${dayKey}:${id}`) {
-            hash ^= char.charCodeAt(0);
-            hash = Math.imul(hash, 16777619);
-          }
-          return hash >>> 0;
-        };
-        return score(a.id) - score(b.id);
-      });
-    const paid = stableShuffle(eligible.filter((item) => item.is_sponsored));
-    const regularOffers = stableShuffle(
-      eligible.filter((item) => !item.is_sponsored && (
-        effectiveListingUnitPrice(item).hasDeal || Boolean(item.promo_label?.trim())
-      ))
-    );
-
-    const mixed: VendorListing[] = [];
-    let paidIndex = 0;
-    let offerIndex = 0;
-    while (paidIndex < paid.length || offerIndex < regularOffers.length) {
-      for (let slot = 0; slot < 2 && paidIndex < paid.length; slot += 1) {
-        mixed.push(paid[paidIndex++]);
-      }
-      if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);
-    }
-    return mixed;
-  }, [listings, sortMallItems, dealsOnly]);
+  const sortedListings = useMemo(
+    () => sortMallItems(listings),
+    [listings, sortMallItems]
+  );
   const sortedStoreListings = useMemo(
     () => sortMallItems(storeListings),
     [storeListings, sortMallItems]
@@ -1049,6 +1015,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   const renderProductCard = (item: VendorListing, storeNameOverride?: string) => {
     const pr = effectiveListingUnitPrice(item);
+    const stockMeta = getStockStatusMeta(item);
     const isSaved = wishlistIds.includes(item.id);
     const justAdded = justAddedListingId === item.id;
     const storeMeta = storeByUid.get(item.vendor_uid);
@@ -1060,7 +1027,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     const displayShopName = storeNameOverride || item.shop_name;
     const amountMinor = Math.round(pr.effective * 100);
     const oldAmountMinor = pr.hasDeal && pr.regular > pr.effective ? Math.round(pr.regular * 100) : undefined;
-    const offerTag = item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined);
+    const offerTag = item.is_sponsored ? 'Promoted' : item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined);
 
     return (
       <ProductCard
@@ -1073,6 +1040,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         oldAmountMinor={oldAmountMinor}
         unit={item.unit}
         offerTag={offerTag}
+        inStock={stockMeta.inStock && stockMeta.label !== 'Partner Link'}
         actionKind="bag"
         justAdded={justAdded}
         isSaved={isSaved}
@@ -1790,7 +1758,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               </div>
 
               {loading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 min-[1800px]:grid-cols-8 gap-2.5 sm:gap-3.5">
+                <div className="grid w-full min-w-0 grid-cols-2 gap-2.5 sm:gap-3.5 min-[769px]:grid-cols-[repeat(auto-fill,minmax(min(100%,208px),1fr))] min-[1600px]:mx-auto min-[1600px]:max-w-[1360px]">
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                     <div
                       key={n}
@@ -1809,7 +1777,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     Retry
                   </button>
                 </div>
-              ) : sortedListings.length === 0 ? (
+              ) : sortedListings.length === 0 && ads.length === 0 ? (
                 <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center space-y-3">
                   <p className="text-sm font-semibold text-[#141414] dark:text-white">
                     No matching products found
@@ -1834,97 +1802,23 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="space-y-6">
-                  {chunkMallRows(sortedListings, mallGridColumns * 3).map((batchItems, batchIdx, allBatches) => {
-                    const rotatedAds =
-                      ads.length > 0
-                        ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
-                            ads[(batchIdx * 2 + offset) % ads.length]
-                          )
-                        : [];
-                    const featuredAds = rotatedAds.filter((ad) => ad.ad_tier === 'featured');
-                    const compactAds = rotatedAds.filter((ad) => ad.ad_tier !== 'featured');
-                    const showPromoBand =
-                      rotatedAds.length > 0 &&
-                      (batchIdx < allBatches.length - 1 ||
-                        (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
-                    const brandBannerCandidates = allBatches
-                      .map((items, index) => ({ items, index }))
-                      .filter(({ items }) => items.length >= mallGridColumns * 2)
-                      .map(({ index }) => index);
-                    const brandBannerIndex = brandBannerCandidates.length > 0
-                      ? brandBannerCandidates[new Date().getDate() % brandBannerCandidates.length]
-                      : -1;
-                    const showBrandBanner = batchIdx === brandBannerIndex;
-                    const productRows = chunkMallRows(batchItems, mallGridColumns);
-                    const brandBannerRowIndex = Math.min(
-                      productRows.length - 2,
-                      new Date().getDate() % Math.max(1, productRows.length - 1)
-                    );
-
-                    return (
-                      <React.Fragment key={`mall-batch-${batchIdx}`}>
-                        <div className="space-y-3">
-                          {productRows.map((rowItems, rowIdx) => (
-                            <React.Fragment key={`mall-product-row-${batchIdx}-${rowIdx}`}>
-                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
-                                {rowItems.map((item) => renderProductCard(item))}
-                              </div>
-                              {showBrandBanner && rowIdx === brandBannerRowIndex && (
-                                <SponsoredSlotStrip
-                                  slot="featured_event_slot"
-                                  additionalSlots={['featured_store_row']}
-                                  surface="maze_mall_brand_events"
-                                  heading="Featured Brands & Events"
-                                  compact
-                                  limit={4}
-                                />
-                              )}
-                            </React.Fragment>
-                          ))}
-                        </div>
-                        {showPromoBand && (
-                          <div className="space-y-3">
-                            {featuredAds.length > 0 && (
-                              <SponsoredAdBanner
-                                ads={featuredAds}
-                                promoListings={[]}
-                                variant="row_break"
-                                heading="Featured promotion"
-                                themeIndex={batchIdx}
-                                onMessageUser={handlePromoAdMessage}
-                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
-                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
-                              />
-                            )}
-                            {compactAds.length > 0 && (
-                              <SponsoredAdBanner
-                                ads={compactAds}
-                                promoListings={[]}
-                                variant="compact_row"
-                                themeIndex={batchIdx}
-                                onMessageUser={handlePromoAdMessage}
-                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
-                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
-                              />
-                            )}
-                          </div>
-                        )}
-
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
+                <MallFeed
+                  listings={sortedListings}
+                  ads={ads}
+                  filter={dealsOnly ? 'promos-offers' : 'all'}
+                  seed="maze-mall"
+                  columns={Math.min(mallGridColumns, 6)}
+                  county={selectedCounty !== 'All' ? selectedCounty : undefined}
+                  town={selectedTown || undefined}
+                  query={query.trim() || undefined}
+                  renderProductCard={renderProductCard}
+                  onOpenListing={(item) => openProductDetail(item, 'details')}
+                  onAddListing={(item) => handleAddToBag(item, 1)}
+                  onMessageAd={handlePromoAdMessage}
+                  onOpenStore={openStore}
+                />
               )}
             </section>
-
-            <SponsoredSlotStrip
-              slot="featured_store_row"
-              surface="maze_mall_stores"
-              county={selectedCounty !== 'All' ? selectedCounty : undefined}
-              town={selectedTown || undefined}
-              onSelectStoreSlug={openStore}
-            />
           </>
         )
         )}

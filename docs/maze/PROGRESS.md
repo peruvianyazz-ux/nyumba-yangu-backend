@@ -750,3 +750,24 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Removed the duplicate `All` filter row and kept the listing sort control in the Mall heading.
 - Reused Maze's existing category-specific vector illustrations in the business-type picker instead of generic category glyphs.
 - CI and responsive visual validation remain required before merge.
+
+## MALL-2 — deterministic Mall feed composition (2026-12-19)
+- Added a pure seeded feed composer for existing `VendorListing`, live `SponsoredAd` and admin-managed `SponsoredSlotItem` records. Organic listings retain their sorted order; paid items enter after each three responsive product rows. Promos & Offers uses a seeded 3:1 paid-first mix, and featured-tier ads retain the wide template.
+- Replaced the inline Marketplace Mall feed with a focused `MallFeed` component. Reused the existing sponsored-placement fetch and impression/click tracking; the combined featured-event/store slots now render in the feed without duplicate placement fetches or an empty banner slot.
+- Added compact promoted listing rows, promoted ad row/card presentations and a thin admin-campaign banner. Organic offers keep the Offer treatment; paid items use Promoted. No existing product, store, message, cart, wishlist, voucher, navigation or review actions were removed.
+- Existing listing/ad contracts do not expose a reliable review-rating summary or admin-selected banner colour. No ratings or colour settings were fabricated; campaign labels, imagery, shop names and CTA data are shown only when supplied.
+- Added deterministic composition tests for cadence, responsive column count, unpaid-offer separation, paid-first filtering, featured tier, zero banners, banner spacing, stable seeds and empty/single-item inputs. `MarketPricesView.tsx`, Worker/server, permissions, migrations, dependencies and infrastructure were not changed.
+- Validation status at commit: GitHub Actions pending; local `npm run lint`, `npm test`, `npm run build` NOT RUN (no repository checkout/runtime available in this session). Browser widths 320/375/768/1280: NOT RUN.
+
+- Validation update: GitHub Actions run #1498 on `08f062c87c704e22223b141b8ff60db3799afc39` completed successfully. `npm run lint` PASS (`tsc --noEmit`); `npm test` PASS (855 tests, 855 passed, 0 failed); `npm run build` PASS (Vite 8.4.4, built in 1.48s); Cloudflare Worker dry run PASS. Browser widths 320/375/768/1280 remain NOT RUN. `grep -c '"packageManager"' package.json` NOT RUN in a repository shell; fetched package content contains exactly one entry.
+
+## MALL-3 — compact product card density (2026-12-19)
+- Refined `ProductCard` to a shorter 4:3 image, top-right wishlist control, optional verified green In Stock tag, one-line title/store metadata, no-wrap price row with struck-through original price, Offer/discount chips and a round dark-mode-aware cart action. Kept the store/stock/rating metadata row reserved for MALL-8; no rating value is fabricated.
+- Tightened promoted listing rows to 88–92px with the Promoted tag over the image, single-line title/store, current/original/discount prices and right-edge chevron. Brand campaign banners are 64–68px and use accessible Maze theme tokens.
+- Replaced fixed desktop grid columns with auto-fill/minmax from 769px, capped at six cards, and apply a 1360px centred content cap only from 1600px. Loading skeleton follows the same grid.
+- Added the single Marketplace call-site connection for verified stock state and the feed/skeleton grid integration. No `MarketPricesView.tsx`, Worker/server/auth, migrations, package/dependencies, workflows or infrastructure changes.
+- The current `SponsoredSlotItem` schema has no admin colour or separate top-brand flag. The banner therefore uses accessible theme tokens and displays only the admin-supplied `sponsored_label`; it does not invent an “Our Top Brand” label. The existing data also has no reliable rating summary; MALL-8 owns rating/stock-dot wiring.
+- Added rendered component tests for single-line card layout, stock/offer treatment, promoted-row price parts, banner sizing, auto-fill breakpoints and WCAG 4.5:1 light/dark token contrast. The JSX test is imported through a `.test.ts` bridge so `npm test` discovers it.
+- Validation: pending MALL-3 pull-request GitHub Actions. Browser widths 320/375/768/1280: NOT RUN.
+
+- Validation update: GitHub Actions run #1501 on `a4bcd931825f7e117fe464f7fc7db446007b94cf` completed successfully. `npm run lint` PASS (`tsc --noEmit`); `npm test` PASS (869 tests, 869 passed, 0 failed); `npm run build` PASS (Vite 8.4.4, built in 1.42s); Python analytics tests PASS; Cloudflare Worker dry run PASS (no deployment). The exact branch `package.json` content was checked with `grep -c '"packageManager"'`: output `1`. Browser widths 320/375/768/1280 remain NOT RUN.

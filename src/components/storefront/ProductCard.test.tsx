@@ -1,11 +1,76 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { VendorListing } from '../../shared/types.ts';
+import type { SponsoredSlotItem } from '../../shared/adMarketplace/types.ts';
 import { ProductCard, type ProductActionKind } from './ProductCard.tsx';
+import { PromotedListingRow } from './PromotedListingRow.tsx';
+import { MallBrandBanner } from './MallBrandBanner.tsx';
 import { CategoryStrip } from './CategoryStrip.tsx';
 
 const noop = () => {};
+
+function sampleListing(): VendorListing {
+  return {
+    id: 'listing-1',
+    vendor_uid: 'vendor-1',
+    vendor_username: 'vendor-one',
+    shop_name: 'Kilimani Timber',
+    county: 'Nairobi',
+    town: 'Nairobi',
+    exact_location: '',
+    allow_message: true,
+    product: 'Nordic Oak Dining Table',
+    category: 'Furniture',
+    unit: 'piece',
+    price: 120,
+    promo_price: 90,
+    promo_label: 'Weekend offer',
+    units_remaining: 8,
+    is_sponsored: true,
+    updated: '2026-12-19T00:00:00.000Z',
+  };
+}
+
+function sampleBanner(): SponsoredSlotItem {
+  return {
+    campaign_id: 'campaign-1',
+    business_id: 'business-1',
+    branch_id: 'branch-1',
+    campaign_type: 'featured_store',
+    placement_slot: 'featured_store_row',
+    pricing_model: 'CPM',
+    is_sponsored: true,
+    sponsored_label: 'Featured Store',
+    slot_rank: 1,
+    creative_title: 'Kilimani Timber',
+    shop_name: 'Kilimani Timber',
+    cta_label: 'Visit store',
+    discount_pct: 0,
+  };
+}
+
+function luminance(hex: string): number {
+  const channels = hex.replace('#', '').match(/.{2}/g)?.map((part) => parseInt(part, 16) / 255);
+  assert.ok(channels?.length === 3, `Expected a six-digit hex colour, received ${hex}`);
+  const linear = channels.map((value) =>
+    value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  );
+  return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (values[0] + 0.05) / (values[1] + 0.05);
+}
+
+function token(block: string, name: string): string {
+  const match = block.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, 'i'));
+  assert.ok(match, `Missing --${name} theme token`);
+  return match[1];
+}
 
 describe('ProductCard', () => {
   const expectedLabels: Record<ProductActionKind, string> = {
@@ -34,14 +99,41 @@ describe('ProductCard', () => {
     });
   }
 
-  it('formats KSh 128,500, truncates long titles with min-w-0, and includes focus-visible ring', () => {
-    const longTitle =
-      'Extraordinarily Long Handcrafted Solid Oak Dining Table With Extension Leaves For Twelve Guests';
+  it('uses a compact 4:3 image, single-line title and store, and a dark round cart action', () => {
     const html = renderToStaticMarkup(
       <ProductCard
-        title={longTitle}
+        title="Extraordinarily Long Handcrafted Solid Oak Dining Table With Extension Leaves"
         brand="Furniture"
         shopName="Kilimani Timber & Joinery Workshop"
+        amountMinor={12850000}
+        oldAmountMinor={15117600}
+        offerTag="Offer"
+        inStock
+        onToggleWishlist={noop}
+        onOpen={noop}
+        onAction={noop}
+      />
+    );
+    assert.ok(html.includes('aspect-[4/3]'));
+    assert.ok(html.includes('absolute right-2 top-2'));
+    assert.ok(html.includes('absolute left-2 top-2'));
+    assert.ok(html.includes('data-product-meta-row="store-stock-rating"'));
+    assert.ok(html.includes('max-h-[112px]'));
+    assert.ok(html.includes('truncate whitespace-nowrap'));
+    assert.ok(html.includes('In Stock'));
+    assert.ok(html.includes('bg-[var(--green-surface)]'));
+    assert.ok(html.includes('bg-[var(--red-surface)]'));
+    assert.ok(html.includes('aria-label="Save Extraordinarily Long Handcrafted Solid Oak Dining Table With Extension Leaves to wishlist"'));
+    assert.ok(html.includes('bg-[var(--accent)] text-[var(--surface-1)]'));
+    assert.ok(html.includes('rounded-full'));
+  });
+
+  it('formats KSh 128,500, calculates the discount, and keeps focus-visible rings', () => {
+    const html = renderToStaticMarkup(
+      <ProductCard
+        title="Nordic Oak Dining Table"
+        brand="Furniture"
+        shopName="Kilimani Timber"
         amountMinor={12850000}
         oldAmountMinor={15117600}
         offerTag="Showroom Offer"
@@ -56,6 +148,7 @@ describe('ProductCard', () => {
     assert.ok(html.includes('focus-visible:ring-2'));
     assert.ok(!html.includes('SKU'));
   });
+
   it('preserves wishlist and store-message controls without nesting interactive elements', () => {
     const html = renderToStaticMarkup(
       <ProductCard title="Test item" shopName="Test shop" amountMinor={10000}
@@ -65,6 +158,71 @@ describe('ProductCard', () => {
     assert.ok(html.includes('Remove Test item from wishlist'));
     assert.ok(html.includes('Message Test shop'));
     assert.ok(!html.includes('role="button" aria-label="Test item"'));
+  });
+});
+
+describe('PromotedListingRow', () => {
+  it('keeps the promoted row compact and shows current, old and discounted prices', () => {
+    const html = renderToStaticMarkup(
+      <PromotedListingRow item={sampleListing()} onOpen={noop} onAdd={noop} />
+    );
+    assert.ok(html.includes('min-h-[88px]'));
+    assert.ok(html.includes('sm:min-h-[92px]'));
+    assert.ok(html.includes('Promoted'));
+    assert.ok(html.includes('KSh 90'));
+    assert.ok(html.includes('KSh 120'));
+    assert.ok(html.includes('line-through'));
+    assert.ok(html.includes('data-promoted-meta-row="store-rating"'));
+    assert.ok(html.includes('-25%'));
+    assert.ok(html.includes('View Nordic Oak Dining Table details'));
+    assert.ok(html.includes('Add Nordic Oak Dining Table to bag'));
+  });
+});
+
+describe('MallBrandBanner', () => {
+  it('uses a thin theme-token banner and only the admin-provided campaign label', () => {
+    const html = renderToStaticMarkup(
+      <MallBrandBanner banner={sampleBanner()} onClick={noop} />
+    );
+    assert.ok(html.includes('h-[64px]'));
+    assert.ok(html.includes('sm:h-[68px]'));
+    assert.ok(html.includes('bg-[var(--surface-2)]'));
+    assert.ok(html.includes('text-[var(--text-1)]'));
+    assert.ok(html.includes('Featured Store'));
+    assert.ok(!html.includes('Our Top Brand'));
+  });
+});
+
+describe('Mall storefront layout and contrast', () => {
+  it('uses two mobile columns and auto-fill columns from 769px, capped and centred only above 1600px', () => {
+    const mallFeed = fs.readFileSync(new URL('./MallFeed.tsx', import.meta.url), 'utf8');
+    assert.ok(mallFeed.includes('grid-cols-2'));
+    assert.ok(mallFeed.includes('min-[769px]:grid-cols-[repeat(auto-fill,minmax(min(100%,208px),1fr))]'));
+    assert.ok(mallFeed.includes('min-[1600px]:mx-auto'));
+    assert.ok(mallFeed.includes('min-[1600px]:max-w-[1360px]'));
+    const mallView = fs.readFileSync(new URL('../MarketplaceMallView.tsx', import.meta.url), 'utf8');
+    assert.ok(mallView.includes('new ResizeObserver(updateColumns)'));
+    assert.ok(mallView.includes('window.innerWidth <= 768'));
+    assert.ok(mallView.includes('Math.floor((width + 14) / 222)'));
+  });
+
+  it('keeps light and dark text, offer and stock token pairs above 4.5:1 contrast', () => {
+    const css = fs.readFileSync(new URL('../../index.css', import.meta.url), 'utf8');
+    const darkStart = css.indexOf('html[data-maze-theme="dark"]');
+    assert.ok(darkStart > 0, 'Expected the Maze dark token block');
+    const light = css.slice(css.indexOf(':root {'), darkStart);
+    const dark = css.slice(darkStart);
+
+    for (const theme of [light, dark]) {
+      const surface1 = token(theme, 'surface-1');
+      const surface2 = token(theme, 'surface-2');
+      assert.ok(contrastRatio(token(theme, 'text-1'), surface1) >= 4.5);
+      assert.ok(contrastRatio(token(theme, 'text-2'), surface1) >= 4.5);
+      assert.ok(contrastRatio(token(theme, 'text-2'), surface2) >= 4.5);
+      assert.ok(contrastRatio(token(theme, 'red'), token(theme, 'red-surface')) >= 4.5);
+      assert.ok(contrastRatio(token(theme, 'green'), token(theme, 'green-surface')) >= 4.5);
+      assert.ok(contrastRatio(token(theme, 'accent'), surface1) >= 4.5);
+    }
   });
 });
 

@@ -26,47 +26,57 @@ test('Mall discovery uses requested verified-store, offers and section labels', 
   assert.ok(!mall.includes("'Collection'"));
 });
 
-test('Mall paid promotions use a compact row after three responsive product rows', () => {
-  assert.ok(mall.includes('mallGridColumns * 3'));
-  assert.ok(mall.includes('variant="compact_row"'));
-  assert.ok(mall.includes('promoListings={[]}'));
+test('Mall feed uses a reusable composer and inserts paid rows at the responsive three-row cadence', () => {
+  const feed = fs.readFileSync(new URL('../src/components/storefront/MallFeed.tsx', import.meta.url), 'utf8');
+  const composer = fs.readFileSync(new URL('../src/components/storefront/mallFeed.ts', import.meta.url), 'utf8');
+  assert.ok(mall.includes('<MallFeed'));
+  assert.ok(mall.includes('columns={Math.min(mallGridColumns, 6)}'));
+  assert.ok(composer.includes('Math.max(1, Math.round(columns)) * 3'));
+  assert.ok(composer.includes("type: 'promoted-row'"));
 });
 
-test('unpaid listing offers are not re-labelled as sponsored in the interstitial promotion row', () => {
+test('unpaid offers retain the Offer chip while paid placements use Promoted', () => {
+  const feed = fs.readFileSync(new URL('../src/components/storefront/MallFeed.tsx', import.meta.url), 'utf8');
+  const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx', import.meta.url), 'utf8');
   const banner = fs.readFileSync(new URL('../src/components/SponsoredAdBanner.tsx', import.meta.url), 'utf8');
-  assert.ok(banner.includes("variant?: 'default' | 'row_break' | 'compact_row'"));
-  assert.ok(banner.includes('const compactRowMarkup = ('));
-  assert.ok(banner.includes('liveAds.map((ad) =>'));
-  assert.ok(banner.includes("variant === 'compact_row' ? (\n        compactRowMarkup"));
-  assert.ok(banner.includes('{ad.promo_badge || (savings.hasDiscount'));
+  assert.ok(feed.includes('renderProductCard(block.item)'));
+  assert.ok(mall.includes("item.is_sponsored ? 'Promoted' : item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined)"));
+  assert.ok(banner.includes("variant?: 'default' | 'row_break' | 'compact_row' | 'feed_row' | 'feed_card'"));
+  assert.ok(banner.includes('promotionLabel'));
+  assert.ok(banner.includes('feedCardMarkup'));
 });
 
-test('Promos & Offers keeps paid placements ahead while mixing organic offers', () => {
-  assert.ok(mall.includes('if (!dealsOnly) return ordered;'));
-  assert.ok(mall.includes('const paid = stableShuffle(eligible.filter((item) => item.is_sponsored));'));
-  assert.ok(mall.includes('for (let slot = 0; slot < 2 && paidIndex < paid.length; slot += 1)'));
-  assert.ok(mall.includes('if (offerIndex < regularOffers.length) mixed.push(regularOffers[offerIndex++]);'));
+test('Promos & Offers uses a seeded three-to-one paid-first feed mix', () => {
+  const composer = fs.readFileSync(new URL('../src/components/storefront/mallFeed.ts', import.meta.url), 'utf8');
+  assert.ok(composer.includes("filter === 'promos-offers'"));
+  assert.ok(composer.includes('for (let count = 0; count < 3'));
+  assert.ok(composer.includes('stableShuffle(available.filter(isPaid)'));
+  assert.ok(composer.includes('stableShuffle(\n      available.filter((item) => !isPaid(item) && isOffer(item))'));
 });
 
-test('Featured-tier paid campaigns retain the larger promotion spotlight template', () => {
-  assert.ok(mall.includes("ad.ad_tier === 'featured'"));
-  assert.ok(mall.includes('ads={featuredAds}'));
-  assert.ok(mall.includes('variant="row_break"'));
-  assert.ok(mall.includes('ads={compactAds}'));
-  assert.ok(mall.includes('variant="compact_row"'));
+test('Featured-tier paid campaigns retain the wide promotion template', () => {
+  const composer = fs.readFileSync(new URL('../src/components/storefront/mallFeed.ts', import.meta.url), 'utf8');
+  const feed = fs.readFileSync(new URL('../src/components/storefront/MallFeed.tsx', import.meta.url), 'utf8');
+  assert.ok(composer.includes("item.ad_tier === 'featured'"));
+  assert.ok(feed.includes("block.variant === 'promoted-wide'"));
+  assert.ok(feed.includes("variant={featured ? 'row_break' : 'feed_card'}"));
 });
 
-test('optional featured brand and event campaigns render as compact placements only when active items exist', () => {
+test('admin campaign placements are reused in the feed without duplicate fetches or empty slots', () => {
+  const feed = fs.readFileSync(new URL('../src/components/storefront/MallFeed.tsx', import.meta.url), 'utf8');
   const slot = fs.readFileSync(new URL('../src/components/adMarketplace/SponsoredSlotStrip.tsx', import.meta.url), 'utf8');
-  assert.ok(mall.includes('slot="featured_event_slot"'));
-  assert.ok(mall.includes('heading="Featured Brands & Events"'));
-  assert.ok(mall.includes('compact'));
-  assert.ok(slot.includes('compact?: boolean'));
-  assert.ok(slot.includes('additionalSlots?: readonly AdPlacementSlot[]'));
-  assert.ok(mall.includes("additionalSlots={['featured_store_row']}"));
-  assert.ok(slot.includes("if ((slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0)"));
-  assert.ok(slot.includes("data-sponsored-slot={[slot, ...additionalSlotKey.split('|').filter(Boolean)].join(',')}"));
+  assert.ok(feed.includes("slot=\"featured_event_slot\""));
+  assert.ok(feed.includes("additionalSlots={['featured_store_row']}"));
+  assert.ok(feed.includes('renderFeed={(brandBanners: SponsoredSlotItem[], onSelectBanner) => {'));
+  assert.ok(feed.includes('<MallBrandBanner'));
+  assert.ok(slot.includes('renderFeed?:'));
+  assert.ok(slot.includes('enabled?: boolean'));
+  assert.ok(slot.includes('logAdImpression'));
+  assert.ok(slot.includes('logAdClick'));
+  assert.ok(slot.includes('if (renderFeed) {'));
+  assert.ok(slot.includes('data-sponsored-slot='));
 });
+
 test('Mall no longer renders the oversized welcome hero introduction', () => {
   assert.ok(!mall.includes('Collapsible Scandinavian Welcome Experience'));
   assert.ok(!mall.includes('CONSUMER_GALLERY_BANNERS'));
@@ -92,11 +102,16 @@ test('Market Prices is embedded as Maze Mall Explore content and reuses its exis
   assert.ok(app.includes('onUpdatePrice={handleUpdateMarketPrice}'));
   assert.ok(app.includes('onReportPrice={handleReportMarketPrice}'));
 });
-test('Mall product cards use tighter media spacing and the requested orange directional action finish', () => {
+test('Mall product cards use compact media, one-line content and tokenized actions', () => {
   const card = fs.readFileSync(new URL('../src/components/storefront/ProductCard.tsx', import.meta.url), 'utf8');
-  assert.ok(card.includes('h-[100px] sm:h-[132px]'));
-  assert.ok(card.includes('bg-[#C94F03] text-white border border-[#FDBA74]'));
-  assert.ok(card.includes('inset_0_1px_0_rgba(255,255,255,0.45)'));
+  assert.ok(card.includes('aspect-[4/3]'));
+  assert.ok(card.includes('max-h-[112px]'));
+  assert.ok(card.includes('truncate whitespace-nowrap'));
+  assert.ok(card.includes('absolute right-2 top-2'));
+  assert.ok(card.includes('bg-[var(--green-surface)]'));
+  assert.ok(card.includes('bg-[var(--red-surface)]'));
+  assert.ok(card.includes('bg-[var(--accent)] text-[var(--surface-1)]'));
+  assert.ok(card.includes('motion-reduce:transition-none'));
 });
 
 test('Market Prices Explore uses the Mall orange treatment without decorative gradients', () => {

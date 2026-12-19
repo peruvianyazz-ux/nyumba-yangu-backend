@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import {
   Calendar,
   Check,
+  Heart,
   MessageCircle,
   Repeat,
   Send,
   ShoppingBag,
   Store,
-  Heart,
   Ticket,
 } from 'lucide-react';
 import { PriceTag } from './PriceTag';
@@ -31,6 +31,7 @@ export interface ProductCardProps {
   oldAmountMinor?: number | null;
   unit?: string | null;
   offerTag?: string | null;
+  inStock?: boolean;
   actionKind?: ProductActionKind;
   justAdded?: boolean;
   onOpen: () => void;
@@ -63,6 +64,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   oldAmountMinor,
   unit,
   offerTag,
+  inStock = false,
   actionKind = 'bag',
   justAdded = false,
   onOpen,
@@ -97,44 +99,23 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   return (
     <article
-      className={`group rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] p-2.5 sm:p-3 shadow-none flex flex-col justify-between cursor-pointer transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-[#141414]/20 dark:[@media(hover:hover)]:hover:border-white/20 motion-reduce:hover:translate-y-0 min-w-0 ${className}`.trim()}
+      className={`group flex h-full min-w-0 flex-col rounded-[18px] border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5 sm:p-3 shadow-none cursor-pointer transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-[var(--text-2)] motion-reduce:hover:translate-y-0 ${className}`.trim()}
     >
-      <div className="space-y-2 min-w-0">
-        {/* Top row: optional discount micro-badge top-left + optional offer tag top-right */}
-        {(discountPct > 0 || cleanOffer || onToggleWishlist) && (
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            {discountPct > 0 ? (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#BE123C] text-white text-[10px] font-semibold tracking-wide tabular-nums shrink-0">
-                -{discountPct}%
-              </span>
-            ) : (
-              <span />
-            )}
-            {cleanOffer ? (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFE4E6] text-[#BE123C] dark:bg-[#4C0519] dark:text-[#FDA4AF] text-[10px] font-semibold truncate max-w-[120px]">
-                {cleanOffer}
-              </span>
-            ) : null}
-            {onToggleWishlist ? (
-              <button type="button" onClick={onToggleWishlist} aria-pressed={isSaved}
-                aria-label={isSaved ? `Remove ${title} from wishlist` : `Save ${title} to wishlist`}
-                className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${isSaved ? 'bg-[#FFE4E6] text-[#BE123C] dark:bg-[#4C0519] dark:text-[#FDA4AF]' : 'bg-white/80 dark:bg-[#141414] text-[#7A7A7E]'}`}>
-                <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        )}
-
-        {/* Centred image: 110px mobile, 150px desktop, #E5E5EA fallback, shimmer or plain name tile */}
-        <button type="button" onClick={onOpen} aria-label={`View ${title}`} className="relative h-[100px] sm:h-[132px] w-full rounded-[14px] bg-[#E5E5EA] dark:bg-[#1C1C1E] flex items-center justify-center overflow-hidden p-2">
+      <div className="relative min-w-0">
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`View ${title}`}
+          className="relative block aspect-[4/3] max-h-[112px] w-full overflow-hidden rounded-[12px] bg-[var(--surface-2)] p-2"
+        >
           {imageUrl && imgState !== 'error' ? (
             <>
-              {imgState === 'loading' && (
-                <div
+              {imgState === 'loading' ? (
+                <span
                   aria-hidden="true"
-                  className="absolute inset-0 bg-[#E5E5EA] dark:bg-[#1C1C1E] animate-pulse motion-reduce:animate-none"
+                  className="absolute inset-0 animate-pulse bg-[var(--surface-2)] motion-reduce:animate-none"
                 />
-              )}
+              ) : null}
               <img
                 src={imageUrl}
                 alt={title}
@@ -143,78 +124,124 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 referrerPolicy="no-referrer"
                 onLoad={() => setImgState('loaded')}
                 onError={() => setImgState('error')}
-                className={`crisp-studio-img w-full h-full object-contain transition-opacity duration-300 motion-reduce:transition-none ${
-                  imgState === 'loaded' ? 'opacity-100' : 'opacity-0'
-                }`}
+                className={`crisp-studio-img h-full w-full object-contain transition-opacity duration-200 motion-reduce:transition-none ${imgState === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
               />
             </>
           ) : (
-            <span className="px-2 text-center text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA] line-clamp-2">
+            <span className="block w-full truncate whitespace-nowrap text-center text-[11px] font-medium text-[var(--text-2)]">
               {title}
             </span>
           )}
         </button>
 
-        {/* Metadata: brand, title, shop line (all min-w-0 + truncate, zero SKUs) */}
-        <div className="space-y-0.5 min-w-0">
-          {cleanBrand ? (
-            <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
-              {cleanBrand}
-            </p>
-          ) : null}
-          <h3 className="text-[14px] sm:text-[15px] font-bold text-[#141414] dark:text-white leading-snug truncate">
-            <button type="button" onClick={onOpen} className="text-left w-full truncate focus-visible:underline">{title}</button>
-          </h3>
-          <div className="flex items-center gap-1 min-w-0 text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA]">
-            <Store className="w-3 h-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-            {onShopClick ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onShopClick();
-                }}
-                className="truncate text-left hover:text-[#141414] dark:hover:text-white focus-visible:outline-none focus-visible:underline min-w-0"
-              >
-                {shopName}
-              </button>
-            ) : (
-              <span className="truncate min-w-0">{shopName}</span>
-            )}
-            {onMessageStore ? (
-              <button type="button" onClick={onMessageStore} aria-label={`Message ${shopName}`} title={`Message ${shopName}`}
-                className="p-1 rounded-full text-[#7A7A7E] hover:text-[#141414] dark:text-neutral-400 dark:hover:text-white shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white">
-                <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+        {(discountPct > 0 || cleanOffer) ? (
+          <div className="absolute left-2 top-2 flex max-w-[calc(100%-3.5rem)] min-w-0 items-center gap-1 overflow-hidden">
+            {discountPct > 0 ? (
+              <span className="shrink-0 rounded-[5px] bg-[var(--red-surface)] px-1.5 py-1 text-[9px] font-bold tabular-nums text-[var(--red)]">
+                -{discountPct}%
+              </span>
+            ) : null}
+            {cleanOffer ? (
+              <span className="min-w-0 truncate rounded-[5px] bg-[var(--red-surface)] px-1.5 py-1 text-[9px] font-bold text-[var(--red)]">
+                {cleanOffer}
+              </span>
             ) : null}
           </div>
-        </div>
+        ) : null}
+
+        {inStock ? (
+          <span className="absolute bottom-2 left-2 rounded-[5px] bg-[var(--green-surface)] px-1.5 py-1 text-[9px] font-semibold text-[var(--green)]">
+            In Stock
+          </span>
+        ) : null}
+
+        {onToggleWishlist ? (
+          <button
+            type="button"
+            onClick={onToggleWishlist}
+            aria-pressed={isSaved}
+            aria-label={isSaved ? `Remove ${title} from wishlist` : `Save ${title} to wishlist`}
+            className={`absolute right-2 top-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${isSaved ? 'bg-[var(--red-surface)] text-[var(--red)]' : 'bg-[var(--surface-1)] text-[var(--text-2)]'}`}
+          >
+            <Heart className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
 
-      {/* Bottom row: PriceTag on left, 34px circular action button on right */}
-      <div className="pt-2.5 mt-0.5 flex items-center justify-between gap-2 min-w-0">
-        <PriceTag
-          amountMinor={amountMinor}
-          oldAmountMinor={hasValidOldPrice ? oldAmountMinor : undefined}
-          unit={unit}
-          className="min-w-0 text-sm sm:text-[15px]"
-        />
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onAction();
-          }}
-          aria-label={justAdded ? 'Added' : actionLabel}
-          title={justAdded ? 'Added' : actionLabel}
-          className="w-[34px] h-[34px] rounded-full shrink-0 flex items-center justify-center bg-[#C94F03] text-white border border-[#FDBA74] [box-shadow:inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(124,45,18,0.22)] dark:bg-[#C94F03] dark:text-white transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:bg-[#B84300] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141414] dark:focus-visible:ring-white focus-visible:ring-offset-2"
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-2">
+        {cleanBrand ? (
+          <p className="truncate whitespace-nowrap text-[9px] font-semibold uppercase tracking-wide text-[var(--text-2)]">
+            {cleanBrand}
+          </p>
+        ) : null}
+        <h3 className="min-w-0 truncate whitespace-nowrap text-[12px] font-bold leading-tight text-[var(--text-1)] sm:text-[13px]">
+          <button
+            type="button"
+            onClick={onOpen}
+            className="block w-full truncate whitespace-nowrap text-left focus-visible:outline-none focus-visible:underline"
+          >
+            {title}
+          </button>
+        </h3>
+
+        <div
+          data-product-meta-row="store-stock-rating"
+          className="flex min-w-0 items-center gap-1 whitespace-nowrap text-[10px] text-[var(--text-2)]"
         >
-          {justAdded ? (
-            <Check className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+          <Store className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+          {onShopClick ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onShopClick();
+              }}
+              className="min-w-0 truncate whitespace-nowrap text-left hover:text-[var(--text-1)] focus-visible:outline-none focus-visible:underline"
+            >
+              {shopName}
+            </button>
           ) : (
-            <ActionIcon className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+            <span className="min-w-0 truncate whitespace-nowrap">{shopName}</span>
           )}
-        </button>
+          {onMessageStore ? (
+            <button
+              type="button"
+              onClick={onMessageStore}
+              aria-label={`Message ${shopName}`}
+              title={`Message ${shopName}`}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-2)] hover:text-[var(--text-1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="mt-auto flex min-w-0 items-center justify-between gap-2 pt-1.5">
+          <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap [--text-3:var(--text-2)]">
+            <PriceTag
+              amountMinor={amountMinor}
+              oldAmountMinor={hasValidOldPrice ? oldAmountMinor : undefined}
+              unit={unit}
+              className="min-w-0 !flex-nowrap whitespace-nowrap text-[12px] sm:text-[13px] [&>span]:min-w-0 [&>span]:truncate"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onAction();
+            }}
+            aria-label={justAdded ? 'Added' : actionLabel}
+            title={justAdded ? 'Added' : actionLabel}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--accent)] text-[var(--surface-1)] transition-colors motion-reduce:transition-none [@media(hover:hover)]:hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
+          >
+            {justAdded ? (
+              <Check className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            ) : (
+              <ActionIcon className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            )}
+          </button>
+        </div>
       </div>
     </article>
   );

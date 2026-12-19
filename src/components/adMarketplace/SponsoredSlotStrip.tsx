@@ -20,6 +20,8 @@ interface SponsoredSlotStripProps {
   limit?: number;
   heading?: string;
   compact?: boolean;
+  enabled?: boolean;
+  renderFeed?: (items: SponsoredSlotItem[], onSelect: (item: SponsoredSlotItem) => void) => React.ReactNode;
   onSelectStoreSlug?: (storeSlug: string) => void;
   onSelectSlot?: (item: SponsoredSlotItem) => void;
 }
@@ -45,6 +47,8 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
   limit = 4,
   heading,
   compact = false,
+  enabled = true,
+  renderFeed,
   onSelectStoreSlug,
   onSelectSlot,
 }) => {
@@ -53,6 +57,10 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
 
   const additionalSlotKey = additionalSlots.join('|');
   useEffect(() => {
+    if (!enabled) {
+      setItems([]);
+      return;
+    }
     const slots = [slot, ...additionalSlotKey.split('|').filter(Boolean) as AdPlacementSlot[]]
       .filter((value, index, all) => value !== 'hero_banner' && all.indexOf(value) === index);
     if (slots.length === 0) {
@@ -82,10 +90,10 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [slot, additionalSlotKey, county, town, vertical, query, lat, lng, limit]);
+  }, [enabled, slot, additionalSlotKey, county, town, vertical, query, lat, lng, limit]);
 
   useEffect(() => {
-    if (slot === 'hero_banner' && additionalSlotKey.length === 0) return;
+    if (!enabled || (slot === 'hero_banner' && additionalSlotKey.length === 0)) return;
     for (const item of items) {
       if (impressedIdsRef.current.has(item.campaign_id)) continue;
       impressedIdsRef.current.add(item.campaign_id);
@@ -95,11 +103,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
         placement_slot: item.placement_slot,
       }).catch(() => undefined);
     }
-  }, [items, surface]);
-
-  if ((slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0) {
-    return null;
-  }
+  }, [enabled, items, surface]);
 
   const sectionTitle =
     heading ||
@@ -130,6 +134,22 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
       window.location.assign(item.cta_url);
     }
   };
+
+  if (renderFeed) {
+    return (
+      <section
+        aria-label={sectionTitle}
+        data-sponsored-slot={[slot, ...additionalSlotKey.split('|').filter(Boolean)].join(',')}
+        className="w-full min-w-0"
+      >
+        {renderFeed(items, handleCardClick)}
+      </section>
+    );
+  }
+
+  if (!enabled || (slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0) {
+    return null;
+  }
 
   return (
     <section
