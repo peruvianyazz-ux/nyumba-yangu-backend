@@ -111,7 +111,7 @@ No runtime behaviour, route or UI changes in this task.
 ### A2: Migration 0089 and server role model
 Branch: `acc/a2-server-roles` (needs A1 merged)
 ```
-Add migrations/0089_access_workspaces.sql exactly as the owner approved in the plan section 5 (read docs/maze/ACCESS_PLAN.md, which you create by copying the plan file). Then:
+Add migrations/0091_access_workspaces.sql exactly as the owner approved in the plan section 5 (read docs/maze/ACCESS_PLAN.md, which you create by copying the plan file). Then:
 - Server: resolve a staff member's effective permissions from role_assignments + the registry (union, then subtract separation-of-duty conflicts), scoped by organisation/entity/business/branch. Expose a function used by the existing authorizeRoute gateway so routePolicies keep working unchanged.
 - Role changes and offboarding invalidate sessions: add a `credentials_version` check to the staff token so old tokens stop working.
 - Professional licences: a record, with expiry; a role flagged "licence required" grants nothing while the licence is missing or expired.
