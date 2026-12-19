@@ -867,3 +867,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added SQL query-log assertions proving one grouped UPDATE per target state in the tested downgrade/recovery cases.
 - Exact-head CI and post-merge main validation passed. Cloudflare Workers Build record: `2bbb4a45-e2ee-4557-908d-fd2cc0a5c6f9`.
 - This reduces statement count, not D1 network round trips; the original statements were already submitted through D1 batch.
+
+## UI-MALL6 — Light/dark semantic contrast enforcement (2026-12-19)
+- Added `tests/dark-contrast.test.ts`, which parses the light and dark token blocks in `src/styles/tokens.css`, calculates WCAG relative luminance/contrast, and checks text (4.5:1), button ink, category/status icon colours, borders and message-bubble pairs (3:1 for non-text).
+- Updated low-contrast light muted text and border tokens, dark border token, and light category yellow/green tokens. Aligned dark sent/received message bubble tokens with the documented neutral messenger distinction.
+- Replaced repeated neutral storefront, Market Prices, messaging and ERP palette literals with the existing semantic surface, text and border tokens in the affected views. Brand/status accent colours and business-specific green actions remain unchanged.
+- Files: `src/styles/tokens.css`, `tests/dark-contrast.test.ts`, `src/components/MarketplaceMallView.tsx`, `src/components/MarketPricesView.tsx`, `src/components/SupportChatModal.tsx`, `src/components/BusinessErpPanel.tsx`, `docs/maze/PROGRESS.md`.
+- Validation: source-level contrast matrix independently calculated; GitHub Actions / lint / full test suite / build not yet verified in this session.
