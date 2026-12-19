@@ -553,6 +553,9 @@ export async function buildJournalStatementsForBusinessBatchSettled(
   entries: BusinessJournalBuildInput[]
 ): Promise<BusinessJournalBuildResult[]> {
   if (entries.length === 0) return [];
+  if (entries.some(({ journalInput }) => journalInput.business_id !== businessId)) {
+    throw new Error('A business journal batch must not mix tenant IDs.');
+  }
   const { periodYmFromDate } = await import('../../../src/shared/erpAccounting.ts');
   const coa = await loadOperationsPostingCoa(db, businessId);
   const periodYms = [...new Set(entries.map(({ journalInput }) => periodYmFromDate(journalInput.entry_date)))];
