@@ -372,17 +372,6 @@ export async function releaseDueAccountingSchedules(
       created_at: nowIso,
     });
 
-    const nextPendingRow = await db
-      .prepare(
-        `SELECT release_date FROM accounting_schedule_lines
-         WHERE business_id = ? AND schedule_id = ? AND status = 'PENDING' AND id != ?
-         ORDER BY seq ASC
-         LIMIT 1`
-      )
-      .bind(opts.businessId, row.schedule_id, row.line_id)
-      .first<{ release_date: string }>()
-      .catch(() => null);
-
     const markLineStmt = db
       .prepare(
         `UPDATE accounting_schedule_lines
@@ -396,15 +385,30 @@ export async function releaseDueAccountingSchedules(
         `UPDATE accounting_schedules
          SET recognized_minor = recognized_minor + ?,
              periods_recognized = periods_recognized + 1,
-             next_release_date = COALESCE(?, next_release_date),
-             status = CASE WHEN ? IS NULL THEN 'COMPLETED' ELSE status END,
+             next_release_date = COALESCE(
+               (SELECT l.release_date
+                FROM accounting_schedule_lines l
+                WHERE l.business_id = accounting_schedules.business_id
+                  AND l.schedule_id = accounting_schedules.id
+                  AND l.status = 'PENDING'
+                ORDER BY l.seq ASC
+                LIMIT 1),
+               next_release_date
+             ),
+             status = CASE
+               WHEN EXISTS (
+                 SELECT 1 FROM accounting_schedule_lines l
+                 WHERE l.business_id = accounting_schedules.business_id
+                   AND l.schedule_id = accounting_schedules.id
+                   AND l.status = 'PENDING'
+               ) THEN status
+               ELSE 'COMPLETED'
+             END,
              updated_at = ?
          WHERE business_id = ? AND id = ?`
       )
       .bind(
         row.amount_minor,
-        nextPendingRow?.release_date || null,
-        nextPendingRow?.release_date || null,
         nowIso,
         opts.businessId,
         row.schedule_id
