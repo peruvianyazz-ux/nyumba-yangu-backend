@@ -723,15 +723,30 @@ async function syncDowngradeAndLegacySnapshots(
   });
 
   const stmts: D1Statement[] = [];
-  for (const m of transition.updated) {
-    if (transition.pausedIds.includes(m.id) || transition.restoredIds.includes(m.id)) {
+  // The staff roster is capped at 200 rows. Group status transitions into bounded
+  // tenant-scoped UPDATEs instead of preparing one statement per changed employee.
+  // 80 IDs + shop_uid stays safely below D1's 100-bind statement limit.
+  const appendStaffStatusUpdates = (
+    staffIds: readonly string[],
+    active: 0 | 1,
+    status: 'paused_by_downgrade' | 'active'
+  ) => {
+    for (let offset = 0; offset < staffIds.length; offset += 80) {
+      const chunk = staffIds.slice(offset, offset + 80);
+      if (chunk.length === 0) continue;
       stmts.push(
         db
-          .prepare('UPDATE shop_staff SET active = ?, status = ? WHERE id = ? AND shop_uid = ?')
-          .bind(m.active ? 1 : 0, m.status || 'active', m.id, businessId)
+          .prepare(
+            `UPDATE shop_staff
+             SET active = ${active}, status = '${status}'
+             WHERE shop_uid = ? AND id IN (${chunk.map(() => '?').join(', ')})`
+          )
+          .bind(businessId, ...chunk)
       );
     }
-  }
+  };
+  appendStaffStatusUpdates(transition.pausedIds, 0, 'paused_by_downgrade');
+  appendStaffStatusUpdates(transition.restoredIds, 1, 'active');
 
   if (transition.pausedIds.length > 0) {
     stmts.push(
