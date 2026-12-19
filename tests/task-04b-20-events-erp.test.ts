@@ -343,4 +343,10 @@ test('Events ERP deferred-revenue preflight batches parent-branch and schedule v
     false,
     'per-sponsor recursive branch lookups must not return'
   );
+  assert.ok(handler.includes('scheduleIds: eventScheduleIds'));
+  assert.equal(
+    (handler.match(/releaseDueAccountingSchedules\(/g) || []).length,
+    1,
+    'event revenue recognition must prefetch all selected schedules in one bounded bulk call'
+  );
 });

@@ -2204,53 +2204,37 @@ export const eventsErpModule: WorkerModule = {
       }> = [];
       const postStmts: D1Statement[] = [];
 
-      for (const row of orderSchedules.results || []) {
-        const res = await releaseDueAccountingSchedules(env.DB, {
-          businessId,
-          asOfDate,
-          scheduleId: row.schedule_id,
-          actorUid,
-          allowAdjustingInSoftLock: allowSoftLock,
-          nowIso,
+      const eventScheduleIds = [
+        ...(orderSchedules.results || []).map((row) => row.schedule_id),
+        ...(sponsorSchedules.results || []).map((row) => row.schedule_id),
+      ];
+      const scheduleRelease = await releaseDueAccountingSchedules(env.DB, {
+        businessId,
+        asOfDate,
+        scheduleIds: eventScheduleIds,
+        actorUid,
+        allowAdjustingInSoftLock: allowSoftLock,
+        nowIso,
+      });
+      for (const item of scheduleRelease.results) {
+        if (item.status !== 'POSTED') continue;
+        releasedSummaries.push({
+          schedule_id: item.schedule_id,
+          journal_id: item.journal_id,
+          amount_minor: item.amount_minor,
         });
-        for (const item of res.results) {
-          if (item.status === 'POSTED') {
-            releasedSummaries.push({
-              schedule_id: item.schedule_id,
-              journal_id: item.journal_id,
-              amount_minor: item.amount_minor,
-            });
-            postStmts.push(
-              env.DB.prepare(
-                `UPDATE event_ticket_orders
-                 SET deferred_status = 'RECOGNIZED',
-                     release_journal_id = ?,
-                     revenue_recognized_at = ?,
-                     updated_at = ?
-                 WHERE business_id = ? AND branch_id = ? AND id = ?`
-              ).bind(item.journal_id || null, nowIso, nowIso, businessId, branchId, row.id)
-            );
-          }
-        }
-      }
-
-      for (const sp of sponsorSchedules.results || []) {
-        const res = await releaseDueAccountingSchedules(env.DB, {
-          businessId,
-          asOfDate,
-          scheduleId: sp.schedule_id,
-          actorUid,
-          allowAdjustingInSoftLock: allowSoftLock,
-          nowIso,
-        });
-        for (const item of res.results) {
-          if (item.status === 'POSTED') {
-            releasedSummaries.push({
-              schedule_id: item.schedule_id,
-              journal_id: item.journal_id,
-              amount_minor: item.amount_minor,
-            });
-          }
+        for (const order of orderSchedules.results || []) {
+          if (order.schedule_id !== item.schedule_id) continue;
+          postStmts.push(
+            env.DB.prepare(
+              `UPDATE event_ticket_orders
+               SET deferred_status = 'RECOGNIZED',
+                   release_journal_id = ?,
+                   revenue_recognized_at = ?,
+                   updated_at = ?
+               WHERE business_id = ? AND branch_id = ? AND id = ?`
+            ).bind(item.journal_id || null, nowIso, nowIso, businessId, branchId, order.id)
+          );
         }
       }
 

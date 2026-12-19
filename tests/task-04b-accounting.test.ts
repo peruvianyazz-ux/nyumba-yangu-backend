@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
+import { releaseDueAccountingSchedules } from '../worker/modules/accountingClose/routes.ts';
 import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
 
 function sha256Hex(value: string): string {
@@ -960,4 +961,43 @@ test('accounting schedule release derives next pending line in its atomic schedu
     false,
     'schedule release must not perform one next-line SELECT per posted line'
   );
+  assert.match(
+    implementation,
+    /ROW_NUMBER\(\) OVER \(PARTITION BY l\.schedule_id/,
+    'bulk schedule release must cap due lines per schedule in one bounded read per ID chunk'
+  );
+});
+
+
+test('bulk accounting schedule release reads selected schedules in 80-ID D1 chunks', async () => {
+  const calls: Array<{ sql: string; bindings: unknown[] }> = [];
+  const db = {
+    prepare(sql: string) {
+      const statement = {
+        bindings: [] as unknown[],
+        bind(...values: unknown[]) {
+          this.bindings = values;
+          return this;
+        },
+        async all<T>() {
+          calls.push({ sql, bindings: this.bindings });
+          return { results: [] as T[] };
+        },
+      };
+      return statement;
+    },
+  } as unknown as Parameters<typeof releaseDueAccountingSchedules>[0];
+
+  const scheduleIds = Array.from({ length: 161 }, (_, index) => `schedule_${index}`);
+  const result = await releaseDueAccountingSchedules(db, {
+    businessId: 'biz_schedule_batch',
+    asOfDate: '2026-12-19',
+    scheduleIds,
+  });
+
+  assert.equal(result.released_count, 0);
+  assert.equal(calls.length, 3, '161 schedule IDs should require only three bounded reads');
+  assert.deepEqual(calls.map((call) => call.bindings.length), [83, 83, 4]);
+  assert.ok(calls.every((call) => call.sql.includes('ROW_NUMBER() OVER (PARTITION BY l.schedule_id')));
+  assert.ok(calls.every((call) => call.bindings.at(-1) === 10));
 });
