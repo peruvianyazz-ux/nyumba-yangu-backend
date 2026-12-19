@@ -1591,10 +1591,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         ) : (
           /* ---------------- MAIN SCANDINAVIAN MARKETPLACE MALL ---------------- */
           <>
-            <div className={getCollapsibleBannerClassName(headerCollapsed)}>
-              <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
-            </div>
-
             {/* Mall section heading */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
@@ -1646,6 +1642,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 </div>
               </div>
             </section>
+
+            <div className={getCollapsibleBannerClassName(headerCollapsed)}>
+              <MallDealTiles onExploreDeals={() => setDealsOnly(true)} />
+            </div>
 
             <MallFilterBar
               selectedCategory={selectedCategory}
