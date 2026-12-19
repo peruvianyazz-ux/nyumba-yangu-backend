@@ -306,3 +306,12 @@ test('a re-created staff id starts at a high version so an old token cannot revi
   assert.ok(row.v > 1);
   assert.equal((await probe(token)).status, 401);
 });
+
+
+test('signed staff tokens with malformed credentials versions are rejected', async () => {
+  const { probe, mint } = await setup();
+  const invalid = await mint(0);
+  const res = await probe(invalid);
+  assert.equal(res.status, 401);
+  assert.equal(res.json.code, 'STAFF_TOKEN_INVALID');
+});
