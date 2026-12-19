@@ -1165,9 +1165,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               <button
                 type="button"
                 onClick={() => { setStoresDropdownOpen(false); setBusinessTypePickerOpen(false); setLocationPickerOpen((o) => !o); }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-[175px] sm:max-w-[215px]"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--maze-surface-muted)] hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-[175px] sm:max-w-[215px]"
               >
-                <MapPin className="w-3.5 h-3.5 text-[#7A7A7E] dark:text-neutral-400 shrink-0" />
+                <MapPin className="w-3.5 h-3.5 text-[var(--maze-text-muted)] shrink-0" />
                 <span className="truncate">{locationPillLabel}</span>
                 <ChevronDown className="w-3 h-3 text-[#7A7A7E] shrink-0" />
               </button>
@@ -1175,7 +1175,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               {locationPickerOpen && (
                 <div className="absolute left-0 top-full z-[80] mt-2 w-72 max-w-[calc(100vw-24px)] rounded-[20px] border border-[var(--maze-border)] bg-[var(--maze-surface)] p-4 shadow-xl space-y-3">
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-[#141414] dark:text-white">
+                    <p className="text-xs font-semibold text-[var(--maze-text)]">
                       Browse Area
                     </p>
                     <button
@@ -1189,7 +1189,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </div>
                   <div className="space-y-2">
                     <div>
-                      <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
+                      <label className="block text-[11px] font-medium text-[var(--maze-text-muted)] mb-1">
                         County
                       </label>
                       <StorefrontSelect
@@ -1210,7 +1210,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
+                      <label className="block text-[11px] font-medium text-[var(--maze-text-muted)] mb-1">
                         Town / Estate
                       </label>
                       <StorefrontSelect
@@ -1307,7 +1307,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void loadDirectory()}
-                  className="px-3 py-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold shrink-0"
+                  className="px-3 py-1 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-xs font-semibold shrink-0"
                 >
                   Search
                 </button>
@@ -1325,12 +1325,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               className={`relative w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
                 wishlistOnly
                   ? 'bg-[#FFF1E6] text-[#C94F03] border border-[#FDBA74] dark:bg-[#3A1D0B] dark:text-[#FDBA74]'
-                  : 'bg-[#F0F0F2] dark:bg-[#141414] text-[#141414] dark:text-white hover:bg-black/10 dark:hover:bg-neutral-800'
+                  : 'bg-[var(--maze-surface-muted)] text-[var(--maze-text)] hover:bg-black/10 dark:hover:bg-neutral-800'
               }`}
             >
               <Heart className={`w-4 h-4 ${wishlistOnly ? 'fill-current' : ''}`} />
               {wishlistIds.length > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[9px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-[9px] font-bold flex items-center justify-center tabular-nums">
                   {wishlistIds.length}
                 </span>
               )}
@@ -1341,12 +1341,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               onClick={() => setLoyaltyModalOpen(true)}
               aria-label="Vouchers and points"
               title="Vouchers & Points"
-              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-medium text-[#141414] dark:text-neutral-200 hover:bg-black/10 dark:hover:bg-neutral-800 transition-colors"
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-[var(--maze-surface-muted)] text-xs font-medium text-[#141414] dark:text-neutral-200 hover:bg-black/10 dark:hover:bg-neutral-800 transition-colors"
             >
               <Award className="w-3.5 h-3.5 text-[#7A7A7E]" />
               <span>Vouchers</span>
               {savedVouchers.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-[10px] font-semibold tabular-nums">
+                <span className="px-1.5 py-0.2 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-[10px] font-semibold tabular-nums">
                   {savedVouchers.length}
                 </span>
               )}
@@ -1372,7 +1372,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="hidden md:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-black/10 dark:hover:bg-neutral-800 text-xs font-semibold text-[#141414] dark:text-white transition-colors"
+                className="hidden md:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[var(--maze-surface-muted)] hover:bg-black/10 dark:hover:bg-neutral-800 text-xs font-semibold text-[var(--maze-text)] transition-colors"
               >
                 <User className="w-3.5 h-3.5 text-[#7A7A7E]" />
                 <span className="max-w-[90px] truncate">
@@ -1402,7 +1402,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               <button
                 type="button"
                 onClick={exitStoreToMall}
-                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#141414] dark:text-white hover:opacity-75 transition-opacity"
+                className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--maze-text)] hover:opacity-75 transition-opacity"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Back to Marketplace
@@ -1427,7 +1427,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setCopiedSlugUrl(true);
                       window.setTimeout(() => setCopiedSlugUrl(false), 2200);
                     }}
-                    className="px-3.5 py-2 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white inline-flex items-center gap-1.5"
+                    className="px-3.5 py-2 rounded-full bg-[var(--maze-surface-muted)] text-xs font-semibold text-[var(--maze-text)] inline-flex items-center gap-1.5"
                   >
                     {copiedSlugUrl ? (
                       <Check className="w-3.5 h-3.5 text-[#22C55E]" />
@@ -1452,7 +1452,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 <button
                   type="button"
                   onClick={exitStoreToMall}
-                  className="px-4 py-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                  className="px-4 py-2 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-xs font-semibold"
                 >
                   Browse All Merchants
                 </button>
@@ -1463,9 +1463,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <div className="flex items-start gap-4 min-w-0">
                     <StoreAvatar name={storeDetail.shop_name} icon={storeDetail.icon} size="md" />
                     <div className="min-w-0 space-y-1.5">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#7A7A7E] dark:text-neutral-400">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--maze-text-muted)]">
                         <BadgeCheck className="w-4 h-4 text-[#22C55E]" />
-                        <span className="text-[#141414] dark:text-white font-semibold">
+                        <span className="text-[var(--maze-text)] font-semibold">
                           Verified Shop
                         </span>
                         <span>·</span>
@@ -1473,10 +1473,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           {storeDetail.town}, {storeDetail.county}
                         </span>
                       </div>
-                      <h1 className="text-xl sm:text-2xl font-bold text-[#141414] dark:text-white tracking-tight">
+                      <h1 className="text-xl sm:text-2xl font-bold text-[var(--maze-text)] tracking-tight">
                         {storeDetail.shop_name}
                       </h1>
-                      <p className="text-xs sm:text-sm text-[#7A7A7E] dark:text-neutral-400">
+                      <p className="text-xs sm:text-sm text-[var(--maze-text-muted)]">
                         {[
                           storeDetail.exact_location,
                           storeDetail.contact_info,
@@ -1488,14 +1488,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           .join(' · ')}
                       </p>
                       <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
-                        <span className="px-3 py-1 rounded-full bg-white dark:bg-[#141414] text-[#141414] dark:text-white font-medium tabular-nums">
+                        <span className="px-3 py-1 rounded-full bg-white dark:bg-[#141414] text-[var(--maze-text)] font-medium tabular-nums">
                           {storeDetail.listing_count} items
                         </span>
                         <span
                           className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-medium ${
                             storeDetail.local_delivery_enabled
-                              ? 'bg-white dark:bg-[#141414] text-[#141414] dark:text-white'
-                              : 'bg-white/70 dark:bg-[#141414] text-[#7A7A7E] dark:text-neutral-400'
+                              ? 'bg-white dark:bg-[#141414] text-[var(--maze-text)]'
+                              : 'bg-white/70 dark:bg-[#141414] text-[var(--maze-text-muted)]'
                           }`}
                         >
                           {storeDetail.local_delivery_enabled ? (
@@ -1529,12 +1529,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                               .filter(Boolean)
                               .join(' · ')}
                           </p>
-                          <h3 className="text-base font-bold text-[#141414] dark:text-white">
+                          <h3 className="text-base font-bold text-[var(--maze-text)]">
                             {ad.title}
                           </h3>
                           {adSav.hasPromo && (
                             <div className="flex flex-wrap items-center gap-2 tabular-nums">
-                              <span className="text-sm font-bold text-[#141414] dark:text-white">
+                              <span className="text-sm font-bold text-[var(--maze-text)]">
                                 {formatKesAmount(adSav.current)}
                               </span>
                               {adSav.hasDiscount && (
@@ -1549,7 +1549,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                               )}
                             </div>
                           )}
-                          <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                          <p className="text-xs text-[var(--maze-text-muted)]">
                             {ad.description}
                           </p>
                         </div>
@@ -1560,7 +1560,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-lg font-bold tracking-tight text-[#141414] dark:text-white">
+                    <h2 className="text-lg font-bold tracking-tight text-[var(--maze-text)]">
                       Catalog ({sortedStoreListings.length})
                     </h2>
                     <div className="flex items-center gap-2.5">
@@ -1599,16 +1599,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <section className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--maze-text-muted)] truncate">
                     {selectedCategory !== 'All' ? selectedCategory : 'Marketplace'}
                   </p>
                   <div className="flex items-baseline gap-2 min-w-0">
-                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white truncate">
+                    <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--maze-text)] truncate">
                       {activeAisleId !== 'all'
                         ? MALL_COLLECTIONS.find((c) => c.id === activeAisleId)?.label || 'Maze Mall'
                         : 'Maze Mall'}
                     </h2>
-                    <span className="text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums shrink-0">
+                    <span className="text-xs font-medium text-[var(--maze-text-muted)] tabular-nums shrink-0">
                       {sortedListings.length} {sortedListings.length === 1 ? 'item' : 'items'}
                     </span>
                   </div>
@@ -1690,10 +1690,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     <div className="absolute left-0 top-full z-[80] mt-2 w-[min(92vw,420px)] max-w-[calc(100vw-24px)] rounded-[20px] border border-[var(--maze-border)] bg-[var(--maze-surface)] p-4 shadow-xl space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <p className="text-xs font-bold text-[#141414] dark:text-white">
+                          <p className="text-xs font-bold text-[var(--maze-text)]">
                             Verified Stores ({stores.length})
                           </p>
-                          <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
+                          <p className="text-[11px] text-[var(--maze-text-muted)]">
                             Search a shop to view its items or message directly
                           </p>
                         </div>
@@ -1725,13 +1725,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                               }
                             }}
                             placeholder="Search verified shop name or town..."
-                            className="w-full h-9 pl-8 pr-3 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs text-[#141414] dark:text-white placeholder:text-[#7A7A7E] focus:outline-none"
+                            className="w-full h-9 pl-8 pr-3 rounded-full bg-[var(--maze-surface-muted)] text-xs text-[var(--maze-text)] placeholder:text-[#7A7A7E] focus:outline-none"
                           />
                         </div>
                         <button
                           type="button"
                           onClick={() => setStoreSearchApplied(storeSearchInput)}
-                          className="h-9 px-3.5 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold shrink-0"
+                          className="h-9 px-3.5 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-xs font-semibold shrink-0"
                         >
                           Search
                         </button>
@@ -1757,12 +1757,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                 <StoreAvatar name={st.shop_name} icon={st.icon} size="sm" />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1">
-                                    <span className="text-xs font-semibold text-[#141414] dark:text-white truncate group-hover:underline">
+                                    <span className="text-xs font-semibold text-[var(--maze-text)] truncate group-hover:underline">
                                       {st.shop_name}
                                     </span>
                                     <BadgeCheck className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
                                   </div>
-                                  <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400 truncate tabular-nums">
+                                  <p className="text-[11px] text-[var(--maze-text-muted)] truncate tabular-nums">
                                     {st.town}, {st.county} · {st.listing_count} items ·{' '}
                                     {st.local_delivery_enabled ? 'Local Delivery' : 'Pickup Only'}
                                   </p>
@@ -1774,7 +1774,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                 onClick={() => handleMessageSpecificStore(st)}
                                 aria-label={`Message ${st.shop_name}`}
                                 title={`Message ${st.shop_name}`}
-                                className="w-8 h-8 rounded-full bg-[#F0F0F2] dark:bg-[#141414] hover:bg-[#141414] hover:text-white dark:hover:bg-white dark:hover:text-black text-[#141414] dark:text-neutral-200 flex items-center justify-center shrink-0 transition-colors"
+                                className="w-8 h-8 rounded-full bg-[var(--maze-surface-muted)] hover:bg-[#141414] hover:text-white dark:hover:bg-white dark:hover:text-black text-[#141414] dark:text-neutral-200 flex items-center justify-center shrink-0 transition-colors"
                               >
                                 <MessageCircle className="w-3.5 h-3.5" />
                               </button>
@@ -1813,7 +1813,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             {/* Screen 2: Product Discovery Grid */}
             <section id="mall-catalog-grid" className="space-y-4">
               <div className="flex items-baseline justify-between gap-4">
-                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#141414] dark:text-white">
+                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--maze-text)]">
                   {wishlistOnly
                     ? 'Saved Wishlist'
                     : query.trim()
@@ -1860,17 +1860,17 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void loadDirectory()}
-                    className="px-5 py-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                    className="px-5 py-2 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-xs font-semibold"
                   >
                     Retry
                   </button>
                 </div>
               ) : sortedListings.length === 0 && ads.length === 0 ? (
                 <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center space-y-3">
-                  <p className="text-sm font-semibold text-[#141414] dark:text-white">
+                  <p className="text-sm font-semibold text-[var(--maze-text)]">
                     No matching products found
                   </p>
-                  <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                  <p className="text-xs text-[var(--maze-text-muted)]">
                     Try clearing your search or selecting a different area or browsing Maze Mall.
                   </p>
                   <button
@@ -1884,7 +1884,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setDealsOnly(false);
                       setWishlistOnly(false);
                     }}
-                    className="mt-1 px-5 py-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                    className="mt-1 px-5 py-2 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-xs font-semibold"
                   >
                     Reset Filters
                   </button>
@@ -1966,7 +1966,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-[10px] px-1 text-[10px] font-semibold transition-colors motion-reduce:transition-none ${
                   active
                     ? 'text-[#C94F03] dark:text-[#FDBA74]'
-                    : 'text-[#7A7A7E] dark:text-[#B4B4BA]'
+                    : 'text-[var(--maze-text-muted)]'
                 }`}
               >
                 <span className={`relative flex h-6 w-7 items-center justify-center rounded-[7px] ${
@@ -2053,13 +2053,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             }
             extraContent={
               <div className="pt-2 space-y-3">
-                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414]">
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-full bg-[var(--maze-surface-muted)]">
                   <button
                     type="button"
                     onClick={() => setClaimTab('details')}
                     className={`py-2 rounded-full text-xs font-semibold transition-colors ${
                       claimTab === 'details'
-                        ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                        ? 'bg-white dark:bg-black text-[var(--maze-text)]'
                         : 'text-[#7A7A7E]'
                     }`}
                   >
@@ -2070,7 +2070,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     onClick={() => setClaimTab('voucher')}
                     className={`py-2 rounded-full text-xs font-semibold transition-colors ${
                       claimTab === 'voucher'
-                        ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                        ? 'bg-white dark:bg-black text-[var(--maze-text)]'
                         : 'text-[#7A7A7E]'
                     }`}
                   >
@@ -2081,7 +2081,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     onClick={() => setClaimTab('message')}
                     className={`py-2 rounded-full text-xs font-semibold transition-colors ${
                       claimTab === 'message'
-                        ? 'bg-white dark:bg-black text-[#141414] dark:text-white'
+                        ? 'bg-white dark:bg-black text-[var(--maze-text)]'
                         : 'text-[#7A7A7E]'
                     }`}
                   >
@@ -2101,32 +2101,32 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           />
                         </div>
                         <div className="rounded-[12px] bg-white dark:bg-[#141414] py-2 px-3.5 flex items-center justify-between">
-                          <span className="font-mono text-base font-bold text-[#141414] dark:text-white">
+                          <span className="font-mono text-base font-bold text-[var(--maze-text)]">
                             {issuedClaim.code}
                           </span>
                           <button
                             type="button"
                             onClick={() => void handleCopyText(issuedClaim.code, 'Voucher code')}
-                            className="text-xs font-semibold text-[#141414] dark:text-white inline-flex items-center gap-1"
+                            className="text-xs font-semibold text-[var(--maze-text)] inline-flex items-center gap-1"
                           >
                             <Copy className="w-3.5 h-3.5" />
                             {copiedCode === issuedClaim.code ? 'Copied' : 'Copy'}
                           </button>
                         </div>
-                        <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
+                        <p className="text-[11px] text-[var(--maze-text-muted)]">
                           Present this voucher code at {claimTarget.shop_name} counter (+50 Loyalty Points).
                         </p>
                       </div>
                     ) : (
                       <form onSubmit={handleClaimVoucher} className="space-y-3">
-                        <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                        <p className="text-xs text-[var(--maze-text-muted)]">
                           Lock in this price for in-store pickup (+50 Loyalty Points).
                         </p>
                         {claimError && <p className="text-xs text-[#BE123C]">{claimError}</p>}
                         <button
                           type="submit"
                           disabled={claimBusy}
-                          className="w-full h-11 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                          className="w-full h-11 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-xs font-semibold"
                         >
                           {claimBusy ? 'Issuing Voucher...' : 'Issue Counter Voucher'}
                         </button>
@@ -2141,12 +2141,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       rows={3}
                       value={guestInquiryText}
                       onChange={(e) => setGuestInquiryText(e.target.value)}
-                      className="w-full rounded-[12px] bg-white dark:bg-[#141414] px-3 py-2 text-xs text-[#141414] dark:text-white outline-none"
+                      className="w-full rounded-[12px] bg-white dark:bg-[#141414] px-3 py-2 text-xs text-[var(--maze-text)] outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => void handleCopyText(guestInquiryText, 'Inquiry message')}
-                      className="w-full h-10 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black text-xs font-semibold"
+                      className="w-full h-10 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] text-xs font-semibold"
                     >
                       Copy Inquiry
                     </button>
@@ -2173,19 +2173,19 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             aria-label="Shopping cart"
             className="w-full sm:max-w-lg bg-[#F8F8F8] dark:bg-black h-full flex flex-col border-l border-black/10 dark:border-neutral-900"
           >
-            <div className="px-6 py-4 bg-white dark:bg-[#0A0A0A] border-b border-black/5 dark:border-neutral-900 flex items-center justify-between gap-4">
+            <div className="px-6 py-4 bg-[var(--maze-surface)] border-b border-black/5 dark:border-neutral-900 flex items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-bold text-[#141414] dark:text-white">
+                <h2 className="text-base font-bold text-[var(--maze-text)]">
                   Cart (<span className="tabular-nums">{totalBagCount}</span>)
                 </h2>
-                <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                <p className="text-xs text-[var(--maze-text-muted)]">
                   Orders settle directly with each merchant
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setBagOpen(false)}
-                className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
+                className="w-9 h-9 rounded-full bg-[var(--maze-surface-muted)] flex items-center justify-center text-[var(--maze-text)]"
                 aria-label="Close cart"
               >
                 <X className="w-4 h-4" />
@@ -2195,12 +2195,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
               {placedOrders ? (
                 <div className="space-y-4">
-                  <div className="rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-[#22C55E]/30 p-5 space-y-1">
-                    <div className="flex items-center gap-2 text-sm font-bold text-[#141414] dark:text-white">
+                  <div className="rounded-[20px] bg-[var(--maze-surface)] border border-[#22C55E]/30 p-5 space-y-1">
+                    <div className="flex items-center gap-2 text-sm font-bold text-[var(--maze-text)]">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#22C55E]" />
                       Order(s) Placed
                     </div>
-                    <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                    <p className="text-xs text-[var(--maze-text-muted)]">
                       Present your order code at the shop counter or await local dispatch.
                     </p>
                   </div>
@@ -2208,20 +2208,20 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   {placedOrders.map((ord) => (
                     <div
                       key={ord.id}
-                      className="rounded-[20px] bg-white dark:bg-[#0A0A0A] p-5 space-y-3"
+                      className="rounded-[20px] bg-[var(--maze-surface)] p-5 space-y-3"
                     >
                       <div className="flex items-start justify-between gap-4">
                         <div>
-                          <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                          <p className="text-xs text-[var(--maze-text-muted)]">
                             {ord.shop_name} ·{' '}
                             {ord.fulfillment_mode === 'LOCAL_DELIVERY'
                               ? 'Local Delivery'
                               : 'Click & Collect'}
                           </p>
-                          <p className="text-lg font-mono font-bold text-[#141414] dark:text-white mt-0.5">
+                          <p className="text-lg font-mono font-bold text-[var(--maze-text)] mt-0.5">
                             {ord.order_code}
                           </p>
-                          <p className="text-xs text-[#7A7A7E] dark:text-neutral-400 mt-1">
+                          <p className="text-xs text-[var(--maze-text-muted)] mt-1">
                             {ord.payment_status === 'STK_PENDING_VENDOR_DIRECT'
                               ? 'M-Pesa STK prompt sent directly from merchant Paybill/Till.'
                               : 'Pay directly at counter or upon delivery.'}
@@ -2235,13 +2235,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       </div>
 
                       <div className="border-t border-black/5 dark:border-neutral-900 pt-2.5 flex items-center justify-between text-xs tabular-nums">
-                        <span className="text-[#7A7A7E] dark:text-neutral-400">
+                        <span className="text-[var(--maze-text-muted)]">
                           {ord.items.length} item(s) · {formatKesAmount(ord.total_kes)}
                         </span>
                         <button
                           type="button"
                           onClick={() => void handleCopyText(ord.order_code, 'Order code')}
-                          className="inline-flex items-center gap-1 font-semibold text-[#141414] dark:text-white hover:underline"
+                          className="inline-flex items-center gap-1 font-semibold text-[var(--maze-text)] hover:underline"
                         >
                           <Copy className="w-3.5 h-3.5" />
                           {copiedCode === ord.order_code ? 'Copied' : 'Copy Code'}
@@ -2264,10 +2264,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               ) : bagGroups.length === 0 ? (
                 <div className="py-20 text-center space-y-2">
                   <ShoppingBag className="w-8 h-8 text-[#7A7A7E] mx-auto" />
-                  <p className="text-sm font-semibold text-[#141414] dark:text-white">
+                  <p className="text-sm font-semibold text-[var(--maze-text)]">
                     Your cart is empty
                   </p>
-                  <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                  <p className="text-xs text-[var(--maze-text-muted)]">
                     Tap the bag icon on any product to add it to your cart.
                   </p>
                 </div>
@@ -2276,13 +2276,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   {bagGroups.map((group) => (
                     <div
                       key={group.business_id}
-                      className="rounded-[20px] bg-white dark:bg-[#0A0A0A] overflow-hidden"
+                      className="rounded-[20px] bg-[var(--maze-surface)] overflow-hidden"
                     >
-                      <div className="px-4 py-3 bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#141414] dark:text-white">
+                      <div className="px-4 py-3 bg-[var(--maze-surface-muted)] flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[var(--maze-text)]">
                           {group.shop_name}
                         </span>
-                        <span className="font-semibold text-[#141414] dark:text-white tabular-nums">
+                        <span className="font-semibold text-[var(--maze-text)] tabular-nums">
                           {formatKesAmount(group.itemsSubtotalKes)}
                         </span>
                       </div>
@@ -2298,10 +2298,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                               className="p-3.5 flex items-center justify-between gap-3"
                             >
                               <div className="min-w-0 flex-1">
-                                <p className="text-sm font-semibold text-[#141414] dark:text-white truncate">
+                                <p className="text-sm font-semibold text-[var(--maze-text)] truncate">
                                   {item.product_name}
                                 </p>
-                                <p className="text-xs text-[#7A7A7E] dark:text-neutral-400 tabular-nums mt-0.5">
+                                <p className="text-xs text-[var(--maze-text-muted)] tabular-nums mt-0.5">
                                   {formatKesAmount(eff)} / {item.unit}
                                 </p>
                               </div>
@@ -2309,7 +2309,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => updateCartQty(item.business_id, item.sku_id, -1)}
-                                  className="w-7 h-7 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
+                                  className="w-7 h-7 rounded-full bg-[var(--maze-surface-muted)] flex items-center justify-center text-[var(--maze-text)]"
                                   aria-label="Decrease quantity"
                                 >
                                   <Minus className="w-3 h-3" />
@@ -2320,7 +2320,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => updateCartQty(item.business_id, item.sku_id, 1)}
-                                  className="w-7 h-7 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
+                                  className="w-7 h-7 rounded-full bg-[var(--maze-surface-muted)] flex items-center justify-center text-[var(--maze-text)]"
                                   aria-label="Increase quantity"
                                 >
                                   <Plus className="w-3 h-3" />
@@ -2338,7 +2338,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           );
                         })}
                       </div>
-                      <div className="px-4 py-2 bg-[#F8F8F8] dark:bg-black/40 text-[11px] text-[#7A7A7E] dark:text-neutral-400 flex items-center justify-between tabular-nums">
+                      <div className="px-4 py-2 bg-[#F8F8F8] dark:bg-black/40 text-[11px] text-[var(--maze-text-muted)] flex items-center justify-between tabular-nums">
                         <span>Delivery availability</span>
                         <span>
                           {group.local_delivery_enabled
@@ -2351,7 +2351,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
                   <form id="mall-checkout-form" onSubmit={handleCheckoutSubmit} className="space-y-4">
                     <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-[#141414] dark:text-white">
+                      <label className="block text-xs font-semibold text-[var(--maze-text)]">
                         Fulfillment Option
                       </label>
                       <div className="grid grid-cols-2 gap-2">
@@ -2360,7 +2360,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           onClick={() => setFulfillmentMode('CLICK_COLLECT')}
                           className={`p-3 rounded-[14px] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                             fulfillmentMode === 'CLICK_COLLECT'
-                              ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                              ? 'bg-[var(--maze-accent)] text-[var(--maze-surface)]'
                               : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
                           }`}
                         >
@@ -2377,7 +2377,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             !canOfferLocalDelivery
                               ? 'bg-[#F0F0F2] text-[#7A7A7E]/60 dark:bg-[#141414] dark:text-neutral-600 cursor-not-allowed'
                               : fulfillmentMode === 'LOCAL_DELIVERY'
-                                ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                                ? 'bg-[var(--maze-accent)] text-[var(--maze-surface)]'
                                 : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-neutral-200'
                           }`}
                         >
@@ -2386,7 +2386,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                         </button>
                       </div>
                       {!canOfferLocalDelivery && pickupOnlyStoresInBag.length > 0 && (
-                        <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400">
+                        <p className="text-[11px] text-[var(--maze-text-muted)]">
                           Local delivery is unavailable because{' '}
                           <span className="font-semibold text-[#141414] dark:text-neutral-200">
                             {pickupOnlyStoresInBag.map((g) => g.shop_name).join(', ')}
@@ -2398,7 +2398,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
+                        <label className="block text-xs font-medium text-[var(--maze-text-muted)] mb-1">
                           Your Name
                         </label>
                         <input
@@ -2406,11 +2406,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           value={shopperName}
                           onChange={(e) => setShopperName(e.target.value)}
                           placeholder="e.g. Wanjiku Kamau"
-                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm text-[#141414] dark:text-white focus:outline-none"
+                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm text-[var(--maze-text)] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
+                        <label className="block text-xs font-medium text-[var(--maze-text-muted)] mb-1">
                           M-Pesa Phone *
                         </label>
                         <input
@@ -2419,14 +2419,14 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           value={shopperPhone}
                           onChange={(e) => setShopperPhone(e.target.value)}
                           placeholder="0712345678"
-                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm font-mono text-[#141414] dark:text-white focus:outline-none"
+                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm font-mono text-[var(--maze-text)] focus:outline-none"
                         />
                       </div>
                     </div>
 
                     {fulfillmentMode === 'LOCAL_DELIVERY' && canOfferLocalDelivery && (
                       <div>
-                        <label className="block text-xs font-medium text-[#7A7A7E] dark:text-neutral-400 mb-1">
+                        <label className="block text-xs font-medium text-[var(--maze-text-muted)] mb-1">
                           Delivery Estate / Drop-off Point *
                         </label>
                         <input
@@ -2435,13 +2435,13 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           value={deliveryAddress}
                           onChange={(e) => setDeliveryAddress(e.target.value)}
                           placeholder="e.g. Kilimani, Denis Pritt Rd, Apt 4B"
-                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm text-[#141414] dark:text-white focus:outline-none"
+                          className="w-full px-3.5 py-2.5 rounded-[12px] bg-white dark:bg-[#141414] text-sm text-[var(--maze-text)] focus:outline-none"
                         />
                       </div>
                     )}
 
                     <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-[#141414] dark:text-white">
+                      <label className="block text-xs font-semibold text-[var(--maze-text)]">
                         Payment Option
                       </label>
                       <div className="space-y-2">
@@ -2451,8 +2451,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                             onClick={() => setPaymentMethod('VENDOR_MPESA_STK')}
                             className={`w-full text-left p-3.5 rounded-[14px] text-xs transition-colors ${
                               paymentMethod === 'VENDOR_MPESA_STK'
-                                ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                                : 'bg-white dark:bg-[#141414] text-[#141414] dark:text-white'
+                                ? 'bg-[var(--maze-accent)] text-[var(--maze-surface)]'
+                                : 'bg-white dark:bg-[#141414] text-[var(--maze-text)]'
                             }`}
                           >
                             <p className="font-semibold">Direct M-Pesa STK Push</p>
@@ -2466,8 +2466,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                           onClick={() => setPaymentMethod('CASH_ON_PICKUP_DELIVERY')}
                           className={`w-full text-left p-3.5 rounded-[14px] text-xs transition-colors ${
                             paymentMethod === 'CASH_ON_PICKUP_DELIVERY'
-                              ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
-                              : 'bg-white dark:bg-[#141414] text-[#141414] dark:text-white'
+                              ? 'bg-[var(--maze-accent)] text-[var(--maze-surface)]'
+                              : 'bg-white dark:bg-[#141414] text-[var(--maze-text)]'
                           }`}
                         >
                           <p className="font-semibold">Pay at Shop Counter or Delivery</p>
@@ -2489,21 +2489,21 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             </div>
 
             {!placedOrders && bagGroups.length > 0 && (
-              <div className="p-5 border-t border-black/5 dark:border-neutral-900 bg-white dark:bg-[#0A0A0A] space-y-3">
+              <div className="p-5 border-t border-black/5 dark:border-neutral-900 bg-[var(--maze-surface)] space-y-3">
                 <div className="space-y-1 text-xs tabular-nums">
-                  <div className="flex justify-between text-[#7A7A7E] dark:text-neutral-400">
+                  <div className="flex justify-between text-[var(--maze-text-muted)]">
                     <span>
                       Subtotal ({bagGroups.length} shop{bagGroups.length > 1 ? 's' : ''})
                     </span>
                     <PriceTag amountMinor={Math.round(bagTotals.itemsTotal * 100)} />
                   </div>
                   {fulfillmentMode === 'LOCAL_DELIVERY' && canOfferLocalDelivery && (
-                    <div className="flex justify-between text-[#7A7A7E] dark:text-neutral-400">
+                    <div className="flex justify-between text-[var(--maze-text-muted)]">
                       <span>Delivery Fees</span>
                       <span>{formatKesAmount(bagTotals.deliveryTotal)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between text-sm font-bold text-[#141414] dark:text-white pt-1.5 border-t border-black/5 dark:border-neutral-900">
+                  <div className="flex justify-between text-sm font-bold text-[var(--maze-text)] pt-1.5 border-t border-black/5 dark:border-neutral-900">
                     <span>Total</span>
                     <span>{formatKesAmount(bagTotals.grandTotal)}</span>
                   </div>
@@ -2530,16 +2530,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           aria-label="Shopper Loyalty Points and Vouchers"
           className="fixed inset-0 z-50 bg-[#F8F8F8] dark:bg-black flex flex-col overflow-hidden"
         >
-          <div className="px-6 py-4 bg-white dark:bg-[#0A0A0A] border-b border-black/5 dark:border-neutral-900 flex items-center justify-between">
+          <div className="px-6 py-4 bg-[var(--maze-surface)] border-b border-black/5 dark:border-neutral-900 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white">
+              <div className="w-10 h-10 rounded-full bg-[var(--maze-surface-muted)] flex items-center justify-center text-[var(--maze-text)]">
                 <Award className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[#141414] dark:text-white">
+                <h3 className="text-base font-bold text-[var(--maze-text)]">
                   Loyalty Points &amp; Claimed Vouchers
                 </h3>
-                <p className="text-xs text-[#7A7A7E] dark:text-neutral-400 tabular-nums">
+                <p className="text-xs text-[var(--maze-text-muted)] tabular-nums">
                   {loyaltyPointsTotal} pts · {savedVouchers.length} claimed voucher(s)
                 </p>
               </div>
@@ -2547,7 +2547,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             <button
               type="button"
               onClick={() => setLoyaltyModalOpen(false)}
-              className="w-9 h-9 rounded-full bg-[#F0F0F2] dark:bg-[#141414] flex items-center justify-center text-[#141414] dark:text-white"
+              className="w-9 h-9 rounded-full bg-[var(--maze-surface-muted)] flex items-center justify-center text-[var(--maze-text)]"
               aria-label="Close vouchers"
             >
               <X className="w-4 h-4" />
@@ -2557,12 +2557,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
           <div className="flex-1 overflow-y-auto p-6">
             <div className="max-w-2xl mx-auto space-y-3">
               {savedVouchers.length === 0 ? (
-                <div className="rounded-[20px] bg-white dark:bg-[#0A0A0A] p-12 text-center space-y-2">
+                <div className="rounded-[20px] bg-[var(--maze-surface)] p-12 text-center space-y-2">
                   <QrCode className="w-8 h-8 text-[#7A7A7E] mx-auto" />
-                  <p className="text-sm font-semibold text-[#141414] dark:text-white">
+                  <p className="text-sm font-semibold text-[var(--maze-text)]">
                     No claimed vouchers yet
                   </p>
-                  <p className="text-xs text-[#7A7A7E] dark:text-neutral-400">
+                  <p className="text-xs text-[var(--maze-text-muted)]">
                     Open any product and tap Claim Store Voucher (+50 pts) or place an order (+10
                     pts per item).
                   </p>
@@ -2571,23 +2571,23 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 savedVouchers.map((v) => (
                   <div
                     key={v.code}
-                    className="rounded-[20px] bg-white dark:bg-[#0A0A0A] p-4 flex items-center justify-between gap-3"
+                    className="rounded-[20px] bg-[var(--maze-surface)] p-4 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <p className="font-mono text-sm font-bold text-[#141414] dark:text-white">
+                      <p className="font-mono text-sm font-bold text-[var(--maze-text)]">
                         {v.code}
                       </p>
                       <p className="text-xs font-semibold text-[#141414] dark:text-neutral-200 truncate">
                         {v.product}
                       </p>
-                      <p className="text-[11px] text-[#7A7A7E] dark:text-neutral-400 tabular-nums truncate">
+                      <p className="text-[11px] text-[var(--maze-text-muted)] tabular-nums truncate">
                         {v.shopName} · {formatKesAmount(v.estTotalKes)}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleCopyText(v.code, 'Voucher code')}
-                      className="px-4 py-2 rounded-full bg-[#F0F0F2] dark:bg-[#141414] text-xs font-semibold text-[#141414] dark:text-white shrink-0"
+                      className="px-4 py-2 rounded-full bg-[var(--maze-surface-muted)] text-xs font-semibold text-[var(--maze-text)] shrink-0"
                     >
                       {copiedCode === v.code ? 'Copied' : 'Copy'}
                     </button>
