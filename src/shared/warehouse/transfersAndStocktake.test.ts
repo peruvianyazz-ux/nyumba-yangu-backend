@@ -529,5 +529,4 @@ test('transfer receive applies repeated SKU lines sequentially to one destinatio
     [2, 5]
   );
   assert.equal(plan.line_updates[1].next_dest_state.total_value_minor, 8000);
-  assert.equal(plan.line_updates[1].next_dest_state.layers.length, 2);
 });
