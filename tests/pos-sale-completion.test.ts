@@ -663,8 +663,8 @@ test('legacy fixed-asset depreciation shares journal idempotency and period read
     const queries = db.getQueryLog().slice(before);
     assert.equal(
       queries.filter((sql) => /FROM journal_entries/i.test(sql)).length,
-      1,
-      'Journal existence should be checked once for all depreciation entries.'
+      3,
+      'Journal idempotency must be checked freshly for each asset to protect concurrent posting.'
     );
     assert.equal(
       queries.filter((sql) => /FROM accounting_periods/i.test(sql)).length,
