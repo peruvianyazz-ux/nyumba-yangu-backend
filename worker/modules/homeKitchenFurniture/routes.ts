@@ -2794,7 +2794,8 @@ export const homeKitchenFurnitureModule: WorkerModule = {
                  AND sku_id IN (${skuChunk.map(() => '?').join(', ')})`
             )
             .bind(businessId, order.branch_id, order.warehouse_id, ...skuChunk)
-            .all<{ sku_id: string; qty: number }>();
+            .all<{ sku_id: string; qty: number }>()
+            .catch(() => ({ results: [] as Array<{ sku_id: string; qty: number }> }));
           for (const row of stockRes.results || []) {
             stockBySku.set(row.sku_id, Number(row.qty || 0));
           }
