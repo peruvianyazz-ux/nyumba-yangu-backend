@@ -800,7 +800,14 @@ test('6. Recurring journals, real-estate leases, partner sync priority, and tena
     )
     .run(nowIso, nowIso, nowIso, nowIso, nowIso, nowIso, nowIso, nowIso);
 
+  resetMetrics();
   const partnerStmts = await enqueueDuePartnerFeedSyncJobs(db as Env['DB'], nowIso);
+  assert.equal(
+    metrics.sqlLog.filter((sql) => sql.includes('FROM jobs') && sql.includes("type = 'partner_feed_sync'")).length,
+    1,
+    'due partner jobs should be checked with one set-based existence query'
+  );
+  assert.equal(metrics.readQueries, 2, 'partner scan plus one batched job lookup');
   assert.equal(partnerStmts.length, 2, 'Only never-synced and >60m stale ACTIVE partners should enqueue');
   // Calling again in same bucket must return []
   await (db as { batch: (s: unknown[]) => Promise<unknown> }).batch(partnerStmts);
@@ -812,7 +819,12 @@ test('6. Recurring journals, real-estate leases, partner sync priority, and tena
   assert.equal(partnerJobs[0].business_id, 'biz_beta');
   assert.equal(partnerJobs[1].business_id, 'biz_alpha');
 
+  resetMetrics();
   const partnerStmtsDup = await enqueueDuePartnerFeedSyncJobs(db as Env['DB'], nowIso);
+  assert.equal(
+    metrics.sqlLog.filter((sql) => sql.includes('FROM jobs') && sql.includes("type = 'partner_feed_sync'")).length,
+    1
+  );
   assert.equal(partnerStmtsDup.length, 0);
 
   // Mark those test partners as synced so runScheduledJobsBatch tests recurring journals & leases cleanly

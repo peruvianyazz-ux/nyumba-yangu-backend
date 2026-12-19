@@ -132,31 +132,83 @@ export async function enqueueDuePartnerFeedSyncJobs(
 
   const nowMs = Date.parse(nowIso) || Date.now();
   const stmts: D1Statement[] = [];
+  const duePartners: Array<{
+    partner: NonNullable<typeof res.results>[number];
+    idempotencyKey: string;
+    jobId: string;
+  }> = [];
 
-  for (const p of res.results || []) {
-    const intervalMin = Math.max(5, Number(p.sync_interval_minutes || 60));
-    const lastMs = p.last_feed_sync_at ? Date.parse(p.last_feed_sync_at) : 0;
-    const due = !p.last_feed_sync_at || !Number.isFinite(lastMs) || nowMs - lastMs >= intervalMin * 60_000;
+  for (const partner of res.results || []) {
+    const intervalMin = Math.max(5, Number(partner.sync_interval_minutes || 60));
+    const lastMs = partner.last_feed_sync_at ? Date.parse(partner.last_feed_sync_at) : 0;
+    const due =
+      !partner.last_feed_sync_at ||
+      !Number.isFinite(lastMs) ||
+      nowMs - lastMs >= intervalMin * 60_000;
     if (!due) continue;
 
     const bucket = Math.floor(nowMs / (intervalMin * 60_000));
-    const idempotencyKey = `pfeed:${p.id}:${bucket}`;
-    const alreadyQueued = await db
+    const idempotencyKey = `pfeed:${partner.id}:${bucket}`;
+    duePartners.push({
+      partner,
+      idempotencyKey,
+      jobId: `job_pfeed_${partner.id}_${bucket}`.slice(0, 96),
+    });
+  }
+
+  const alreadyQueuedKeys = new Set<string>();
+  if (duePartners.length > 0) {
+    const predicates = duePartners.map(() => '(business_id = ? AND idempotency_key = ?)').join(' OR ');
+    const businessIds = [...new Set(duePartners.map(({ partner }) => partner.business_id))];
+    const binds = [
+      ...businessIds,
+      ...duePartners.flatMap(({ partner, idempotencyKey }) => [
+        partner.business_id,
+        idempotencyKey,
+      ]),
+    ];
+    const existingRes = await db
       .prepare(
-        `SELECT 1 AS exists_flag
+        `SELECT business_id, idempotency_key
          FROM jobs
-         WHERE business_id = ?
+         WHERE business_id IN (${businessIds.map(() => '?').join(', ')})
            AND type = 'partner_feed_sync'
-           AND idempotency_key = ?
-         LIMIT 1`
+           AND (${predicates})
+         LIMIT ${duePartners.length}`
       )
-      .bind(p.business_id, idempotencyKey)
-      .first<{ exists_flag: number }>()
+      .bind(...binds)
+      .all<{ business_id: string; idempotency_key: string }>()
       .catch(() => null);
-    if (alreadyQueued) continue;
 
-    const jobId = `job_pfeed_${p.id}_${bucket}`.slice(0, 96);
+    if (existingRes) {
+      for (const row of existingRes.results || []) {
+        alreadyQueuedKeys.add(`${row.business_id}:${row.idempotency_key}`);
+      }
+    } else {
+      // Preserve the previous fail-open behavior if the optional bulk existence
+      // query is unavailable: retry each candidate and enqueue only if no row is found.
+      for (const { partner, idempotencyKey } of duePartners) {
+        const alreadyQueued = await db
+          .prepare(
+            `SELECT 1 AS exists_flag
+             FROM jobs
+             WHERE business_id = ?
+               AND type = 'partner_feed_sync'
+               AND idempotency_key = ?
+             LIMIT 1`
+          )
+          .bind(partner.business_id, idempotencyKey)
+          .first<{ exists_flag: number }>()
+          .catch(() => null);
+        if (alreadyQueued) {
+          alreadyQueuedKeys.add(`${partner.business_id}:${idempotencyKey}`);
+        }
+      }
+    }
+  }
 
+  for (const { partner, idempotencyKey, jobId } of duePartners) {
+    if (alreadyQueuedKeys.has(`${partner.business_id}:${idempotencyKey}`)) continue;
     stmts.push(
       db
         .prepare(
@@ -167,9 +219,9 @@ export async function enqueueDuePartnerFeedSyncJobs(
         )
         .bind(
           jobId,
-          p.business_id,
-          p.branch_id || 'main',
-          JSON.stringify({ partner_id: p.id }),
+          partner.business_id,
+          partner.branch_id || 'main',
+          JSON.stringify({ partner_id: partner.id }),
           nowIso,
           idempotencyKey,
           nowIso,
