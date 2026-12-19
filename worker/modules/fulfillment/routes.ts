@@ -22,6 +22,7 @@ import {
 import {
   assertEngineEnabled,
   buildIdempotencyStatement,
+  buildReservedQtyIncrementStatements,
   buildJournalStatementsForBusiness,
   checkIdempotencyReplay,
   cleanText,
@@ -290,6 +291,14 @@ export const fulfillmentModule: WorkerModule = {
       const actor = effectiveActorUid(ctx);
       const stmts: D1Statement[] = [];
       const reservationIds: string[] = [];
+      const reservationRows: Array<{
+        id: string;
+        skuId: string;
+        referenceType: 'SALES_ORDER' | 'TRANSFER_ORDER' | 'OTHER';
+        qty: number;
+        idempotencyKey: string;
+      }> = [];
+      const reservedQtyBySku = new Map<string, number>();
       let totalRequested = 0;
 
       const parsedLines: Array<{
@@ -345,39 +354,16 @@ export const fulfillmentModule: WorkerModule = {
               sourceType === 'SALES_ORDER' || sourceType === 'TRANSFER_ORDER'
                 ? sourceType
                 : 'OTHER';
-            stmts.push(
-              env.DB
-                .prepare(
-                  `INSERT INTO stock_reservations (
-                    id, business_id, branch_id, warehouse_id, sku_id,
-                    reference_type, reference_id, qty_reserved, qty_fulfilled, status,
-                    expires_at, note, created_by, idempotency_key, created_at, updated_at
-                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'ACTIVE', NULL, ?, ?, ?, ?, ?)`
-                )
-                .bind(
-                  reservationId,
-                  businessId,
-                  branchId,
-                  warehouseId,
-                  skuId,
-                  resRefType,
-                  pickId,
-                  reqQty,
-                  `Pick list ${pickNo}`,
-                  actor,
-                  `${idempotencyKey}:res:${i}`,
-                  nowIso,
-                  nowIso
-                )
-            );
-            stmts.push(
-              env.DB
-                .prepare(
-                  `UPDATE vendor_stock_levels
-                   SET reserved_qty = reserved_qty + ?, updated_at = ?
-                   WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ?`
-                )
-                .bind(reqQty, nowIso, businessId, skuId, branchId, warehouseId)
+            reservationRows.push({
+              id: reservationId,
+              skuId,
+              referenceType: resRefType,
+              qty: reqQty,
+              idempotencyKey: `${idempotencyKey}:res:${i}`,
+            });
+            reservedQtyBySku.set(
+              skuId,
+              (reservedQtyBySku.get(skuId) || 0) + reqQty
             );
           }
         }
@@ -430,6 +416,53 @@ export const fulfillmentModule: WorkerModule = {
             nowIso
           )
       );
+
+      const reservationStmts: D1Statement[] = [];
+      for (let offset = 0; offset < reservationRows.length; offset += 6) {
+        const chunk = reservationRows.slice(offset, offset + 6);
+        const valuesSql = chunk
+          .map(() => "(?, ?, ?, ?, ?, ?, ?, ?, 0, 'ACTIVE', NULL, ?, ?, ?, ?, ?)")
+          .join(', ');
+        reservationStmts.push(
+          env.DB
+            .prepare(
+              `INSERT INTO stock_reservations (
+                id, business_id, branch_id, warehouse_id, sku_id,
+                reference_type, reference_id, qty_reserved, qty_fulfilled, status,
+                expires_at, note, created_by, idempotency_key, created_at, updated_at
+              ) VALUES ${valuesSql}`
+            )
+            .bind(
+              ...chunk.flatMap((row) => [
+                row.id,
+                businessId,
+                branchId,
+                warehouseId,
+                row.skuId,
+                row.referenceType,
+                pickId,
+                row.qty,
+                `Pick list ${pickNo}`,
+                actor,
+                row.idempotencyKey,
+                nowIso,
+                nowIso,
+              ])
+            )
+        );
+      }
+      reservationStmts.push(
+        ...buildReservedQtyIncrementStatements(env.DB, {
+          businessId,
+          branchId,
+          warehouseId,
+          quantitiesBySku: reservedQtyBySku,
+          nowIso,
+        })
+      );
+      if (reservationStmts.length > 0) {
+        stmts.splice(1, 0, ...reservationStmts);
+      }
 
       for (const pl of parsedLines) {
         stmts.push(
