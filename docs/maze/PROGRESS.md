@@ -918,7 +918,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## DBE-2026-12-19 — production session migration gate
 - PR #156 merged migration 0094 (`sessions.scope`). Main CI passed.
-- The production deployment workflow handed Worker deployment to Cloudflare Dashboard Git Integration and skipped both the Wrangler D1 migration-apply step and the Wrangler Worker deploy step.
+- The production GitHub Actions deployment workflow skipped the Wrangler D1 migration-apply and Worker deploy steps during its Dashboard handoff.
+- PR #209 gates only the GitHub Actions workflow. Cloudflare Workers Builds Git integration is independent and auto-deploys on pushes; the GitHub failure alone does not prove the Cloudflare build trigger is blocked. Pause/disable that production trigger or configure an independent migration gate until the schema is reconciled.
 - Production D1 application of migration 0094 is unverified. Confirm the remote D1 migration ledger and `sessions.scope` column in Cloudflare before treating the session-scope feature as live or production-ready.
 ## DBE-2026-12-19 — warehouse periods, School Bookshop and migration release gates
 - **PR #204 (merged):** warehouse multi-journal preparation now bulk-loads distinct accounting periods in tenant-scoped IN chunks of 80; per-period fallback remains failure-only. Three distinct periods are covered by a one-query regression test.
