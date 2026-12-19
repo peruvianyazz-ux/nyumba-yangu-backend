@@ -178,6 +178,13 @@ test('batch SKU issue loads valuation datasets once and applies repeated SKU iss
 
 
 
+test('commerce van load uses one shared valuation batch', () => {
+  const vanRoutes = readFileSync('worker/modules/commerce/vanRoutes.ts', 'utf8');
+  assert.ok(vanRoutes.includes('issueSkuStockForOperations(env.DB'));
+  assert.ok(vanRoutes.includes('operations: validatedLines.map'));
+  assert.ok(!vanRoutes.includes('issueSkuStockForOperation(env.DB'));
+});
+
 test('manufacturing production material issue uses one shared valuation batch', () => {
   const manufacturing = readFileSync('worker/modules/manufacturing/routes.ts', 'utf8');
   assert.ok(manufacturing.includes('issueSkuStockForOperations(env.DB'));
