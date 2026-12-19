@@ -57,7 +57,6 @@ const EXCEPTIONS = new Set([
   'src/components/chat/VoiceNoteRecorderBar.tsx',
   'src/components/EnergyOrb.tsx',
   'src/components/equipmentRental/EquipmentRentalConsole.tsx',
-  'src/components/EventsSection.tsx',
   'src/index.css',
   // MALL-7 permits one masked border-only highlight in the specular utility.
   'src/styles/tokens.css',
