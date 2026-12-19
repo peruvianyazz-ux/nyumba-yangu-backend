@@ -1981,7 +1981,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       resetAdForm();
                       setAdsModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-orange-200 text-orange-800 bg-orange-50 hover:bg-orange-100 font-semibold whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--maze-border)] text-[var(--maze-text)] bg-[var(--maze-surface-muted)] hover:bg-[var(--maze-surface)] font-semibold whitespace-nowrap shrink-0"
                   >
                     <Megaphone className="w-3 h-3" />
                     Ads
@@ -2029,7 +2029,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     value={defaultTripId}
                     onChange={(e) => setSelectedTripId(e.target.value)}
                     aria-label="Target trip for quick add"
-                    className="h-[26px] max-w-[130px] rounded-lg border border-orange-200 bg-orange-50 px-2 text-[11px] font-semibold text-orange-900"
+                    className="h-[26px] max-w-[130px] rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-[11px] font-semibold text-[var(--maze-text)]"
                   >
                     {openTrips.map((t) => (
                       <option key={t.id} value={t.id}>
