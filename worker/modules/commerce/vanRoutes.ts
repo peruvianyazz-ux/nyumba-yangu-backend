@@ -38,7 +38,7 @@ import {
   issueSkuStockForOperations,
   nextId,
   readJsonBody,
-  receiveSkuStockForOperation,
+  receiveSkuStockForOperationsBatch,
   requireIdempotencyKey,
   resolveBranchId,
   resolveBusinessId,
@@ -1411,6 +1411,13 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
 
     await ensureCommerceCoaAccounts(env.DB, businessId);
     const stmts: D1Statement[] = [];
+    const returnReceipts: Array<{
+      skuId: string;
+      qty: number;
+      unitCostMinor: number;
+      receiptId: string;
+      sourceType: 'VAN_RETURN';
+    }> = [];
     let goodCostMinor = 0;
     let damagedCostMinor = 0;
 
@@ -1434,20 +1441,13 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
         }
 
         if (goodQty > 0) {
-          const rec = await receiveSkuStockForOperation(env.DB, {
-            businessId,
-            branchId: load.branch_id,
-            warehouseId: load.warehouse_id,
+          returnReceipts.push({
             skuId,
             qty: goodQty,
-            unitCostMinor: vanLine.unit_cost_minor,
-            receiptDate: returnDate,
+            unitCostMinor: Number(vanLine.unit_cost_minor || 0),
             receiptId: `${load.id}_ret_${skuId}`,
             sourceType: 'VAN_RETURN',
-            actorUid,
-            nowIso,
           });
-          stmts.push(...rec.persist_statements);
           goodCostMinor += Math.round(goodQty * vanLine.unit_cost_minor);
         }
         if (dmgQty > 0) {
@@ -1461,6 +1461,24 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
              WHERE business_id = ? AND id = ?`
           ).bind(goodQty, dmgQty, businessId, vanLine.id)
         );
+        loadLineBySku.set(skuId, {
+          ...vanLine,
+          returned_qty: Number(vanLine.returned_qty || 0) + goodQty,
+          damaged_qty: Number(vanLine.damaged_qty || 0) + dmgQty,
+        });
+      }
+
+      if (returnReceipts.length > 0) {
+        const received = await receiveSkuStockForOperationsBatch(env.DB, {
+          businessId,
+          branchId: load.branch_id,
+          warehouseId: load.warehouse_id,
+          receiptDate: returnDate,
+          actorUid,
+          nowIso,
+          receipts: returnReceipts,
+        });
+        stmts.push(...received.persist_statements);
       }
 
       let returnJournalId: string | null = null;
