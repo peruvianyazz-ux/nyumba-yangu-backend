@@ -196,7 +196,7 @@ function makeFakeImageDataUrl(label: string): string {
 }
 
 test('Document Intelligence end-to-end: vision proxy, file-hash cache, quota, no-post-before-approval, draft creation, proposed journal & confidence calibration', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_alpha', username: 'alpha', token: 'tok_alpha' });
   seedVendorTenant(sqlite, { uid: 'biz_beta', username: 'beta', token: 'tok_beta' });
 
