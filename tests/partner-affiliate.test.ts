@@ -595,7 +595,7 @@ test('Partner & Affiliate platform end-to-end: onboarding, CSV/JSON/XML feeds, R
     assert.equal(batchImageSync.processed, 3);
     assert.equal(batchImageSync.synced, 3);
     const canonicalMediaReadQueries = db.queryLog.filter((sql) =>
-      /SELECT canonical_id, media_id, business_id FROM canonical_media\s+WHERE business_id = \? AND canonical_id IN/i.test(sql)
+      /SELECT canonical_id, media_id, business_id\s+FROM canonical_media\s+WHERE business_id = \? AND canonical_id IN/i.test(sql)
     );
     assert.equal(canonicalMediaReadQueries.length, 1);
     assert.equal(
