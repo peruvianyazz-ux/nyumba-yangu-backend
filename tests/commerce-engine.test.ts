@@ -883,12 +883,12 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
   assert.equal(vReturn.data.status, 'RETURNED');
   const vanReturnReadSql = db.getQueryLog().slice(vanReturnReadStart);
   assert.equal(
-    vanReturnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    vanReturnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
     1,
     'van return should prefetch all distinct returned SKUs with one set-wise valuation read'
   );
   assert.equal(
-    vanReturnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    vanReturnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
     0,
     'van return must not read SKU valuation metadata once per return line'
   );
