@@ -939,12 +939,13 @@ export async function ingestPartnerFeed(opts: {
   if (itemsToQueueImages.length > 0) {
     const chunkSize = Math.max(1, Math.min(5, config.image_sync_max_per_run));
     const bus = new D1JobBus(env.DB);
+    const jobInputs = [];
     for (let i = 0; i < itemsToQueueImages.length; i += chunkSize) {
       const chunk = itemsToQueueImages.slice(i, i + chunkSize);
-      const enq = await bus.enqueue({
+      jobInputs.push({
         business_id: businessId,
         branch_id: branchId,
-        type: 'partner_image_sync',
+        type: 'partner_image_sync' as const,
         payload: {
           partner_id: partner.id,
           item_ids: chunk,
@@ -952,7 +953,13 @@ export async function ingestPartnerFeed(opts: {
         idempotency_key: `pimg:${runId}:${i}`,
         run_at: nowIso,
       });
-      imageJobIds.push(enq.job.id);
+    }
+
+    // Keep each image-sync job's existing five-item payload, but batch queue writes.
+    // D1JobBus.enqueueBatch accepts at most 50 jobs per call.
+    for (let offset = 0; offset < jobInputs.length; offset += 50) {
+      const enqueued = await bus.enqueueBatch(jobInputs.slice(offset, offset + 50));
+      imageJobIds.push(...enqueued.map((result) => result.job.id));
     }
   }
 
