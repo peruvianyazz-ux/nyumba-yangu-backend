@@ -12,6 +12,9 @@
   --maze-success: #15803D;
   --maze-warning: #B45309;
   --maze-danger: #DC2626;
+  --maze-price: #E00008;
+  --maze-promo-bg: #FDE68A;
+  --maze-promo-text: #141414;
   --maze-info: #0284C7;
 
   /* Primary-colour categories for consumer thumbnails and chips */
@@ -77,6 +80,9 @@ html[data-maze-theme="dark"] {
   --maze-success: #86EFAC;
   --maze-warning: #FCD34D;
   --maze-danger: #FDA4AF;
+  --maze-price: #FF6B72;
+  --maze-promo-bg: #FDE68A;
+  --maze-promo-text: #141414;
   --maze-info: #38BDF8;
 
   /* Primary-colour categories for consumer thumbnails and chips */
@@ -181,5 +187,35 @@ html[data-maze-theme="dark"] .maze-oled-button {
 
   html[data-maze-theme="dark"] .maze-oled-button {
     background-color: #000000;
+  }
+}
+
+
+/* MALL-7: single-corner specular edge highlight. This is a border-only gradient. */
+.maze-specular {
+  position: relative;
+  isolation: isolate;
+}
+
+.maze-specular::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.34) 18%, rgba(255, 255, 255, 0.08) 42%, transparent 72%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .maze-specular::before {
+    display: none;
+  }
+
+  .maze-specular {
+    border: 1px solid currentColor;
   }
 }

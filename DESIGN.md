@@ -261,3 +261,9 @@ Positioned cleanly above the mobile bottom dock (`bottom-[calc(4.75rem+env(safe-
    - **No regional slang in visible text** — clean English by default, Kiswahili when selected. Keep retail copy direct and functional (`"Bulk SKU & Margin Editor"`, `"Quick POS"`, `"Message"`, `"Categories"`, `"Featured Offers"`).
    - **No hero banners** — decisions about the welcome screen and planner header are pending (see UI-15 and UI-18).
 6. **POS Privacy Rule:** Customer-facing or cashier Quick-Tap POS tiles must never display wholesale `cost_price` or internal supplier margins.
+
+
+### J. MALL-7 Price Signals & Specular Edge Utility
+- `--maze-price` is the only price/offer red token (`#E00008` light, `#FF6B72` dark). Promoted rows use `--maze-promo-bg: #FDE68A` with `--maze-promo-text: #141414`; offer chips use `--maze-price`.
+- `.maze-specular` is permitted only on primary actions and the active Mall bottom-navigation tab. It uses a masked pseudo-element to draw a 1px edge highlight that begins at one corner and fades along the edge. This border-only gradient is the single explicit exception to the no-decorative-gradients rule; it is not a surface/background gradient.
+- Under reduced motion or forced-colors, the pseudo-element is removed and the control falls back to a plain 1px current-colour border.

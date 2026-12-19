@@ -26,7 +26,7 @@ interface EventsSectionProps {
   isAuthenticated: boolean;
   defaultCounty?: string;
   compact?: boolean;
-  accent?: 'blue' | 'green' | 'orange';
+  accent?: 'blue' | 'green' | 'neutral';
   onEventsUpdated: (next: LocalEvent[]) => void;
   onRequireAuth?: () => void;
 }
@@ -97,8 +97,8 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
   }, [events, countyFilter]);
 
   const isGreen = accent === 'green';
-  const primaryBtn = accent === 'orange'
-    ? 'bg-[#C94F03] hover:bg-[#B84300] text-white'
+  const primaryBtn = accent === 'neutral'
+    ? 'bg-[#141414] hover:bg-black/90 text-white dark:bg-white dark:text-[#141414]'
     : isGreen
       ? 'bg-[#2EAB48] hover:bg-[#248F3B] text-white'
       : 'bg-[#1F5FCF] hover:bg-[#194EB0] text-white';
@@ -233,7 +233,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[var(--maze-text)] flex items-center gap-2">
-              <CalendarDays className="w-4 h-4 text-[#D97706]" />
+              <CalendarDays className="w-4 h-4 text-[var(--maze-accent)]" />
               {compact ? 'Upcoming Local Events' : 'Local Events & Community Happenings'}
             </h3>
             <p className="text-xs text-[var(--maze-text-muted)]">
@@ -316,7 +316,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                       : 'border-white/65'
                   }`}
                   style={{
-                    background: 'linear-gradient(135deg, #0f172a 0%, #1e3a5f 55%, #065f46 100%)',
+                    background: '#141414',
                   }}
                 >
                   {/* Outdoor festival stage photo backdrop (compressed WebP) */}
@@ -331,15 +331,8 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                     className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.04]"
                   />
 
-                  {/* Subtle Apple-style atmospheric depth gradient */}
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 pointer-events-none"
-                    style={{
-                      background:
-                        'linear-gradient(180deg, rgba(15,23,42,0.20) 0%, rgba(15,23,42,0.32) 42%, rgba(15,23,42,0.72) 100%)',
-                    }}
-                  />
+                  {/* Solid dark photo overlay preserves event-card text contrast. */}
+                  <div aria-hidden="true" className="absolute inset-0 pointer-events-none bg-black/55" />
 
                   {/* Top Frosted Glass Badges & Entry Fee */}
                   <div className="relative z-10 p-3.5 flex items-start justify-between gap-2">
@@ -893,7 +886,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
               <div
                 className="relative p-5 text-white shrink-0"
                 style={{
-                  background: 'linear-gradient(135deg, #0f172a 0%, #1e3a5f 55%, #065f46 100%)',
+                  background: '#141414',
                 }}
               >
                 <div className="flex items-start justify-between gap-3">

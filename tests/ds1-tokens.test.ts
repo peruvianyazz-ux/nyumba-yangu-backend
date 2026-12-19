@@ -57,8 +57,9 @@ const EXCEPTIONS = new Set([
   'src/components/chat/VoiceNoteRecorderBar.tsx',
   'src/components/EnergyOrb.tsx',
   'src/components/equipmentRental/EquipmentRentalConsole.tsx',
-  'src/components/EventsSection.tsx',
   'src/index.css',
+  // MALL-7 permits one masked border-only highlight in the specular utility.
+  'src/styles/tokens.css',
 ]);
 
 function walkFiles(dir: string): string[] {
@@ -116,5 +117,9 @@ test('no purple, violet, fuchsia, indigo, or gradient( under src/ outside listed
   }
 
   assert.deepEqual(colorViolations, [], `Forbidden color names found in: ${colorViolations.join(', ')}`);
-  assert.deepEqual(gradientViolations, [], `Forbidden gradient( found in: ${gradientViolations.join(', ')}`);
+  assert.deepEqual(gradientViolations, [], `Undocumented gradient( found in: ${gradientViolations.join(', ')}`);
+  const tokensCss = fs.readFileSync(TOKENS_PATH, 'utf8');
+  const specularRule = tokensCss.match(/\.maze-specular::before\s*\{([\s\S]*?)\n\}/);
+  assert.ok(specularRule?.[1].includes('linear-gradient('), 'The one permitted gradient must be confined to the masked specular border');
+  assert.ok(!tokensCss.replace(specularRule?.[0] ?? '', '').includes('gradient('), 'No other gradient is permitted in tokens.css');
 });

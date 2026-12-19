@@ -884,3 +884,21 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added query-count regression coverage for the partner import, workflow definition and document-intelligence list paths. Removed the two resolved dynamic-query findings from the tenant SQL baseline and reduced its permitted count from 146 to 144; security lint remains active.
 - Exact-head full CI passed for all four PRs. The post-merge main CI after PR #181 passed. The latest Cloudflare deployment workflow passed validation/readiness/deploy jobs but reported a Dashboard Git Integration handoff; direct Wrangler deployment and D1 migration steps were skipped, so live Worker rollout is not independently verified.
 - No D1 schema migrations were added. Query-count reductions are source-level/test-verified; no production latency improvement is claimed without D1/Worker telemetry.
+
+
+## MALL-7 Explore destinations and Market Prices restructuring (in progress)
+- Added four photographic Explore entry cards using existing repository assets: Market Prices, Events, Food, and Promos & Offers.
+- Added Market Prices navigation with Vendor Prices and Catalog as the two top-level categories; Catalog retains Market Estimates and User Published views backed by the existing 500K Kenyan catalogue and community price records.
+- Added a paired product-search / barcode-scan control across Explore subviews; barcode scans continue through the existing product comparison sheet.
+- Food routes to the Fast Food & Restaurant Food department; Events opens the existing published events surface; Promos & Offers opens the existing promotions surface.
+- Added one-step history back from Explore subviews and a Mall-chat return flag so closing Mall-origin chats returns to Mall Home.
+- Added GPS to Mall Browse Area while retaining manual County and Town selection; existing Market Prices location and basket optimisation controls are retained.
+- Reused existing local banner images; no generated or external imagery added.
+- Validation: NOT RUN. Lint, full tests, build, viewport checks, packageManager count, and branch-diff checks require a terminal/browser environment. No deployment performed.
+
+- Added `--maze-price` and promoted-banner semantic tokens; contrast calculation: light price red on white 5.03:1, dark price red on black 7.60:1, promoted dark text on yellow 14.79:1.
+- Added the documented `.maze-specular` masked 1px edge utility, applied to active Mall filter states and the active bottom-navigation state; reduced-motion and forced-colors use a plain border.
+- Rebased the integration by creating a fresh branch from current `main` and carrying forward MALL-7 changes, avoiding the older branch's five-commit divergence. The original `ui/mall7-orange-specular` branch remains untouched.
+
+- MALL-7 CI remediation: corrected the Events Explore JSX conditional, replaced remaining orange Mall/Market Prices/Event accents with neutral controls, removed decorative gradients from the touched Events surface, and limited the token audit's gradient exception to the documented masked `.maze-specular` border.
+- Updated affected regression assertions to verify the new user-specified filter layout, four Explore destinations, two-category Market Prices navigation, semantic offer-red token, and neutral specular primary actions. No functionality was intentionally removed.

@@ -122,7 +122,7 @@ describe('ProductCard', () => {
     assert.ok(html.includes('truncate whitespace-nowrap'));
     assert.ok(html.includes('In Stock'));
     assert.ok(html.includes('bg-[var(--green-surface)]'));
-    assert.ok(html.includes('bg-[var(--red-surface)]'));
+    assert.ok(html.includes('bg-[var(--maze-price)]'));
     assert.ok(html.includes('aria-label="Save Extraordinarily Long Handcrafted Solid Oak Dining Table With Extension Leaves to wishlist"'));
     assert.ok(html.includes('bg-[var(--accent)] text-[var(--surface-1)]'));
     assert.ok(html.includes('rounded-full'));
