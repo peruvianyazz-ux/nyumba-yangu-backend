@@ -2,21 +2,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
+const bar = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
+const picker = fs.readFileSync(new URL('../src/components/storefront/BusinessTypePickerModal.tsx', import.meta.url), 'utf8');
 const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx', import.meta.url), 'utf8');
 
 test('Mall discovery keeps All separate from business-type selection', () => {
-  assert.ok(mall.includes("id: 'all',\n    label: 'All',\n    icon: <LayoutGrid"));
-  assert.ok(mall.includes("items={MALL_COLLECTIONS.filter((col) => col.id === 'all').map"));
-  assert.ok(mall.includes('aria-label="More business types"'));
-  assert.ok(mall.includes('{BUSINESS_VERTICALS.map((vertical) => ('));
-  assert.ok(mall.includes('Browse business types'));
-  assert.ok(!mall.includes('<select\n                  aria-label="Filter by business type"'));
+  assert.ok(mall.includes('<MallFilterBar'));
+  assert.ok(mall.includes('<BusinessTypePickerModal'));
+  assert.ok(bar.includes("onSelectCategory('All')"));
+  assert.ok(bar.includes('aria-label="More business types"'));
+  assert.ok(picker.includes('getBusinessVerticalOptions'));
+  assert.ok(!mall.includes('<select'));
 });
 
 test('Mall discovery uses requested verified-store, offers and section labels', () => {
-  assert.ok(mall.includes('<span>Verified Stores</span>'));
+  assert.ok(bar.includes('MALL_LABELS.verifiedStores'));
+  assert.ok(bar.includes('MALL_LABELS.promosAndOffers'));
   assert.ok(mall.includes('Verified Stores ({stores.length})'));
-  assert.ok(mall.includes('<span>Promos &amp; Offers</span>'));
   assert.ok(mall.includes("? 'Promos & Offers'"));
   assert.ok(mall.includes(": 'Maze Mall'"));
   assert.ok(!mall.includes('Showroom Offers'));
@@ -118,14 +120,14 @@ test('Product detail primary action uses the orange directional finish', () => {
   assert.ok(detail.includes('referrerPolicy="no-referrer"'));
 });
 
-test('Mall discovery row places All, Verified Stores and business type above Promos & Offers', () => {
-  const allIndex = mall.indexOf('<CategoryStrip');
-  const verifiedIndex = mall.indexOf('<span>Verified Stores</span>');
-  const businessTypeIndex = mall.indexOf('aria-label="More business types"');
-  const offersIndex = mall.indexOf('<span>Promos &amp; Offers</span>');
-  assert.ok(allIndex >= 0 && allIndex < verifiedIndex);
-  assert.ok(verifiedIndex < businessTypeIndex);
-  assert.ok(businessTypeIndex < offersIndex);
+test('Mall discovery row places All, business type and Verified Stores above Promos & Offers', () => {
+  const allIndex = bar.indexOf("onSelectCategory('All')");
+  const typeIndex = bar.indexOf('MALL_LABELS.businessType', allIndex);
+  const verifiedIndex = bar.indexOf('MALL_LABELS.verifiedStores', typeIndex);
+  const offersIndex = bar.indexOf('MALL_LABELS.promosAndOffers', verifiedIndex);
+  assert.ok(allIndex >= 0 && allIndex < typeIndex);
+  assert.ok(typeIndex < verifiedIndex);
+  assert.ok(verifiedIndex < offersIndex);
 });
 
 test('Mall cart and store primary actions use the orange directional specular finish', () => {
@@ -140,10 +142,9 @@ test('Mall cart and store primary actions use the orange directional specular fi
 
 
 test('Mall business categories are disclosed pictorially instead of permanently occupying the discovery row', () => {
-  assert.ok(mall.includes('MoreHorizontal'));
-  assert.ok(mall.includes('<BusinessCategoryIllustration verticalId={vertical.id} size="sm" />'));
-  assert.ok(mall.includes('vertical.shortLabel'));
-  assert.ok(mall.includes('max-h-[min(60vh,440px)]'));
+  assert.ok(mall.includes('businessTypePickerOpen') || mall.includes('setBusinessTypePickerOpen'));
+  assert.ok(picker.includes('BusinessCategoryIllustration'));
+  assert.ok(picker.includes('getBusinessVerticalOptions'));
 });
 
 test('Explore exposes Market Prices, Events, Food, Promos and a pictorial Explore deals destination', () => {

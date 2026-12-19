@@ -23,6 +23,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { BusinessCategoryIllustration } from '../ui/BusinessCategoryIllustration.tsx';
 import {
   filterBusinessVerticals,
   getBusinessVerticalOptions,
@@ -216,7 +217,7 @@ export const BusinessTypePickerModal: React.FC<BusinessTypePickerModalProps> = (
                           : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#1C1C1E] dark:text-white'
                       }`}
                     >
-                      {renderVerticalIcon(item.id)}
+                      <BusinessCategoryIllustration verticalId={item.id} size="sm" />
                     </span>
                     <span className="text-xs font-medium truncate whitespace-nowrap">
                       {item.label}
