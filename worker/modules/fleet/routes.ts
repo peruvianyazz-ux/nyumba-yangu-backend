@@ -183,6 +183,46 @@ type FleetBranchOwnedTable =
   | 'fleet_fare_tables'
   | 'fleet_commission_rules';
 
+async function assertFleetUpsertBranches(
+  db: Env['DB'],
+  ctx: Parameters<typeof resolveBranchId>[0],
+  businessId: string,
+  table: FleetBranchOwnedTable,
+  ids: string[],
+  targetBranchId: string
+): Promise<void> {
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  for (let offset = 0; offset < uniqueIds.length; offset += 80) {
+    const chunk = uniqueIds.slice(offset, offset + 80);
+    const existingRes = await db
+      .prepare(
+        `SELECT id, branch_id FROM ${table}
+         WHERE business_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`
+      )
+      .bind(businessId, ...chunk)
+      .all<{ id: string; branch_id: string }>();
+    const existingById = new Map(
+      (existingRes.results || []).map((row) => [row.id, row])
+    );
+
+    for (const id of chunk) {
+      const existing = existingById.get(id);
+      if (!existing) continue;
+      const storedBranchId = String(existing.branch_id || '');
+      if (storedBranchId === '*') {
+        if (targetBranchId !== '*') {
+          throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', 'Fleet resource not found.');
+        }
+        continue;
+      }
+      const authorizedBranchId = resolveBranchId(ctx, storedBranchId);
+      if (targetBranchId !== '*' && authorizedBranchId !== targetBranchId) {
+        throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', 'Fleet resource not found.');
+      }
+    }
+  }
+}
+
 async function assertFleetUpsertBranch(
   db: Env['DB'],
   ctx: Parameters<typeof resolveBranchId>[0],
@@ -191,23 +231,7 @@ async function assertFleetUpsertBranch(
   id: string,
   targetBranchId: string
 ): Promise<void> {
-  const existing = await db
-    .prepare(`SELECT branch_id FROM ${table} WHERE business_id = ? AND id = ? LIMIT 1`)
-    .bind(businessId, id)
-    .first<{ branch_id: string }>();
-  if (!existing) return;
-
-  const storedBranchId = String(existing.branch_id || '');
-  if (storedBranchId === '*') {
-    if (targetBranchId !== '*') {
-      throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', 'Fleet resource not found.');
-    }
-    return;
-  }
-  const authorizedBranchId = resolveBranchId(ctx, storedBranchId);
-  if (targetBranchId !== '*' && authorizedBranchId !== targetBranchId) {
-    throw new GuardError(404, 'FLEET_RESOURCE_NOT_FOUND', 'Fleet resource not found.');
-  }
+  await assertFleetUpsertBranches(db, ctx, businessId, table, [id], targetBranchId);
 }
 
 function assertFleetParentBranch(
@@ -1805,11 +1829,22 @@ export const fleetModule: WorkerModule = {
         );
       }
 
+      const stopIds = [...new Set(stops.map((stop) => stop.id).filter(Boolean))];
+      const existingStopsById = new Map<string, { route_id: string }>();
+      if (stopIds.length > 0) {
+        const existingStopsRes = await env.DB
+          .prepare(
+            `SELECT id, route_id FROM fleet_route_stops
+             WHERE business_id = ? AND id IN (${stopIds.map(() => '?').join(', ')})`
+          )
+          .bind(businessId, ...stopIds)
+          .all<{ id: string; route_id: string }>();
+        for (const existingStop of existingStopsRes.results || []) {
+          existingStopsById.set(existingStop.id, existingStop);
+        }
+      }
       for (const stop of stops) {
-        const existingStop = await env.DB
-          .prepare('SELECT route_id FROM fleet_route_stops WHERE business_id = ? AND id = ? LIMIT 1')
-          .bind(businessId, stop.id)
-          .first<{ route_id: string }>();
+        const existingStop = existingStopsById.get(stop.id);
         if (existingStop && existingStop.route_id !== id) {
           throw new GuardError(404, 'ROUTE_STOP_NOT_FOUND', 'Route stop not found.');
         }
@@ -1934,12 +1969,22 @@ export const fleetModule: WorkerModule = {
       const today = todayIsoDate();
       const stmts: D1Statement[] = [];
       const importedRoutes: FleetRouteRecord[] = [];
+      const validCorridors = corridorIds.flatMap((cid) => {
+        const corridor = CURATED_KENYA_ROUTES.find((item) => item.id === cid);
+        return corridor ? [corridor] : [];
+      });
+      await assertFleetUpsertBranches(
+        env.DB,
+        ctx,
+        businessId,
+        'fleet_routes',
+        validCorridors.map((corridor) => `frt_${businessId}_${corridor.id}`),
+        branchId
+      );
 
-      for (const cid of corridorIds) {
-        const c = CURATED_KENYA_ROUTES.find((item) => item.id === cid);
-        if (!c) continue;
+      for (const c of validCorridors) {
+        const cid = c.id;
         const routeId = `frt_${businessId}_${cid}`;
-        await assertFleetUpsertBranch(env.DB, ctx, businessId, 'fleet_routes', routeId, branchId);
         const stopOrigId = `fstp_${businessId}_${cid}_1`;
         const stopDestId = `fstp_${businessId}_${cid}_2`;
         const fareStdId = `ffr_${businessId}_${cid}_std`;
