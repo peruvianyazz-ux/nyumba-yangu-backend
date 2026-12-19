@@ -252,9 +252,24 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     setSubTabState(next);
     notifyMallSubTabChange(next);
   };
+  const setCatalogMode = (mode: 'estimates' | 'published') => {
+    setSubTabState('market');
+    setCrowdOnly(mode === 'published');
+    notifyMallSubTabChange(mode === 'published' ? 'market:user-published' : 'market:estimates');
+  };
   useEffect(() => {
     const onRestore = (ev: Event) => {
       const next = (ev as CustomEvent<string>).detail;
+      if (next === 'market:user-published') {
+        setSubTabState('market');
+        setCrowdOnly(true);
+        return;
+      }
+      if (next === 'market:estimates') {
+        setSubTabState('market');
+        setCrowdOnly(false);
+        return;
+      }
       if (next === 'landing' || next === 'market' || next === 'share' || next === 'vendors' || next === 'promotions' || next === 'events' || next === 'food') {
         setSubTabState(next);
       }
@@ -1704,7 +1719,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       {(subTab === 'vendors' || subTab === 'market' || subTab === 'share') && (
         <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-2">
           <button type="button" onClick={() => setSubTab('vendors')} aria-pressed={subTab === 'vendors'} className={`inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold ${subTab === 'vendors' ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]' : 'text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Vendor prices</button>
-          <button type="button" onClick={() => setSubTab('market')} aria-pressed={subTab === 'market' || subTab === 'share'} className={`inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold ${subTab === 'market' || subTab === 'share' ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]' : 'text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Catalog</button>
+          <button type="button" onClick={() => setCatalogMode('estimates')} aria-pressed={subTab === 'market' || subTab === 'share'} className={`inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold ${subTab === 'market' || subTab === 'share' ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]' : 'text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Catalog</button>
         </div>
       )}
       {subTab !== 'landing' && (
@@ -2378,8 +2393,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <button type="button" onClick={() => { setCrowdOnly(false); setSubTab('market'); }} aria-pressed={subTab === 'market' && !crowdOnly} className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${subTab === 'market' && !crowdOnly ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white' : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Market Estimates</button>
-                <button type="button" onClick={() => { setCrowdOnly(true); setSubTab('market'); }} aria-pressed={subTab === 'market' && crowdOnly} className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${subTab === 'market' && crowdOnly ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white' : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>User Published</button>
+                <button type="button" onClick={() => setCatalogMode('estimates')} aria-pressed={subTab === 'market' && !crowdOnly} className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${subTab === 'market' && !crowdOnly ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white' : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Market Estimates</button>
+                <button type="button" onClick={() => setCatalogMode('published')} aria-pressed={subTab === 'market' && crowdOnly} className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${subTab === 'market' && crowdOnly ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white' : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>User Published</button>
                 <button type="button" onClick={() => setSubTab('share')} className="px-3 py-1.5 rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] text-xs font-semibold text-[var(--maze-text)] min-h-[34px] whitespace-nowrap shrink-0 hover:bg-[var(--maze-surface-muted)]">Share a price</button>
 
                 {isAdmin && (
