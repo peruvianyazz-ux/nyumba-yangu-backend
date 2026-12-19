@@ -68,6 +68,7 @@ import {
 import {
   buildIdempotencyStatement,
   buildJournalStatementsForBusiness,
+  buildJournalStatementsForBusinessBatch,
   checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
@@ -2432,6 +2433,15 @@ export const realEstateModule: WorkerModule = {
       const poolId = nextId('rescp');
       const statements: D1Statement[] = [];
       const createdInvoiceIds: string[] = [];
+      const invoiceBuilds: Array<{
+        alloc: (typeof allocations)[number];
+        lease: RealEstateLeaseRecord;
+        unit: RealEstateUnitRecord;
+        invoiceId: string;
+        invoiceNo: string;
+        journalId: string;
+        jInput: ReturnType<typeof buildRentInvoiceJournalInput>;
+      }> = [];
 
       for (const alloc of allocations) {
         if (alloc.allocated_minor <= 0 || !alloc.lease_id) continue;
@@ -2442,7 +2452,6 @@ export const realEstateModule: WorkerModule = {
         const invoiceId = nextId('reinv');
         const invoiceNo = genCode('SCHG');
         const journalId = makeJournalId(`resc_${poolId}_${unit.id}`);
-
         const jInput = buildRentInvoiceJournalInput({
           journal_id: journalId,
           business_id: businessId,
@@ -2460,15 +2469,24 @@ export const realEstateModule: WorkerModule = {
           source_type: 'REAL_ESTATE_SERVICE_CHARGE',
           created_by: actorUid,
         });
-        if (jInput) {
-          const { statements: jStmts } = await buildJournalStatementsForBusiness(
-            env.DB,
-            businessId,
-            jInput,
-            `j_${idemKey}_${unit.id}`
-          );
-          statements.push(...jStmts);
-        }
+        invoiceBuilds.push({ alloc, lease, unit, invoiceId, invoiceNo, journalId, jInput });
+      }
+
+      // Share the tenant COA, accounting-period and journal-idempotency reads
+      // across all invoices in this service-charge allocation.
+      const journalBuildInputs = invoiceBuilds.flatMap(({ jInput, unit }) =>
+        jInput ? [{ journalInput: jInput, idempotencyKey: `j_${idemKey}_${unit.id}` }] : []
+      );
+      const builtJournals = await buildJournalStatementsForBusinessBatch(
+        env.DB,
+        businessId,
+        journalBuildInputs
+      );
+      let journalIndex = 0;
+
+      for (const build of invoiceBuilds) {
+        const builtJournal = build.jInput ? builtJournals[journalIndex++] : null;
+        if (builtJournal) statements.push(...builtJournal.statements);
 
         statements.push(
           env.DB.prepare(
@@ -2480,29 +2498,29 @@ export const realEstateModule: WorkerModule = {
               created_by, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SERVICE_CHARGE', 'SERVICE_CHARGE', 0, ?, 0, 0, ?, 0, ?, 'OPEN', ?, ?, ?, ?, ?, ?)`
           ).bind(
-            invoiceId,
+            build.invoiceId,
             businessId,
             branchId,
-            invoiceNo,
+            build.invoiceNo,
             prop.id,
-            unit.id,
-            lease.id,
-            lease.tenant_id,
+            build.unit.id,
+            build.lease.id,
+            build.lease.tenant_id,
             periodYm,
             issueDate,
             issueDate,
-            alloc.allocated_minor,
-            alloc.allocated_minor,
-            alloc.allocated_minor,
-            jInput ? journalId : null,
+            build.alloc.allocated_minor,
+            build.alloc.allocated_minor,
+            build.alloc.allocated_minor,
+            build.jInput ? build.journalId : null,
             `${description} (${allocMethod})`,
-            `${idemKey}_${unit.id}`,
+            `${idemKey}_${build.unit.id}`,
             actorUid,
             nowIso,
             nowIso
           )
         );
-        createdInvoiceIds.push(invoiceId);
+        createdInvoiceIds.push(build.invoiceId);
       }
 
       statements.push(
