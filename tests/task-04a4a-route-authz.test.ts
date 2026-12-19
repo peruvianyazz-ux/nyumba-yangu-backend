@@ -850,6 +850,15 @@ test('business authorization context is reused only within the same request', as
       'a distinct Request must perform fresh session, staff, tenant and branch checks'
     );
 
+    const standaloneRequest = makeRequest();
+    await requireBusiness(standaloneRequest, env);
+    const afterStandaloneFirstCall = selectCount;
+    await requireBusiness(standaloneRequest, env);
+    assert.ok(
+      selectCount > afterStandaloneFirstCall,
+      'standalone handler calls outside authorizeRoute retain fresh-check behavior'
+    );
+
     sqlite
       .prepare('UPDATE sessions SET expires = 0 WHERE uid = ?')
       .run('biz_request_context');
