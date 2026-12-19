@@ -430,3 +430,50 @@ test('04B-3 AR: dunning rules are isolated by verified business context', async 
   assert.ok((afterA.data.rules as Array<{ stage_code: string }>).some((r) => r.stage_code === 'TEST_STAGE'));
   assert.ok((afterB.data.rules as Array<{ stage_code: string }>).some((r) => r.stage_code === 'TEST_STAGE'));
 });
+
+
+test('04B-3 AR: overdue dunning notifications enqueue in one bounded job batch', async () => {
+  const { sqlite, db, env } = createMigratedTestEnv();
+  seedVendorTenant(sqlite, { uid: 'biz_dun_batch', username: 'dun_batch', token: 'tok_dun_batch', tier: 'enterprise' });
+  const seeded = await seedArTenant(env, 'tok_dun_batch', 'DUNBATCH');
+
+  for (let i = 1; i <= 5; i += 1) {
+    const invoice = await arPost(env, 'tok_dun_batch', '/api/v2/ar/invoices', `dunbatch-inv-${i}`, {
+      customer_id: seeded.customerId,
+      invoice_date: '2026-06-10',
+      due_date: '2026-01-01',
+      invoice_no: `INV-DUN-BATCH-${i}`,
+      lines: [{ description: `Batch dunning item ${i}`, qty: 1, unit_price_minor: 100000, tax_ty_cd: 'B', tax_inclusive: true }],
+    });
+    assert.equal(invoice.status, 201, JSON.stringify(invoice.data));
+  }
+
+  const rules = await apiJson(env, 'tok_dun_batch', '/api/v2/ar/dunning/rules');
+  assert.equal(rules.status, 200);
+
+  const batchesBefore = db.getTelemetry().batchesExecuted;
+  const queued = await arPost(env, 'tok_dun_batch', '/api/v2/ar/dunning/queue', 'dunbatch-run', {
+    customer_id: seeded.customerId,
+    channel: 'sms',
+    as_of_date: '2026-12-20',
+  });
+  assert.equal(queued.status, 201, JSON.stringify(queued.data));
+  assert.equal(queued.data.queued_count, 6);
+
+  assert.equal(
+    db.getTelemetry().batchesExecuted - batchesBefore,
+    2,
+    'one bounded D1JobBus enqueue batch plus one atomic dunning-log/idempotency batch should replace per-invoice enqueue calls'
+  );
+
+  const jobs = sqlite.prepare(
+    `SELECT COUNT(*) AS count FROM jobs
+     WHERE business_id = 'biz_dun_batch' AND type = 'notify_sms'
+       AND idempotency_key LIKE 'dun_dunbatch-run:%'`
+  ).get() as { count: number };
+  const logs = sqlite.prepare(
+    'SELECT COUNT(*) AS count FROM ar_dunning_logs WHERE business_id = ?'
+  ).get('biz_dun_batch') as { count: number };
+  assert.equal(jobs.count, 6);
+  assert.equal(logs.count, 6);
+});
