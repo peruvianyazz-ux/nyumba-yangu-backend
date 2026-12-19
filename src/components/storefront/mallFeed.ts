@@ -161,7 +161,7 @@ export function buildMallFeed({
       }
       if (offerIndex < offers.length) mixed.push(offers[offerIndex++]);
     }
-    return mixed.map(productBlock);
+    return addBrandBanners(mixed.map(productBlock), brandBanners, seed);
   }
 
   const organic = available.filter((item) => !isPaid(item));
@@ -177,8 +177,30 @@ export function buildMallFeed({
     }
   });
 
-  while (paidIndex < paid.length) {
-    blocks.push({ type: 'promoted-row', item: paid[paidIndex++] });
+  const leftovers = paid.slice(paidIndex);
+  if (organic.length === 0) {
+    // Nothing to separate rows with: show every paid item.
+    for (const item of leftovers) blocks.push({ type: 'promoted-row', item });
+  } else {
+    // Spread overflow promotions through the longest product runs; never two promoted rows in a row.
+    // Overflow that cannot be separated stays available in the Promos & Offers filter.
+    for (const item of leftovers) {
+      let bestStart = -1;
+      let bestLength = 1;
+      let runStart = 0;
+      for (let i = 0; i <= blocks.length; i += 1) {
+        if (i === blocks.length || blocks[i].type === 'promoted-row') {
+          const length = i - runStart;
+          if (length > bestLength) {
+            bestLength = length;
+            bestStart = runStart;
+          }
+          runStart = i + 1;
+        }
+      }
+      if (bestStart < 0) break;
+      blocks.splice(bestStart + Math.floor(bestLength / 2), 0, { type: 'promoted-row', item });
+    }
   }
   return addBrandBanners(blocks, brandBanners, seed);
 }

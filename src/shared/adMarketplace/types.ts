@@ -271,6 +271,10 @@ export interface SponsoredSlotItem {
   creative_title: string;
   creative_description?: string | null;
   creative_image_url?: string | null;
+  /** Optional admin-set brand colour (#RRGGBB); banner text colour is computed for contrast. */
+  brand_color?: string | null;
+  /** Optional admin flag; shows the 'Our Top Brand' label only when true. */
+  top_brand?: boolean | null;
   shop_name?: string | null;
   store_slug?: string | null;
   target_county?: string | null;
