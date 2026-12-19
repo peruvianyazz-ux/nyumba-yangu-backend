@@ -12,6 +12,11 @@ export interface StaffTokenClaims {
   uid: string;
   /** Expiry, seconds since epoch */
   exp: number;
+  /**
+   * Credentials version of the shop_staff row at issue time. Optional so tokens issued
+   * before this claim existed keep working until the staff credentials first change.
+   */
+  cv?: number;
 }
 
 const enc = new TextEncoder();
@@ -70,7 +75,8 @@ export async function verifyStaffToken(
     const c = JSON.parse(new TextDecoder().decode(raw)) as Partial<StaffTokenClaims>;
     if (typeof c.sid !== 'string' || typeof c.uid !== 'string' || typeof c.exp !== 'number') return null;
     if (c.uid !== expectedOwnerUid || c.exp <= nowSec) return null;
-    return { sid: c.sid, uid: c.uid, exp: c.exp };
+    const cv = Number.isInteger(c.cv) && (c.cv as number) >= 1 ? (c.cv as number) : undefined;
+    return cv === undefined ? { sid: c.sid, uid: c.uid, exp: c.exp } : { sid: c.sid, uid: c.uid, exp: c.exp, cv };
   } catch {
     return null;
   }
