@@ -786,3 +786,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added a regression guard requiring the stocktake route to use the batch loader.
 - Files: `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — offline POS journal duplicate prefetch
+- Replaced one `findExistingJournalId` query per offline sale with a tenant-scoped set-wise lookup for deterministic journal IDs, idempotency keys, and `POS_SALE` source references.
+- Kept the legacy-schema fallback when `idempotency_key` is unavailable and bounded lookups to 80 sale IDs per query (the current endpoint accepts at most 25).
+- Added tests for all duplicate match modes, legacy fallback, chunking, and route use of the prefetch helper.
+- Files: `worker/modules/devices/routes.ts`, `tests/device-offline-journal-prefetch.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted.
