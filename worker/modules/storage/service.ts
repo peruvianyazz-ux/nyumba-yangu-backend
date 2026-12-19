@@ -656,6 +656,44 @@ export class WorkerStorageService {
     });
   }
 
+  async createSignedUrlsForDocuments(opts: {
+    baseUrl?: string;
+    businessId: string;
+    documents: ReadonlyArray<{ id: string; r2Key: string }>;
+    expiresInSec?: number;
+  }): Promise<Map<string, string>> {
+    const uniqueDocuments = new Map(opts.documents.map((document) => [document.id, document]));
+    if (uniqueDocuments.size === 0) return new Map();
+
+    let secret: string;
+    try {
+      secret = await resolveStorageSigningSecret(this.env);
+    } catch {
+      return new Map();
+    }
+
+    const signedEntries = await Promise.all(
+      Array.from(uniqueDocuments.values()).map(async (document) => {
+        try {
+          const signed = await buildSignedStorageUrl({
+            baseUrl: opts.baseUrl,
+            documentId: document.id,
+            businessId: opts.businessId,
+            r2Key: document.r2Key,
+            secret,
+            expiresInSec: opts.expiresInSec ?? 1800,
+          });
+          return [document.id, signed.url] as const;
+        } catch {
+          return null;
+        }
+      })
+    );
+    return new Map(
+      signedEntries.filter((entry): entry is readonly [string, string] => entry !== null)
+    );
+  }
+
   async resolveSignedDownload(token: string): Promise<{
     document: DocumentRecord;
     stream: ReadableStream<Uint8Array> | null;
