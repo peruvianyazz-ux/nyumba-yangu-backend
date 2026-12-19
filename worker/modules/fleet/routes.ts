@@ -3183,6 +3183,115 @@ export const fleetModule: WorkerModule = {
       const routeCache = new Map<string, FleetRouteRecord | null>();
       const stopsCache = new Map<string, FleetRouteStopRecord[]>();
       const driverCache = new Map<string, FleetDriverRecord | null>();
+
+      // Prefetch all trip metadata in bounded set-based reads for this <=50-ticket request.
+      // If any optional bulk read fails, leave that cache empty so the existing per-resource
+      // fallback below preserves the original per-ticket failure isolation.
+      const tripIds = [...new Set(normalizedItems.map((entry) => entry.tripId).filter(Boolean))];
+      const tripRowsById = new Map<string, FleetTripRecord>();
+      let tripMetadataPrefetchSucceeded = false;
+      if (tripIds.length > 0) {
+        try {
+          const tripRes = await env.DB
+            .prepare(
+              `SELECT * FROM fleet_trips
+               WHERE business_id = ? AND branch_id = ?
+                 AND id IN (${tripIds.map(() => '?').join(', ')})`
+            )
+            .bind(businessId, branchId, ...tripIds)
+            .all<FleetTripRecord>();
+          for (const trip of tripRes.results || []) tripRowsById.set(trip.id, trip);
+          for (const tripId of tripIds) tripCache.set(tripId, tripRowsById.get(tripId) || null);
+          tripMetadataPrefetchSucceeded = true;
+        } catch {
+          // Fall back to the existing cached per-trip lookup.
+        }
+      }
+
+      if (tripMetadataPrefetchSucceeded) {
+        const trips = [...tripRowsById.values()];
+        const vehicleIds = [...new Set(trips.map((trip) => trip.vehicle_id).filter(Boolean))];
+        const routeIds = [...new Set(trips.map((trip) => trip.route_id).filter(Boolean))];
+        const driverIds = [...new Set(trips.map((trip) => trip.driver_id).filter((id): id is string => Boolean(id)))];
+
+        if (vehicleIds.length > 0) {
+          try {
+            const vehicleRes = await env.DB
+              .prepare(
+                `SELECT * FROM fleet_vehicles
+                 WHERE business_id = ? AND branch_id = ?
+                   AND id IN (${vehicleIds.map(() => '?').join(', ')})`
+              )
+              .bind(businessId, branchId, ...vehicleIds)
+              .all<FleetVehicleRecord>();
+            const rows = new Map((vehicleRes.results || []).map((row) => [row.id, row]));
+            for (const id of vehicleIds) vehicleCache.set(id, rows.get(id) || null);
+          } catch {
+            // Fall back to the existing cached per-vehicle lookup.
+          }
+        }
+
+        if (routeIds.length > 0) {
+          try {
+            const routeRes = await env.DB
+              .prepare(
+                `SELECT * FROM fleet_routes
+                 WHERE business_id = ? AND (branch_id = ? OR branch_id = '*')
+                   AND id IN (${routeIds.map(() => '?').join(', ')})`
+              )
+              .bind(businessId, branchId, ...routeIds)
+              .all<FleetRouteRecord>();
+            const rows = new Map((routeRes.results || []).map((row) => [row.id, row]));
+            for (const id of routeIds) routeCache.set(id, rows.get(id) || null);
+          } catch {
+            // Fall back to the existing cached per-route lookup.
+          }
+
+          try {
+            const stopsRes = await env.DB
+              .prepare(
+                `SELECT * FROM (
+                   SELECT fleet_route_stops.*,
+                          ROW_NUMBER() OVER (PARTITION BY route_id ORDER BY stop_order ASC) AS route_stop_row_no
+                   FROM fleet_route_stops
+                   WHERE business_id = ?
+                     AND route_id IN (${routeIds.map(() => '?').join(', ')})
+                 )
+                 WHERE route_stop_row_no <= 50
+                 ORDER BY route_id ASC, stop_order ASC`
+              )
+              .bind(businessId, ...routeIds)
+              .all<FleetRouteStopRecord>();
+            const rowsByRoute = new Map<string, FleetRouteStopRecord[]>();
+            for (const stop of stopsRes.results || []) {
+              const rows = rowsByRoute.get(stop.route_id) || [];
+              rows.push(stop);
+              rowsByRoute.set(stop.route_id, rows);
+            }
+            for (const id of routeIds) stopsCache.set(id, rowsByRoute.get(id) || []);
+          } catch {
+            // Fall back to the existing cached per-route-stops lookup.
+          }
+        }
+
+        if (driverIds.length > 0) {
+          try {
+            const driverRes = await env.DB
+              .prepare(
+                `SELECT * FROM fleet_drivers
+                 WHERE business_id = ? AND branch_id = ?
+                   AND id IN (${driverIds.map(() => '?').join(', ')})`
+              )
+              .bind(businessId, branchId, ...driverIds)
+              .all<FleetDriverRecord>();
+            const rows = new Map((driverRes.results || []).map((row) => [row.id, row]));
+            for (const id of driverIds) driverCache.set(id, rows.get(id) || null);
+          } catch {
+            // Fall back to the existing cached per-driver lookup.
+          }
+        }
+      }
+
       const claimedSeatsInBatch = new Set<string>();
       const results: FleetOfflineBatchSyncResult[] = [];
       const allStmts: D1Statement[] = [];
