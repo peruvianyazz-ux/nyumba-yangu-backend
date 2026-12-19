@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import type { Env } from '../worker/index.ts';
-import { loadSkuValuationStates } from '../worker/modules/inventory/routes.ts';
+import { loadSkuValuationStates } from '../worker/modules/_shared/skuValuationBatch.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 
@@ -90,6 +90,7 @@ test('bulk SKU valuation loader rejects missing SKUs with the existing domain er
         warehouseId: 'default',
         skuIds: ['missing_sku'],
         asOfDate: '2026-12-19',
+        requireSku: true,
       }),
       (error: unknown) =>
         error instanceof Error &&
