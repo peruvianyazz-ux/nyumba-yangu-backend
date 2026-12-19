@@ -792,7 +792,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added a bounded multi-ID branch ownership helper and use it for curated corridor import, replacing one route lookup per imported corridor while preserving cross-branch 404 behavior and invalid-corridor skipping.
 - Added regression coverage for 40-stop route saves, cross-route stop rejection, and multi-corridor branch validation query counts.
 - Files: `worker/modules/fleet/routes.ts`, `tests/fleet-transport.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50473660299` PASS. Merged to `main` as `a007a3c` via rebased PR #140; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — offline POS journal duplicate prefetch
 - Replaced per-sale journal duplicate SELECTs in offline sales sync with a bounded set-wise lookup, grouped by tenant and source type and chunked at 25 candidates.
@@ -800,7 +800,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - The request still checks branch ownership, sale UUID idempotency, and accounting period locks before posting; journal statements and sale order are unchanged.
 - Added a 25-sale integration regression assertion that the maximum offline batch performs one journal duplicate lookup rather than one lookup per sale.
 - Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI run `50473660299` PASS. Merged to `main` as `a007a3c` via rebased PR #140; Worker workflow was a dry run, not a production deployment.
+- Validation: exact-head GitHub CI run `50474135615` PASS. Merged to `main` as `8030100`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — fulfillment return receipt batching
 - Replaced per-delivery-line SKU valuation reads for RETURNED delivery notes with the existing bounded set-wise valuation loader.
@@ -808,7 +808,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Preserves line-level quantities, unit costs, lot/serial values, receipt metadata, and the delivery-note return journal flow.
 - Added an end-to-end duplicate-SKU return regression that checks both combined stock restoration and set-wise SKU metadata reads.
 - Files: `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `tests/fulfillment-bom-projects.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50474737770` PASS. Merged to `main` as `dffb3f8`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — home & kitchen component valuation batching
 - Replaced per-component valuation loads during kitchen-set ASSEMBLE with the existing `issueSkuStockForOperations` set-wise loader.
@@ -816,7 +816,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Preserved component order, quantities, unit costs, issue/receipt identifiers, assembled-set quantity updates, and existing domain-error handling.
 - Added end-to-end query-count assertions for both assembly and disassembly, requiring one set-wise SKU metadata read and no per-component SKU lookup.
 - Files: `worker/modules/homeKitchenFurniture/routes.ts`, `tests/home-kitchen-furniture.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50475353804` PASS. Merged to `main` as `ae89a4d`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — commerce stock return valuation batching
 - Replaced per-line valuation reads in sales returns and van returns with the shared bounded set-wise receipt loader.
@@ -825,7 +825,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Preserved per-line return records, receipt identifiers, return costs, damage accounting, journal construction, and idempotency.
 - Added integration assertions for same-SKU sales returns, multi-SKU van returns, combined stock restoration, and one set-wise valuation lookup.
 - Files: `worker/modules/commerce/routes.ts`, `worker/modules/commerce/vanRoutes.ts`, `tests/commerce-engine.test.ts`, `docs/maze/PROGRESS.md`.
-- Validation: exact-head GitHub CI pending; no production deployment attempted.
+- Validation: exact-head GitHub CI run `50475954486` PASS. Merged to `main` as `a71dd11`; Worker workflow was a dry run, not a production deployment.
 
 ## DBE-2026-12-19 — request-scoped accounting-period prefetch (PR pending)
 - Added a request-scoped guard that preloads distinct accounting-period statuses using tenant-scoped `IN` queries in chunks of at most 80 periods.
