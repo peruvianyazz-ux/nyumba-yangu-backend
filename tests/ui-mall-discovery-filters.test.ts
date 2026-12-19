@@ -110,7 +110,7 @@ test('Mall product cards use compact media, one-line content and tokenized actio
   assert.ok(card.includes('truncate whitespace-nowrap'));
   assert.ok(card.includes('absolute right-2 top-2'));
   assert.ok(card.includes('bg-[var(--green-surface)]'));
-  assert.ok(card.includes('bg-[var(--red-surface)]'));
+  assert.ok(card.includes('bg-[var(--maze-price)]'));
   assert.ok(card.includes('bg-[var(--accent)] text-[var(--surface-1)]'));
   assert.ok(card.includes('motion-reduce:transition-none'));
 });
