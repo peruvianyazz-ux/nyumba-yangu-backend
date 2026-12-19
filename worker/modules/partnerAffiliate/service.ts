@@ -1060,9 +1060,9 @@ export async function syncPartnerImagesToR2(opts: {
       const canonicalMediaRes = await env.DB.prepare(
         `SELECT canonical_id, media_id, business_id
          FROM canonical_media
-         WHERE canonical_id IN (${canonicalIds.map(() => '?').join(', ')})`
+         WHERE business_id = ? AND canonical_id IN (${canonicalIds.map(() => '?').join(', ')})`
       )
-        .bind(...canonicalIds)
+        .bind(businessId, ...canonicalIds)
         .all<{ canonical_id: string; media_id: string; business_id: string }>();
       for (const media of canonicalMediaRes.results || []) {
         // Match the old LIMIT 1 behaviour: retain the first row returned for each canonical ID.
