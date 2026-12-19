@@ -40,6 +40,7 @@ test('unpaid offers retain the Offer chip while paid placements use Promoted', (
   const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx', import.meta.url), 'utf8');
   const banner = fs.readFileSync(new URL('../src/components/SponsoredAdBanner.tsx', import.meta.url), 'utf8');
   assert.ok(feed.includes('renderProductCard(block.item)'));
+  assert.ok(feed.includes('columns = 2'));
   assert.ok(mall.includes("item.is_sponsored ? 'Promoted' : item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined)"));
   assert.ok(banner.includes("variant?: 'default' | 'row_break' | 'compact_row' | 'feed_row' | 'feed_card'"));
   assert.ok(banner.includes('promotionLabel'));
