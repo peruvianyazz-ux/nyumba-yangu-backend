@@ -65,7 +65,7 @@ import {
   issueSkuStockForOperations,
   nextId,
   readJsonBody,
-  receiveSkuStockForOperation,
+  receiveSkuStockForOperationsBatch,
   requireIdempotencyKey,
   resolveBranchId,
   resolveBusinessId,
@@ -2714,6 +2714,13 @@ export const commerceModule: WorkerModule = {
       let exchangeTotal = 0;
       let exchangeCogsMinor = 0;
       const analyticsLines: AnalyticsEventLineItem[] = [];
+      const returnReceipts: Array<{
+        skuId: string;
+        qty: number;
+        unitCostMinor: number;
+        receiptId: string;
+        sourceType: 'SALES_RETURN';
+      }> = [];
 
       try {
         for (let i = 0; i < rawReturnLines.length; i += 1) {
@@ -2748,20 +2755,13 @@ export const commerceModule: WorkerModule = {
               : Number(reasonRow.restock_allowed) === 1;
 
           if (shouldRestock && lineCost >= 0) {
-            const rec = await receiveSkuStockForOperation(env.DB, {
-              businessId,
-              branchId,
-              warehouseId,
+            returnReceipts.push({
               skuId,
               qty,
               unitCostMinor,
-              receiptDate: returnDate,
               receiptId: `${returnId}_ret_${i + 1}`,
               sourceType: 'SALES_RETURN',
-              actorUid,
-              nowIso,
             });
-            stmts.push(...rec.persist_statements);
             restockCostMinor += lineCost;
           } else {
             shrinkageCostMinor += lineCost;
@@ -2806,6 +2806,19 @@ export const commerceModule: WorkerModule = {
             tax_minor: -taxCalc.taxMinor,
             gross_profit_minor: -(taxCalc.taxableMinor - (shouldRestock ? lineCost : 0)),
           });
+        }
+
+        if (returnReceipts.length > 0) {
+          const received = await receiveSkuStockForOperationsBatch(env.DB, {
+            businessId,
+            branchId,
+            warehouseId,
+            receiptDate: returnDate,
+            actorUid,
+            nowIso,
+            receipts: returnReceipts,
+          });
+          stmts.push(...received.persist_statements);
         }
 
         const validatedExchangeLines = rawExchangeLines.map((raw, i) => {
