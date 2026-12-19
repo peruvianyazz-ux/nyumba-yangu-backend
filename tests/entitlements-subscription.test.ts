@@ -835,3 +835,51 @@ test('admin deep summary bulk-hydrates missing vendor quota snapshots', async ()
   }
 });
 
+
+test('legacy subscription activation groups staff downgrade status writes', async () => {
+  const { sqlite, env, queryLog } = createMigratedTestEnv();
+  const token = 'legacy_staff_group_token';
+  const uid = 'legacy_staff_group_biz';
+  const nowIso = new Date().toISOString();
+  try {
+    seedAccount(sqlite, { uid, username: 'legacy_staff_group_shop', token });
+    for (let i = 0; i < 20; i += 1) {
+      sqlite.prepare(
+        `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created)
+         VALUES (?, ?, ?, 'cashier', 'salt', 'hash', 1, 'active', ?)`
+      ).run(`legacy_staff_${i + 1}`, uid, `Cashier ${i + 1}`, nowIso);
+    }
+
+    const before = queryLog.length;
+    const response = await reqJson<{
+      ok?: boolean;
+      pending?: boolean;
+    }>(
+      env,
+      token,
+      'POST',
+      '/api/business/subscription/checkout',
+      { tier: 'free', billing: 'monthly', method: 'cash' }
+    );
+    assert.equal(response.status, 200);
+    assert.equal(response.json.pending, false);
+
+    const updates = queryLog.slice(before);
+    const groupedUpdates = updates.filter((sql) =>
+      /UPDATE shop_staff\s+SET active = \?, status = \?\s+WHERE shop_uid = \? AND id IN/i.test(sql)
+    );
+    assert.equal(groupedUpdates.length, 1);
+    assert.equal(
+      updates.filter((sql) => /UPDATE shop_staff SET active = [01], status = '[^']+' WHERE id = \? AND shop_uid = \?/i.test(sql)).length,
+      0,
+      'Normal downgrade should not issue one staff update per person.'
+    );
+    const paused = sqlite.prepare(
+      "SELECT COUNT(*) AS cnt FROM shop_staff WHERE shop_uid = ? AND active = 0 AND status = 'paused_by_downgrade'"
+    ).get(uid) as { cnt: number };
+    assert.ok(paused.cnt > 0);
+  } finally {
+    sqlite.close();
+  }
+});
+
