@@ -5800,14 +5800,6 @@ test('Maze Mall 4K storefront & crisp WebP compression constants are properly co
     path.join(process.cwd(), 'src/components/MarketplaceMallView.tsx'),
     'utf8'
   );
-  const feedSrc = fs.readFileSync(
-    path.join(process.cwd(), 'src/components/storefront/MallFeed.tsx'),
-    'utf8'
-  );
-  const productCardSrc = fs.readFileSync(
-    path.join(process.cwd(), 'src/components/storefront/ProductCard.tsx'),
-    'utf8'
-  );
   const imgSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/imageCompression.ts'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
 
@@ -6328,7 +6320,15 @@ test('Maze Mall supports dense mobile multi-column shelf and flashy promo saving
     path.join(process.cwd(), 'src/components/MarketplaceMallView.tsx'),
     'utf8'
   );
-  const bizSrc = fs.readFileSync(
+
+  const feedSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/storefront/MallFeed.tsx'),
+    'utf8'
+  );
+  const productCardSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/storefront/ProductCard.tsx'),
+    'utf8'
+  );  const bizSrc = fs.readFileSync(
     path.join(process.cwd(), 'src/components/BusinessApp.tsx'),
     'utf8'
   );
