@@ -14,6 +14,7 @@ function boundOrEmpty(vals: unknown[]): unknown[] {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -21,6 +22,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return wrapStmt(sql, values);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
       if (!row) return null;
@@ -28,6 +30,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return { ...row } as T;
     },
     async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
       return { results: rows.map((r) => ({ ...r }) as T) };
@@ -45,6 +48,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      for (const statement of statements) queryLog.push(statement.sql);
       sqlite.exec('BEGIN');
       try {
         for (const st of statements) {
@@ -64,6 +68,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
         sqlite.exec('ROLLBACK');
         throw err;
       }
+    },
+    getQueryLog() {
+      return [...queryLog];
     },
   };
 }
