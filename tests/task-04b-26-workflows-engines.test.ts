@@ -13,13 +13,14 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 function setup() {
   const sqlite = new DatabaseSync(':memory:');
   applySqliteMigrations(sqlite);
+  const db = createSqliteD1Adapter(sqlite);
   const env = {
-    DB: createSqliteD1Adapter(sqlite),
+    DB: db,
     JWT_SECRET: hash('maze-task-04b-26-workflows-engines-test-jwt'),
     ENVIRONMENT: 'test',
     NODE_ENV: 'test',
   } as unknown as TestEnv;
-  return { sqlite, env };
+  return { sqlite, env, db };
 }
 
 function seedBusiness(sqlite: DatabaseSync, id: string, token: string) {
@@ -129,7 +130,7 @@ test('engine switch reads and writes stay within the assigned branch', async () 
 });
 
 test('workflow configuration and consolidated operations cannot be accessed by branch-only staff', async () => {
-  const { sqlite, env } = setup();
+  const { sqlite, env, db } = setup();
   try {
     seedBusiness(sqlite, 'biz_workflow_scope', 'token_workflow_scope');
     seedBusiness(sqlite, 'biz_workflow_foreign', 'token_workflow_foreign');
@@ -163,10 +164,17 @@ test('workflow configuration and consolidated operations cannot be accessed by b
     const definitionBody = {
       workflow_code: 'IDEMPOTENT_WF', name: 'Idempotent workflow', entity_type: 'invoice',
       action_type: 'APPROVE', branch_id: 'branch_a',
-      steps: [{ step_no: 1, step_name: 'Manager', approver_type: 'ROLE', approver_role: 'manager' }],
+      steps: [
+        { id: 'step_workflow_scope_1', step_no: 1, step_name: 'Manager', approver_type: 'ROLE', approver_role: 'manager' },
+        { id: 'step_workflow_scope_2', step_no: 2, step_name: 'Finance', approver_type: 'ROLE', approver_role: 'finance' },
+        { id: 'step_workflow_scope_3', step_no: 3, step_name: 'Owner', approver_type: 'ROLE', approver_role: 'owner' },
+      ],
       idempotency_key: 'definition-replay',
     };
+    db.resetTelemetry();
     const definitionFirst = await call(env, 'token_workflow_scope', 'POST', '/api/v2/workflows/definitions', definitionBody);
+    const workflowStepReads = db.getTelemetry().sqlLog.filter((entry) => /FROM workflow_steps/i.test(entry.sql));
+    assert.equal(workflowStepReads.length, 1);
     assert.equal(definitionFirst.status, 200);
     const definitionReplay = await call(env, 'token_workflow_scope', 'POST', '/api/v2/workflows/definitions', definitionBody);
     assert.equal(definitionReplay.status, 200);
