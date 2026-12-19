@@ -190,9 +190,19 @@ export const workflowsModule: WorkerModule = {
           throw new GuardError(400, 'DUPLICATE_STEP_NUMBER', 'Workflow step numbers must be unique.');
         }
         seenStepNumbers.add(step.step_no);
-        const existingStep = await env.DB.prepare(
-          'SELECT business_id, workflow_id FROM workflow_steps WHERE id = ? LIMIT 1'
-        ).bind(step.id).first<{ business_id: string; workflow_id: string }>();
+      }
+      const stepIds = [...new Set(parsedSteps.map((step) => step.id))];
+      const existingStepsRes = await env.DB.prepare(
+        `SELECT id, business_id, workflow_id FROM workflow_steps
+         WHERE id IN (${stepIds.map(() => '?').join(', ')})`
+      )
+        .bind(...stepIds)
+        .all<{ id: string; business_id: string; workflow_id: string }>();
+      const existingStepsById = new Map(
+        (existingStepsRes.results || []).map((step) => [step.id, step])
+      );
+      for (const step of parsedSteps) {
+        const existingStep = existingStepsById.get(step.id);
         if (existingStep && (existingStep.business_id !== businessId || existingStep.workflow_id !== workflowId)) {
           throw new GuardError(409, 'WORKFLOW_STEP_ID_CONFLICT', 'Workflow step ID already belongs to another workflow or business.');
         }
