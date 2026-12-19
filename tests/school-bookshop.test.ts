@@ -354,6 +354,7 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_consignment_batches\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_consignment_batches\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(schoolOrderQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length, 0);
     const batchSchoolOrderId = (batchSchoolOrder.json.order as { id: string }).id;
@@ -372,6 +373,7 @@ test('School & Bookshop: branch isolation, operation-scoped replay, linked owner
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \?\s+AND id IN/i.test(sql)).length, 1);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_consignment_batches\s+WHERE business_id = \? AND branch_id = \?\s+AND id IN/i.test(sql)).length, 1);
+    assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_consignment_batches\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_stationery_items\s+WHERE business_id = \? AND branch_id = \? AND id = \?/i.test(sql)).length, 0);
     assert.equal(fulfillmentQueries.filter((sql) => /FROM bookshop_isbn_catalogue\s+WHERE business_id = \? AND id = \?/i.test(sql)).length, 0);
 
