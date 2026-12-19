@@ -348,7 +348,7 @@ test('E2E ISP & Fibre ERP: plans, subscribers, CPE serials, deferred billing, si
     /FROM coa_accounts\s+WHERE business_id = \?/i.test(sql)
   );
   const periodReads = releaseQueries.filter((sql) =>
-    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym = \?/i.test(sql)
+    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN/i.test(sql)
   );
   const duplicateReads = releaseQueries.filter((sql) =>
     /SELECT idempotency_key FROM journal_entries\s+WHERE business_id = \? AND idempotency_key IN/i.test(sql)

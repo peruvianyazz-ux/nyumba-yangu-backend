@@ -311,7 +311,13 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
   });
   assert.equal(tktConflict.status, 409);
 
-  // 6. Offline batch sync (1 valid seat '2' + 1 conflicting seat '1')
+  // 6. Offline batch sync (2 valid seats + 1 conflicting seat). Journal context
+  // should be fetched once for the entire ticket batch, not once per ticket.
+  sqlite.prepare(`INSERT INTO fleet_policy_rules (
+    id, business_id, branch_id, rule_key, value_int, value_text, unit,
+    effective_from, effective_to, verification_status, active, notes, created_by, created_at, updated_at
+  ) VALUES ('policy_invalid_parcel_revenue', 'biz_sacco_a', '*', 'PARCEL_REVENUE_ACCOUNT', 0, '999999', 'account', '2025-05-09', NULL, 'VERIFIED', 1, 'Test per-ticket journal failure isolation', 'biz_sacco_a', '2025-05-10T08:00:00Z', '2025-05-10T08:00:00Z')`).run();
+  const syncQueryStart = db.getQueryLog().length;
   const syncRes = await apiCall(env, tokA, 'POST', '/api/v2/fleet/tickets/sync-batch', {
     tickets: [
       {
@@ -323,18 +329,80 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
         issued_at: '2025-05-10T08:15:00Z',
       },
       {
+        ticket_uuid: 'off-seat-3',
+        trip_id: trip.id,
+        seat_no: '3',
+        passenger_name: 'Carol Njeri',
+        payment_method: 'cash',
+        issued_at: '2025-04-30T08:16:30Z',
+      },
+      {
+        ticket_uuid: 'off-seat-parcel-invalid',
+        trip_id: trip.id,
+        seat_no: '4',
+        passenger_name: 'Invalid Parcel',
+        payment_method: 'cash',
+        fare_band: 'PARCEL',
+        gross_fare_minor: 12_000,
+        issued_at: '2025-05-10T08:16:45Z',
+      },
+      {
+        ticket_uuid: 'off-seat-5',
+        trip_id: trip.id,
+        seat_no: '5',
+        passenger_name: 'David Mwangi',
+        payment_method: 'cash',
+        issued_at: '2025-05-10T08:17:00Z',
+      },
+      {
+        ticket_uuid: 'off-seat-5-dup',
+        trip_id: trip.id,
+        seat_no: '5',
+        passenger_name: 'Duplicate Seat Passenger',
+        payment_method: 'cash',
+        fare_band: 'PARCEL',
+        gross_fare_minor: 12_000,
+        issued_at: '2025-05-10T08:17:30Z',
+      },
+      {
         ticket_uuid: 'off-seat-1-dup',
         trip_id: trip.id,
         seat_no: '1',
         passenger_name: 'Conflicting Pax',
         payment_method: 'cash',
-        issued_at: '2025-05-10T08:16:00Z',
+        issued_at: '2025-05-10T08:18:00Z',
       },
     ],
   });
   assert.equal(syncRes.status, 200);
-  assert.equal(syncRes.data.synced_count, 1);
-  assert.equal(syncRes.data.conflict_count, 1);
+  assert.equal(syncRes.data.synced_count, 3);
+  assert.equal(syncRes.data.conflict_count, 2);
+  assert.equal(syncRes.data.failed_count, 1);
+  assert.deepEqual(
+    (syncRes.data.results as Array<{ ticket_uuid: string; status: string }>).map((row) => [row.ticket_uuid, row.status]),
+    [
+      ['off-seat-2', 'SYNCED'],
+      ['off-seat-3', 'SYNCED'],
+      ['off-seat-parcel-invalid', 'FAILED'],
+      ['off-seat-5', 'SYNCED'],
+      ['off-seat-5-dup', 'CONFLICT'],
+      ['off-seat-1-dup', 'CONFLICT'],
+    ],
+    'batch result order and per-ticket failure isolation must be preserved'
+  );
+  const syncQueries = db.getQueryLog().slice(syncQueryStart);
+  const periodReads = syncQueries.filter((sql) =>
+    /FROM accounting_periods\s+WHERE business_id = \? AND period_ym IN/i.test(sql)
+  );
+  const duplicateBatchReads = syncQueries.filter((sql) =>
+    /SELECT idempotency_key FROM journal_entries\s+WHERE business_id = \? AND idempotency_key IN/i.test(sql)
+  );
+  const duplicateSingleReads = syncQueries.filter((sql) =>
+    /SELECT id FROM journal_entries\s+WHERE business_id = \? AND idempotency_key = \?/i.test(sql)
+  );
+  assert.equal(periodReads.length, 1, 'all same-period ticket journals should share one period read');
+  assert.equal(duplicateBatchReads.length, 1, 'all ticket journal keys should be checked in one bounded bulk read');
+  assert.equal(duplicateSingleReads.length, 0, 'offline ticket sync should not issue per-journal duplicate reads');
 
   // 7. Record Fuel Fill + Maintenance Service + Trip Completion with stage levy
   const fuelRes = await apiCall(env, tokA, 'POST', '/api/v2/fleet/fuel-logs', {
@@ -377,8 +445,8 @@ test('fleet end-to-end: bootstrap, vehicle, driver, corridor import, trip, ticke
     payout_date: '2025-05-10',
   });
   assert.equal(payoutRes.status, 200);
-  assert.equal(payoutRes.data.entries_paid, 2); // seat 1 + seat 2
-  assert.equal(payoutRes.data.payout_minor, 2_400); // 10% of 24,000
+  assert.equal(payoutRes.data.entries_paid, 4); // seat 1 + seats 2, 3 and 5
+  assert.equal(payoutRes.data.payout_minor, 4_800); // 10% of 48,000
 
   // 9. Verify double-entry journals all balanced in SQLite
   const unbalanced = sqlite

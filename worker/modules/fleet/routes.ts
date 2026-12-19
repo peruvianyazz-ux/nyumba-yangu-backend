@@ -63,6 +63,7 @@ import { ensureBusinessCoa } from '../accounting/posting.ts';
 import {
   buildIdempotencyStatement,
   buildJournalStatementsForBusiness,
+  buildJournalStatementsForBusinessBatchSettled,
   checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
@@ -75,6 +76,8 @@ import {
   rethrowDomainError,
   runBatches,
   todayIsoDate,
+  type BusinessJournalBuildInput,
+  type BusinessJournalBuildResult,
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
@@ -2661,7 +2664,13 @@ export const fleetModule: WorkerModule = {
       issuedOffline: number;
       idempotencyKey: string;
       existingSeatsByTripSeat?: Map<string, { id: string; ticket_uuid: string }>;
-    }): Promise<{ ticket: FleetTicketRecord; stmts: D1Statement[] }> {
+      deferJournalBuild?: boolean;
+    }): Promise<{
+      ticket: FleetTicketRecord;
+      stmts: D1Statement[];
+      pendingJournals: BusinessJournalBuildInput[];
+      journalSlots: Array<{ journalIndex: number; beforeStatementIndex: number }>;
+    }> {
       const seatNo = cleanText(opts.payload.seat_no, 16);
       const passengerName = cleanText(opts.payload.passenger_name, 80);
       if (!seatNo || !passengerName) {
@@ -2791,13 +2800,24 @@ export const fleetModule: WorkerModule = {
         taxOutputAccountCode: taxRule?.output_account_code || '2100',
         createdBy: opts.actorUid,
       });
-      const saleBuild = await buildJournalStatementsForBusiness(
-        opts.db,
-        opts.businessId,
-        jSale.journal_input,
-        `${opts.idempotencyKey}:tkt:${ticketUuid}`
-      );
-      const stmts: D1Statement[] = [...saleBuild.statements];
+      const pendingJournals: BusinessJournalBuildInput[] = [];
+      const journalSlots: Array<{ journalIndex: number; beforeStatementIndex: number }> = [];
+      const saleJournalKey = `${opts.idempotencyKey}:tkt:${ticketUuid}`;
+      const saleJournalId = jSale.journal_input.id || nextId('jrn');
+      jSale.journal_input.id = saleJournalId;
+      const stmts: D1Statement[] = [];
+      if (opts.deferJournalBuild) {
+        journalSlots.push({ journalIndex: pendingJournals.length, beforeStatementIndex: 0 });
+        pendingJournals.push({ journalInput: jSale.journal_input, idempotencyKey: saleJournalKey });
+      } else {
+        const saleBuild = await buildJournalStatementsForBusiness(
+          opts.db,
+          opts.businessId,
+          jSale.journal_input,
+          saleJournalKey
+        );
+        stmts.push(...saleBuild.statements);
+      }
 
       const ticket: FleetTicketRecord = {
         id: ticketId,
@@ -2827,7 +2847,7 @@ export const fleetModule: WorkerModule = {
         boarding_status: 'BOOKED',
         issued_offline: opts.issuedOffline,
         issued_at: issuedAt,
-        journal_id: saleBuild.journal_id,
+        journal_id: saleJournalId,
         void_journal_id: null,
         void_reason: null,
         created_by: opts.actorUid,
@@ -2874,7 +2894,7 @@ export const fleetModule: WorkerModule = {
             ticket.payment_ref,
             opts.issuedOffline,
             issuedAt,
-            saleBuild.journal_id,
+            saleJournalId,
             ticketUuid,
             opts.actorUid,
             nowIso,
@@ -2928,13 +2948,27 @@ export const fleetModule: WorkerModule = {
               commissionExpenseAccountCode: commExpAcct,
               createdBy: opts.actorUid,
             });
-            const commBuild = await buildJournalStatementsForBusiness(
-              opts.db,
-              opts.businessId,
-              jComm.journal_input,
-              `${opts.idempotencyKey}:comm:${ticketUuid}`
-            );
-            stmts.push(...commBuild.statements);
+            const commissionJournalKey = `${opts.idempotencyKey}:comm:${ticketUuid}`;
+            const commissionJournalId = jComm.journal_input.id || nextId('jrn');
+            jComm.journal_input.id = commissionJournalId;
+            if (opts.deferJournalBuild) {
+              journalSlots.push({
+                journalIndex: pendingJournals.length,
+                beforeStatementIndex: stmts.length,
+              });
+              pendingJournals.push({
+                journalInput: jComm.journal_input,
+                idempotencyKey: commissionJournalKey,
+              });
+            } else {
+              const commBuild = await buildJournalStatementsForBusiness(
+                opts.db,
+                opts.businessId,
+                jComm.journal_input,
+                commissionJournalKey
+              );
+              stmts.push(...commBuild.statements);
+            }
             stmts.push(
               opts.db
                 .prepare(
@@ -2956,7 +2990,7 @@ export const fleetModule: WorkerModule = {
                   split.net_minor,
                   comm.commission_bps,
                   comm.commission_minor,
-                  commBuild.journal_id,
+                  commissionJournalId,
                   nowIso
                 )
             );
@@ -2964,7 +2998,7 @@ export const fleetModule: WorkerModule = {
         }
       }
 
-      return { ticket, stmts };
+      return { ticket, stmts, pendingJournals, journalSlots };
     }
 
     // 14. Issue Single Ticket
@@ -3338,10 +3372,17 @@ export const fleetModule: WorkerModule = {
       }
 
       const claimedSeatsInBatch = new Set<string>();
-      const results: FleetOfflineBatchSyncResult[] = [];
+      const resultsByIndex: Array<FleetOfflineBatchSyncResult | null> = new Array(normalizedItems.length).fill(null);
       const allStmts: D1Statement[] = [];
+      const pendingTicketBuilds: Array<{
+        resultIndex: number;
+        ticketUuid: string;
+        batchSeatKey: string;
+        out: Awaited<ReturnType<typeof issueTicketStatements>>;
+      }> = [];
 
-      for (const normalized of normalizedItems) {
+      for (let normalizedIndex = 0; normalizedIndex < normalizedItems.length; normalizedIndex += 1) {
+        const normalized = normalizedItems[normalizedIndex];
         const { item, ticketUuid, tripId, seatNo } = normalized;
         try {
           const existingByUuid = existingTicketsByUuid
@@ -3351,24 +3392,15 @@ export const fleetModule: WorkerModule = {
               ).bind(businessId, ticketUuid).first<FleetTicketRecord>();
           if (existingByUuid) {
             assertFleetParentBranch(ctx, branchId, existingByUuid.branch_id, 'Ticket');
-            results.push({
+            resultsByIndex[normalizedIndex] = {
               ticket_uuid: ticketUuid,
               status: 'SYNCED',
               ticket: existingByUuid,
-            });
+        };
             continue;
           }
 
           const batchSeatKey = `${tripId}::${seatNo}`;
-          if (claimedSeatsInBatch.has(batchSeatKey)) {
-            results.push({
-              ticket_uuid: ticketUuid,
-              status: 'CONFLICT',
-              error_code: 'SEAT_TAKEN',
-              error_message: `Seat ${seatNo} already claimed in sync batch.`,
-            });
-            continue;
-          }
 
           if (!tripCache.has(tripId)) {
             tripCache.set(
@@ -3381,12 +3413,12 @@ export const fleetModule: WorkerModule = {
           }
           const trip = tripCache.get(tripId) || null;
           if (!trip) {
-            results.push({
+            resultsByIndex[normalizedIndex] = {
               ticket_uuid: ticketUuid,
               status: 'FAILED',
               error_code: 'TRIP_NOT_FOUND',
               error_message: 'Trip not found.',
-            });
+        };
             continue;
           }
 
@@ -3430,12 +3462,12 @@ export const fleetModule: WorkerModule = {
           const vehicle = vehicleCache.get(trip.vehicle_id) || null;
           const route = routeCache.get(trip.route_id) || null;
           if (!vehicle || !route || (trip.driver_id && !driverCache.get(trip.driver_id))) {
-            results.push({
+            resultsByIndex[normalizedIndex] = {
               ticket_uuid: ticketUuid,
               status: 'FAILED',
               error_code: 'ROUTE_OR_VEHICLE_MISSING',
               error_message: 'Trip vehicle or route missing.',
-            });
+        };
             continue;
           }
 
@@ -3458,28 +3490,115 @@ export const fleetModule: WorkerModule = {
             issuedOffline: 1,
             idempotencyKey: `${idempotencyKey}:batch`,
             existingSeatsByTripSeat,
+            deferJournalBuild: true,
           });
-          claimedSeatsInBatch.add(batchSeatKey);
-          allStmts.push(...out.stmts);
-          results.push({
-            ticket_uuid: ticketUuid,
-            status: 'SYNCED',
-            ticket: out.ticket,
-          });
+          pendingTicketBuilds.push({ resultIndex: normalizedIndex, ticketUuid, batchSeatKey, out });
         } catch (err) {
           const code =
             err && typeof err === 'object' && 'code' in err
               ? String((err as { code: unknown }).code)
               : 'SYNC_ERROR';
           const message = err instanceof Error ? err.message : 'Failed to sync offline ticket.';
-          results.push({
+          resultsByIndex[normalizedIndex] = {
             ticket_uuid: ticketUuid,
             status: code === 'SEAT_TAKEN' ? 'CONFLICT' : 'FAILED',
             error_code: code,
             error_message: message,
-          });
+        };
         }
       }
+
+      const journalRequests = pendingTicketBuilds.flatMap(({ out }) => out.pendingJournals);
+      let journalResults: BusinessJournalBuildResult[] = [];
+      if (journalRequests.length > 0) {
+        try {
+          journalResults = await buildJournalStatementsForBusinessBatchSettled(
+            env.DB,
+            businessId,
+            journalRequests
+          );
+        } catch {
+          // If shared context cannot be loaded, retain per-ticket failure isolation
+          // with the original single-journal builder as a bounded fallback.
+          for (const pending of pendingTicketBuilds) {
+            let ticketJournalFailed = false;
+            let ticketJournalError: unknown = null;
+            for (const entry of pending.out.pendingJournals) {
+              if (ticketJournalFailed) {
+                journalResults.push({ ok: false, error: ticketJournalError });
+                continue;
+              }
+              try {
+                const built = await buildJournalStatementsForBusiness(
+                  env.DB,
+                  businessId,
+                  entry.journalInput,
+                  entry.idempotencyKey
+                );
+                journalResults.push({ ok: true, ...built });
+              } catch (error) {
+                ticketJournalFailed = true;
+                ticketJournalError = error;
+                journalResults.push({ ok: false, error });
+              }
+            }
+          }
+        }
+      }
+
+      let journalOffset = 0;
+      for (const pending of pendingTicketBuilds) {
+        const journalCount = pending.out.pendingJournals.length;
+        const ticketJournalResults = journalResults.slice(journalOffset, journalOffset + journalCount);
+        journalOffset += journalCount;
+        if (claimedSeatsInBatch.has(pending.batchSeatKey)) {
+          resultsByIndex[pending.resultIndex] = {
+            ticket_uuid: pending.ticketUuid,
+            status: 'CONFLICT',
+            error_code: 'SEAT_TAKEN',
+            error_message: 'Seat already claimed in sync batch.',
+          };
+          continue;
+        }
+
+        const failedJournal = ticketJournalResults.find((result) => !result.ok);
+        if (failedJournal && !failedJournal.ok) {
+          const error = failedJournal.error;
+          const code =
+            error && typeof error === 'object' && 'code' in error
+              ? String((error as { code: unknown }).code)
+              : 'SYNC_ERROR';
+          resultsByIndex[pending.resultIndex] = {
+            ticket_uuid: pending.ticketUuid,
+            status: code === 'SEAT_TAKEN' ? 'CONFLICT' : 'FAILED',
+            error_code: code,
+            error_message: error instanceof Error ? error.message : 'Failed to prepare ticket journals.',
+          };
+          continue;
+        }
+
+        const ticketStatements = [...pending.out.stmts];
+        for (const slot of [...pending.out.journalSlots].sort(
+          (left, right) => right.beforeStatementIndex - left.beforeStatementIndex
+        )) {
+          const built = ticketJournalResults[slot.journalIndex];
+          if (built?.ok) {
+            ticketStatements.splice(slot.beforeStatementIndex, 0, ...built.statements);
+          }
+        }
+
+        claimedSeatsInBatch.add(pending.batchSeatKey);
+        allStmts.push(...ticketStatements);
+        resultsByIndex[pending.resultIndex] = {
+          ticket_uuid: pending.ticketUuid,
+          status: 'SYNCED',
+          ticket: pending.out.ticket,
+        };
+      }
+
+      const results = resultsByIndex.filter(
+        (result): result is FleetOfflineBatchSyncResult => result !== null
+      );
 
       const nowIso = new Date().toISOString();
       const responseObj = {

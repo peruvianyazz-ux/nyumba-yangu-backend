@@ -495,7 +495,7 @@ async function loadOperationsPostingCoa(
   return coa;
 }
 
-type BusinessJournalBuildInput = {
+export type BusinessJournalBuildInput = {
   journalInput: PostingJournalInput;
   idempotencyKey: string;
 };
@@ -537,23 +537,53 @@ export async function buildJournalStatementsForBusiness(
  * accounting-period reads. Idempotency keys are still checked before any
  * journal statements are returned; all tenant-scoped reads remain business-bound.
  */
-export async function buildJournalStatementsForBusinessBatch(
+export type BusinessJournalBuildResult =
+  | { ok: true; journal_id: string; statements: D1Statement[] }
+  | { ok: false; error: unknown };
+
+/**
+ * Prefetch shared business posting context once, then validate each journal
+ * independently. This keeps per-item error isolation for batch workflows.
+ * Context-read failures still throw so callers can safely fall back to the
+ * original single-journal builder.
+ */
+export async function buildJournalStatementsForBusinessBatchSettled(
   db: Env['DB'],
   businessId: string,
   entries: BusinessJournalBuildInput[]
-): Promise<Array<{ journal_id: string; statements: D1Statement[] }>> {
+): Promise<BusinessJournalBuildResult[]> {
   if (entries.length === 0) return [];
+  if (entries.some(({ journalInput }) => journalInput.business_id !== businessId)) {
+    throw new Error('A business journal batch must not mix tenant IDs.');
+  }
   const { periodYmFromDate } = await import('../../../src/shared/erpAccounting.ts');
   const coa = await loadOperationsPostingCoa(db, businessId);
   const periodYms = [...new Set(entries.map(({ journalInput }) => periodYmFromDate(journalInput.entry_date)))];
-  const periodPairs = await Promise.all(periodYms.map(async (periodYm) => {
-    const row = await db.prepare(
-      `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
-       FROM accounting_periods WHERE business_id = ? AND period_ym = ? LIMIT 1`
-    ).bind(businessId, periodYm).first<AccountingPeriodRecord>().catch(() => null);
-    return [periodYm, row] as const;
-  }));
-  const periods = new Map(periodPairs);
+  const periods = new Map<string, AccountingPeriodRecord>();
+  for (let offset = 0; offset < periodYms.length; offset += 80) {
+    const chunk = periodYms.slice(offset, offset + 80);
+    const placeholders = chunk.map(() => '?').join(', ');
+    try {
+      const rows = await db.prepare(
+        `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+         FROM accounting_periods
+         WHERE business_id = ? AND period_ym IN (${placeholders})`
+      ).bind(businessId, ...chunk).all<AccountingPeriodRecord>();
+      for (const row of rows.results || []) periods.set(row.period_ym, row);
+    } catch {
+      // Retain the old per-period fail-open behavior only if the bulk read fails.
+      const fallbackPairs = await Promise.all(chunk.map(async (periodYm) => {
+        const row = await db.prepare(
+          `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+           FROM accounting_periods WHERE business_id = ? AND period_ym = ? LIMIT 1`
+        ).bind(businessId, periodYm).first<AccountingPeriodRecord>().catch(() => null);
+        return [periodYm, row] as const;
+      }));
+      for (const [periodYm, row] of fallbackPairs) {
+        if (row) periods.set(periodYm, row);
+      }
+    }
+  }
 
   const idempotencyKeys = [...new Set(entries.map(({ idempotencyKey }) => idempotencyKey))];
   const existingKeys = new Set<string>();
@@ -568,18 +598,37 @@ export async function buildJournalStatementsForBusinessBatch(
   }
 
   return entries.map(({ journalInput, idempotencyKey }) => {
-    const periodYm = periodYmFromDate(journalInput.entry_date);
-    const validated = prepareJournalPosting({
-      input: journalInput,
-      idempotencyKey,
-      coa,
-      period: periods.get(periodYm) || null,
-      duplicateKeyExists: existingKeys.has(idempotencyKey),
-    });
-    return {
-      journal_id: validated.entry.id,
-      statements: buildPostingD1Statements(db, validated, { recordSyncIdempotency: false }),
-    };
+    try {
+      const periodYm = periodYmFromDate(journalInput.entry_date);
+      const validated = prepareJournalPosting({
+        input: journalInput,
+        idempotencyKey,
+        coa,
+        period: periods.get(periodYm) || null,
+        duplicateKeyExists: existingKeys.has(idempotencyKey),
+      });
+      return {
+        ok: true,
+        journal_id: validated.entry.id,
+        statements: buildPostingD1Statements(db, validated, { recordSyncIdempotency: false }),
+      };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  });
+}
+
+export async function buildJournalStatementsForBusinessBatch(
+  db: Env['DB'],
+  businessId: string,
+  entries: BusinessJournalBuildInput[]
+): Promise<Array<{ journal_id: string; statements: D1Statement[] }>> {
+  const results = await buildJournalStatementsForBusinessBatchSettled(db, businessId, entries);
+  const firstFailure = results.find((result) => !result.ok);
+  if (firstFailure && !firstFailure.ok) throw firstFailure.error;
+  return results.map((result) => {
+    if (!result.ok) throw result.error;
+    return { journal_id: result.journal_id, statements: result.statements };
   });
 }
 
