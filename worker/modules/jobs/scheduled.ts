@@ -1,7 +1,7 @@
 import { DEFAULT_SCHEDULED_CLAIM_LIMIT } from '../../../src/shared/jobs/types.ts';
 import type { Env } from '../../index.ts';
 import { D1JobBus } from './d1JobBus.ts';
-import { createDefaultJobHandlers, executeJobIdempotently } from './handlers.ts';
+import { createDefaultJobHandlers, executeJobIdempotently, loadExistingJobExecutions } from './handlers.ts';
 import { escalateDueWorkflowsD1 } from '../workflows/service.ts';
 import { ensureV2Schema } from '../_shared/v2SchemaBootstrap.ts';
 import { enqueueMonthlyModelBacktestJobs } from '../modelGovernance/monthlyBacktestJob.ts';
@@ -407,6 +407,18 @@ export async function runScheduledJobsBatch(
     dead_lettered: 0,
   };
 
+  // The claim window is bounded to 10 jobs. Resolve their prior execution
+  // markers with one composite-key read instead of one SELECT per job.
+  let existingExecutions: Awaited<ReturnType<typeof loadExistingJobExecutions>> | undefined;
+  if (claimedJobs.length > 0) {
+    try {
+      existingExecutions = await loadExistingJobExecutions(env.DB, claimedJobs);
+    } catch (err) {
+      // Preserve the standalone per-job lookup as a safe fallback if prefetch fails.
+      console.warn('[jobs/scheduled] execution-marker prefetch failed; using per-job checks', err);
+    }
+  }
+
   for (const job of claimedJobs) {
     try {
       const execRes = await executeJobIdempotently({
@@ -414,6 +426,7 @@ export async function runScheduledJobsBatch(
         job,
         handlers,
         nowIso,
+        existingExecutions,
       });
       await bus.markCompleted({
         job,
