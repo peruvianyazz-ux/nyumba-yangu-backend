@@ -37,10 +37,10 @@ test('Mall feed uses a reusable composer and inserts paid rows at the responsive
 
 test('unpaid offers retain the Offer chip while paid placements use Promoted', () => {
   const feed = fs.readFileSync(new URL('../src/components/storefront/MallFeed.tsx', import.meta.url), 'utf8');
+  const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx', import.meta.url), 'utf8');
   const banner = fs.readFileSync(new URL('../src/components/SponsoredAdBanner.tsx', import.meta.url), 'utf8');
-  assert.ok(feed.includes("block.variant === 'offer'"));
-  assert.ok(feed.includes("block.item.is_sponsored"));
-  assert.ok(feed.includes("block.variant === 'offer'"));
+  assert.ok(feed.includes('renderProductCard(block.item)'));
+  assert.ok(mall.includes("item.is_sponsored ? 'Promoted' : item.promo_label?.trim() || (pr.hasDeal ? 'Offer' : undefined)"));
   assert.ok(banner.includes("variant?: 'default' | 'row_break' | 'compact_row' | 'feed_row' | 'feed_card'"));
   assert.ok(banner.includes('promotionLabel'));
   assert.ok(banner.includes('feedCardMarkup'));
