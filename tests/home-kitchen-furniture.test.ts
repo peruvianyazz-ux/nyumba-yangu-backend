@@ -376,19 +376,43 @@ test('E2E Home & Linen, Kitchen & Furniture flows: rolls/offcuts, kitchen sets/b
   const kset = ksetRes.data.kitchen_set as { id: string; total_component_cost_minor: number };
   assert.equal(kset.total_component_cost_minor, 730_000);
 
+  const assembleReadStart = db.getQueryLog().length;
   const asmRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/kitchen-sets/${kset.id}/assemble`, {
     action: 'ASSEMBLE',
     qty: 2,
   });
   assert.equal(asmRes.status, 200);
   assert.equal(asmRes.data.assembled_stock_qty, 2);
+  const assembleReadSql = db.getQueryLog().slice(assembleReadStart);
+  assert.equal(
+    assembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    1,
+    'assembly should prefetch component SKU metadata with one set-wise query'
+  );
+  assert.equal(
+    assembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    0,
+    'assembly must not read component SKU metadata once per component'
+  );
 
+  const disassembleReadStart = db.getQueryLog().length;
   const disRes = await apiCall(env, tokenA, 'POST', `/api/v2/home-kitchen-furniture/kitchen-sets/${kset.id}/assemble`, {
     action: 'DISASSEMBLE',
     qty: 1,
   });
   assert.equal(disRes.status, 200);
   assert.equal(disRes.data.assembled_stock_qty, 1);
+  const disassembleReadSql = db.getQueryLog().slice(disassembleReadStart);
+  assert.equal(
+    disassembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    1,
+    'disassembly should prefetch component SKU metadata with one set-wise query'
+  );
+  assert.equal(
+    disassembleReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    0,
+    'disassembly must not read component SKU metadata once per component'
+  );
 
   const brkRes = await apiCall(env, tokenA, 'POST', '/api/v2/home-kitchen-furniture/kitchen-breakage', {
     set_id: kset.id,
