@@ -61,7 +61,7 @@ export const PromotedListingRow: React.FC<PromotedListingRowProps> = ({
               <span className="min-w-0 truncate text-[9px] text-[var(--text-2)] line-through">
                 {formatKes(price.regular)}
               </span>
-              <span className="shrink-0 rounded-[4px] bg-[var(--surface-2)] px-1 py-0.5 text-[9px] font-bold text-[var(--red)]">
+              <span className="shrink-0 rounded-[4px] bg-[var(--red-surface)] px-1 py-0.5 text-[9px] font-bold text-[var(--red)]">
                 -{price.discountPct}%
               </span>
             </>
