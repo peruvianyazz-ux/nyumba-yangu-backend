@@ -926,3 +926,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - **PR #205 (merged):** School Bookshop course, order and fulfilment linked-resource checks are batched across stationery, ISBN and consignment IDs. Exact-head full CI passed.
 - **PR #208 (merged):** legacy session-schema compatibility guard passed exact-head CI.
 - **PR #209 (merged):** production deployment fallback requires migration reconciliation attestation; remote D1 application still requires explicit verification.
+
+
+## DBE-2026-12-19 — sequential journal and external-side-effect exceptions
+- Accounting schedule releases keep one bounded due-line read and one shared COA read, but post each journal sequentially with fresh per-journal idempotency and accounting-period checks. Preserve per-line retry/failure isolation; do not prefetch stale markers or parallelize.
+- CRM layaway completion applies up to 50 held deposits in order. It reuses one COA snapshot but retains separate sequential journals, idempotency keys, and deposit updates. Any future batching must prove identical partial-failure, retry, period-lock and account-balance semantics.
+- Partner image sync prefetches canonical media once; per-image external fetch/R2 writes and status updates remain sequential to isolate failures and maintain ownership/collision handling.
+- Reviewed these paths alongside analytics, business sync, fulfilment, School Bookshop, fleet, commerce, inventory, warehouse, payroll, procurement, tax, governance and events. No additional unguarded record-count-proportional read loop was confirmed in this targeted source pass.
