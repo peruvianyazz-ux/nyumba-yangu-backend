@@ -2808,8 +2808,8 @@ export const commerceModule: WorkerModule = {
           });
         }
 
-        for (let i = 0; i < rawExchangeLines.length; i += 1) {
-          const r = rawExchangeLines[i] as Record<string, unknown>;
+        const validatedExchangeLines = rawExchangeLines.map((raw, i) => {
+          const r = raw as Record<string, unknown>;
           const skuId = cleanText(r.sku_id, 64);
           const qty = cleanNum(r.qty, 0);
           if (!skuId || qty <= 0) {
@@ -2817,20 +2817,27 @@ export const commerceModule: WorkerModule = {
           }
           const sku = skuMap.get(skuId);
           if (!sku) throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${skuId}' not found.`);
+          return { raw: r, skuId, qty, sku, lineNo: i + 1 };
+        });
 
-          const issueRes = await issueSkuStockForOperation(env.DB, {
-            businessId,
-            branchId,
-            warehouseId,
-            skuId,
-            qty,
-            issueDate: returnDate,
-            issueId: `${returnId}_ex_${i + 1}`,
-            actorUid,
-            nowIso,
-          });
-          stmts.push(...issueRes.persist_statements);
+        const exchangeIssueBatch = await issueSkuStockForOperations(env.DB, {
+          businessId,
+          branchId,
+          warehouseId,
+          issueDate: returnDate,
+          actorUid,
+          nowIso,
+          operations: validatedExchangeLines.map((line) => ({
+            skuId: line.skuId,
+            qty: line.qty,
+            issueId: `${returnId}_ex_${line.lineNo}`,
+          })),
+        });
+        stmts.push(...exchangeIssueBatch.persist_statements);
 
+        for (let i = 0; i < validatedExchangeLines.length; i += 1) {
+          const { raw: r, skuId, qty, sku } = validatedExchangeLines[i];
+          const issueRes = exchangeIssueBatch.results[i];
           const unitPriceMinor =
             r.unit_price_minor !== undefined
               ? Math.max(0, cleanInt(r.unit_price_minor))
