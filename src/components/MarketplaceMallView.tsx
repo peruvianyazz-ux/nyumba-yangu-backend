@@ -354,13 +354,24 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   const [mallGridColumns, setMallGridColumns] = useState(2);
   useEffect(() => {
+    const container = document.getElementById('mall-catalog-grid');
     const updateColumns = () => {
-      const width = window.innerWidth;
-      setMallGridColumns(width >= 1800 ? 8 : width >= 1536 ? 7 : width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
+      const width = container?.clientWidth || window.innerWidth;
+      const columns = window.innerWidth <= 768
+        ? 2
+        : Math.max(3, Math.min(6, Math.floor((width + 14) / 222)));
+      setMallGridColumns(columns);
     };
     updateColumns();
+    const observer = container && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(updateColumns)
+      : null;
+    if (container) observer?.observe(container);
     window.addEventListener('resize', updateColumns, { passive: true });
-    return () => window.removeEventListener('resize', updateColumns);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateColumns);
+    };
   }, []);
 
   // Storefront data
