@@ -280,3 +280,10 @@ The next review should focus on any remaining true multi-record journal-build lo
 - A subsequent concurrency review identified that journal-existence markers must be fresh immediately before each asset's journal write: a stale prefetch could miss a concurrent journal while journal insertion and account-balance updates are separate operations, risking a duplicate balance increment.
 - The correction retains the request-scoped accounting-period guard but restores a fresh findExistingJournalId check for each sequential asset post. Per-asset fixed-asset updates and posting order are unchanged.
 - **PR #198** carries this correction on current main. It is awaiting exact-head full CI; do not treat the earlier PR #189 journal-prefetch behaviour as the final safe design until #198 passes and merges.
+
+### 4.14 Session-scope migration deployment gate — 2026-12-19
+
+- **PR #156** merged migration 0094, adding `sessions.scope` with a default of `full` and the allowed values `full` and `signin`. Main validation completed successfully.
+- The main deployment workflow selected the Cloudflare Dashboard Git Integration handoff. The `Apply target D1 migrations (fail-closed before Worker deploy)` step was skipped, along with the Wrangler Worker deploy step.
+- Therefore the repository proves that migration 0094 is present and passes local migration validation, but it does **not** prove that production D1 has applied it. Production schema state remains unverified until the remote D1 migration ledger and the `sessions` table column are checked through Cloudflare.
+- Do not treat sign-in-only session functionality as production-ready, and do not infer migration application from the successful GitHub deployment workflow status.
