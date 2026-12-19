@@ -857,18 +857,53 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
   assert.equal(vSell.status, 201);
   assertJournalBalanced(sqlite, 'biz_com_a', vSell.data.sale.journal_id);
 
+  const oilBeforeVanReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
+    ).get() as { qty: number }).qty
+  );
+  const riceBeforeVanReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_rice'`
+    ).get() as { qty: number }).qty
+  );
+  const vanReturnReadStart = db.getQueryLog().length;
   const vReturn = await apiJson(env, 'tok_com_a', `/api/v2/commerce/van-loads/${loadId}/return`, {
     method: 'POST',
     idempotencyKey: 'vret_1',
     body: {
       lines: [
-        { sku_id: 'sku_oil', returned_qty: 3, damaged_qty: 1 },
+        { sku_id: 'sku_oil', returned_qty: 1, damaged_qty: 0 },
+        { sku_id: 'sku_oil', returned_qty: 2, damaged_qty: 1 },
         { sku_id: 'sku_rice', returned_qty: 3, damaged_qty: 0 },
       ],
     },
   });
   assert.equal(vReturn.status, 200);
   assert.equal(vReturn.data.status, 'RETURNED');
+  const vanReturnReadSql = db.getQueryLog().slice(vanReturnReadStart);
+  assert.equal(
+    vanReturnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    1,
+    'van return should prefetch all distinct returned SKUs with one set-wise valuation read'
+  );
+  assert.equal(
+    vanReturnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    0,
+    'van return must not read SKU valuation metadata once per return line'
+  );
+  const oilAfterVanReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
+    ).get() as { qty: number }).qty
+  );
+  const riceAfterVanReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_rice'`
+    ).get() as { qty: number }).qty
+  );
+  assert.equal(oilAfterVanReturn, oilBeforeVanReturn + 3, 'both same-SKU good return lines must be received');
+  assert.equal(riceAfterVanReturn, riceBeforeVanReturn + 3);
 
   // Cash short by 1000 minor (KES 10) -> posts balanced variance journal
   const expectedCash = vSell.data.sale.cash_received_minor;
