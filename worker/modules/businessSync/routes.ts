@@ -1073,6 +1073,23 @@ async function postFinancialJournalsForPush(opts: {
   }
 
   const openPeriods = new Set<string>(opts.checkedOpenPeriods || []);
+  const periodGuard = await createAccountingPeriodGuard(
+    opts.db,
+    opts.businessId,
+    candidateEntries
+      .filter((entry) => {
+        const sourceKey = entry.source_id
+          ? `${entry.source_type}:${entry.source_id}`
+          : null;
+        return !(
+          existingIds.has(entry.id) ||
+          existingIdemKeys.has(entry.id) ||
+          (sourceKey && existingSources.has(sourceKey))
+        );
+      })
+      .map((entry) => entry.period_ym || periodYmFromDate(entry.entry_date))
+      .filter((periodYm) => !openPeriods.has(periodYm))
+  );
   const stmts: D1Statement[] = [];
   const postedIds: string[] = [];
 
@@ -1090,7 +1107,7 @@ async function postFinancialJournalsForPush(opts: {
 
     const periodYm = entry.period_ym || periodYmFromDate(entry.entry_date);
     if (!openPeriods.has(periodYm)) {
-      await assertAccountingPeriodOpen(opts.db, entry.business_id, periodYm);
+      await periodGuard.assertOpen(periodYm);
       openPeriods.add(periodYm);
     }
 
