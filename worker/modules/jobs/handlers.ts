@@ -614,23 +614,79 @@ export function createDefaultJobHandlers(): Map<JobType, JobHandler> {
   ]);
 }
 
+export interface ExistingJobExecution {
+  output_json: string | null;
+}
+
+export function jobExecutionLookupKey(
+  job: Pick<JobRecord, 'business_id' | 'type' | 'idempotency_key'>
+): string {
+  return JSON.stringify([job.business_id, job.type, job.idempotency_key]);
+}
+
+/**
+ * Prefetch completed execution markers for a bounded claimed-job window.
+ * Each tuple is tenant/type/idempotency scoped; no job execution is skipped
+ * unless its exact composite key is present in the result.
+ */
+export async function loadExistingJobExecutions(
+  db: Env['DB'],
+  jobs: readonly JobRecord[]
+): Promise<ReadonlyMap<string, ExistingJobExecution | null>> {
+  const uniqueJobs = [...new Map(jobs.map((job) => [jobExecutionLookupKey(job), job])).values()];
+  const existing = new Map<string, ExistingJobExecution | null>();
+  for (const job of uniqueJobs) existing.set(jobExecutionLookupKey(job), null);
+
+  for (let offset = 0; offset < uniqueJobs.length; offset += 25) {
+    const chunk = uniqueJobs.slice(offset, offset + 25);
+    const valuesSql = chunk.map(() => '(?, ?, ?)').join(', ');
+    const bindings = chunk.flatMap((job) => [job.business_id, job.type, job.idempotency_key]);
+    const rows = await db.prepare(
+      `WITH requested(business_id, job_type, idempotency_key) AS (VALUES ${valuesSql})
+       SELECT e.business_id, e.job_type, e.idempotency_key, e.output_json
+       FROM job_executions e
+       INNER JOIN requested r
+         ON r.business_id = e.business_id
+        AND r.job_type = e.job_type
+        AND r.idempotency_key = e.idempotency_key`
+    ).bind(...bindings).all<{
+      business_id: string;
+      job_type: string;
+      idempotency_key: string;
+      output_json: string | null;
+    }>();
+    for (const row of rows.results || []) {
+      existing.set(
+        JSON.stringify([row.business_id, row.job_type, row.idempotency_key]),
+        { output_json: row.output_json }
+      );
+    }
+  }
+  return existing;
+}
+
 export async function executeJobIdempotently(opts: {
   env: Env;
   job: JobRecord;
   handlers: ReadonlyMap<JobType, JobHandler>;
   nowIso?: string;
+  existingExecutions?: ReadonlyMap<string, ExistingJobExecution | null>;
 }): Promise<JobExecutionResult> {
   const { env, job, handlers } = opts;
   const nowIso = opts.nowIso || new Date().toISOString();
 
-  // Check prior completion in job_executions so all handlers are strictly idempotent.
-  const existing = await env.DB.prepare(
-    `SELECT output_json FROM job_executions
-     WHERE business_id = ? AND job_type = ? AND idempotency_key = ?
-     LIMIT 1`
-  )
-    .bind(job.business_id, job.type, job.idempotency_key)
-    .first<{ output_json: string | null }>();
+  // A scheduler batch may provide an exact-key prefetch; standalone calls retain
+  // the original indexed single-row lookup.
+  const lookupKey = jobExecutionLookupKey(job);
+  const existing = opts.existingExecutions?.has(lookupKey)
+    ? opts.existingExecutions.get(lookupKey) || null
+    : await env.DB.prepare(
+        `SELECT output_json FROM job_executions
+         WHERE business_id = ? AND job_type = ? AND idempotency_key = ?
+         LIMIT 1`
+      )
+        .bind(job.business_id, job.type, job.idempotency_key)
+        .first<{ output_json: string | null }>();
 
   if (existing) {
     let parsedOutput: Record<string, unknown> = { deduplicated: true };
