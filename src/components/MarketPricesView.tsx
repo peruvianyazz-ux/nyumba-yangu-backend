@@ -2378,30 +2378,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'market' as const, label: 'Market Estimates' },
-                    { id: 'share' as const, label: 'User Published' },
-                  ] as const
-                ).map((btn) => {
-                  const active = subTab === btn.id;
-                  return (
-                    <button
-                      key={btn.id}
-                      type="button"
-                      onClick={() => setSubTab(btn.id)}
-                      className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${
-                        active
-                          ? btn.id === 'promotions'
-                            ? 'bg-[var(--maze-accent)] border-[#A3A3A3] text-white'
-                            : 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white'
-                          : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'
-                      }`}
-                    >
-                      {btn.label}
-                    </button>
-                  );
-                })}
+                <button type="button" onClick={() => { setCrowdOnly(false); setSubTab('market'); }} aria-pressed={subTab === 'market' && !crowdOnly} className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${subTab === 'market' && !crowdOnly ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white' : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Market Estimates</button>
+                <button type="button" onClick={() => { setCrowdOnly(true); setSubTab('market'); }} aria-pressed={subTab === 'market' && crowdOnly} className={`px-3 py-1.5 rounded-[6px] border text-xs font-semibold min-h-[34px] whitespace-nowrap shrink-0 transition-colors ${subTab === 'market' && crowdOnly ? 'bg-[var(--maze-accent)] border-[var(--maze-accent)] text-white' : 'bg-[var(--maze-surface)] border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>User Published</button>
+                <button type="button" onClick={() => setSubTab('share')} className="px-3 py-1.5 rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] text-xs font-semibold text-[var(--maze-text)] min-h-[34px] whitespace-nowrap shrink-0 hover:bg-[var(--maze-surface-muted)]">Share a price</button>
 
                 {isAdmin && (
                   <button
