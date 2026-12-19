@@ -895,3 +895,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added GPS to Mall Browse Area while retaining manual County and Town selection; existing Market Prices location and basket optimisation controls are retained.
 - Reused existing local banner images; no generated or external imagery added.
 - Validation: NOT RUN. Lint, full tests, build, viewport checks, packageManager count, and branch-diff checks require a terminal/browser environment. No deployment performed.
+
+- Added `--maze-price` and promoted-banner semantic tokens; contrast calculation: light price red on white 5.03:1, dark price red on black 7.60:1, promoted dark text on yellow 14.79:1.
+- Added the documented `.maze-specular` masked 1px edge utility, applied to active Mall filter states and the active bottom-navigation state; reduced-motion and forced-colors use a plain border.
+- Rebased the integration by creating a fresh branch from current `main` and carrying forward MALL-7 changes, avoiding the older branch's five-commit divergence. The original `ui/mall7-orange-specular` branch remains untouched.
