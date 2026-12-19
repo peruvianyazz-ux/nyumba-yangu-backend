@@ -1559,6 +1559,7 @@ export async function reversePartnerConversionRecord(opts: {
   conversionId?: string;
   externalOrderId?: string;
   partner?: RawPartnerDbRow;
+  includeAlreadyReversed?: boolean;
   reverseCommissionMinor?: number | null;
   reverseTaxMinor?: number | null;
   reason: string;
@@ -1586,7 +1587,11 @@ export async function reversePartnerConversionRecord(opts: {
     throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
   }
   if (existing.status === 'REVERSED') {
-    return { conversion: existing, reversal_journal_id: existing.reversal_journal_id, alreadyReversed: true };
+    return {
+      conversion: existing,
+      reversal_journal_id: existing.reversal_journal_id,
+      ...(opts.includeAlreadyReversed ? { alreadyReversed: true } : {}),
+    };
   }
 
   const partner = opts.partner || await getPartnerByIdScoped(env.DB, businessId, existing.partner_id);
@@ -1714,6 +1719,7 @@ export async function importPartnerReportRows(opts: {
           legalEntityId: opts.legalEntityId,
           partner: opts.partner,
           externalOrderId: row.external_order_id,
+          includeAlreadyReversed: true,
           reason: row.notes || `Partner report status ${row.status}`,
           actorUid: opts.actorUid,
           idempotencyKey: `${opts.idempotencyKey}_rev_${i}`,
