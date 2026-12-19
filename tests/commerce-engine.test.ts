@@ -14,6 +14,7 @@ function boundOrEmpty(vals: unknown[]): unknown[] {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -21,6 +22,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return wrapStmt(sql, values);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
       if (!row) return null;
@@ -28,6 +30,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return { ...row } as T;
     },
     async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
       return { results: rows.map((r) => ({ ...r }) as T) };
@@ -45,6 +48,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      for (const statement of statements) queryLog.push(statement.sql);
       sqlite.exec('BEGIN');
       try {
         for (const st of statements) {
@@ -64,6 +68,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
         sqlite.exec('ROLLBACK');
         throw err;
       }
+    },
+    getQueryLog() {
+      return [...queryLog];
     },
   };
 }
@@ -291,7 +298,7 @@ function assertJournalBalanced(sqlite: DatabaseSync, businessId: string, journal
 }
 
 test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/Layaway/Credit, Returns, Reps, Van Routes, Publish Switch & Reports', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   seedVendorTenant(sqlite, { uid: 'biz_com_a', username: 'alpha_dist', token: 'tok_com_a' });
   seedVendorTenant(sqlite, { uid: 'biz_com_b', username: 'beta_mart', token: 'tok_com_b' });
 
@@ -754,6 +761,58 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
   assert.ok(exchRes.data.return_record.shrinkage_cost_minor > 0);
   assertJournalBalanced(sqlite, 'biz_com_a', exchRes.data.return_record.journal_id);
 
+  const goodReason = await apiJson(env, 'tok_com_a', '/api/v2/commerce/return-reasons', {
+    method: 'POST',
+    idempotencyKey: 'rr_good_stock',
+    body: {
+      reason_code: 'GOOD_STOCK',
+      label: 'Good stock returned',
+      restock_allowed: true,
+      shrinkage_account_code: '5105',
+      kra_rfd_rsn_cd: '05',
+    },
+  });
+  assert.equal(goodReason.status, 201);
+  const oilStockBeforeReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
+    ).get() as { qty: number }).qty
+  );
+  const restockReadStart = db.getQueryLog().length;
+  const restockRes = await apiJson(env, 'tok_com_a', '/api/v2/commerce/returns', {
+    method: 'POST',
+    idempotencyKey: 'ret_restock_batch',
+    body: {
+      return_kind: 'RETURN',
+      original_order_id: order.id,
+      customer_id: custId,
+      reason_code: 'GOOD_STOCK',
+      refund_method: 'cash',
+      return_lines: [
+        { sku_id: 'sku_oil', qty: 1, unit_price_minor: 30000 },
+        { sku_id: 'sku_oil', qty: 2, unit_price_minor: 30000 },
+      ],
+    },
+  });
+  assert.equal(restockRes.status, 201, JSON.stringify(restockRes.data));
+  const restockReadSql = db.getQueryLog().slice(restockReadStart);
+  assert.equal(
+    restockReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
+    1,
+    'multi-line sales return should prefetch distinct SKU valuation metadata once'
+  );
+  assert.equal(
+    restockReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
+    0,
+    'sales return must not read SKU valuation metadata once per returned line'
+  );
+  const oilStockAfterReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
+    ).get() as { qty: number }).qty
+  );
+  assert.equal(oilStockAfterReturn, oilStockBeforeReturn + 3, 'both same-SKU return lines must be restocked');
+
   // 7. Van Sales & Route Accounting Cycle: Route -> Load -> Sell -> Return -> Reconcile
   const vRoute = await apiJson(env, 'tok_com_a', '/api/v2/commerce/van-routes', {
     method: 'POST',
@@ -798,18 +857,53 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
   assert.equal(vSell.status, 201);
   assertJournalBalanced(sqlite, 'biz_com_a', vSell.data.sale.journal_id);
 
+  const oilBeforeVanReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
+    ).get() as { qty: number }).qty
+  );
+  const riceBeforeVanReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_rice'`
+    ).get() as { qty: number }).qty
+  );
+  const vanReturnReadStart = db.getQueryLog().length;
   const vReturn = await apiJson(env, 'tok_com_a', `/api/v2/commerce/van-loads/${loadId}/return`, {
     method: 'POST',
     idempotencyKey: 'vret_1',
     body: {
       lines: [
-        { sku_id: 'sku_oil', returned_qty: 3, damaged_qty: 1 },
+        { sku_id: 'sku_oil', returned_qty: 1, damaged_qty: 0 },
+        { sku_id: 'sku_oil', returned_qty: 2, damaged_qty: 1 },
         { sku_id: 'sku_rice', returned_qty: 3, damaged_qty: 0 },
       ],
     },
   });
   assert.equal(vReturn.status, 200);
   assert.equal(vReturn.data.status, 'RETURNED');
+  const vanReturnReadSql = db.getQueryLog().slice(vanReturnReadStart);
+  assert.equal(
+    vanReturnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
+    1,
+    'van return should prefetch all distinct returned SKUs with one set-wise valuation read'
+  );
+  assert.equal(
+    vanReturnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
+    0,
+    'van return must not read SKU valuation metadata once per return line'
+  );
+  const oilAfterVanReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
+    ).get() as { qty: number }).qty
+  );
+  const riceAfterVanReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_rice'`
+    ).get() as { qty: number }).qty
+  );
+  assert.equal(oilAfterVanReturn, oilBeforeVanReturn + 3, 'both same-SKU good return lines must be received');
+  assert.equal(riceAfterVanReturn, riceBeforeVanReturn + 3);
 
   // Cash short by 1000 minor (KES 10) -> posts balanced variance journal
   const expectedCash = vSell.data.sale.cash_received_minor;
