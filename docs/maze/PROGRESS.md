@@ -874,3 +874,13 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Replaced repeated neutral storefront, Market Prices, messaging and ERP palette literals with the existing semantic surface, text and border tokens in the affected views. Brand/status accent colours and business-specific green actions remain unchanged.
 - Files: `src/styles/tokens.css`, `tests/dark-contrast.test.ts`, `src/components/MarketplaceMallView.tsx`, `src/components/MarketPricesView.tsx`, `src/components/SupportChatModal.tsx`, `src/components/BusinessErpPanel.tsx`, `docs/maze/PROGRESS.md`.
 - Validation: source-level contrast matrix independently calculated; GitHub Actions / lint / full test suite / build not yet verified in this session.
+
+
+
+
+## MALL-7 mobile discovery layout (in progress)
+- Updated the Mall promotional tile to one full-width photographic Explore deals action with a right arrow and a flat contrast overlay.
+- Simplified the mobile discovery controls to All and Filter; category selection remains available through the business-type picker. Verified Stores remains available on wider screens.
+- Collapsed the Maze Mall logo/name/motto lockup when the header collapses and changed the mobile location control to icon-only to prevent narrow text wrapping.
+- Repositioned the single Explore deals banner into the discovery sequence and moved the Discover Products heading/sort row below the filter controls.
+- Validation: NOT RUN in this GitHub-only environment. Lint, full tests, build, viewport checks, packageManager count, and branch diff checks remain NOT RUN. No merge, deployment, or infrastructure changes.
