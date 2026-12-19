@@ -27,7 +27,7 @@ import {
   cleanText,
   effectiveActorUid,
   getEffectiveRule,
-  issueSkuStockForOperation,
+  issueSkuStockForOperations,
   loadOperationsRules,
   nextId,
   readJsonBody,
@@ -737,30 +737,44 @@ export const manufacturingModule: WorkerModule = {
       let batchMaterialCostMinor = 0;
       const issuedLines: Array<{ material_sku_id: string; qty_issued: number; cost_minor: number }> = [];
 
+      const issuePlans = mats.flatMap((material) => {
+        const override = overrides.get(material.material_sku_id);
+        const remainingRequired = Math.max(0, Number(material.required_qty) - Number(material.issued_qty));
+        const qtyToIssue = override ? override.qty : remainingRequired;
+        return qtyToIssue > 0
+          ? [{ material, qtyToIssue, lotOrSerial: override?.lot_or_serial ?? material.lot_or_serial }]
+          : [];
+      });
+
       try {
-        for (const m of mats) {
-          const ov = overrides.get(m.material_sku_id);
-          const remainingReq = Math.max(0, Number(m.required_qty) - Number(m.issued_qty));
-          const qtyToIssue = ov ? ov.qty : remainingReq;
-          if (qtyToIssue <= 0) continue;
-
-          const issued = await issueSkuStockForOperation(env.DB, {
-            businessId,
-            branchId: order.branch_id,
-            warehouseId: order.warehouse_id,
-            skuId: m.material_sku_id,
-            qty: qtyToIssue,
-            issueDate,
+        const issueBatch = await issueSkuStockForOperations(env.DB, {
+          businessId,
+          branchId: order.branch_id,
+          warehouseId: order.warehouse_id,
+          issueDate,
+          actorUid: actor,
+          nowIso,
+          operations: issuePlans.map((plan) => ({
+            skuId: plan.material.material_sku_id,
+            qty: plan.qtyToIssue,
             issueId: order.id,
-            lotOrSerial: ov?.lot_or_serial ?? m.lot_or_serial,
-            actorUid: actor,
-            nowIso,
-          });
-          batchMaterialCostMinor += issued.total_cost_minor;
-          stmts.push(...issued.persist_statements);
+            lotOrSerial: plan.lotOrSerial,
+          })),
+        });
+        stmts.push(...issueBatch.persist_statements);
 
-          const nextIssuedQty = Number(m.issued_qty) + qtyToIssue;
-          const nextActualTotal = Math.trunc(Number(m.actual_total_minor || 0)) + issued.total_cost_minor;
+        for (let index = 0; index < issuePlans.length; index += 1) {
+          const plan = issuePlans[index];
+          const issued = issueBatch.results[index];
+          if (!issued) {
+            throw new Error(`Missing valuation result for material SKU ${plan.material.material_sku_id}.`);
+          }
+          const material = plan.material;
+          const qtyToIssue = plan.qtyToIssue;
+          batchMaterialCostMinor += issued.total_cost_minor;
+
+          const nextIssuedQty = Number(material.issued_qty) + qtyToIssue;
+          const nextActualTotal = Math.trunc(Number(material.actual_total_minor || 0)) + issued.total_cost_minor;
           const nextActualUnit = nextIssuedQty > 0 ? Math.round(nextActualTotal / nextIssuedQty) : 0;
 
           stmts.push(
@@ -775,15 +789,15 @@ export const manufacturingModule: WorkerModule = {
                 nextIssuedQty,
                 nextActualUnit,
                 nextActualTotal,
-                ov?.lot_or_serial ?? null,
+                overrides.get(material.material_sku_id)?.lot_or_serial ?? null,
                 nowIso,
                 businessId,
-                m.id,
+                material.id,
                 branchId
               )
           );
           issuedLines.push({
-            material_sku_id: m.material_sku_id,
+            material_sku_id: material.material_sku_id,
             qty_issued: qtyToIssue,
             cost_minor: issued.total_cost_minor,
           });
