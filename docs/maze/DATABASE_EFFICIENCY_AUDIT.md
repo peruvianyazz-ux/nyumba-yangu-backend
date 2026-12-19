@@ -279,7 +279,7 @@ The next review should focus on any remaining true multi-record journal-build lo
 - **PR #189** initially shared the accounting-period read and prefetched journal-existence markers for a bounded fixed-asset depreciation batch.
 - A subsequent concurrency review identified that journal-existence markers must be fresh immediately before each asset's journal write: a stale prefetch could miss a concurrent journal while journal insertion and account-balance updates are separate operations, risking a duplicate balance increment.
 - The correction retains the request-scoped accounting-period guard but restores a fresh findExistingJournalId check for each sequential asset post. Per-asset fixed-asset updates and posting order are unchanged.
-- **PR #206** carries this correction on current main. It is awaiting exact-head full CI; do not treat the earlier PR #189 journal-prefetch behaviour as the final safe design until #198 passes and merges.
+- **PR #206 (merged):** carries this correction on current main after exact-head full CI passed. The earlier PR #189 journal-prefetch behaviour is not the final design for fixed-asset depreciation.
 
 ### 4.14 Session-scope migration deployment gate — 2026-12-19
 
@@ -294,6 +294,6 @@ The next review should focus on any remaining true multi-record journal-build lo
 
 ### 4.16 Current validation queue — 2026-12-19
 
-- **PR #205:** School Bookshop course catalogue, school-order creation and fulfilment now share bounded, deduplicated lookups for stationery, ISBN and consignment references. The exact-head run initially exposed only a test expectation mismatch (fulfilment returns 201, not 200); the assertion was corrected and the corrected run is pending.
+- **PR #205:** School Bookshop course catalogue, school-order creation and fulfilment now share bounded, deduplicated lookups for stationery, ISBN and consignment references. Earlier CI runs exposed test-only fixture assumptions (fulfilment returns 201, and the new fixture must not disturb existing stock/order assertions or escape the test scope); these have been corrected and the latest exact-head run is pending.
 - **PR #208 (merged):** legacy-session compatibility preserves full login if `sessions.scope` is absent and fails closed for sign-in-only login. This is a compatibility safeguard, not a replacement for migration 0094. Exact-head CI passed after covering both SQLite missing-column error forms.
 - **PR #209 (merged after exact-head CI):** production Dashboard Git Integration fallback now requires explicit `PROD_MIGRATIONS_RECONCILED=true` attestation. The attestation must be set only after remote D1 migrations have actually been applied and verified; it does not itself apply or inspect remote migrations.
