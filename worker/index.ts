@@ -1432,22 +1432,37 @@ async function createSession(
       .bind(nowSec)
       .run();
   }
-  await db
-    .prepare(
-      'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    )
-    .bind(
-      digest,
-      digest.slice(0, 12),
-      uid,
-      // A sign-in-only session is short lived: it only has to survive until a role signs in.
-      nowSec + (scope === 'signin' ? 12 * 3600 : TOKEN_DAYS * 86_400),
-      deviceLabelFromReq(req),
-      stamp,
-      stamp,
-      scope
-    )
-    .run();
+  const expires = nowSec + (scope === 'signin' ? 12 * 3600 : TOKEN_DAYS * 86_400);
+  try {
+    await db
+      .prepare(
+        'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(digest, digest.slice(0, 12), uid, expires, deviceLabelFromReq(req), stamp, stamp, scope)
+      .run();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err || '');
+    if (!/(?:no such column|no column named)/i.test(message) || !/scope/i.test(message)) throw err;
+
+    // Legacy production D1 may not yet have migration 0094. Full sessions remain
+    // compatible with the old schema; sign-in-only sessions fail closed rather
+    // than silently becoming full-access sessions.
+    if (scope === 'signin') {
+      throw new EdgeApiError(
+        503,
+        'Sign-in session security is waiting for a database migration. Please retry later.',
+        'SESSION_SCOPE_MIGRATION_REQUIRED'
+      );
+    }
+
+    console.warn('[auth/session_scope] sessions.scope is not migrated; creating a legacy full session');
+    await db
+      .prepare(
+        'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(digest, digest.slice(0, 12), uid, expires, deviceLabelFromReq(req), stamp, stamp)
+      .run();
+  }
   return token;
 }
 
