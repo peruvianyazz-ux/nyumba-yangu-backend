@@ -292,8 +292,8 @@ The next review should focus on any remaining true multi-record journal-build lo
 
 - **PR #204 (merged):** `prepareValidatedJournalStatementsBatch` now loads distinct accounting periods in bounded tenant-scoped IN chunks of 80 rather than one SELECT per distinct period. The per-period lookup remains only as a failure-only fallback; journal preparation order and per-journal posting validation remain unchanged. A regression test covers three distinct periods with one normal-path read.
 
-### 4.16 Current validation queue — 2026-12-19
+### 4.16 Latest validated merges and remaining release gate — 2026-12-19
 
-- **PR #205:** School Bookshop course catalogue, school-order creation and fulfilment now share bounded, deduplicated lookups for stationery, ISBN and consignment references. Earlier CI runs exposed test-only fixture assumptions (fulfilment returns 201, and the new fixture must not disturb existing stock/order assertions or escape the test scope); these have been corrected and the latest exact-head run is pending.
+- **PR #205 (merged):** School Bookshop course catalogue, school-order creation and fulfilment now share bounded, deduplicated lookups for stationery, ISBN and consignment references. Exact-head full CI passed after test-only fixture corrections; query-count assertions cover all three workflows.
 - **PR #208 (merged):** legacy-session compatibility preserves full login if `sessions.scope` is absent and fails closed for sign-in-only login. This is a compatibility safeguard, not a replacement for migration 0094. Exact-head CI passed after covering both SQLite missing-column error forms.
 - **PR #209 (merged after exact-head CI):** production Dashboard Git Integration fallback now requires explicit `PROD_MIGRATIONS_RECONCILED=true` attestation. The attestation must be set only after remote D1 migrations have actually been applied and verified; it does not itself apply or inspect remote migrations.
