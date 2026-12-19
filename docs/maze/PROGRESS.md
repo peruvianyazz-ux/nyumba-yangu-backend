@@ -771,3 +771,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Validation: pending MALL-3 pull-request GitHub Actions. Browser widths 320/375/768/1280: NOT RUN.
 
 - Validation update: GitHub Actions run #1501 on `a4bcd931825f7e117fe464f7fc7db446007b94cf` completed successfully. `npm run lint` PASS (`tsc --noEmit`); `npm test` PASS (869 tests, 869 passed, 0 failed); `npm run build` PASS (Vite 8.4.4, built in 1.42s); Python analytics tests PASS; Cloudflare Worker dry run PASS (no deployment). The exact branch `package.json` content was checked with `grep -c '"packageManager"'`: output `1`. Browser widths 320/375/768/1280 remain NOT RUN.
+
+## DBE-2026-12-19 — POS vendor-state CAS snapshot reuse (PR #137)
+- Reused the request's existing versioned `vendor_states` snapshot for the first POS sale CAS attempt, removing the duplicate full-row read/decompression on the normal success path.
+- Preserved the existing updated-stamp CAS. If the snapshot is stale, the mutation retries from a fresh row; if validation throws against the snapshot, the code checks the current version and retries only when it changed.
+- Added a regression assertion that a normal POS sale performs one vendor-state payload read before commit.
+- Files: `worker/index.ts`, `tests/pos-sale-completion.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; local `npm run lint`, `npm test`, and `npm run build` NOT RUN in this session.
+- Open: complete exact-head CI, merge only after success, and keep the previously reported POS sale-completion error separate until reproduced with Worker logs. No production deployment is claimed.

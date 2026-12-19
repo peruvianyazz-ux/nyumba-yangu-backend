@@ -1879,17 +1879,49 @@ async function touchVendorStateVersionEdge(db: D1Database, uid: string): Promise
 async function mutateVendorStateEdge<T>(
   db: D1Database,
   uid: string,
-  fn: (state: VendorStateDoc) => { changed: boolean; result: T }
+  fn: (state: VendorStateDoc) => { changed: boolean; result: T },
+  initialSnapshot?: { state: VendorStateDoc; version: string | null }
 ): Promise<{ state: VendorStateDoc; result: T; version: string | null }> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const row = await db
-      .prepare('SELECT payload, updated FROM vendor_states WHERE uid = ?')
-      .bind(uid)
-      .first<{ payload: string; updated: string }>();
-    const prevUpdated = row?.updated ?? null;
-    const state = parseVendorStateDoc(row?.payload);
-    const { changed, result } = fn(state);
+    // A caller may hand off a previously loaded snapshot to avoid a duplicate read.
+    // The existing updated-stamp CAS still protects correctness; on conflict, retries
+    // reload the latest row and re-run the pure state mutation against fresh data.
+    const useInitialSnapshot = attempt === 0 && initialSnapshot !== undefined;
+    const row = useInitialSnapshot
+      ? null
+      : await db
+          .prepare('SELECT payload, updated FROM vendor_states WHERE uid = ?')
+          .bind(uid)
+          .first<{ payload: string; updated: string }>();
+    const prevUpdated = useInitialSnapshot ? initialSnapshot.version : row?.updated ?? null;
+    const state = useInitialSnapshot ? initialSnapshot.state : parseVendorStateDoc(row?.payload);
+    let mutation: { changed: boolean; result: T };
+    try {
+      mutation = fn(state);
+    } catch (err) {
+      if (!useInitialSnapshot) throw err;
+      let currentVersion: string | null;
+      try {
+        const current = await db
+          .prepare('SELECT updated FROM vendor_states WHERE uid = ?')
+          .bind(uid)
+          .first<{ updated: string }>();
+        currentVersion = current?.updated ?? null;
+      } catch {
+        throw err;
+      }
+      if (currentVersion === prevUpdated) throw err;
+      continue;
+    }
+    const { changed, result } = mutation;
     if (!changed) {
+      if (useInitialSnapshot) {
+        const current = await db
+          .prepare('SELECT updated FROM vendor_states WHERE uid = ?')
+          .bind(uid)
+          .first<{ updated: string }>();
+        if ((current?.updated ?? null) !== prevUpdated) continue;
+      }
       return { state, result, version: prevUpdated };
     }
     const trimmed = trimVendorStateDoc(state);
@@ -8183,7 +8215,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
         }
         // Pre-reserve KRA invoice number outside CAS retry loop only if shop has eTIMS auto-fiscalize enabled
-        const preState = await loadVendorState(env.DB, user.uid);
+        const preSnapshot = await loadVendorStateWithVersion(env.DB, user.uid);
+        const preState = preSnapshot.state;
         const preCfg = sanitizePublicEtimsConfig(
           preState.etims_config,
           Boolean(preState.etims_cmc_enc),
@@ -8807,7 +8840,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 incomingAudit,
               },
             };
-          }
+          },
+          preSnapshot
         );
 
         let finalState = committedState;

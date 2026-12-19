@@ -87,6 +87,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -94,6 +95,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return wrapStmt(sql, values);
     },
     async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const row = stmt.get(...(bound as never[])) as Record<string, unknown> | undefined;
       if (!row) return null;
@@ -101,11 +103,13 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
       return { ...row } as T;
     },
     async all<T = Record<string, unknown>>(): Promise<{ results: T[] }> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const rows = stmt.all(...(bound as never[])) as Array<Record<string, unknown>>;
       return { results: rows.map((r) => ({ ...r }) as T) };
     },
     async run(): Promise<{ success: boolean; meta?: { changes?: number } }> {
+      queryLog.push(sql);
       const stmt = sqlite.prepare(sql);
       const info = stmt.run(...(bound as never[])) as { changes?: number };
       return { success: true, meta: { changes: Number(info?.changes ?? 0) } };
@@ -118,6 +122,7 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
+      for (const statement of statements) queryLog.push(statement.sql);
       sqlite.exec('BEGIN');
       try {
         for (const st of statements) {
@@ -137,6 +142,9 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
         sqlite.exec('ROLLBACK');
         throw err;
       }
+    },
+    getQueryLog() {
+      return [...queryLog];
     },
   };
 }
@@ -436,7 +444,7 @@ test('HouseholdStore.recordVendorSales succeeds for split overpay and tax-exclus
 });
 
 test('Worker POST /api/business/sales handles split overpay, tax-exclusive split, and unmigrated governance tables cleanly', async () => {
-  const { sqlite, env } = createMigratedWorkerEnv({ dropGovernanceTables: true });
+  const { sqlite, db, env } = createMigratedWorkerEnv({ dropGovernanceTables: true });
   const tokA = 'tok_pos_worker_a';
   seedWorkerVendor(sqlite, {
     uid: 'biz_pos_a',
@@ -447,6 +455,11 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   });
 
   // 1. Split overpay (+2 KES tolerance) + Services commission reserve on DB without 0024 governance tables
+  const vendorStateReadCount = () =>
+    db.getQueryLog().filter((sql) =>
+      /^\s*SELECT\s+payload,\s*updated\s+FROM\s+vendor_states\s+WHERE\s+uid\s*=\s*\?/i.test(sql)
+    ).length;
+  const readsBeforeSale = vendorStateReadCount();
   const resSplit = await workerApp.fetch(
     new Request('https://example.workers.dev/api/business/sales', {
       method: 'POST',
@@ -471,6 +484,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
     env
   );
   assert.equal(resSplit.status, 200);
+  assert.equal(vendorStateReadCount() - readsBeforeSale, 1, 'POS sale should reuse its initial vendor-state snapshot for the CAS commit');
   const splitJson = (await resSplit.json()) as { sales: Array<{ total: number }> };
   assert.equal(splitJson.sales.length, 1);
 
