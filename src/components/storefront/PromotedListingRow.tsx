@@ -26,30 +26,67 @@ export const PromotedListingRow: React.FC<PromotedListingRowProps> = ({
   });
 
   return (
-    <article className="flex min-h-[88px] w-full min-w-0 items-center gap-2.5 rounded-[14px] border border-[#E5E5E7] bg-white p-2 dark:border-[#2C2C2E] dark:bg-[#0A0A0A] sm:min-h-[92px] sm:gap-3 sm:p-2.5">
-      <button type="button" onClick={onOpen} aria-label={`View ${item.product}`} className="h-[64px] w-[64px] shrink-0 overflow-hidden rounded-[9px] bg-[#F0F0F2] dark:bg-[#141414]">
-        <ProductStudioImage title={item.product} department={item.category} imageUrl={imageUrl || undefined} className="h-full w-full bg-transparent p-1" />
-      </button>
+    <article className="flex min-h-[88px] w-full min-w-0 items-center gap-2 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2 sm:min-h-[92px] sm:gap-3 sm:p-2.5">
+      <div className="relative h-[64px] w-[64px] shrink-0 overflow-hidden rounded-[10px] bg-[var(--surface-2)]">
+        <button type="button" onClick={onOpen} aria-label={`View ${item.product}`} className="h-full w-full">
+          <ProductStudioImage
+            title={item.product}
+            department={item.category}
+            imageUrl={imageUrl || undefined}
+            className="h-full w-full bg-transparent p-1"
+          />
+        </button>
+        <span className="absolute left-1 top-1 rounded-[4px] bg-[var(--accent)] px-1 py-0.5 text-[8px] font-bold text-[var(--surface-1)]">
+          Promoted
+        </span>
+      </div>
+
       <div className="min-w-0 flex-1">
-        <span className="inline-flex rounded-[4px] bg-[#C94F03] px-1.5 py-0.5 text-[9px] font-bold text-white">Promoted</span>
-        <button type="button" onClick={onOpen} className="mt-0.5 block max-w-full truncate text-left text-[11px] font-bold text-[#141414] dark:text-white">{item.product}</button>
-        <p className="truncate text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">{item.shop_name}</p>
-        <div className="mt-0.5 flex min-w-0 items-baseline gap-1.5 tabular-nums">
-          <span className="text-[11px] font-bold text-[#C94F03] dark:text-[#FDBA74]">{formatKes(price.effective)}</span>
+        <button
+          type="button"
+          onClick={onOpen}
+          className="block w-full truncate whitespace-nowrap text-left text-[11px] font-bold text-[var(--text-1)] sm:text-[12px]"
+        >
+          {item.product}
+        </button>
+        <p className="mt-0.5 truncate whitespace-nowrap text-[10px] text-[var(--text-2)]">
+          {item.shop_name}
+        </p>
+        <div className="mt-1 flex min-w-0 items-baseline gap-1.5 overflow-hidden whitespace-nowrap tabular-nums">
+          <span className="shrink-0 text-[11px] font-bold text-[var(--text-1)]">
+            {formatKes(price.effective)}
+          </span>
           {price.hasDeal ? (
             <>
-              <span className="truncate text-[9px] text-[#7A7A7E] line-through dark:text-[#B4B4BA]">{formatKes(price.regular)}</span>
-              <span className="shrink-0 rounded-[4px] bg-[#FFE4E6] px-1 py-0.5 text-[9px] font-bold text-[#BE123C] dark:bg-[#4C0519] dark:text-[#FDA4AF]">-{price.discountPct}%</span>
+              <span className="min-w-0 truncate text-[9px] text-[var(--text-2)] line-through">
+                {formatKes(price.regular)}
+              </span>
+              <span className="shrink-0 rounded-[4px] bg-[var(--surface-2)] px-1 py-0.5 text-[9px] font-bold text-[var(--red)]">
+                -{price.discountPct}%
+              </span>
             </>
           ) : null}
         </div>
       </div>
-      <button type="button" onClick={onOpen} aria-label={`View ${item.product} details`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#7A7A7E] hover:bg-[#F0F0F2] dark:text-[#B4B4BA] dark:hover:bg-[#141414]">
-        <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
-      </button>
-      <button type="button" onClick={onAdd} aria-label={`Add ${item.product} to bag`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#C94F03] text-white hover:bg-[#B84300]">
-        <ShoppingBag className="h-4 w-4" strokeWidth={1.5} />
-      </button>
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          onClick={onAdd}
+          aria-label={`Add ${item.product} to bag`}
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--surface-1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <ShoppingBag className="h-4 w-4" strokeWidth={1.5} />
+        </button>
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`View ${item.product} details`}
+          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-2)] hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
+        </button>
+      </div>
     </article>
   );
 };
