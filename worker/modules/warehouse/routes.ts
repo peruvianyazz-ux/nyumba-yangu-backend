@@ -1,5 +1,7 @@
 import {
   JournalPostingError,
+  prepareJournalPosting,
+  type AccountingPeriodRecord,
   type CoaAccountPostable,
   type PostingJournalInput,
 } from '../../../src/shared/accounting/posting.ts';
@@ -429,6 +431,42 @@ function buildStatePersistStatements(
   );
 
   return stmts;
+}
+
+export async function prepareValidatedJournalStatementsBatch(
+  db: Env['DB'],
+  coa: readonly CoaAccountPostable[],
+  entries: Array<{ input: PostingJournalInput; idempotencyKey: string }>
+): Promise<D1Statement[][]> {
+  if (entries.length === 0) return [];
+  const businessId = entries[0].input.business_id;
+  if (entries.some(({ input }) => input.business_id !== businessId)) {
+    throw new Error('A warehouse journal batch must belong to one business.');
+  }
+  const { periodYmFromDate } = await import('../../../src/shared/erpAccounting.ts');
+  const periodYms = [...new Set(entries.map(({ input }) => periodYmFromDate(input.entry_date)))];
+  const periodPairs = await Promise.all(periodYms.map(async (periodYm) => {
+    const row = await db.prepare(
+      `SELECT business_id, period_ym, status, locked_by, locked_at, lock_reason, updated_at
+       FROM accounting_periods
+       WHERE business_id = ? AND period_ym = ?
+       LIMIT 1`
+    ).bind(businessId, periodYm).first<AccountingPeriodRecord>().catch(() => null);
+    return [periodYm, row] as const;
+  }));
+  const periods = new Map(periodPairs);
+
+  return entries.map(({ input, idempotencyKey }) => {
+    const periodYm = periodYmFromDate(input.entry_date);
+    const validated = prepareJournalPosting({
+      input,
+      idempotencyKey,
+      coa,
+      period: periods.get(periodYm) || null,
+      duplicateKeyExists: false,
+    });
+    return buildPostingD1Statements(db, validated, { recordSyncIdempotency: false });
+  });
 }
 
 async function prepareValidatedJournalStatements(
@@ -1767,19 +1805,16 @@ export const warehouseModule: WorkerModule = {
         });
 
         const stmts: D1Statement[] = [];
-        const newJournalIds: string[] = [];
-        for (let jIdx = 0; jIdx < plan.journals.length; jIdx += 1) {
-          const j = plan.journals[jIdx];
-          newJournalIds.push(j.journal_input.id!);
-          stmts.push(
-            ...(await prepareValidatedJournalStatements(
-              env.DB,
-              coa,
-              j.journal_input,
-              `${scopedIdempotencyKey}:j_rcv:${jIdx}`
-            ))
-          );
-        }
+        const newJournalIds = plan.journals.map((journal) => journal.journal_input.id!);
+        const journalStatements = await prepareValidatedJournalStatementsBatch(
+          env.DB,
+          coa,
+          plan.journals.map((journal, jIdx) => ({
+            input: journal.journal_input,
+            idempotencyKey: `${scopedIdempotencyKey}:j_rcv:${jIdx}`,
+          }))
+        );
+        for (const statements of journalStatements) stmts.push(...statements);
 
         const lastStateIndexBySku = new Map<string, number>();
         for (let i = 0; i < plan.line_updates.length; i += 1) {
@@ -2678,19 +2713,16 @@ export const warehouseModule: WorkerModule = {
         });
 
         const stmts: D1Statement[] = [];
-        const journalIds: string[] = [];
-        for (let jIdx = 0; jIdx < plan.journals.length; jIdx += 1) {
-          const j = plan.journals[jIdx];
-          journalIds.push(j.journal_input.id!);
-          stmts.push(
-            ...(await prepareValidatedJournalStatements(
-              env.DB,
-              coa,
-              j.journal_input,
-              `${scopedIdempotencyKey}:j_stk:${jIdx}`
-            ))
-          );
-        }
+        const journalIds = plan.journals.map((journal) => journal.journal_input.id!);
+        const journalStatements = await prepareValidatedJournalStatementsBatch(
+          env.DB,
+          coa,
+          plan.journals.map((journal, jIdx) => ({
+            input: journal.journal_input,
+            idempotencyKey: `${scopedIdempotencyKey}:j_stk:${jIdx}`,
+          }))
+        );
+        for (const statements of journalStatements) stmts.push(...statements);
 
 
         for (const adj of plan.adjusted_lines) {
