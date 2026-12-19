@@ -1,0 +1,71 @@
+name: Maze Turso and libSQL parity
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  turso-sqld-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      sqld:
+        image: ghcr.io/tursodatabase/libsql-server:latest
+        env:
+          SQLD_NODE: primary
+        ports:
+          - 8080:8080
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Wait for isolated sqld service
+        env:
+          TURSO_TEST_URL: http://127.0.0.1:8080
+        run: |
+          node --input-type=module <<'NODE'
+          import { createClient } from '@libsql/client';
+          const client = createClient({ url: process.env.TURSO_TEST_URL });
+          let lastError;
+          for (let attempt = 0; attempt < 45; attempt += 1) {
+            try {
+              await client.execute('SELECT 1');
+              client.close();
+              process.exit(0);
+            } catch (error) {
+              lastError = error;
+              await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+          }
+          client.close();
+          throw lastError || new Error('sqld did not become ready');
+          NODE
+
+      - name: Apply full migration set and run async D1 parity tests
+        env:
+          ENVIRONMENT: test
+          NODE_ENV: test
+          MAZE_TURSO_INTEGRATION: '1'
+          TURSO_TEST_URL: http://127.0.0.1:8080
+        run: npx --no-install tsx --test tests/wp03b-turso-sqld.test.ts
