@@ -160,6 +160,68 @@ async function assertBookshopStationeryInBranch(
   if (!row) throw new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found in this branch.');
 }
 
+async function assertBookshopCourseItemsOwned(
+  db: Env['DB'],
+  businessId: string,
+  branchId: string,
+  items: Array<Record<string, unknown>>
+): Promise<void> {
+  const stationeryIds = [...new Set(
+    items.map((item) => cleanText(item.stationery_item_id, 64)).filter((id): id is string => Boolean(id))
+  )];
+  const isbnEntryIds = [...new Set(
+    items.map((item) => cleanText(item.isbn_entry_id, 64)).filter((id): id is string => Boolean(id))
+  )];
+
+  const stationeryFound = new Set<string>();
+  if (stationeryIds.length > 0) {
+    try {
+      const rows = await db.prepare(
+        `SELECT id FROM bookshop_stationery_items
+         WHERE business_id = ? AND branch_id = ?
+           AND id IN (${stationeryIds.map(() => '?').join(', ')})`
+      ).bind(businessId, branchId, ...stationeryIds).all<{ id: string }>();
+      for (const row of rows.results || []) stationeryFound.add(row.id);
+    } catch {
+      // Preserve the original per-item lookup only if the bounded query fails.
+      for (const id of stationeryIds) {
+        await assertBookshopStationeryInBranch(db, businessId, branchId, id);
+        stationeryFound.add(id);
+      }
+    }
+  }
+
+  const isbnFound = new Set<string>();
+  if (isbnEntryIds.length > 0) {
+    try {
+      const rows = await db.prepare(
+        `SELECT id FROM bookshop_isbn_catalogue
+         WHERE business_id = ?
+           AND id IN (${isbnEntryIds.map(() => '?').join(', ')})`
+      ).bind(businessId, ...isbnEntryIds).all<{ id: string }>();
+      for (const row of rows.results || []) isbnFound.add(row.id);
+    } catch {
+      // Preserve the original per-item lookup only if the bounded query fails.
+      for (const id of isbnEntryIds) {
+        await assertBookshopIsbnExists(db, businessId, id);
+        isbnFound.add(id);
+      }
+    }
+  }
+
+  // Preserve input order and the original stationery-before-ISBN error precedence.
+  for (const item of items) {
+    const stationeryId = cleanText(item.stationery_item_id, 64);
+    const isbnEntryId = cleanText(item.isbn_entry_id, 64);
+    if (stationeryId && !stationeryFound.has(stationeryId)) {
+      throw new GuardError(404, 'STATIONERY_NOT_FOUND', 'Stationery item not found in this branch.');
+    }
+    if (isbnEntryId && !isbnFound.has(isbnEntryId)) {
+      throw new GuardError(404, 'ISBN_NOT_FOUND', 'ISBN entry not found in this business catalogue.');
+    }
+  }
+}
+
 async function assertBookshopConsignmentInBranch(
   db: Env['DB'],
   businessId: string,
@@ -1090,12 +1152,7 @@ export const schoolBookshopModule: WorkerModule = {
       const nowIso = new Date().toISOString();
 
       const itemsRaw = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
-      await Promise.all(itemsRaw.slice(0, 80).map(async (item) => {
-        const stationeryId = cleanText(item.stationery_item_id, 64);
-        const isbnEntryId = cleanText(item.isbn_entry_id, 64);
-        if (stationeryId) await assertBookshopStationeryInBranch(env.DB, businessId, branchId, stationeryId);
-        if (isbnEntryId) await assertBookshopIsbnExists(env.DB, businessId, isbnEntryId);
-      }));
+      await assertBookshopCourseItemsOwned(env.DB, businessId, branchId, itemsRaw.slice(0, 80));
       const codeOwner = await env.DB.prepare(
         'SELECT id, branch_id FROM bookshop_course_catalogues WHERE business_id = ? AND catalogue_code = ? LIMIT 1'
       ).bind(businessId, code).first<{ id: string; branch_id: string }>();
