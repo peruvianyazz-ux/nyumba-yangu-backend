@@ -592,21 +592,21 @@ test('procurement route policies and handlers retain resource branch checks', ()
   const mutationGuards: Array<[string, string, string[]]> = [
     ["router.get('/api/v2/procurement/rules'", "router.post('/api/v2/procurement/rules'", ["requirePermission(ctx, 'reports.view', branchId)"]],
     ["router.post('/api/v2/procurement/rules'", "router.get('/api/v2/procurement/requisitions'", ["requirePermission(", "allRules.filter", "checkBranchScopedProcurementReplay"]],
-    ["router.post('/api/v2/procurement/requisitions'", "router.post('/api/v2/procurement/requisitions/:id/decide'", ["requirePermission(ctx, 'purchases.create', branchId)", "assertProcurementSupplierBranch"]],
+    ["router.post('/api/v2/procurement/requisitions'", "router.post('/api/v2/procurement/requisitions/:id/decide'", ["requirePermission(ctx, 'purchases.create', branchId)", "assertProcurementSupplierBranch", "assertProcurementSkusTenant", "assertProcurementSuppliersBranch"]],
     ["router.post('/api/v2/procurement/requisitions/:id/decide'", "router.post('/api/v2/procurement/requisitions/:id/convert-to-po'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
-    ["router.post('/api/v2/procurement/requisitions/:id/convert-to-po'", "router.get('/api/v2/procurement/purchase-orders'", ["resolveSupplierInfo", "assertProcurementWarehouseBranch", "assertProcurementSkuTenant"]],
-    ["router.post('/api/v2/procurement/purchase-orders'", "router.post('/api/v2/procurement/purchase-orders/:id/submit'", ["resolveSupplierInfo", "assertProcurementWarehouseBranch", "assertProcurementSkuTenant"]],
+    ["router.post('/api/v2/procurement/requisitions/:id/convert-to-po'", "router.get('/api/v2/procurement/purchase-orders'", ["resolveSupplierInfo", "assertProcurementWarehouseBranch", "assertProcurementSkusTenant"]],
+    ["router.post('/api/v2/procurement/purchase-orders'", "router.post('/api/v2/procurement/purchase-orders/:id/submit'", ["resolveSupplierInfo", "assertProcurementWarehouseBranch", "assertProcurementSkusTenant"]],
     ["router.post('/api/v2/procurement/purchase-orders/:id/submit'", "router.post('/api/v2/procurement/purchase-orders/:id/approve'", ["requirePermission(ctx, 'purchases.create', branchId)"]],
     ["router.post('/api/v2/procurement/purchase-orders/:id/approve'", "router.post('/api/v2/procurement/purchase-orders/:id/issue'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
     ["router.post('/api/v2/procurement/purchase-orders/:id/issue'", "router.post('/api/v2/procurement/purchase-orders/:id/cancel'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
     ["router.post('/api/v2/procurement/purchase-orders/:id/cancel'", "router.get('/api/v2/procurement/grns'", ["requirePermission(ctx, 'purchases.approve', branchId)"]],
-    ["router.post('/api/v2/procurement/grns'", "router.get('/api/v2/procurement/three-way-match'", ["assertProcurementWarehouseBranch", "assertProcurementSupplierBranch"]],
+    ["router.post('/api/v2/procurement/grns'", "router.get('/api/v2/procurement/three-way-match'", ["assertProcurementWarehouseBranch", "assertProcurementSupplierBranch", "assertProcurementSkusTenant"]],
     ["router.post('/api/v2/procurement/three-way-match'", "router.get('/api/v2/procurement/suppliers/scores'", ["resolveBranchId(ctx, poRow.branch_id)", "checkBranchScopedProcurementReplay", "linkedBill.branch_id"]],
     ["router.get('/api/v2/procurement/suppliers/scores'", "router.post('/api/v2/procurement/suppliers/scores/recompute'", ["scope !== '__consolidated__'"]],
     ["router.post('/api/v2/procurement/suppliers/scores/recompute'", "router.get('/api/v2/procurement/prices'", ["scope !== '__consolidated__'"]],
     ["router.post('/api/v2/procurement/prices'", "router.get('/api/v2/procurement/reorder-drafts'", ["resolveSupplierInfo", "assertProcurementSkuTenant", "checkBranchScopedProcurementReplay"]],
     ["router.get('/api/v2/procurement/reorder-drafts'", "router.post('/api/v2/procurement/reorder-drafts'", ["requirePermission(ctx, 'reports.view', branchId)", "assertProcurementWarehouseBranch"]],
-    ["router.post('/api/v2/procurement/reorder-drafts'", "async function computeReorderPlansForWarehouse(", ["assertProcurementWarehouseBranch", "assertProcurementSupplierBranch", "assertProcurementSkuTenant", "checkBranchScopedProcurementReplay"]],
+    ["router.post('/api/v2/procurement/reorder-drafts'", "async function computeReorderPlansForWarehouse(", ["assertProcurementWarehouseBranch", "assertProcurementSupplierBranch", "assertProcurementSkusTenant", "checkBranchScopedProcurementReplay"]],
   ];
   for (const [start, end, needles] of mutationGuards) {
     const block = routeBlock(start, end);
