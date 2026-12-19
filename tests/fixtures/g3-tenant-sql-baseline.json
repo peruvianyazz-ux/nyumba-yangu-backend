@@ -143,6 +143,5 @@
   "worker/modules/supplierLedger/routes.ts | SELECT s.* FROM ap_suppliers s WHERE ${where.join(' AND ')} ORDER BY s.name ASC LIMIT 200",
   "worker/modules/tax/routes.ts | SELECT business_id, branch_id FROM exemptions WHERE id = ? LIMIT 1",
   "worker/modules/workflows/routes.ts | SELECT business_id, workflow_code FROM workflow_definitions WHERE id = ? LIMIT 1",
-  "worker/modules/workflows/routes.ts | SELECT business_id, workflow_id FROM workflow_steps WHERE id = ? LIMIT 1",
   "worker/modules/workflows/service.ts | SELECT * FROM workflow_instances WHERE status = 'PENDING' AND escalation_due_at IS NOT NULL AND escalation_due_at <= ? ORDER BY escalation_due_at ASC LIMIT ?"
 ]
