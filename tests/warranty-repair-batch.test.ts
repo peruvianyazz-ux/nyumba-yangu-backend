@@ -17,3 +17,14 @@ test('warranty repair completion batches SKU ownership checks and part valuation
   assert.ok(!completion.includes('issueSkuStockForOperation(env.DB'));
   assert.ok(!completion.includes('SELECT id FROM vendor_skus'));
 });
+
+
+test('warranty repair creation batches linked and line SKU branch validation', () => {
+  const source = readFileSync('worker/modules/warranty/routes.ts', 'utf8');
+  const start = source.indexOf("router.post('/api/v2/warranty/repairs'");
+  const end = source.indexOf("router.post('/api/v2/warranty/repairs/:id/status'", start);
+  const handler = source.slice(start, end);
+  assert.ok(handler.includes('assertWarrantySkusBranchIfExist'));
+  assert.ok(handler.includes('[linkedSkuId, ...repairLineSkuIds]'));
+  assert.ok(!handler.includes('for (const ln of Array.isArray(body.lines)'));
+});
