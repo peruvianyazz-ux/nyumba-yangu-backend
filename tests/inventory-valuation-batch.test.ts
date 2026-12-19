@@ -194,3 +194,11 @@ test('high-volume commerce and fulfillment stock issue paths use the shared batc
   assert.ok(fulfillment.includes('const issueBatch = await issueSkuStockForOperations(env.DB'));
   assert.ok(fulfillment.includes('operations: dnLines.map'));
 });
+
+
+test('commerce van load uses one shared valuation batch', () => {
+  const vanRoutes = readFileSync('worker/modules/commerce/vanRoutes.ts', 'utf8');
+  assert.ok(vanRoutes.includes('issueSkuStockForOperations(env.DB'));
+  assert.ok(vanRoutes.includes('operations: validatedLines.map'));
+  assert.ok(!vanRoutes.includes('issueSkuStockForOperation(env.DB'));
+});
