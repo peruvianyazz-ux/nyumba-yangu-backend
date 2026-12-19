@@ -96,6 +96,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const cleanBrand = typeof brand === 'string' && brand.trim().length > 0 ? brand.trim() : null;
   const cleanOffer =
     typeof offerTag === 'string' && offerTag.trim().length > 0 ? offerTag.trim() : null;
+  const isPromoted = cleanOffer?.toLowerCase() === 'promoted';
 
   return (
     <article
@@ -137,12 +138,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {(discountPct > 0 || cleanOffer) ? (
           <div className="absolute left-2 top-2 flex max-w-[calc(100%-3.5rem)] min-w-0 items-center gap-1 overflow-hidden">
             {discountPct > 0 ? (
-              <span className="shrink-0 rounded-[5px] bg-[var(--red-surface)] px-1.5 py-1 text-[9px] font-bold tabular-nums text-[var(--red)]">
+              <span className="shrink-0 rounded-[5px] bg-[var(--maze-price)] px-1.5 py-1 text-[9px] font-bold tabular-nums text-white dark:text-[#141414]">
                 -{discountPct}%
               </span>
             ) : null}
             {cleanOffer ? (
-              <span className="min-w-0 truncate rounded-[5px] bg-[var(--red-surface)] px-1.5 py-1 text-[9px] font-bold text-[var(--red)]">
+              <span className={`min-w-0 truncate rounded-[5px] px-1.5 py-1 text-[9px] font-bold ${isPromoted ? 'bg-[var(--maze-promo-bg)] text-[var(--maze-promo-text)]' : 'bg-[var(--maze-price)] text-white dark:text-[#141414]'}`}>
                 {cleanOffer}
               </span>
             ) : null}
