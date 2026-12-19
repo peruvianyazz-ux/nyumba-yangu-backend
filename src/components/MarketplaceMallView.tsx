@@ -352,17 +352,6 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const locationPickerRef = useRef<HTMLDivElement | null>(null);
 
 
-  const [mallGridColumns, setMallGridColumns] = useState(2);
-  useEffect(() => {
-    const updateColumns = () => {
-      const width = window.innerWidth;
-      setMallGridColumns(width >= 1800 ? 8 : width >= 1536 ? 7 : width >= 1280 ? 6 : width >= 1024 ? 5 : width >= 768 ? 4 : width >= 640 ? 3 : 2);
-    };
-    updateColumns();
-    window.addEventListener('resize', updateColumns, { passive: true });
-    return () => window.removeEventListener('resize', updateColumns);
-  }, []);
-
   // Storefront data
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -1794,8 +1783,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   ads={ads}
                   filter={dealsOnly ? 'promos-offers' : 'all'}
                   seed="maze-mall"
-                  columns={Math.min(mallGridColumns, 6)}
-                  county={selectedCounty !== 'All' ? selectedCounty : undefined}
+                            county={selectedCounty !== 'All' ? selectedCounty : undefined}
                   town={selectedTown || undefined}
                   query={query.trim() || undefined}
                   renderProductCard={renderProductCard}
