@@ -266,6 +266,61 @@ function seedWorkerVendor(
     .run(opts.uid, statePayload, nowIso);
 }
 
+
+test('multi-vendor marketplace checkout prefetches vendor users and states in bounded queries', async () => {
+  const { sqlite, db, env } = createMigratedWorkerEnv();
+  (env as unknown as { DARAJA_KEK_SECRET: string }).DARAJA_KEK_SECRET = 'test_daraja_kek_secret_32_bytes_long';
+  try {
+    seedWorkerVendor(sqlite, { uid: 'checkout_vendor_a', username: 'checkouta', token: 'checkout_token_a' });
+    seedWorkerVendor(sqlite, { uid: 'checkout_vendor_b', username: 'checkoutb', token: 'checkout_token_b' });
+    seedWorkerVendor(sqlite, { uid: 'checkout_vendor_c', username: 'checkoutc', token: 'checkout_token_c' });
+
+    const before = db.getQueryLog().length;
+    const response = await workerApp.fetch(
+      new Request('https://maze.test/api/marketplace/orders', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          shopper_name: 'Checkout Test',
+          shopper_phone: '0712345678',
+          groups: [
+            { business_id: 'checkout_vendor_a', items: [{ sku_id: 'sku_checkout_vendor_a_1', qty: 1 }] },
+            { business_id: 'checkout_vendor_b', items: [{ sku_id: 'sku_checkout_vendor_b_1', qty: 2 }] },
+            { business_id: 'checkout_vendor_c', items: [{ sku_id: 'sku_checkout_vendor_c_1', qty: 1 }] },
+          ],
+        }),
+      }),
+      env
+    );
+    const payload = await response.json() as { orders?: Array<{ business_id: string }> };
+    assert.equal(response.status, 200);
+    assert.equal(payload.orders?.length, 3);
+    assert.deepEqual(
+      payload.orders?.map((order) => order.business_id).sort(),
+      ['checkout_vendor_a', 'checkout_vendor_b', 'checkout_vendor_c']
+    );
+
+    const checkoutQueries = db.getQueryLog().slice(before);
+    assert.equal(
+      checkoutQueries.filter((sql) => /FROM users\s+WHERE pending = 0 AND uid IN/i.test(sql)).length,
+      1,
+      'Vendor user records should be fetched once for this bounded checkout.'
+    );
+    assert.equal(
+      checkoutQueries.filter((sql) => /FROM vendor_states WHERE uid IN/i.test(sql)).length,
+      1,
+      'Vendor state snapshots should be fetched once for this bounded checkout.'
+    );
+    assert.equal(
+      checkoutQueries.filter((sql) => /FROM vendor_states WHERE uid = \?/i.test(sql)).length,
+      0,
+      'Checkout must not fall back to one vendor-state read per group on the normal path.'
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('assertBalancedJournalLines resolves 1-5 cent drift even when final lines are COGS/Inventory or commission liability', () => {
   const negativeDiffWithCogs = assertBalancedJournalLines([
     { account_code: '1010', debit_kes: 100.0, credit_kes: 0, line_memo: 'POS Cash tender' },
