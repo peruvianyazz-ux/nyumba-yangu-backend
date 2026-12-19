@@ -7,7 +7,7 @@ import type { MarketplaceDepartment } from '../lib/extraCatalog.ts';
 interface CategoryPickerButtonProps {
   department: 'All' | MarketplaceDepartment;
   departmentCounts: Record<'All' | MarketplaceDepartment, number>;
-  accentTone?: 'blue' | 'emerald' | 'orange';
+  accentTone?: 'blue' | 'emerald' | 'neutral';
   onSelect: (nextDept: 'All' | MarketplaceDepartment) => void;
 }
 
@@ -141,8 +141,8 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                 }}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border text-left transition-all ${
                   department === 'All'
-                    ? accentTone === 'orange'
-                      ? 'border-[#C94F03] bg-[#FFF1E6] text-[#C94F03]'
+                    ? accentTone === 'neutral'
+                      ? 'border-[#141414] bg-[#F0F0F2] text-[#141414]'
                       : accentTone === 'emerald'
                         ? 'border-[#0F5132] bg-[#ECFDF5] text-[#0F5132]'
                         : 'border-[#0284c7] bg-sky-50/90 text-[#0369A1]'
@@ -150,7 +150,7 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className={`w-8 h-8 rounded-xl ${accentTone === "orange" ? "bg-[#C94F03]" : "bg-slate-900"} text-white flex items-center justify-center shrink-0`}>
+                  <div className={`w-8 h-8 rounded-xl ${accentTone === "neutral" ? "bg-[#141414]" : "bg-slate-900"} text-white flex items-center justify-center shrink-0`}>
                     <LayoutGrid className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
@@ -178,8 +178,8 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                       style={
                         selected
                           ? {
-                              background: '#FFF1E6',
-                              borderColor: '#C94F03',
+                              background: '#F0F0F2',
+                              borderColor: '#141414',
                             }
                           : undefined
                       }
@@ -204,7 +204,7 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
                       {selected && (
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
-                          style={{ background: "#C94F03" }}
+                          style={{ background: accentTone === "neutral" ? "#141414" : "#0284c7" }}
                         />
                       )}
                     </button>
@@ -228,9 +228,11 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
         onClick={() => setOpen((v) => !v)}
         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[36px] whitespace-nowrap transition-all duration-150 shadow-xs ${
           department !== 'All'
-            ? accentTone === 'emerald'
-              ? 'border-[#BCE6C6] bg-[#ECF9F0]/95 text-[#248F3B] hover:bg-[#DCF5E4]'
-              : 'border-sky-300/80 bg-sky-50/90 text-[#0369A1] hover:bg-sky-100/90'
+            ? accentTone === 'neutral'
+              ? 'border-[#141414] bg-[#141414] text-white hover:bg-black/90'
+              : accentTone === 'emerald'
+                ? 'border-[#BCE6C6] bg-[#ECF9F0]/95 text-[#248F3B] hover:bg-[#DCF5E4]'
+                : 'border-sky-300/80 bg-sky-50/90 text-[#0369A1] hover:bg-sky-100/90'
             : 'border-white/85 bg-white/85 backdrop-blur-md text-slate-700 hover:bg-white'
         }`}
       >
