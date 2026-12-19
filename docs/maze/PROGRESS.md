@@ -844,3 +844,13 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Regression coverage exercises 25 offline sales across 25 distinct months and verifies one accounting-period read, plus the business-sync push path. Existing period-lock integration coverage remains in place.
 - Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `worker/modules/businessSync/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — cross-request stock reservation capacity guard (PR #151)
+- Added D1 triggers across normalized and hardware reservations to enforce aggregate capacity by business, branch, warehouse and SKU against tracked on-hand quantity.
+- The triggers protect inserts, reservation quantity increases and reactivation; the stable trigger abort maps to HTTP 409 `INSUFFICIENT_AVAILABLE_STOCK`.
+- Fulfillment, hardware quotation and warehouse transfer-order reservation inserts/counter increments are batched at the beginning of the D1 batch, bounded below the D1 batch statement limit for each route's line cap.
+- Preserved per-line reservation rows, line-scoped transfer idempotency keys, untracked-SKU behavior and existing preflight checks.
+- Regression coverage verifies stale concurrent reservation rejection, cross-domain stock/hardware capacity, rollback of the rejected reservation and counter, and rejection of reactivation beyond available stock.
+- Corrected the original test-only TypeScript annotation before rebasing this branch onto the current `main`.
+- Files: `migrations/0092_stock_reservation_capacity_guards.sql`, `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `worker/modules/hardware/routes.ts`, `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head CI pending; no production deployment attempted.
