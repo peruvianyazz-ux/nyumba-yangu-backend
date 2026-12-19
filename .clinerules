@@ -1,0 +1,17 @@
+# Repository Rules
+
+This file supplements the instruction hierarchy defined in `AGENTS.md` and cannot override it. Follow the user's explicit task constraints, `docs/maze/RULES.md`, and `DESIGN.md` in the order specified by `AGENTS.md`.
+
+## 1. Git & PR Workflow
+- Never commit or push directly to `main`.
+- Do not commit, push, deploy, provision, or make remote changes unless the user's explicit task authorization and the repository's governing rules permit those actions.
+- When remote changes are authorized, use a new descriptive branch (e.g., `feat/ui-navbar`), validate it, and submit a Pull Request for review.
+
+## 2. UI Design Standards
+- Build clean, responsive, accessible UI components using the repository's existing styling system (Tailwind CSS v4, existing tokens, and components as specified in `DESIGN.md`).
+- Maintain consistent spacing, visual hierarchy, and mobile-first breakpoints.
+- Use the relevant skills from `.agents/skills/` (note: this repository stores skills under `.agents/skills/`, not `.agent/skills/`).
+- Follow `DESIGN.md` and `AGENTS.md` strictly; do not fall back to generic AI defaults (no purple/violet/indigo/fuchsia accents, no decorative gradients, no hero banners, no emojis as icons, no foreign component libraries or design systems).
+
+## 3. Verification
+- Always run the project's linter (`npm run lint`) and build (`npm run build`) commands before opening the Pull Request to ensure zero broken imports, type errors, or syntax errors.
