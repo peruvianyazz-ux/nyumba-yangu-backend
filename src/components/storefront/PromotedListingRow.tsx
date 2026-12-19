@@ -49,7 +49,7 @@ export const PromotedListingRow: React.FC<PromotedListingRowProps> = ({
         >
           {item.product}
         </button>
-        <p className="mt-0.5 truncate whitespace-nowrap text-[10px] text-[var(--text-2)]">
+        <p data-promoted-meta-row="store-rating" className="mt-0.5 truncate whitespace-nowrap text-[10px] text-[var(--text-2)]">
           {item.shop_name}
         </p>
         <div className="mt-1 flex min-w-0 items-baseline gap-1.5 overflow-hidden whitespace-nowrap tabular-nums">
