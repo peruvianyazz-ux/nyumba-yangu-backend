@@ -802,6 +802,33 @@ test('reservation capacity triggers reject stale concurrent reservations across 
       WHERE business_id = 'biz_hw_capacity' AND id = 'hw_res_reactivate'`).get() as { status: string }).status),
     'RELEASED'
   );
+
+  const third = createTestEnv();
+  seedBusiness(third.sqlite, 'biz_stock_hw_capacity', 'tok_stock_hw_capacity');
+  seedSku(third.sqlite, 'biz_stock_hw_capacity');
+  seedStock(third.sqlite, 'biz_stock_hw_capacity', 'branch_a', 5);
+  await runBatches(third.env.DB, [
+    stockReservationFor(third.env.DB, 'biz_stock_hw_capacity', 'res_stock_existing'),
+  ]);
+  const hwNow = new Date().toISOString();
+  await assert.rejects(
+    runBatches(third.env.DB, [
+      third.env.DB.prepare(`INSERT INTO hw_stock_reservations (
+        id, business_id, branch_id, warehouse_id, quotation_id, project_id,
+        sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
+      ) VALUES ('hw_over_capacity', 'biz_stock_hw_capacity', 'branch_a', 'default', 'quote_over_capacity', NULL, 'sku_shared', 'Shared SKU', 3000, 'ACTIVE', ?, 'biz_stock_hw_capacity', ?, ?)`)
+        .bind(new Date(Date.now() + 3600_000).toISOString(), hwNow, hwNow),
+    ]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    Number((third.sqlite.prepare(`SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = 'biz_stock_hw_capacity'`).get() as { n: number }).n),
+    0,
+    'hardware reservations must respect existing normalized stock reservations'
+  );
 });
 
 function stockReservationFor(
