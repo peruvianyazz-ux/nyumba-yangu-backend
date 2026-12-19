@@ -761,6 +761,57 @@ test('Retail & Wholesale Commerce Engine E2E: Pricing, Promos, Loyalty/GiftCard/
   assert.ok(exchRes.data.return_record.shrinkage_cost_minor > 0);
   assertJournalBalanced(sqlite, 'biz_com_a', exchRes.data.return_record.journal_id);
 
+  await apiJson(env, 'tok_com_a', '/api/v2/commerce/return-reasons', {
+    method: 'POST',
+    idempotencyKey: 'rr_good_stock',
+    body: {
+      reason_code: 'GOOD_STOCK',
+      label: 'Good stock returned',
+      restock_allowed: true,
+      shrinkage_account_code: '5105',
+      kra_rfd_rsn_cd: '05',
+    },
+  });
+  const oilStockBeforeReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
+    ).get() as { qty: number }).qty
+  );
+  const restockReadStart = db.getQueryLog().length;
+  const restockRes = await apiJson(env, 'tok_com_a', '/api/v2/commerce/returns', {
+    method: 'POST',
+    idempotencyKey: 'ret_restock_batch',
+    body: {
+      return_kind: 'RETURN',
+      original_order_id: order.id,
+      customer_id: custId,
+      reason_code: 'GOOD_STOCK',
+      refund_method: 'cash',
+      return_lines: [
+        { sku_id: 'sku_oil', qty: 1, unit_price_minor: 30000 },
+        { sku_id: 'sku_oil', qty: 2, unit_price_minor: 30000 },
+      ],
+    },
+  });
+  assert.equal(restockRes.status, 201, JSON.stringify(restockRes.data));
+  const restockReadSql = db.getQueryLog().slice(restockReadStart);
+  assert.equal(
+    restockReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    1,
+    'multi-line sales return should prefetch distinct SKU valuation metadata once'
+  );
+  assert.equal(
+    restockReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    0,
+    'sales return must not read SKU valuation metadata once per returned line'
+  );
+  const oilStockAfterReturn = Number(
+    (sqlite.prepare(
+      `SELECT qty FROM vendor_stock_levels WHERE business_id = 'biz_com_a' AND sku_id = 'sku_oil'`
+    ).get() as { qty: number }).qty
+  );
+  assert.equal(oilStockAfterReturn, oilStockBeforeReturn + 3, 'both same-SKU return lines must be restocked');
+
   // 7. Van Sales & Route Accounting Cycle: Route -> Load -> Sell -> Return -> Reconcile
   const vRoute = await apiJson(env, 'tok_com_a', '/api/v2/commerce/van-routes', {
     method: 'POST',
