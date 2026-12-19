@@ -12,8 +12,6 @@ export interface StaffTokenClaims {
   uid: string;
   /** Expiry, seconds since epoch */
   exp: number;
-  /** Staff credentials version; optional for legacy tokens issued before versioning. */
-  cv?: number;
 }
 
 const enc = new TextEncoder();
@@ -72,10 +70,7 @@ export async function verifyStaffToken(
     const c = JSON.parse(new TextDecoder().decode(raw)) as Partial<StaffTokenClaims>;
     if (typeof c.sid !== 'string' || typeof c.uid !== 'string' || typeof c.exp !== 'number') return null;
     if (c.uid !== expectedOwnerUid || c.exp <= nowSec) return null;
-    if (c.cv !== undefined && (!Number.isInteger(c.cv) || c.cv < 1)) return null;
-    return c.cv === undefined
-      ? { sid: c.sid, uid: c.uid, exp: c.exp }
-      : { sid: c.sid, uid: c.uid, exp: c.exp, cv: c.cv };
+    return { sid: c.sid, uid: c.uid, exp: c.exp };
   } catch {
     return null;
   }
