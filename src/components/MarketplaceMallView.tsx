@@ -1834,97 +1834,23 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="space-y-6">
-                  {chunkMallRows(sortedListings, mallGridColumns * 3).map((batchItems, batchIdx, allBatches) => {
-                    const rotatedAds =
-                      ads.length > 0
-                        ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
-                            ads[(batchIdx * 2 + offset) % ads.length]
-                          )
-                        : [];
-                    const featuredAds = rotatedAds.filter((ad) => ad.ad_tier === 'featured');
-                    const compactAds = rotatedAds.filter((ad) => ad.ad_tier !== 'featured');
-                    const showPromoBand =
-                      rotatedAds.length > 0 &&
-                      (batchIdx < allBatches.length - 1 ||
-                        (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
-                    const brandBannerCandidates = allBatches
-                      .map((items, index) => ({ items, index }))
-                      .filter(({ items }) => items.length >= mallGridColumns * 2)
-                      .map(({ index }) => index);
-                    const brandBannerIndex = brandBannerCandidates.length > 0
-                      ? brandBannerCandidates[new Date().getDate() % brandBannerCandidates.length]
-                      : -1;
-                    const showBrandBanner = batchIdx === brandBannerIndex;
-                    const productRows = chunkMallRows(batchItems, mallGridColumns);
-                    const brandBannerRowIndex = Math.min(
-                      productRows.length - 2,
-                      new Date().getDate() % Math.max(1, productRows.length - 1)
-                    );
-
-                    return (
-                      <React.Fragment key={`mall-batch-${batchIdx}`}>
-                        <div className="space-y-3">
-                          {productRows.map((rowItems, rowIdx) => (
-                            <React.Fragment key={`mall-product-row-${batchIdx}-${rowIdx}`}>
-                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
-                                {rowItems.map((item) => renderProductCard(item))}
-                              </div>
-                              {showBrandBanner && rowIdx === brandBannerRowIndex && (
-                                <SponsoredSlotStrip
-                                  slot="featured_event_slot"
-                                  additionalSlots={['featured_store_row']}
-                                  surface="maze_mall_brand_events"
-                                  heading="Featured Brands & Events"
-                                  compact
-                                  limit={4}
-                                />
-                              )}
-                            </React.Fragment>
-                          ))}
-                        </div>
-                        {showPromoBand && (
-                          <div className="space-y-3">
-                            {featuredAds.length > 0 && (
-                              <SponsoredAdBanner
-                                ads={featuredAds}
-                                promoListings={[]}
-                                variant="row_break"
-                                heading="Featured promotion"
-                                themeIndex={batchIdx}
-                                onMessageUser={handlePromoAdMessage}
-                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
-                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
-                              />
-                            )}
-                            {compactAds.length > 0 && (
-                              <SponsoredAdBanner
-                                ads={compactAds}
-                                promoListings={[]}
-                                variant="compact_row"
-                                themeIndex={batchIdx}
-                                onMessageUser={handlePromoAdMessage}
-                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
-                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
-                              />
-                            )}
-                          </div>
-                        )}
-
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
+                <MallFeed
+                  listings={sortedListings}
+                  ads={ads}
+                  filter={dealsOnly ? 'promos-offers' : 'all'}
+                  seed={new Date().toISOString().slice(0, 10)}
+                  columns={Math.min(mallGridColumns, 6)}
+                  county={selectedCounty !== 'All' ? selectedCounty : undefined}
+                  town={selectedTown || undefined}
+                  query={query.trim() || undefined}
+                  renderProductCard={(item, label) => renderProductCard(item, undefined, label)}
+                  onOpenListing={(item) => openProductDetail(item, 'details')}
+                  onAddListing={(item) => handleAddToBag(item, 1)}
+                  onMessageAd={handlePromoAdMessage}
+                  onOpenStore={openStore}
+                />
               )}
             </section>
-
-            <SponsoredSlotStrip
-              slot="featured_store_row"
-              surface="maze_mall_stores"
-              county={selectedCounty !== 'All' ? selectedCounty : undefined}
-              town={selectedTown || undefined}
-              onSelectStoreSlug={openStore}
-            />
           </>
         )
         )}
