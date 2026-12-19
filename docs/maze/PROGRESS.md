@@ -779,7 +779,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: `worker/index.ts`, `tests/pos-sale-completion.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI run `50472942850` PASS (TypeScript, JavaScript/TypeScript tests, Python analytics, production frontend build and Cloudflare Worker dry run). Merged to `main` as `e94b5b4`.
 - Open: the previously reported POS sale-completion error remains separate and unverified; reproduce it with Worker logs before any speculative fix. The GitHub workflow performed a dry run only; no production deployment is claimed.
-- Open: complete exact-head CI, merge only after success, and keep the previously reported POS sale-completion error separate until reproduced with Worker logs. No production deployment is claimed.
 
 ## DBE-2026-12-19 — warehouse stocktake valuation read batching
 - Replaced the stocktake posting path's per-counted-line valuation loader calls with the existing tenant/branch/warehouse-scoped set-wise loader.
