@@ -403,7 +403,7 @@ test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Pro
   assert.equal(returnTrack.status, 200, JSON.stringify(returnTrack.data));
   const returnReadSql = db.getQueryLog().slice(returnReadStart);
   assert.equal(
-    returnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\\s+WHERE business_id = \\? AND id IN \\(/i.test(sql)).length,
+    returnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus\s+WHERE business_id = \? AND id IN \(/i.test(sql)).length,
     1,
     'return valuation should prefetch the distinct SKU set once'
   );
