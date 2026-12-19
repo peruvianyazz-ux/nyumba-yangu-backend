@@ -1701,6 +1701,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         </button>
       </section>}
       {subTab !== 'landing' && <button type="button" onClick={() => setSubTab('landing')} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[var(--maze-border)] bg-[var(--maze-surface)] px-4 text-sm font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"><ArrowRight className="h-4 w-4 rotate-180" aria-hidden="true" />Back to Explore</button>}
+      {(subTab === 'vendors' || subTab === 'market' || subTab === 'share') && (
+        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-2">
+          <button type="button" onClick={() => setSubTab('vendors')} aria-pressed={subTab === 'vendors'} className={`inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold ${subTab === 'vendors' ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]' : 'text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Vendor prices</button>
+          <button type="button" onClick={() => setSubTab('market')} aria-pressed={subTab === 'market' || subTab === 'share'} className={`inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold ${subTab === 'market' || subTab === 'share' ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]' : 'text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'}`}>Catalog</button>
+        </div>
+      )}
       {subTab !== 'landing' && (
         <div className="grid min-w-0 grid-cols-2 gap-2 rounded-2xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-2">
           <div className="min-w-0">
@@ -1733,11 +1739,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           className="rounded-xl bg-[var(--maze-surface)] text-[var(--maze-text)] border border-[var(--maze-border)] overflow-x-clip shadow-xs"
         >
           {/* Tier 2 Search + Location Controls: Desktop 1-row bar (>=768px) & Mobile stacked search + scroll pills (<768px) */}
-          <div className="bg-[#C94F03] text-white px-3 sm:px-5 py-2.5 sm:py-3 rounded-t-xl space-y-2">
+          <div className="bg-[var(--maze-surface-muted)] text-[var(--maze-text)] px-3 sm:px-5 py-2.5 sm:py-3 rounded-t-xl space-y-2">
             {/* Desktop (>=768px): All Counties, All Towns, Search Bar, and Basket Pill on one row */}
             <div className="hidden md:flex items-center gap-2.5">
-              <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[#FDBA74]/40">
-                <MapPin className="w-3.5 h-3.5 text-[#C94F03] mr-1.5 shrink-0" />
+              <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[var(--maze-border)]">
+                <MapPin className="w-3.5 h-3.5 text-[var(--maze-text-muted)] mr-1.5 shrink-0" />
                 <select
                   value={countyFilter}
                   onChange={(e) => {
@@ -2112,7 +2118,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                     )
                   }
                   aria-label="Sort shelf products"
-                  className="rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--maze-text)] focus:outline-none focus:border-[#C94F03] cursor-pointer"
+                  className="rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--maze-text)] focus:outline-none focus:border-[var(--maze-accent)] cursor-pointer"
                 >
                   <option value="recommended">Recommended</option>
                   <option value="lowest_price">Lowest Price</option>
