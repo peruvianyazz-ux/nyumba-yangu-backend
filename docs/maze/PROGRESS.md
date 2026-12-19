@@ -853,3 +853,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added regression coverage for stale competing preflight attempts in both directions (stock against hardware and hardware against stock), stock and hardware reactivation, and rollback of failed reservation/counter changes.
 - Files: `migrations/0092_stock_reservation_capacity_guards.sql`, `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `worker/modules/hardware/routes.ts`, `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## UI-MALL6 — Light/dark semantic contrast enforcement (2026-12-19)
+- Added `tests/dark-contrast.test.ts`, which parses the light and dark token blocks in `src/styles/tokens.css`, calculates WCAG relative luminance/contrast, and checks text (4.5:1), button ink, category/status icon colours, borders and message-bubble pairs (3:1 for non-text).
+- Updated low-contrast light muted text and border tokens, dark border token, and light category yellow/green tokens. Aligned dark sent/received message bubble tokens with the documented neutral messenger distinction.
+- Replaced repeated storefront/messaging neutral colour literals with existing semantic token references in `MarketplaceMallView.tsx` and `SupportChatModal.tsx`. `MarketPricesView.tsx` had no matching repeated literal pairs in this pass; no ERP-specific token family exists in `tokens.css`, so unrelated ERP palettes were not rewritten.
+- Files: `src/styles/tokens.css`, `tests/dark-contrast.test.ts`, `src/components/MarketplaceMallView.tsx`, `src/components/SupportChatModal.tsx`, `docs/maze/PROGRESS.md`.
+- Validation: source-level contrast matrix independently calculated; GitHub Actions / lint / full test suite / build not yet verified in this session.
