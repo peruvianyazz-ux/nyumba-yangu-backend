@@ -35,7 +35,7 @@ import {
   checkIdempotencyReplay,
   cleanText,
   effectiveActorUid,
-  issueSkuStockForOperation,
+  issueSkuStockForOperations,
   nextId,
   readJsonBody,
   receiveSkuStockForOperation,
@@ -887,10 +887,10 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
     let totalLoadedCost = 0;
 
     try {
-      for (let i = 0; i < rawLines.length; i += 1) {
-        const raw = rawLines[i] as Record<string, unknown>;
-        const skuId = cleanText(raw.sku_id, 64);
-        const qty = cleanNum(raw.qty, 0);
+      const validatedLines = rawLines.map((raw, index) => {
+        const line = raw as Record<string, unknown>;
+        const skuId = cleanText(line.sku_id, 64);
+        const qty = cleanNum(line.qty, 0);
         if (!skuId || qty <= 0) {
           throw new GuardError(400, 'INVALID_LINE', 'Each van load line requires sku_id and qty > 0.');
         }
@@ -898,20 +898,28 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
         if (!sku) {
           throw new GuardError(404, 'SKU_NOT_FOUND', `SKU '${skuId}' not found.`);
         }
+        return { raw: line, skuId, qty, sku, lineNo: index + 1 };
+      });
 
-        const issueRes = await issueSkuStockForOperation(env.DB, {
-          businessId,
-          branchId,
-          warehouseId,
-          skuId,
-          qty,
-          issueDate: loadDate,
-          issueId: `${loadId}_l${i + 1}`,
-          actorUid,
-          nowIso,
-        });
-        stmts.push(...issueRes.persist_statements);
+      const issueBatch = await issueSkuStockForOperations(env.DB, {
+        businessId,
+        branchId,
+        warehouseId,
+        issueDate: loadDate,
+        actorUid,
+        nowIso,
+        operations: validatedLines.map((line) => ({
+          skuId: line.skuId,
+          qty: line.qty,
+          issueId: `${loadId}_l${line.lineNo}`,
+        })),
+      });
+      stmts.push(...issueBatch.persist_statements);
 
+      for (let i = 0; i < validatedLines.length; i += 1) {
+        const { raw, skuId, qty, sku, lineNo } = validatedLines[i];
+        const issueRes = issueBatch.results[i];
+        if (!issueRes) throw new Error(`Missing valuation result for van load SKU ${skuId}.`);
         const lineCost = Math.max(0, issueRes.total_cost_minor);
         totalLoadedCost += lineCost;
         const unitPriceMinor =
@@ -923,7 +931,7 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
           id: nextId('vll'),
           business_id: businessId,
           load_id: loadId,
-          line_no: i + 1,
+          line_no: lineNo,
           sku_id: skuId,
           sku_name: sku.name,
           category: sku.category,
