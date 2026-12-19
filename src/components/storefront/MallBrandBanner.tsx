@@ -24,7 +24,9 @@ export const MallBrandBanner: React.FC<MallBrandBannerProps> = ({ banner, onClic
     <span className="min-w-0 flex-1">
       <span className="block truncate text-[9px] font-bold uppercase tracking-wide text-[#9A3412] dark:text-[#FDBA74]">{banner.sponsored_label}</span>
       <span className="block truncate text-[12px] font-bold text-[#141414] dark:text-white">{banner.creative_title}</span>
-      <span className="block truncate text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">{banner.shop_name || banner.creative_description || 'Featured on Maze Mall'}</span>
+      {banner.shop_name || banner.creative_description ? (
+        <span className="block truncate text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">{banner.shop_name || banner.creative_description}</span>
+      ) : null}
     </span>
     <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-[#9A3412] dark:text-[#FDBA74]">
       {banner.cta_label || 'View'}
