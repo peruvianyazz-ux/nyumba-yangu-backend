@@ -853,3 +853,17 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added regression coverage for stale competing preflight attempts in both directions (stock against hardware and hardware against stock), stock and hardware reactivation, and rollback of failed reservation/counter changes.
 - Files: `migrations/0092_stock_reservation_capacity_guards.sql`, `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `worker/modules/hardware/routes.ts`, `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — POS governance snapshot reuse (PR #165)
+- Load the business-rule snapshot once for the POS sale request and pass the same snapshot to the separate discount and sale governance evaluations.
+- Preserve independent evaluation, approval, metrics, and audit flows; no cross-request caching.
+- Added query-count regression coverage in `tests/pos-sale-completion.test.ts`.
+- Exact-head CI and post-merge main validation passed. Cloudflare Workers Build record: version `95e02bcc`? Do not infer deployment from workflow alone; latest production version is recorded in Cloudflare's check run.
+- The previously reported POS completion failure remains unverified and separate from this optimization.
+
+## DBE-2026-12-19 — grouped entitlement staff transitions (PR #166)
+- Replace per-staff status UPDATE statements during subscription downgrade and recovery with tenant-scoped grouped updates, chunked at 80 IDs (81 bind parameters including `shop_uid`).
+- Preserve paused/restored status values, active flags, transition calculation, audit/history writes, and the existing entitlement lifecycle.
+- Added SQL query-log assertions proving one grouped UPDATE per target state in the tested downgrade/recovery cases.
+- Exact-head CI and post-merge main validation passed. Cloudflare Workers Build record: `2bbb4a45-e2ee-4557-908d-fd2cc0a5c6f9`.
+- This reduces statement count, not D1 network round trips; the original statements were already submitted through D1 batch.
