@@ -80,21 +80,54 @@ function resolveLegalEntityForBranch(ctx: BusinessContext, branchId: string, req
   return requestedEntityId;
 }
 
+type DepartmentBranchCheck = {
+  departmentId: unknown;
+  branchId: string;
+  branchError?: unknown;
+};
+
+async function assertDepartmentsBelongToBranches(
+  db: Env['DB'],
+  businessId: string,
+  checks: DepartmentBranchCheck[]
+): Promise<void> {
+  const uniqueIds = [...new Set(
+    checks
+      .filter((check) => !check.branchError)
+      .map((check) => cleanText(check.departmentId, 64))
+      .filter(Boolean)
+  )];
+  const departmentsById = new Map<string, { branch_id: string | null }>();
+
+  for (let offset = 0; offset < uniqueIds.length; offset += 80) {
+    const chunk = uniqueIds.slice(offset, offset + 80);
+    const result = await db.prepare(
+      `SELECT id, branch_id FROM departments
+       WHERE business_id = ? AND id IN (${chunk.map(() => '?').join(', ')})`
+    ).bind(businessId, ...chunk).all<{ id: string; branch_id: string | null }>();
+    for (const row of result.results || []) departmentsById.set(row.id, row);
+  }
+
+  // Validate in original line order so the first invalid line keeps the same error contract.
+  for (const check of checks) {
+    if (check.branchError) throw check.branchError;
+    const id = cleanText(check.departmentId, 64);
+    if (!id) continue;
+    const row = departmentsById.get(id);
+    if (!row) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'Department not found in this business.');
+    if (row.branch_id && row.branch_id !== check.branchId) {
+      throw new GuardError(403, 'FORBIDDEN', 'Department is outside the selected branch.');
+    }
+  }
+}
+
 async function assertDepartmentBelongsToBranch(
   db: Env['DB'],
   businessId: string,
   departmentId: unknown,
   branchId: string
 ): Promise<void> {
-  const id = cleanText(departmentId, 64);
-  if (!id) return;
-  const row = await db.prepare(
-    'SELECT branch_id FROM departments WHERE business_id = ? AND id = ? LIMIT 1'
-  ).bind(businessId, id).first<{ branch_id: string | null }>();
-  if (!row) throw new GuardError(404, 'DEPARTMENT_NOT_FOUND', 'Department not found in this business.');
-  if (row.branch_id && row.branch_id !== branchId) {
-    throw new GuardError(403, 'FORBIDDEN', 'Department is outside the selected branch.');
-  }
+  return assertDepartmentsBelongToBranches(db, businessId, [{ departmentId, branchId }]);
 }
 
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -746,16 +779,23 @@ export const budgetsCapitalModule: WorkerModule = {
       if (rawLines.length > 200) {
         throw new GuardError(400, 'TOO_MANY_LINES', 'Maximum 200 lines per budget.');
       }
-      for (const raw of rawLines) {
+      const departmentChecks: DepartmentBranchCheck[] = rawLines.map((raw) => {
         const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-        const lineBranch = assertBranchBelongsToBusiness(ctx, rec.branch_id || branchId);
-        await assertDepartmentBelongsToBranch(
-          env.DB,
-          businessId,
-          rec.department_id || body.department_id,
-          lineBranch
-        );
-      }
+        try {
+          const lineBranch = assertBranchBelongsToBusiness(ctx, rec.branch_id || branchId);
+          return {
+            departmentId: rec.department_id || body.department_id,
+            branchId: lineBranch,
+          };
+        } catch (branchError) {
+          return {
+            departmentId: rec.department_id || body.department_id,
+            branchId,
+            branchError,
+          };
+        }
+      });
+      await assertDepartmentsBelongToBranches(env.DB, businessId, departmentChecks);
 
       let totalBudgetMinor = 0;
       const lineRecords: BudgetLineRecord[] = rawLines.map((raw, idx) => {

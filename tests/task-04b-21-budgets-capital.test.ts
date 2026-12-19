@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
@@ -185,4 +186,18 @@ test('budget and capital project IDs cannot overwrite resources owned by another
   } finally {
     sqlite.close();
   }
+});
+
+
+test('budget multi-line department ownership checks use bounded set-based reads', () => {
+  const source = readFileSync(new URL('../worker/modules/budgets/routes.ts', import.meta.url), 'utf8');
+  const start = source.indexOf("router.post('/api/v2/budgets'");
+  const end = source.indexOf("router.get('/api/v2/capital/projects'", start);
+  const handler = source.slice(start, end);
+  const checksStart = handler.indexOf('const departmentChecks');
+  const checksEnd = handler.indexOf('let totalBudgetMinor', checksStart);
+  const checks = handler.slice(checksStart, checksEnd);
+  assert.ok(checks.includes('assertDepartmentsBelongToBranches'));
+  assert.ok(!checks.includes('await assertDepartmentBelongsToBranch'));
+  assert.ok(source.includes('id IN ('));
 });
