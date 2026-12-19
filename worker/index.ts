@@ -14927,12 +14927,44 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const usersRaw = await legacyGet('hh:users');
         if (usersRaw) {
           const usersDoc = decodeZ<{ users?: Array<Record<string, unknown>> }>(usersRaw);
-          for (const lu of usersDoc.users || []) {
-            if (!lu || lu.pending || typeof lu.uid !== 'string' || typeof lu.username !== 'string') continue;
-            const exists = await env.DB.prepare('SELECT uid FROM users WHERE uid = ? OR username = ?')
-              .bind(lu.uid, lu.username)
-              .first();
-            if (!exists) {
+          const legacyUsers = (usersDoc.users || []).filter(
+            (lu): lu is Record<string, unknown> & { uid: string; username: string } =>
+              Boolean(lu) && !lu.pending && typeof lu.uid === 'string' && typeof lu.username === 'string'
+          );
+          const existingUserUids = new Set<string>();
+          const existingUsernames = new Set<string>();
+          // SQLite's users.username column is UNIQUE COLLATE NOCASE (ASCII case-folding).
+          const usernameKey = (value: string) => value.replace(/[A-Z]/g, (char) => char.toLowerCase());
+
+          // Prefetch both uniqueness dimensions in bounded reads. Keep insertion order
+          // and in-memory sets so duplicate legacy rows retain the old first-wins behavior.
+          for (let offset = 0; offset < legacyUsers.length; offset += 40) {
+            const chunk = legacyUsers.slice(offset, offset + 40);
+            const uids = [...new Set(chunk.map((lu) => lu.uid))];
+            const usernames = [...new Set(chunk.map((lu) => lu.username))];
+            const rows = await env.DB.prepare(
+              `SELECT uid, username FROM users
+               WHERE uid IN (${uids.map(() => '?').join(', ')})
+                  OR username IN (${usernames.map(() => '?').join(', ')})`
+            ).bind(...uids, ...usernames).all<{ uid: string; username: string }>();
+            for (const row of rows.results || []) {
+              existingUserUids.add(row.uid);
+              existingUsernames.add(usernameKey(row.username));
+            }
+          }
+
+          const legacyUserUids = [...new Set(legacyUsers.map((lu) => lu.uid))];
+          const existingLedgerUids = new Set<string>();
+          for (let offset = 0; offset < legacyUserUids.length; offset += 80) {
+            const chunk = legacyUserUids.slice(offset, offset + 80);
+            const rows = await env.DB.prepare(
+              `SELECT uid FROM household_ledgers WHERE uid IN (${chunk.map(() => '?').join(', ')})`
+            ).bind(...chunk).all<{ uid: string }>();
+            for (const row of rows.results || []) existingLedgerUids.add(row.uid);
+          }
+
+          for (const lu of legacyUsers) {
+            if (!existingUserUids.has(lu.uid) && !existingUsernames.has(usernameKey(lu.username))) {
               await env.DB.prepare(
                 'INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, vendor_profile, approved, email, email_verified, pending, pending_email, created, created_ts, previous_usernames) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?, 0, NULL, ?, ?, ?)'
               )
@@ -14953,18 +14985,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 )
                 .run();
               importedUsers += 1;
+              existingUserUids.add(lu.uid);
+              existingUsernames.add(usernameKey(lu.username));
             }
+            // Keep legacy Upstash requests and writes in their original order; only
+            // the local existence checks are batched above.
             const dRaw = await legacyGet(`hh:data:${lu.uid}`);
-            if (dRaw) {
-              const hasLedger = await env.DB.prepare('SELECT uid FROM household_ledgers WHERE uid = ?')
-                .bind(lu.uid)
-                .first();
-              if (!hasLedger) {
-                await env.DB.prepare('INSERT INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, 1, ?)')
-                  .bind(lu.uid, dRaw, nowUtcIso())
-                  .run();
-                importedLedgers += 1;
-              }
+            if (dRaw && !existingLedgerUids.has(lu.uid)) {
+              await env.DB.prepare('INSERT INTO household_ledgers (uid, payload, rev, updated) VALUES (?, ?, 1, ?)')
+                .bind(lu.uid, dRaw, nowUtcIso())
+                .run();
+              importedLedgers += 1;
+              existingLedgerUids.add(lu.uid);
             }
           }
         }
@@ -14972,10 +15004,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const mktRaw = await legacyGet('market:prices');
         if (mktRaw) {
           const mktDoc = decodeZ<{ entries?: MarketPriceEntry[] }>(mktRaw);
-          for (const e of mktDoc.entries || []) {
-            if (!e?.id) continue;
-            const exists = await env.DB.prepare('SELECT id FROM market_prices WHERE id = ?').bind(e.id).first();
-            if (exists) continue;
+          const marketEntries = (mktDoc.entries || []).filter((entry) => Boolean(entry?.id));
+          const existingMarketIds = new Set<string>();
+          const marketIds = [...new Set(marketEntries.map((entry) => entry.id))];
+          for (let offset = 0; offset < marketIds.length; offset += 80) {
+            const chunk = marketIds.slice(offset, offset + 80);
+            const rows = await env.DB.prepare(
+              `SELECT id FROM market_prices WHERE id IN (${chunk.map(() => '?').join(', ')})`
+            ).bind(...chunk).all<{ id: string }>();
+            for (const row of rows.results || []) existingMarketIds.add(row.id);
+          }
+
+          for (const e of marketEntries) {
+            if (existingMarketIds.has(e.id)) continue;
             await env.DB.prepare(
               'INSERT INTO market_prices (id, owner_uid, product, brand, qty, unit, store, price, display_name, date, anonymous, entry_type, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )
@@ -14996,6 +15037,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               )
               .run();
             importedMarket += 1;
+            existingMarketIds.add(e.id);
           }
           if (importedMarket > 0) await kvBump(env.DB, 'market:rev');
         }
