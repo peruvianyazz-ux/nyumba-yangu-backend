@@ -408,7 +408,7 @@ test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Pro
     'return valuation should prefetch the distinct SKU set once'
   );
   assert.equal(
-    returnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \\? AND id = \\? LIMIT 1/i.test(sql)).length,
+    returnReadSql.filter((sql) => /SELECT id, category, cost_price_minor FROM vendor_skus WHERE business_id = \? AND id = \? LIMIT 1/i.test(sql)).length,
     0,
     'return valuation must not read SKU metadata once per returned line'
   );
