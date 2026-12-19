@@ -98,7 +98,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                 </div>
                 {location ? <span className="max-w-[110px] truncate text-[9px] text-[#7A7A7E] dark:text-[#B4B4BA]">{location}</span> : null}
               </div>
-              <div className="flex min-h-[76px] min-w-0 flex-1 items-center gap-2.5 p-2.5">
+              <div className={`flex ${variant === 'feed_row' ? 'min-h-[64px]' : 'min-h-[76px]'} min-w-0 flex-1 items-center gap-2.5 p-2.5`}>
                 <div className="h-[58px] w-[58px] shrink-0 overflow-hidden rounded-[8px] bg-[#F0F0F2] dark:bg-[#141414]">
                   <ProductStudioImage title={ad.title} department={ad.department} imageUrl={ad.image_url} className="h-full w-full bg-transparent p-1" />
                 </div>
@@ -110,7 +110,12 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                     {savings.hasPromo ? (
                       <>
                         <span className="text-[12px] font-bold text-[#141414] dark:text-white">{formatKes(savings.current)}</span>
-                        {savings.hasDiscount ? <span className="text-[10px] text-[#7A7A7E] line-through dark:text-[#B4B4BA]">{formatKes(savings.original)}</span> : null}
+                        {savings.hasDiscount ? (
+                          <>
+                            <span className="text-[10px] text-[#7A7A7E] line-through dark:text-[#B4B4BA]">{formatKes(savings.original)}</span>
+                            {variant === 'feed_row' ? <span className="rounded-[4px] bg-[#FFE4E6] px-1 py-0.5 text-[9px] font-bold text-[#BE123C] dark:bg-[#4C0519] dark:text-[#FDA4AF]">-{savings.discountPct}%</span> : null}
+                          </>
+                        ) : null}
                       </>
                     ) : <span className="text-[10px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]">{tier.label}</span>}
                   </div>
