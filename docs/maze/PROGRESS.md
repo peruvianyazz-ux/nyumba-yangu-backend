@@ -826,3 +826,12 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Added integration assertions for same-SKU sales returns, multi-SKU van returns, combined stock restoration, and one set-wise valuation lookup.
 - Files: `worker/modules/commerce/routes.ts`, `worker/modules/commerce/vanRoutes.ts`, `tests/commerce-engine.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — request-scoped accounting-period prefetch (PR pending)
+- Added a request-scoped guard that preloads distinct accounting-period statuses using tenant-scoped `IN` queries in chunks of at most 80 periods.
+- Applied it to business-sync pushes and offline POS sale sync, replacing one SELECT per distinct month with one bounded read for the common batch sizes.
+- Kept lock decisions at the original point in each sale/mutation loop, preserving first-error order; invalid period validation remains deferred to the same call site.
+- If a bulk query fails, the affected chunk falls back to the existing single-period helper, retaining its legacy fail-open behavior. No cross-request caching.
+- Added query-count assertions for 25 offline sales across 25 distinct months and the business-sync push route.
+- Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `worker/modules/businessSync/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted.
