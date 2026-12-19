@@ -1165,11 +1165,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
               <button
                 type="button"
                 onClick={() => { setStoresDropdownOpen(false); setBusinessTypePickerOpen(false); setLocationPickerOpen((o) => !o); }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--maze-surface-muted)] hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-[175px] sm:max-w-[215px]"
+                className="inline-flex h-9 w-9 sm:h-auto sm:w-auto items-center justify-center sm:justify-start gap-1.5 rounded-full bg-[var(--maze-surface-muted)] px-0 sm:px-3 sm:py-1.5 hover:bg-black/5 dark:hover:bg-neutral-800 text-xs font-medium text-[#141414] dark:text-neutral-200 transition-colors max-w-9 sm:max-w-[215px]"
               >
                 <MapPin className="w-3.5 h-3.5 text-[var(--maze-text-muted)] shrink-0" />
-                <span className="truncate">{locationPillLabel}</span>
-                <ChevronDown className="w-3 h-3 text-[#7A7A7E] shrink-0" />
+                <span className="hidden sm:inline truncate">{locationPillLabel}</span>
+                <ChevronDown className="hidden sm:block w-3 h-3 text-[#7A7A7E] shrink-0" />
               </button>
 
               {locationPickerOpen && (
