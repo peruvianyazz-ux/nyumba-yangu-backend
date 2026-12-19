@@ -167,14 +167,72 @@ export async function runBatches(db: Env['DB'], statements: D1Statement[]): Prom
   if (statements.length === 0) return;
   for (let i = 0; i < statements.length; i += MAX_D1_BATCH) {
     const chunk = statements.slice(i, i + MAX_D1_BATCH);
-    if (typeof db.batch === 'function') {
-      await db.batch(chunk);
-    } else {
-      for (const stmt of chunk) {
-        await stmt.run();
+    try {
+      if (typeof db.batch === 'function') {
+        await db.batch(chunk);
+      } else {
+        for (const stmt of chunk) {
+          await stmt.run();
+        }
       }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes('STOCK_RESERVATION_CAPACITY_EXCEEDED')) {
+        throw new GuardError(
+          409,
+          'INSUFFICIENT_AVAILABLE_STOCK',
+          'Stock availability changed while reserving. Refresh stock and retry.'
+        );
+      }
+      throw err;
     }
   }
+}
+
+export function buildReservedQtyIncrementStatements(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    quantitiesBySku: Map<string, number>;
+    nowIso: string;
+    incrementRev?: boolean;
+  }
+): D1Statement[] {
+  const entries = [...opts.quantitiesBySku.entries()].filter(
+    ([skuId, qty]) => Boolean(skuId) && Number.isFinite(qty) && qty > 0
+  );
+  const statements: D1Statement[] = [];
+
+  // 30 SKUs => at most 94 bind parameters, below D1/SQLite's 100-variable ceiling.
+  for (let offset = 0; offset < entries.length; offset += 30) {
+    const chunk = entries.slice(offset, offset + 30);
+    const skuIds = chunk.map(([skuId]) => skuId);
+    const caseSql = chunk.map(() => 'WHEN ? THEN ?').join(' ');
+    const skuPlaceholders = skuIds.map(() => '?').join(', ');
+    const revSql = opts.incrementRev ? ', rev = rev + 1' : '';
+    statements.push(
+      db
+        .prepare(
+          `UPDATE vendor_stock_levels
+           SET reserved_qty = COALESCE(reserved_qty, 0) + CASE sku_id ${caseSql} ELSE 0 END${revSql},
+               updated_at = ?
+           WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+             AND sku_id IN (${skuPlaceholders})`
+        )
+        .bind(
+          ...chunk.flatMap(([skuId, qty]) => [skuId, qty]),
+          opts.nowIso,
+          opts.businessId,
+          opts.branchId,
+          opts.warehouseId,
+          ...skuIds
+        )
+    );
+  }
+
+  return statements;
 }
 
 export function rethrowDomainError(err: unknown): never {

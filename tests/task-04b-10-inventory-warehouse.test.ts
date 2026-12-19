@@ -7,7 +7,7 @@ import workerApp from '../worker/index.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { seedTestStaff, signStaffHeaders } from './helpers/staffHeaders.ts';
-import { issueSkuStockForOperationsBatch } from '../worker/modules/_shared/operationsCommon.ts';
+import { issueSkuStockForOperationsBatch, runBatches } from '../worker/modules/_shared/operationsCommon.ts';
 
 type TestEnv = Parameters<typeof workerApp.fetch>[1];
 
@@ -679,3 +679,167 @@ test('warehouse stocktake posting batches valuation reads across counted SKU lin
   assert.ok(block.includes('loadedBySku.get(line.sku_id)'));
   assert.ok(!block.includes('loadWarehouseSkuState(env.DB'));
 });
+
+test('reservation capacity triggers reject stale concurrent reservations across stock domains', async () => {
+  const { sqlite, env } = createTestEnv();
+  const businessId = 'biz_reservation_capacity';
+  const token = 'tok_reservation_capacity';
+  seedBusiness(sqlite, businessId, token);
+  seedSku(sqlite, businessId);
+  seedStock(sqlite, businessId, 'branch_a', 5);
+  const now = new Date().toISOString();
+
+  const stockReservation = (id: string) =>
+    env.DB.prepare(`INSERT INTO stock_reservations (
+      id, business_id, branch_id, warehouse_id, sku_id, reference_type, reference_id,
+      qty_reserved, qty_fulfilled, status, idempotency_key, created_at, updated_at
+    ) VALUES (?, ?, 'branch_a', 'default', 'sku_shared', 'OTHER', ?, 3, 0, 'ACTIVE', ?, ?, ?)`)
+      .bind(id, businessId, `ref_${id}`, `idem_${id}`, now, now);
+  const incrementCounter = () =>
+    env.DB.prepare(`UPDATE vendor_stock_levels
+      SET reserved_qty = COALESCE(reserved_qty, 0) + 3
+      WHERE business_id = ? AND branch_id = 'branch_a'
+        AND warehouse_id = 'default' AND sku_id = 'sku_shared'`)
+      .bind(businessId);
+
+  await runBatches(env.DB, [stockReservation('res_stock_1'), incrementCounter()]);
+  await assert.rejects(
+    runBatches(env.DB, [stockReservation('res_stock_2'), incrementCounter()]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM stock_reservations WHERE business_id = ?`).get(businessId) as { n: number }).n),
+    1,
+    'the failed D1 batch must roll back the second reservation row'
+  );
+  assert.equal(
+    Number((sqlite.prepare(`SELECT reserved_qty FROM vendor_stock_levels WHERE business_id = ? AND sku_id = 'sku_shared'`).get(businessId) as { reserved_qty: number }).reserved_qty),
+    3
+  );
+
+  const releasedNow = new Date().toISOString();
+  await runBatches(env.DB, [
+    env.DB.prepare(`INSERT INTO stock_reservations (
+      id, business_id, branch_id, warehouse_id, sku_id, reference_type, reference_id,
+      qty_reserved, qty_fulfilled, status, idempotency_key, created_at, updated_at
+    ) VALUES ('res_reactivate', ?, 'branch_a', 'default', 'sku_shared', 'OTHER', 'ref_reactivate', 3, 0, 'RELEASED', 'idem_reactivate', ?, ?)`)
+      .bind(businessId, releasedNow, releasedNow),
+  ]);
+  await assert.rejects(
+    runBatches(env.DB, [
+      env.DB.prepare(`UPDATE stock_reservations SET status = 'ACTIVE' WHERE business_id = ? AND id = 'res_reactivate'`)
+        .bind(businessId),
+    ]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    String((sqlite.prepare(`SELECT status FROM stock_reservations WHERE business_id = ? AND id = 'res_reactivate'`).get(businessId) as { status: string }).status),
+    'RELEASED',
+    'a reactivation that exceeds stock capacity must be rolled back'
+  );
+
+  const second = createTestEnv();
+  seedBusiness(second.sqlite, 'biz_hw_capacity', 'tok_hw_capacity');
+  seedSku(second.sqlite, 'biz_hw_capacity');
+  seedStock(second.sqlite, 'biz_hw_capacity', 'branch_a', 5);
+  const hwNow = new Date().toISOString();
+  const hwInsert = (id: string) =>
+    second.env.DB.prepare(`INSERT INTO hw_stock_reservations (
+      id, business_id, branch_id, warehouse_id, quotation_id, project_id,
+      sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
+    ) VALUES (?, 'biz_hw_capacity', 'branch_a', 'default', ?, NULL, 'sku_shared', 'Shared SKU', 3000, 'ACTIVE', ?, 'biz_hw_capacity', ?, ?)`)
+      .bind(id, `quote_${id}`, new Date(Date.now() + 3600_000).toISOString(), hwNow, hwNow);
+  const hwIncrement = () =>
+    second.env.DB.prepare(`UPDATE vendor_stock_levels
+      SET reserved_qty = COALESCE(reserved_qty, 0) + 3
+      WHERE business_id = 'biz_hw_capacity' AND branch_id = 'branch_a'
+        AND warehouse_id = 'default' AND sku_id = 'sku_shared'`);
+
+  await runBatches(second.env.DB, [hwInsert('hw_res_1'), hwIncrement()]);
+  await assert.rejects(
+    runBatches(second.env.DB, [stockReservationFor(second.env.DB, 'biz_hw_capacity', 'res_cross_domain'), hwIncrement()]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    Number((second.sqlite.prepare(`SELECT COUNT(*) AS n FROM stock_reservations WHERE business_id = 'biz_hw_capacity'`).get() as { n: number }).n),
+    0,
+    'a stock reservation must also respect active hardware reservations'
+  );
+  assert.equal(
+    Number((second.sqlite.prepare(`SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = 'biz_hw_capacity'`).get() as { n: number }).n),
+    1
+  );
+
+  const releasedHwNow = new Date().toISOString();
+  await runBatches(second.env.DB, [
+    second.env.DB.prepare(`INSERT INTO hw_stock_reservations (
+      id, business_id, branch_id, warehouse_id, quotation_id, project_id,
+      sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
+    ) VALUES ('hw_res_reactivate', 'biz_hw_capacity', 'branch_a', 'default', 'quote_reactivate', NULL, 'sku_shared', 'Shared SKU', 3000, 'RELEASED', ?, 'biz_hw_capacity', ?, ?)`)
+      .bind(new Date(Date.now() + 3600_000).toISOString(), releasedHwNow, releasedHwNow),
+  ]);
+  await assert.rejects(
+    runBatches(second.env.DB, [
+      second.env.DB.prepare(`UPDATE hw_stock_reservations SET status = 'ACTIVE'
+        WHERE business_id = 'biz_hw_capacity' AND id = 'hw_res_reactivate'`),
+    ]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    String((second.sqlite.prepare(`SELECT status FROM hw_stock_reservations
+      WHERE business_id = 'biz_hw_capacity' AND id = 'hw_res_reactivate'`).get() as { status: string }).status),
+    'RELEASED'
+  );
+
+  const third = createTestEnv();
+  seedBusiness(third.sqlite, 'biz_stock_hw_capacity', 'tok_stock_hw_capacity');
+  seedSku(third.sqlite, 'biz_stock_hw_capacity');
+  seedStock(third.sqlite, 'biz_stock_hw_capacity', 'branch_a', 5);
+  await runBatches(third.env.DB, [
+    stockReservationFor(third.env.DB, 'biz_stock_hw_capacity', 'res_stock_existing'),
+  ]);
+  const hwCapacityNow = new Date().toISOString();
+  await assert.rejects(
+    runBatches(third.env.DB, [
+      third.env.DB.prepare(`INSERT INTO hw_stock_reservations (
+        id, business_id, branch_id, warehouse_id, quotation_id, project_id,
+        sku_id, item_name, qty_reserved_milli, status, expires_at, created_by, created_at, updated_at
+      ) VALUES ('hw_over_capacity', 'biz_stock_hw_capacity', 'branch_a', 'default', 'quote_over_capacity', NULL, 'sku_shared', 'Shared SKU', 3000, 'ACTIVE', ?, 'biz_stock_hw_capacity', ?, ?)`)
+        .bind(new Date(Date.now() + 3600_000).toISOString(), hwCapacityNow, hwCapacityNow),
+    ]),
+    (error: unknown) => {
+      const value = error as { status?: number; code?: string };
+      return value.status === 409 && value.code === 'INSUFFICIENT_AVAILABLE_STOCK';
+    }
+  );
+  assert.equal(
+    Number((third.sqlite.prepare(`SELECT COUNT(*) AS n FROM hw_stock_reservations WHERE business_id = 'biz_stock_hw_capacity'`).get() as { n: number }).n),
+    0,
+    'hardware reservations must respect existing normalized stock reservations'
+  );
+});
+
+function stockReservationFor(
+  db: TestEnv['DB'],
+  businessId: string,
+  id: string
+) {
+  const now = new Date().toISOString();
+  return db.prepare(`INSERT INTO stock_reservations (
+    id, business_id, branch_id, warehouse_id, sku_id, reference_type, reference_id,
+    qty_reserved, qty_fulfilled, status, idempotency_key, created_at, updated_at
+  ) VALUES (?, ?, 'branch_a', 'default', 'sku_shared', 'OTHER', ?, 3, 0, 'ACTIVE', ?, ?, ?)`)
+    .bind(id, businessId, `ref_${id}`, `idem_${id}`, now, now);
+}

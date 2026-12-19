@@ -844,3 +844,12 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Regression coverage exercises 25 offline sales across 25 distinct months and verifies one accounting-period read, plus the business-sync push path. Existing period-lock integration coverage remains in place.
 - Files: `worker/modules/accounting/posting.ts`, `worker/modules/devices/routes.ts`, `worker/modules/businessSync/routes.ts`, `tests/task-04b-payroll-business.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; no production deployment attempted.
+
+## DBE-2026-12-19 — cross-request stock reservation capacity guard
+- Added D1 capacity triggers for normalized stock reservations and hardware reservations. The triggers evaluate active reservations across both domains against the matching business, branch, warehouse, SKU and on-hand quantity, and protect reservation reactivation/quantity increases.
+- The trigger raises a stable capacity error inside the D1 transaction; shared and warehouse-local batch helpers map it to HTTP 409 `INSUFFICIENT_AVAILABLE_STOCK`.
+- Fulfillment, hardware quotation creation/reservation, and warehouse transfer-order reservation rows are inserted in bounded multi-row statements, with reserved-quantity counters updated set-wise. Reservation statements are kept together at the start of the D1 batch so a capacity failure rolls back the complete reservation set.
+- Warehouse single-reservation updates now increment the current counter instead of writing a preflight-derived absolute value; transfer-order reservation idempotency keys remain unique per line.
+- Added regression coverage for stale competing preflight attempts in both directions (stock against hardware and hardware against stock), stock and hardware reactivation, and rollback of failed reservation/counter changes.
+- Files: `migrations/0092_stock_reservation_capacity_guards.sql`, `worker/modules/_shared/operationsCommon.ts`, `worker/modules/fulfillment/routes.ts`, `worker/modules/hardware/routes.ts`, `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted.
