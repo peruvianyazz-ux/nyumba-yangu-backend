@@ -161,3 +161,38 @@ This section supersedes earlier findings where the current source has changed. T
 ### 4.4 Measurement and safety rule
 
 All query-count reductions in this programme are source-level round-trip reductions unless explicitly labelled as runtime measurements. No heavy caching is introduced. Use JOINs and grouped reads for relational access, bounded `IN` chunks for parent/child sets, and D1 batches for writes. Preserve tenant/branch predicates, financial transaction atomicity, idempotency and append-only audit-chain integrity.
+
+
+### 4.5 Route-audit checkpoint — 2026-12-19
+
+The following changes have since been merged into `main`. Query reductions are source-level unless explicitly stated otherwise; production latency and D1 rows-read measurements are still outstanding.
+
+| Area | Verified change | Current status |
+|---|---|---|
+| Job batch enqueue API | `D1JobBus.enqueueBatch()` uses bounded D1 batches and consolidated idempotency lookups, preserving result order and duplicate semantics. Chunks are capped at 24 tuples to stay below 100 bind parameters, including the explicit tenant filter. | PR #79 merged after full CI. A current route-callsite search found no direct `enqueueBatch()` callers, so this is API hardening rather than a measured hot-route reduction. |
+| Fleet offline ticket sync — UUID | Existing ticket UUIDs are prefetched with one tenant-scoped `IN` query for the bounded 50-ticket request. | PR #80 merged after full CI. Per-ticket seat occupancy was still a separate read at this checkpoint; see the pending follow-up below. |
+| Events ERP deferred-revenue preflight | Ticket-order and sponsor parent resources are validated with JOINs; schedule IDs are checked in bounded `IN` chunks rather than one schedule SELECT per row. | PR #81 merged after full CI. Journal posting remains unchanged. |
+| Accounting schedule recognition | Next pending release date and completion state are derived inside the atomic schedule UPDATE after the current line is marked posted. Migration 0090 adds the supporting `(business_id, schedule_id, status, seq, release_date)` index. | PR #82 merged after full CI, including migration and query-plan checks. Production application of migration 0090 has not been independently confirmed. |
+| Inventory landed-cost allocation | Distinct SKU valuation contexts are loaded with six set-based reads for the current 50-line allocation cap, rather than six reads per unique SKU. Per-SKU policy resolution, FIFO layers, effective standard costs, max sequence and legacy-stock fallback are preserved. | PR #83 merged after full CI. Regression tests verify the six-read plan and valuation state. |
+
+### 4.6 Remaining high-priority work
+
+1. **Shared SKU issue/valuation path — highest priority:** `issueSkuStockForOperation()` still loads valuation state with six reads per SKU. It is used by multiple verticals, including food, projects, salon, produce, commerce, warranty, fulfillment, manufacturing, equipment rental and home/kitchen/furniture. Build a shared bulk loader and batch issue operation that loads each valuation dataset set-wise, then applies issues sequentially in memory per SKU. Preserve FIFO/FEFO, effective dates, lot/serial constraints, layer sequence and duplicate-SKU order. Do not parallelise state transitions for the same SKU.
+2. **Fleet offline seat occupancy:** the batch route still performs a seat check per ticket. PR #84 is in validation to prefetch the requested trip/seat pairs in bounded batches. The existing partial unique index `idx_fleet_tickets_active_seat` remains the final concurrency guard; bulk-read failure must fall back to the existing per-ticket checks.
+3. **Fleet trip metadata:** trip, vehicle, route, driver and stop lookups are cached within the request, but still query once per distinct trip or related resource. Consider set-based prefetch for multi-trip batches after the seat-check change is validated.
+4. **Events ERP schedule posting:** branch and schedule preflight reads are now set-based, but revenue recognition still posts separate journals per schedule. Keep those writes independent unless a redesigned all-or-nothing posting transaction is proven safe; the next-pending-line read itself has been removed by PR #82.
+5. **Legacy Worker import and entitlement reconciliation:** `worker/index.ts` still contains per-user or per-record work in legacy import paths and sequential staff status updates. Treat one-off external legacy fetches as an explicit exception; batch the local database reads/writes where semantics permit. Do not wholesale rewrite the Worker entry point.
+6. **Authorization read amplification:** continue measuring duplicate `requireBusiness` / route authorization resolution. Do not remove security checks or cache staff/session/branch state across requests; only consolidate reads within a trusted request-scoped context.
+7. **Production measurements:** obtain D1 rows-read/written, query count, Worker CPU and p50/p95 request latency before claiming live speed improvements. No heavy cross-request caching has been introduced.
+
+### 4.7 Query-mode decision rules
+
+- **JOIN:** relational parent/child reads where joins do not multiply one-to-many rows or change authorization semantics.
+- **Grouped aggregate:** counts, sums, averages and supplier/analytics rollups.
+- **Bounded `IN` queries:** batch parent/child lookup sets; use chunks of at most 80 IDs when extra tenant/branch bindings are present.
+- **D1 `batch()`:** independent writes and atomic related writes; preserve per-record group boundaries and append-only audit ordering.
+- **Sequential in-memory transitions:** same-SKU inventory valuation and journal sequencing where each result depends on the previous state.
+- **Single-row indexed lookup:** genuinely single-resource actions and idempotency checks.
+- **No default heavy caching:** prefer request-scoped reuse and set-based reads; do not trade away revocation, tenant or branch correctness for cross-request cache hits.
+
+The route-wide source scan has covered the registered module route files and direct Worker route layer at a pattern-audit level. It is not yet a runtime query-plan audit of every handler. Remaining candidates must be traced to their exact call paths and validated with tests before being classified as confirmed N+1 defects.
