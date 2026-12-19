@@ -149,7 +149,7 @@ function renderStatusTicks(opts: {
 }) {
   const iconCls = 'w-3.5 h-3.5';
   const mutedTickCls = opts.lightSurface
-    ? 'text-[#7A7A7E] dark:text-[#A1A1AA]'
+    ? 'text-[var(--maze-text-muted)]'
     : 'text-white/70';
   if (opts.queued) {
     return (
@@ -203,15 +203,15 @@ const CHAT_THEMES = {
   consumer: {
     unreadPill: 'bg-[#22C55E] text-white',
     unreadTime: 'text-[#16A34A] dark:text-[#22C55E]',
-    accentText: 'text-[#141414] dark:text-white',
-    accentSub: 'text-[#7A7A7E] dark:text-[#B4B4BA]',
+    accentText: 'text-[var(--maze-text)]',
+    accentSub: 'text-[var(--maze-text-muted)]',
     badgeLabel: 'Maze Direct & Stores',
   },
   business: {
     unreadPill: 'bg-[#22C55E] text-white',
     unreadTime: 'text-[#16A34A] dark:text-[#22C55E]',
     accentText: 'text-[#15803D] dark:text-[#22C55E]',
-    accentSub: 'text-[#7A7A7E] dark:text-[#B4B4BA]',
+    accentSub: 'text-[var(--maze-text-muted)]',
     badgeLabel: 'Maze Business Inbox',
   },
 } as const;
@@ -697,7 +697,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 w-full h-full flex flex-col bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-white"
+      className="fixed inset-0 z-50 w-full h-full flex flex-col bg-[#F8F8F8] dark:bg-black text-[var(--maze-text)]"
       role="dialog"
       aria-modal="true"
       aria-label="Maze Messages"
@@ -705,7 +705,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
       <div className="w-full h-full flex flex-col md:grid md:grid-cols-[360px_1fr] md:grid-rows-[minmax(0,1fr)] overflow-hidden">
         {/* LEFT PANE: Minimalist Chats List */}
         <aside
-          className={`relative z-10 flex flex-col min-h-0 md:h-full overflow-hidden bg-white dark:bg-[#0A0A0A] border-b md:border-b-0 md:border-r border-[#E5E5E7] dark:border-[#262626] ${
+          className={`relative z-10 flex flex-col min-h-0 md:h-full overflow-hidden bg-[var(--maze-surface)] border-b md:border-b-0 md:border-r border-[#E5E5E7] dark:border-[#262626] ${
             mobilePane === 'list' ? 'flex-1 md:flex-initial' : 'hidden md:flex'
           }`}
         >
@@ -716,13 +716,13 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Back to app"
-                className="p-2 -ml-1 rounded-full text-[#141414] dark:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
+                className="p-2 -ml-1 rounded-full text-[var(--maze-text)] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-bold tracking-tight text-[#141414] dark:text-white">
+                  <h3 className="text-base sm:text-lg font-bold tracking-tight text-[var(--maze-text)]">
                     Messages
                   </h3>
                   {totalUnread > 0 && (
@@ -743,7 +743,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 onClick={onRefresh}
                 disabled={loading}
                 aria-label="Refresh chats"
-                className="p-2 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
+                className="p-2 rounded-full text-[var(--maze-text-muted)] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center transition-colors"
               >
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -755,7 +755,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 }}
                 title="Find User or Store"
                 aria-label="Start new chat"
-                className="p-2 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black min-h-[36px] min-w-[36px] flex items-center justify-center transition-opacity hover:opacity-90"
+                className="p-2 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] min-h-[36px] min-w-[36px] flex items-center justify-center transition-opacity hover:opacity-90"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -765,13 +765,13 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           {/* Rounded Search Bar + Filter Tabs */}
           <div className="px-4 py-2 border-b border-[#E5E5E7] dark:border-[#262626] shrink-0 space-y-2.5">
             <div className="relative">
-              <Search className="w-4 h-4 text-[#7A7A7E] dark:text-[#B4B4BA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[var(--maze-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={listFilter}
                 onChange={(e) => setListFilter(e.target.value)}
                 placeholder="Search your chats here"
-                className="w-full min-h-[40px] rounded-full border border-transparent bg-[#F0F0F2] dark:bg-[#1C1C1E] pl-10 pr-3.5 text-xs sm:text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:border-[#141414] dark:focus:border-white focus:outline-none"
+                className="w-full min-h-[40px] rounded-full border border-transparent bg-[#F0F0F2] dark:bg-[#1C1C1E] pl-10 pr-3.5 text-xs sm:text-sm text-[var(--maze-text)] placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:border-[#141414] dark:focus:border-white focus:outline-none"
               />
             </div>
             <div className="flex items-center gap-1.5 pb-0.5" role="tablist" aria-label="Chat inbox filters">
@@ -790,7 +790,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     onClick={() => setInboxFilter(tab.id)}
                     className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors ${
                       active
-                        ? 'bg-[#141414] text-white dark:bg-white dark:text-black'
+                        ? 'bg-[var(--maze-accent)] text-[var(--maze-surface)]'
                         : 'bg-[#F0F0F2] text-[#7A7A7E] hover:text-[#141414] dark:bg-[#1C1C1E] dark:text-[#B4B4BA] dark:hover:text-white'
                     }`}
                   >
@@ -804,7 +804,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
           {/* Hairline-Divided Chats List */}
           <div className="relative flex-1 overflow-y-auto px-3 py-1 pb-20 divide-y divide-[#E5E5E7] dark:divide-[#262626]">
             {filteredThreads.length === 0 ? (
-              <div className="px-3 py-10 text-center text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">
+              <div className="px-3 py-10 text-center text-xs text-[var(--maze-text-muted)]">
                 {threads.length === 0
                   ? 'No conversations yet. Tap + to message a store or member.'
                   : 'No chats matched your filter.'}
@@ -861,16 +861,16 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-sm font-bold text-[#141414] dark:text-white truncate">{label}</span>
+                          <span className="text-sm font-bold text-[var(--maze-text)] truncate">{label}</span>
                           {isAnn && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white text-[9px] font-bold uppercase tracking-wide shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-[#F0F0F2] dark:bg-[#262626] text-[var(--maze-text)] text-[9px] font-bold uppercase tracking-wide shrink-0">
                               Official
                             </span>
                           )}
                         </div>
                         <span
                           className={`text-[11px] shrink-0 tabular-nums ${
-                            t.unread > 0 ? `${theme.unreadTime} font-bold` : 'text-[#7A7A7E] dark:text-[#B4B4BA]'
+                            t.unread > 0 ? `${theme.unreadTime} font-bold` : 'text-[var(--maze-text-muted)]'
                           }`}
                         >
                           {formatListTime(t.last?.received || t.last?.created)}
@@ -887,14 +887,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                               compact: true,
                               lightSurface: true,
                             })}
-                          <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                          <p className="text-xs text-[var(--maze-text-muted)] truncate">
                             {lastSentByMe ? `You: ${lastPreview}` : lastPreview}
                           </p>
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
                           {isAnn && !isAdmin && (
-                            <Lock className="w-3 h-3 text-[#7A7A7E] dark:text-[#B4B4BA]" aria-label="Read only" />
+                            <Lock className="w-3 h-3 text-[var(--maze-text-muted)]" aria-label="Read only" />
                           )}
                           {t.unread > 0 && (
                             <span
@@ -929,7 +929,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               }}
               title="Open Maze Support"
               aria-label="Open Maze Support"
-              className="pointer-events-auto p-1 rounded-full bg-white dark:bg-[#1C1C1E] border border-[#E5E5E7] dark:border-[#2C2C2E] hover:scale-105 transition-transform"
+              className="pointer-events-auto p-1 rounded-full bg-white dark:bg-[#1C1C1E] border border-[var(--maze-border)] hover:scale-105 transition-transform"
             >
               <EnergyOrb size="sm" active={sending || loading} />
             </button>
@@ -964,20 +964,20 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
         >
           {dragOverFeed && (
             <div className="pointer-events-none absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-[#141414] dark:border-white bg-white/90 dark:bg-black/90 flex flex-col items-center justify-center gap-2 text-center p-6">
-              <Paperclip className="w-8 h-8 text-[#141414] dark:text-white" />
-              <p className="text-sm font-bold text-[#141414] dark:text-white">Drop photos, videos, audio or documents to stage</p>
-              <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">Local preview until sent</p>
+              <Paperclip className="w-8 h-8 text-[var(--maze-text)]" />
+              <p className="text-sm font-bold text-[var(--maze-text)]">Drop photos, videos, audio or documents to stage</p>
+              <p className="text-xs text-[var(--maze-text-muted)]">Local preview until sent</p>
             </div>
           )}
 
           {/* Conversation Header */}
-          <div className="px-4 sm:px-6 py-3 border-b border-[#E5E5E7] dark:border-[#262626] bg-white dark:bg-[#0A0A0A] flex items-center justify-between gap-2.5 shrink-0">
+          <div className="px-4 sm:px-6 py-3 border-b border-[#E5E5E7] dark:border-[#262626] bg-[var(--maze-surface)] flex items-center justify-between gap-2.5 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobilePane('list')}
                 aria-label="Back to chats list"
-                className="md:hidden p-2 -ml-1 rounded-full text-[#141414] dark:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center"
+                className="md:hidden p-2 -ml-1 rounded-full text-[var(--maze-text)] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -1005,14 +1005,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm sm:text-base font-bold text-[#141414] dark:text-white truncate">
+                  <h3 className="text-sm sm:text-base font-bold text-[var(--maze-text)] truncate">
                     {headerTitle}
                   </h3>
                   {activeThreadSummary?.role === 'vendor' && (
                     <BadgeCheck className="w-4 h-4 text-[#22C55E] shrink-0" />
                   )}
                   {isAnnouncements && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F0F0F2] dark:bg-[#1C1C1E] text-[#141414] dark:text-white text-[10px] font-bold shrink-0">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F0F0F2] dark:bg-[#1C1C1E] text-[var(--maze-text)] text-[10px] font-bold shrink-0">
                       <Megaphone className="w-3 h-3" />
                       All Users
                     </span>
@@ -1041,7 +1041,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 onClick={onRefresh}
                 disabled={loading}
                 aria-label="Refresh chat"
-                className="hidden md:flex p-2 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[36px] min-w-[36px] items-center justify-center transition-colors"
+                className="hidden md:flex p-2 rounded-full text-[var(--maze-text-muted)] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[36px] min-w-[36px] items-center justify-center transition-colors"
               >
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -1049,7 +1049,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close chat"
-                className="p-2 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[36px] min-w-[36px] flex items-center justify-center transition-colors"
+                className="p-2 rounded-full text-[var(--maze-text-muted)] hover:text-[#141414] dark:hover:text-white hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[36px] min-w-[36px] flex items-center justify-center transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1058,15 +1058,15 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
           {/* Find Visible Users & Stores Drawer */}
           {inboxMode === 'search' && (
-            <div className="relative z-10 p-4 border-b border-[#E5E5E7] dark:border-[#262626] bg-white dark:bg-[#0A0A0A] space-y-3 shrink-0">
+            <div className="relative z-10 p-4 border-b border-[#E5E5E7] dark:border-[#262626] bg-[var(--maze-surface)] space-y-3 shrink-0">
               <div className="relative">
-                <Search className="w-4 h-4 text-[#7A7A7E] dark:text-[#B4B4BA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[var(--maze-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
                   placeholder="Search usernames, shop names, or towns..."
-                  className="w-full min-h-[42px] rounded-full border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F0F0F2] dark:bg-[#1C1C1E] pl-10 pr-3.5 text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:border-[#141414] dark:focus:border-white focus:outline-none"
+                  className="w-full min-h-[42px] rounded-full border border-[var(--maze-border)] bg-[#F0F0F2] dark:bg-[#1C1C1E] pl-10 pr-3.5 text-sm text-[var(--maze-text)] placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:border-[#141414] dark:focus:border-white focus:outline-none"
                 />
               </div>
               <p className={`text-[11px] ${theme.accentSub}`}>
@@ -1074,9 +1074,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               </p>
               <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
                 {searchingUsers ? (
-                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] py-2">Searching stores and members...</p>
+                  <p className="text-xs text-[var(--maze-text-muted)] py-2">Searching stores and members...</p>
                 ) : foundUsers.length === 0 ? (
-                  <p className="text-xs text-[#7A7A7E] dark:text-[#B4B4BA] py-2">
+                  <p className="text-xs text-[var(--maze-text-muted)] py-2">
                     No visible users or stores matched your search.
                   </p>
                 ) : (
@@ -1085,7 +1085,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                       key={u.uid}
                       type="button"
                       onClick={() => handleOpenThread(canonicalPeerThreadId(myUid, u.uid))}
-                      className="w-full text-left px-3 py-2.5 rounded-2xl bg-[#F8F8F8] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#2C2C2E] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center justify-between gap-2.5 transition-colors"
+                      className="w-full text-left px-3 py-2.5 rounded-2xl bg-[#F8F8F8] dark:bg-[#141414] border border-[var(--maze-border)] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center justify-between gap-2.5 transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <StoreAvatar
@@ -1096,7 +1096,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           role={u.role}
                         />
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#141414] dark:text-white truncate flex items-center gap-1.5">
+                          <p className="text-xs font-bold text-[var(--maze-text)] truncate flex items-center gap-1.5">
                             <span>{u.shop_name || u.username}</span>
                             {u.role === 'vendor' && (
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-[#15803D] dark:text-[#22C55E] text-[10px]">
@@ -1105,14 +1105,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                               </span>
                             )}
                           </p>
-                          <p className="text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] truncate">
+                          <p className="text-[11px] text-[var(--maze-text-muted)] truncate">
                             @{u.username}
                             {u.town ? ` · ${u.town}` : ''}
                             {u.county ? ` (${u.county})` : ''}
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] font-semibold text-[#141414] dark:text-white shrink-0">
+                      <span className="text-[11px] font-semibold text-[var(--maze-text)] shrink-0">
                         Message →
                       </span>
                     </button>
@@ -1147,14 +1147,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                   />
                 )}
 
-                <h4 className="text-xl sm:text-2xl font-bold tracking-tight text-[#141414] dark:text-white">
+                <h4 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--maze-text)]">
                   {isAnnouncements
                     ? 'Official Maze Announcements'
                     : isPeerThread
                       ? headerTitle
                       : 'How can I help you today?'}
                 </h4>
-                <p className="text-xs sm:text-sm text-[#7A7A7E] dark:text-[#B4B4BA] mt-2 max-w-sm leading-relaxed">
+                <p className="text-xs sm:text-sm text-[var(--maze-text-muted)] mt-2 max-w-sm leading-relaxed">
                   {isAnnouncements
                     ? isAdmin
                       ? 'Broadcast updates, promos, or system alerts below.'
@@ -1177,7 +1177,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           setDraft(prompt);
                           composerInputRef.current?.focus();
                         }}
-                        className="px-3.5 py-1.5 rounded-full border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] text-[11px] font-semibold text-[#141414] dark:text-white transition-colors"
+                        className="px-3.5 py-1.5 rounded-full border border-[var(--maze-border)] bg-white dark:bg-[#141414] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] text-[11px] font-semibold text-[var(--maze-text)] transition-colors"
                       >
                         {prompt}
                       </button>
@@ -1198,7 +1198,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     <React.Fragment key={msg.id}>
                       {showDateChip && (
                         <div className="flex justify-center my-3">
-                          <span className="px-3 py-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#262626] text-[11px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]">
+                          <span className="px-3 py-1 rounded-full bg-[var(--maze-surface-muted)] border border-[#E5E5E7] dark:border-[#262626] text-[11px] font-semibold text-[var(--maze-text-muted)]">
                             {formatChatDateChip(msgIso)}
                           </span>
                         </div>
@@ -1209,7 +1209,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                           Moderation Notice
                         </div>
                         <p className="leading-relaxed whitespace-pre-wrap">{msg.body}</p>
-                        <p className="mt-1.5 text-[11px] text-[#7A7A7E] dark:text-[#B4B4BA] font-mono">
+                        <p className="mt-1.5 text-[11px] text-[var(--maze-text-muted)] font-mono">
                           {formatMessageTime(msgIso)}
                         </p>
                       </div>
@@ -1247,7 +1247,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                   <React.Fragment key={msg.id}>
                     {showDateChip && (
                       <div className="flex justify-center my-3">
-                        <span className="px-3 py-1 rounded-full bg-[#F0F0F2] dark:bg-[#141414] border border-[#E5E5E7] dark:border-[#262626] text-[11px] font-semibold text-[#7A7A7E] dark:text-[#B4B4BA]">
+                        <span className="px-3 py-1 rounded-full bg-[var(--maze-surface-muted)] border border-[#E5E5E7] dark:border-[#262626] text-[11px] font-semibold text-[var(--maze-text-muted)]">
                           {formatChatDateChip(msgIso)}
                         </span>
                       </div>
@@ -1306,7 +1306,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
                           )}
                         </div>
-                        <div className="mt-1 px-1 flex items-center gap-1.5 text-[10.5px] text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums">
+                        <div className="mt-1 px-1 flex items-center gap-1.5 text-[10.5px] text-[var(--maze-text-muted)] tabular-nums">
                           <span>{formatMessageTime(msg.created || msg.received)}</span>
                           {mine &&
                             (msg.localOnly ? (
@@ -1338,14 +1338,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
           {/* Composer OR Admin-Only Notice for Announcements */}
           {isReadOnlyChannel ? (
-            <div className="relative z-10 p-3.5 sm:p-4 border-t border-[#E5E5E7] dark:border-[#262626] bg-white dark:bg-[#0A0A0A] shrink-0">
-              <div className="flex items-center justify-center gap-2 rounded-full border border-[#E5E5E7] dark:border-[#262626] bg-[#F0F0F2] dark:bg-[#141414] px-4 py-2.5 text-xs text-[#7A7A7E] dark:text-[#B4B4BA]">
+            <div className="relative z-10 p-3.5 sm:p-4 border-t border-[#E5E5E7] dark:border-[#262626] bg-[var(--maze-surface)] shrink-0">
+              <div className="flex items-center justify-center gap-2 rounded-full border border-[#E5E5E7] dark:border-[#262626] bg-[var(--maze-surface-muted)] px-4 py-2.5 text-xs text-[var(--maze-text-muted)]">
                 <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>Only Maze Admin can send messages in this announcements channel.</span>
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="relative z-10 px-4 py-3 border-t border-[#E5E5E7] dark:border-[#262626] bg-white dark:bg-[#0A0A0A] shrink-0 space-y-2">
+            <form onSubmit={handleSubmit} className="relative z-10 px-4 py-3 border-t border-[#E5E5E7] dark:border-[#262626] bg-[var(--maze-surface)] shrink-0 space-y-2">
               <input
                 ref={mediaInputRef}
                 type="file"
@@ -1438,13 +1438,13 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               ) : (
                 <div className="flex items-center gap-2">
                   {/* Rounded Pill Input Container matching screenshot */}
-                  <div className="flex-1 flex items-center gap-1.5 rounded-full bg-[#F0F0F2] dark:bg-[#1C1C1E] border border-[#E5E5E7] dark:border-[#2C2C2E] px-2.5 py-1">
+                  <div className="flex-1 flex items-center gap-1.5 rounded-full bg-[#F0F0F2] dark:bg-[#1C1C1E] border border-[var(--maze-border)] px-2.5 py-1">
                     {draft.trim() || stagedEntries.length > 0 ? (
                       <button
                         type="submit"
                         disabled={sending || uploadingMedia || (isAdmin && !activeThreadId)}
                         aria-label="Send message"
-                        className="w-8 h-8 rounded-full bg-[#141414] dark:bg-white text-white dark:text-black flex items-center justify-center shrink-0 transition-opacity hover:opacity-90 disabled:opacity-45"
+                        className="w-8 h-8 rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] flex items-center justify-center shrink-0 transition-opacity hover:opacity-90 disabled:opacity-45"
                       >
                         <Send className="w-3.5 h-3.5" />
                       </button>
@@ -1453,7 +1453,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                         type="button"
                         onClick={() => composerInputRef.current?.focus()}
                         aria-label="Compose message"
-                        className="w-8 h-8 rounded-full text-[#7A7A7E] dark:text-[#B4B4BA] flex items-center justify-center shrink-0"
+                        className="w-8 h-8 rounded-full text-[var(--maze-text-muted)] flex items-center justify-center shrink-0"
                       >
                         <Send className="w-3.5 h-3.5" />
                       </button>
@@ -1483,7 +1483,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             ? 'Broadcast an official Maze announcement...'
                             : 'Start typing here...'
                       }
-                      className="flex-1 min-w-0 min-h-[38px] bg-transparent px-1.5 text-sm text-[#141414] dark:text-white placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:outline-none disabled:opacity-50"
+                      className="flex-1 min-w-0 min-h-[38px] bg-transparent px-1.5 text-sm text-[var(--maze-text)] placeholder:text-[#7A7A7E] dark:placeholder:text-[#B4B4BA] focus:outline-none disabled:opacity-50"
                     />
                   </div>
 
@@ -1496,14 +1496,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                       aria-label="More message actions"
                       aria-expanded={attachMenuOpen}
                       title="Attach photo, video, document or record voice note"
-                      className="w-10 h-10 rounded-full bg-[#F0F0F2] dark:bg-[#1C1C1E] border border-[#E5E5E7] dark:border-[#2C2C2E] text-[#141414] dark:text-white hover:opacity-85 flex items-center justify-center transition-colors disabled:opacity-45"
+                      className="w-10 h-10 rounded-full bg-[#F0F0F2] dark:bg-[#1C1C1E] border border-[var(--maze-border)] text-[var(--maze-text)] hover:opacity-85 flex items-center justify-center transition-colors disabled:opacity-45"
                     >
                       <Plus className="w-5 h-5" />
                     </button>
 
                     {attachMenuOpen && (
                       <div
-                        className="absolute bottom-12 right-0 z-30 w-60 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#141414] p-1.5 shadow-xl space-y-1"
+                        className="absolute bottom-12 right-0 z-30 w-60 rounded-2xl border border-[var(--maze-border)] bg-white dark:bg-[#141414] p-1.5 shadow-xl space-y-1"
                         role="menu"
                         aria-label="Attachment options"
                       >
@@ -1514,14 +1514,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             setAttachMenuOpen(false);
                             mediaInputRef.current?.click();
                           }}
-                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[#141414] dark:text-white transition-colors"
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[var(--maze-text)] transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[var(--maze-text)] flex items-center justify-center shrink-0">
                             <ImageIcon className="w-4 h-4" />
                           </span>
                           <div>
                             <p className="font-semibold">Photos &amp; Videos</p>
-                            <p className="text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">JPG, PNG, WEBP, MP4</p>
+                            <p className="text-[10px] text-[var(--maze-text-muted)]">JPG, PNG, WEBP, MP4</p>
                           </div>
                         </button>
 
@@ -1532,14 +1532,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             setAttachMenuOpen(false);
                             audioInputRef.current?.click();
                           }}
-                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[#141414] dark:text-white transition-colors"
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[var(--maze-text)] transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[var(--maze-text)] flex items-center justify-center shrink-0">
                             <Music className="w-4 h-4" />
                           </span>
                           <div>
                             <p className="font-semibold">Audio File</p>
-                            <p className="text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">MP3, M4A, OGG, WAV</p>
+                            <p className="text-[10px] text-[var(--maze-text-muted)]">MP3, M4A, OGG, WAV</p>
                           </div>
                         </button>
 
@@ -1550,14 +1550,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             setAttachMenuOpen(false);
                             docInputRef.current?.click();
                           }}
-                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[#141414] dark:text-white transition-colors"
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[var(--maze-text)] transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[var(--maze-text)] flex items-center justify-center shrink-0">
                             <FileText className="w-4 h-4" />
                           </span>
                           <div>
                             <p className="font-semibold">Document</p>
-                            <p className="text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">PDF, DOCX, XLSX, CSV</p>
+                            <p className="text-[10px] text-[var(--maze-text-muted)]">PDF, DOCX, XLSX, CSV</p>
                           </div>
                         </button>
 
@@ -1569,14 +1569,14 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                             setSendError(null);
                             setRecordingVoice(true);
                           }}
-                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[#141414] dark:text-white transition-colors"
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] flex items-center gap-2.5 text-xs text-[var(--maze-text)] transition-colors"
                         >
-                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[#141414] dark:text-white flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-[#F0F0F2] dark:bg-[#262626] text-[var(--maze-text)] flex items-center justify-center shrink-0">
                             <Mic className="w-4 h-4" />
                           </span>
                           <div>
                             <p className="font-semibold">Record Voice Note</p>
-                            <p className="text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">Hold &amp; preview audio</p>
+                            <p className="text-[10px] text-[var(--maze-text-muted)]">Hold &amp; preview audio</p>
                           </div>
                         </button>
                       </div>
