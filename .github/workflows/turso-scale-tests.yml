@@ -68,5 +68,4 @@ jobs:
           NODE_ENV: test
           MAZE_TURSO_INTEGRATION: '1'
           TURSO_TEST_URL: http://127.0.0.1:8080
-          TURSO_TEST_AUTH_TOKEN: local-sqld-token
         run: npx --no-install tsx --test tests/wp03b-turso-sqld.test.ts
