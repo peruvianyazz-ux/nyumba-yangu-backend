@@ -76,7 +76,7 @@ export const MallFeed: React.FC<MallFeedProps> = ({
       }
 
       return (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="grid w-full min-w-0 grid-cols-2 gap-2.5 sm:gap-3.5 min-[769px]:grid-cols-[repeat(auto-fill,minmax(min(100%,208px),1fr))] min-[1600px]:mx-auto min-[1600px]:max-w-[1360px]">
           {blocks.map((block, index) => {
             if (block.type === 'brand-banner') {
               return (
