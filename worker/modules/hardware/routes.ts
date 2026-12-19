@@ -1601,12 +1601,16 @@ export const hardwareModule: WorkerModule = {
         };
       });
       const [skuBranchesById, supplierBranchesById] = await Promise.all([
-        loadHardwareSkuBranches(env.DB, businessId, boqValidationLines.map((line) => line.skuId)),
+        loadHardwareSkuBranches(
+          env.DB,
+          businessId,
+          boqValidationLines.map((line) => line.skuId).filter((id): id is string => Boolean(id))
+        ),
         loadHardwareResourceBranches(
           env.DB,
           businessId,
           'hw_supplier_quotes',
-          boqValidationLines.map((line) => line.preferredSupplierId)
+          boqValidationLines.map((line) => line.preferredSupplierId).filter((id): id is string => Boolean(id))
         ),
       ]);
       for (const line of boqValidationLines) {
@@ -2051,7 +2055,7 @@ export const hardwareModule: WorkerModule = {
       const lineSkuBranches = await loadHardwareSkuBranches(
         env.DB,
         businessId,
-        lines.map((line) => line.sku_id || '')
+        lines.map((line) => line.sku_id).filter((id): id is string => Boolean(id))
       );
       for (const line of lines) {
         if (!line.sku_id) continue;
