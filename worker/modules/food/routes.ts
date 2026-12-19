@@ -2539,10 +2539,10 @@ export const foodModule: WorkerModule = {
       // D1 round-trips per menu line. Keep each IN list below D1's bind-parameter ceiling.
       const recipeIds = [...new Set(rawItems.map((raw) =>
         cleanText((raw as Record<string, unknown>).recipe_id, 64)
-      ).filter(Boolean))];
+      ).filter((id): id is string => Boolean(id)))];
       const comboIds = [...new Set(rawItems.map((raw) =>
         cleanText((raw as Record<string, unknown>).combo_id, 64)
-      ).filter(Boolean))];
+      ).filter((id): id is string => Boolean(id)))];
 
       const loadExistingIds = async (table: 'food_recipes' | 'food_combos', ids: string[]) => {
         const found = new Set<string>();
