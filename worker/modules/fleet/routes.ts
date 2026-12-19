@@ -3125,13 +3125,19 @@ export const fleetModule: WorkerModule = {
         seatNo: cleanText(item.seat_no, 16) || '',
       }));
       const ticketUuids = [...new Set(normalizedItems.map((entry) => entry.ticketUuid))];
-      const existingTicketsRes = await env.DB.prepare(
-        `SELECT * FROM fleet_tickets
-         WHERE business_id = ? AND ticket_uuid IN (${ticketUuids.map(() => '?').join(', ')})`
-      ).bind(businessId, ...ticketUuids).all<FleetTicketRecord>();
-      const existingTicketsByUuid = new Map(
-        (existingTicketsRes.results || []).map((ticket) => [ticket.ticket_uuid, ticket])
-      );
+      let existingTicketsByUuid: Map<string, FleetTicketRecord> | null = null;
+      try {
+        const existingTicketsRes = await env.DB.prepare(
+          `SELECT * FROM fleet_tickets
+           WHERE business_id = ? AND ticket_uuid IN (${ticketUuids.map(() => '?').join(', ')})`
+        ).bind(businessId, ...ticketUuids).all<FleetTicketRecord>();
+        existingTicketsByUuid = new Map(
+          (existingTicketsRes.results || []).map((ticket) => [ticket.ticket_uuid, ticket])
+        );
+      } catch {
+        // Preserve per-ticket failure isolation if the optional bulk prefetch fails.
+        existingTicketsByUuid = null;
+      }
 
       const seatPairs = [...new Map(
         normalizedItems
@@ -3145,26 +3151,32 @@ export const fleetModule: WorkerModule = {
       for (let i = 0; i < seatPairs.length; i += 40) {
         seatPairChunks.push(seatPairs.slice(i, i + 40));
       }
-      const seatLookupResults = await Promise.all(seatPairChunks.map((chunk) =>
-        env.DB.prepare(
-          `SELECT id, ticket_uuid, trip_id, seat_no
-           FROM fleet_tickets
-           WHERE business_id = ? AND branch_id = ? AND boarding_status != 'VOID'
-             AND (${chunk.map(() => '(trip_id = ? AND seat_no = ?)').join(' OR ')})`
-        ).bind(
-          businessId,
-          branchId,
-          ...chunk.flatMap((pair) => [pair.tripId, pair.seatNo])
-        ).all<{ id: string; ticket_uuid: string; trip_id: string; seat_no: string }>()
-      ));
-      const existingSeatsByTripSeat = new Map(
-        seatLookupResults
-          .flatMap((result) => result.results || [])
-          .map((ticket) => [
-            JSON.stringify([ticket.trip_id, ticket.seat_no]),
-            { id: ticket.id, ticket_uuid: ticket.ticket_uuid },
-          ])
-      );
+      let existingSeatsByTripSeat: Map<string, { id: string; ticket_uuid: string }> | undefined;
+      try {
+        const seatLookupResults = await Promise.all(seatPairChunks.map((chunk) =>
+          env.DB.prepare(
+            `SELECT id, ticket_uuid, trip_id, seat_no
+             FROM fleet_tickets
+             WHERE business_id = ? AND branch_id = ? AND boarding_status != 'VOID'
+               AND (${chunk.map(() => '(trip_id = ? AND seat_no = ?)').join(' OR ')})`
+          ).bind(
+            businessId,
+            branchId,
+            ...chunk.flatMap((pair) => [pair.tripId, pair.seatNo])
+          ).all<{ id: string; ticket_uuid: string; trip_id: string; seat_no: string }>()
+        ));
+        existingSeatsByTripSeat = new Map(
+          seatLookupResults
+            .flatMap((result) => result.results || [])
+            .map((ticket) => [
+              JSON.stringify([ticket.trip_id, ticket.seat_no]),
+              { id: ticket.id, ticket_uuid: ticket.ticket_uuid },
+            ])
+        );
+      } catch {
+        // Fall back to the original per-ticket seat check on bulk-read failure.
+        existingSeatsByTripSeat = undefined;
+      }
 
       const tripCache = new Map<string, FleetTripRecord | null>();
       const vehicleCache = new Map<string, FleetVehicleRecord | null>();
@@ -3178,7 +3190,11 @@ export const fleetModule: WorkerModule = {
       for (const normalized of normalizedItems) {
         const { item, ticketUuid, tripId, seatNo } = normalized;
         try {
-          const existingByUuid = existingTicketsByUuid.get(ticketUuid);
+          const existingByUuid = existingTicketsByUuid
+            ? existingTicketsByUuid.get(ticketUuid)
+            : await env.DB.prepare(
+                'SELECT * FROM fleet_tickets WHERE business_id = ? AND ticket_uuid = ? LIMIT 1'
+              ).bind(businessId, ticketUuid).first<FleetTicketRecord>();
           if (existingByUuid) {
             assertFleetParentBranch(ctx, branchId, existingByUuid.branch_id, 'Ticket');
             results.push({
