@@ -1556,31 +1556,50 @@ export async function reversePartnerConversionRecord(opts: {
   businessId: string;
   branchId: string;
   legalEntityId?: string | null;
-  conversionId: string;
+  conversionId?: string;
+  externalOrderId?: string;
+  partner?: RawPartnerDbRow;
+  includeAlreadyReversed?: boolean;
   reverseCommissionMinor?: number | null;
   reverseTaxMinor?: number | null;
   reason: string;
   actorUid: string;
   idempotencyKey: string;
-}): Promise<{ conversion: PartnerConversionRecord; reversal_journal_id: string | null }> {
+}): Promise<{ conversion: PartnerConversionRecord; reversal_journal_id: string | null; alreadyReversed?: boolean }> {
   const { env, businessId, branchId } = opts;
   const nowIso = new Date().toISOString();
   const entryDate = nowIso.slice(0, 10);
 
-  const existing = await env.DB.prepare(
-    'SELECT * FROM partner_conversions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
-  )
-    .bind(opts.conversionId, businessId, branchId)
-    .first<PartnerConversionRecord>();
+  const existing = opts.externalOrderId && opts.partner
+    ? await env.DB.prepare(
+        'SELECT * FROM partner_conversions WHERE business_id = ? AND branch_id = ? AND partner_id = ? AND external_order_id = ? LIMIT 1'
+      )
+        .bind(businessId, branchId, opts.partner.id, opts.externalOrderId)
+        .first<PartnerConversionRecord>()
+    : opts.conversionId
+      ? await env.DB.prepare(
+          'SELECT * FROM partner_conversions WHERE id = ? AND business_id = ? AND branch_id = ? LIMIT 1'
+        )
+          .bind(opts.conversionId, businessId, branchId)
+          .first<PartnerConversionRecord>()
+      : null;
   if (!existing) {
     throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
   }
   if (existing.status === 'REVERSED') {
-    return { conversion: existing, reversal_journal_id: existing.reversal_journal_id };
+    return {
+      conversion: existing,
+      reversal_journal_id: existing.reversal_journal_id,
+      ...(opts.includeAlreadyReversed ? { alreadyReversed: true } : {}),
+    };
   }
 
-  const partner = await getPartnerByIdScoped(env.DB, businessId, existing.partner_id);
-  if (String(partner.branch_id || 'main') !== branchId) {
+  const partner = opts.partner || await getPartnerByIdScoped(env.DB, businessId, existing.partner_id);
+  if (
+    partner.business_id !== businessId ||
+    partner.id !== existing.partner_id ||
+    String(partner.branch_id || 'main') !== branchId
+  ) {
     throw new GuardError(404, 'CONVERSION_NOT_FOUND', 'Partner conversion record not found.');
   }
   const revCalc = computePartnerConversionReversal({
@@ -1692,23 +1711,23 @@ export async function importPartnerReportRows(opts: {
   for (let i = 0; i < parsed.rows.length; i += 1) {
     const row = parsed.rows[i];
     if (row.status === 'CANCELLED' || row.status === 'RETURNED') {
-      const existing = await opts.env.DB.prepare(
-        `SELECT * FROM partner_conversions WHERE business_id = ? AND partner_id = ? AND external_order_id = ? LIMIT 1`
-      )
-        .bind(opts.businessId, opts.partner.id, row.external_order_id)
-        .first<PartnerConversionRecord>();
-      if (existing && existing.status !== 'REVERSED') {
-        await reversePartnerConversionRecord({
+      try {
+        const reversed = await reversePartnerConversionRecord({
           env: opts.env,
           businessId: opts.businessId,
           branchId: opts.branchId,
           legalEntityId: opts.legalEntityId,
-          conversionId: existing.id,
+          partner: opts.partner,
+          externalOrderId: row.external_order_id,
+          includeAlreadyReversed: true,
           reason: row.notes || `Partner report status ${row.status}`,
           actorUid: opts.actorUid,
           idempotencyKey: `${opts.idempotencyKey}_rev_${i}`,
         });
-        reversedCount += 1;
+        if (reversed.conversion.status === 'REVERSED' && !reversed.alreadyReversed) reversedCount += 1;
+      } catch (err) {
+        if (err instanceof GuardError && err.status === 404 && err.code === 'CONVERSION_NOT_FOUND') continue;
+        throw err;
       }
       continue;
     }
