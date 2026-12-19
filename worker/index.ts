@@ -2427,6 +2427,7 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'ALTER TABLE market_prices ADD COLUMN image_url TEXT',
     "ALTER TABLE shop_staff ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
     'ALTER TABLE shop_staff ADD COLUMN credentials_version INTEGER NOT NULL DEFAULT 1',
+    "ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'",
     "ALTER TABLE mpesa_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION'",
     "ALTER TABLE subscription_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'SUBSCRIPTION'",
     'ALTER TABLE vendor_subscription_overrides ADD COLUMN lifetime_founding INTEGER NOT NULL DEFAULT 0',
