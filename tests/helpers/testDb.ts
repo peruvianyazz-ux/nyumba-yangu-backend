@@ -561,7 +561,7 @@ export class SqliteD1Adapter implements D1DatabaseLike {
       this.telemetry.totalDurationMs += durationMs;
       if (this.recordSqlLog) {
         this.telemetry.sqlLog.push({
-          sql: sql.replace(/\\s+/g, ' ').trim(),
+          sql: sql.replace(/\s+/g, ' ').trim(),
           via: 'exec',
           durationMs,
           rowsReturned: 0,
