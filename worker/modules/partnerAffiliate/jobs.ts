@@ -159,15 +159,21 @@ export async function enqueueDuePartnerFeedSyncJobs(
   const alreadyQueuedKeys = new Set<string>();
   if (duePartners.length > 0) {
     const predicates = duePartners.map(() => '(business_id = ? AND idempotency_key = ?)').join(' OR ');
-    const binds = duePartners.flatMap(({ partner, idempotencyKey }) => [
-      partner.business_id,
-      idempotencyKey,
-    ]);
+    const businessIds = [...new Set(duePartners.map(({ partner }) => partner.business_id))];
+    const binds = [
+      ...businessIds,
+      ...duePartners.flatMap(({ partner, idempotencyKey }) => [
+        partner.business_id,
+        idempotencyKey,
+      ]),
+    ];
     const existingRes = await db
       .prepare(
         `SELECT business_id, idempotency_key
          FROM jobs
-         WHERE type = 'partner_feed_sync' AND (${predicates})
+         WHERE business_id IN (${businessIds.map(() => '?').join(', ')})
+           AND type = 'partner_feed_sync'
+           AND (${predicates})
          LIMIT ${duePartners.length}`
       )
       .bind(...binds)
