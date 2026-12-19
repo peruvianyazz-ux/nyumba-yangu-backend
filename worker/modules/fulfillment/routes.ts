@@ -869,7 +869,7 @@ export const fulfillmentModule: WorkerModule = {
         const [deliveryLines, trackingEvents] = await Promise.all([
           loadRowsForParentIds<DeliveryNoteLineRecord>(
             env.DB, businessId, 'delivery_note_lines', 'delivery_note_id',
-            notes.map((note) => note.id), 'delivery_note_id ASC, id ASC'
+            notes.map((note) => note.id), 'rowid ASC'
           ),
           loadRowsForParentIds<DispatchTrackingEventRecord>(
             env.DB, businessId, 'dispatch_tracking_events', 'delivery_note_id',
