@@ -203,6 +203,7 @@ The following changes have since been merged into `main`. Query reductions are s
 | ISP deferred-revenue posting | PR #157 shares COA, accounting-period and journal idempotency context across due schedule lines while preserving per-line journal and schedule update order. | Merged after exact-head and post-merge CI success. |
 | Warehouse transfer and stocktake journal periods | PR #159 batches accounting-period reads for multi-journal transfer receipts and stocktake completion, retaining journal and valuation ordering. | Merged after exact-head CI success. |
 | Fleet offline ticket journal context | PR #160 shares COA, period and journal-idempotency reads across the bounded offline ticket batch; per-ticket failures, seat conflicts and result order remain isolated. | Merged after exact-head CI; post-merge main CI and Worker dry run passed. Dashboard-side production rollout is not independently verified. |
+| Manufacturing completion journal context | PR #162 shares COA, period and idempotency reads for production-completion and optional variance journals, preserving completion-before-variance order and all-or-nothing behavior. | Merged after exact-head full CI; post-merge main validation is running. |
 
 ### 4.6 Remaining high-priority work
 
@@ -231,12 +232,13 @@ The route registry has been enumerated, and static loop/query pattern scans plus
 
 The latest targeted source review confirms the following classification:
 
-- **Confirmed and merged:** POS conditional entitlement reads (#154), Food daily-menu parent validation (#155), ISP deferred-revenue journal context (#157), warehouse transfer/stocktake journal-period batching (#159), and Fleet offline ticket journal-context batching (#160). PR #160's post-merge main CI and Cloudflare Worker dry run passed.
+- **Confirmed and merged:** POS conditional entitlement reads (#154), Food daily-menu parent validation (#155), ISP deferred-revenue journal context (#157), warehouse transfer/stocktake journal-period batching (#159), Fleet offline ticket journal-context batching (#160), and manufacturing completion/variance journal batching (#162). PR #160's post-merge main CI and Cloudflare Worker dry run passed; PR #162's exact-head CI passed and its post-merge main validation is running.
 - **Intentional sequential checks:** scheduled-job execution-marker lookups remain per job. A bulk prefetch was evaluated and rejected because jobs are processed sequentially under a five-minute lease; an earlier slow handler can allow a later job's lease to expire, making a prefetched marker stale and risking duplicate side effects. The exploratory PR #158 was closed without merging.
 - **Failure-only fallbacks:** partner-feed and fulfillment per-record lookups are retained only when their normal bulk read fails; they are not the steady-state query path.
 - **Staff entitlement reconciliation:** the current downgrade/restore path reads at most 200 staff rows once, computes transitions in memory, then batches staff status and history writes; it is not an N+1 path.
 - **Accounting period snapshots:** shared journal batches reuse one period snapshot per distinct period; the general journal batch helper loads periods in bounded IN chunks and falls back to per-period reads only if the bulk query fails. Warehouse transfer/stocktake actions use a single period read for their normal same-date journal groups.
 - **Fleet offline sync:** journal context is shared across the bounded ticket batch, but each ticket's validation result is handled independently. A failed ticket's statements are discarded; successful tickets continue, and duplicate-seat conflict precedence and input result order are preserved.
+- **Manufacturing completion:** completion and optional variance journals share one posting context and duplicate-key query; the completion journal remains before the variance journal, and either validation failure still aborts the whole completion action before writes.
 - **Not claimed as production latency gains:** these are source-level round-trip reductions with regression coverage. Representative D1 rows-read/written, Worker CPU and p50/p95 measurements are still required.
 - **Deployment boundary:** GitHub merges and successful Worker dry runs do not by themselves prove a Cloudflare production rollout. The deployment workflow has been handing off to Cloudflare Dashboard Git Integration when the CLI deployment token is absent; verify the Dashboard-side deployment/version separately.
 
