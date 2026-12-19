@@ -318,7 +318,11 @@ export async function applyPendingAnalyticsForBusiness(
   for (const job of pendingJobs) {
     try {
       const parsed = JSON.parse(job.payload) as { event?: AnalyticsAggregateEventInput };
-      if (parsed?.event?.business_id && parsed.event.event_type && parsed.event.event_id) {
+      if (
+        parsed?.event?.business_id === opts.businessId &&
+        parsed.event.event_type &&
+        parsed.event.event_id
+      ) {
         pendingEvents.push(parsed.event);
       }
     } catch {
@@ -350,9 +354,9 @@ export async function applyPendingAnalyticsForBusiness(
         .prepare(
           `SELECT business_id, event_type, event_id
            FROM analytics_applied_events
-           WHERE ${markerWhere}`
+           WHERE business_id = ? AND (${markerWhere})`
         )
-        .bind(...markerBindings)
+        .bind(opts.businessId, ...markerBindings)
         .all<{ business_id: string; event_type: string; event_id: string }>();
       for (const row of applied.results || []) {
         processedEventKeys.add(
@@ -376,7 +380,9 @@ export async function applyPendingAnalyticsForBusiness(
       const parsed = JSON.parse(job.payload) as { event?: AnalyticsAggregateEventInput };
       if (!parsed?.event) continue;
       const hasExactEventKey = Boolean(
-        parsed.event.business_id && parsed.event.event_type && parsed.event.event_id
+        parsed.event.business_id === opts.businessId &&
+          parsed.event.event_type &&
+          parsed.event.event_id
       );
       const usePrefetchedMarkers = appliedMarkerPrefetchSucceeded && hasExactEventKey;
       const key = eventKey(parsed.event);
