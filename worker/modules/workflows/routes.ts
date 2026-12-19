@@ -192,11 +192,15 @@ export const workflowsModule: WorkerModule = {
         seenStepNumbers.add(step.step_no);
       }
       const stepIds = [...new Set(parsedSteps.map((step) => step.id))];
+      const stepIdClause = stepIds.map(() => '?').join(', ');
       const existingStepsRes = await env.DB.prepare(
         `SELECT id, business_id, workflow_id FROM workflow_steps
-         WHERE id IN (${stepIds.map(() => '?').join(', ')})`
+         WHERE business_id = ? AND id IN (${stepIdClause})
+         UNION ALL
+         SELECT id, business_id, workflow_id FROM workflow_steps
+         WHERE business_id != ? AND id IN (${stepIdClause})`
       )
-        .bind(...stepIds)
+        .bind(businessId, ...stepIds, businessId, ...stepIds)
         .all<{ id: string; business_id: string; workflow_id: string }>();
       const existingStepsById = new Map(
         (existingStepsRes.results || []).map((step) => [step.id, step])
