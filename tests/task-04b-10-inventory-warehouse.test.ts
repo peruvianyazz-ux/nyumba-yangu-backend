@@ -669,3 +669,13 @@ test('warehouse transfer receive batches distinct SKU valuation and persists eac
   assert.ok(block.includes('lastStateIndexBySku'));
   assert.ok(!block.includes('loadWarehouseSkuState(env.DB'));
 });
+
+test('warehouse stocktake posting batches valuation reads across counted SKU lines', () => {
+  const warehouse = readFileSync(new URL('../worker/modules/warehouse/routes.ts', import.meta.url), 'utf8');
+  const block = routeBlock(warehouse, 'POST', '/api/v2/warehouse/stocktakes/:id/post');
+  assert.ok(block.includes('const countedLines = lines.filter'));
+  assert.ok(block.includes('loadWarehouseSkuStates(env.DB'));
+  assert.ok(block.includes('skuIds: countedLines.map((line) => line.sku_id)'));
+  assert.ok(block.includes('loadedBySku.get(line.sku_id)'));
+  assert.ok(!block.includes('loadWarehouseSkuState(env.DB'));
+});

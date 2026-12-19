@@ -779,3 +779,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: `worker/index.ts`, `tests/pos-sale-completion.test.ts`, `docs/maze/PROGRESS.md`.
 - Validation: exact-head GitHub CI pending; local `npm run lint`, `npm test`, and `npm run build` NOT RUN in this session.
 - Open: complete exact-head CI, merge only after success, and keep the previously reported POS sale-completion error separate until reproduced with Worker logs. No production deployment is claimed.
+
+## DBE-2026-12-19 — warehouse stocktake valuation read batching
+- Replaced the stocktake posting path's per-counted-line valuation loader calls with the existing tenant/branch/warehouse-scoped set-wise loader.
+- Reuses one loaded state per distinct SKU and preserves the existing missing-SKU error, stocktake plan, valuation ordering, journal construction, and batched persistence.
+- Added a regression guard requiring the stocktake route to use the batch loader.
+- Files: `worker/modules/warehouse/routes.ts`, `tests/task-04b-10-inventory-warehouse.test.ts`, `docs/maze/PROGRESS.md`.
+- Validation: exact-head GitHub CI pending; no production deployment attempted.
