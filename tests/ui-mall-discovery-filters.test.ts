@@ -273,3 +273,16 @@ test('Business SKU bulk controls and event publishing surfaces remain legible in
   assert.ok(events.includes('bg-[var(--maze-surface)]'));
   assert.ok(events.includes('text-[var(--maze-text-muted)]'));
 });
+
+
+test('Mall header keeps search controls stable and location/store disclosures exclusive', () => {
+  const mall = fs.readFileSync(new URL('../src/components/MarketplaceMallView.tsx', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../src/lib/mallHeaderLayout.ts', import.meta.url), 'utf8');
+  assert.ok(layout.includes('md:grid-cols-[minmax(220px,auto)_minmax(0,1fr)_auto]'));
+  assert.ok(mall.includes('triggerClassName="!h-11 !min-h-11 !w-11 !min-w-11 !p-0 shrink-0"'));
+  assert.ok(mall.includes('inline-flex h-9 min-w-[68px] shrink-0 items-center justify-center whitespace-nowrap'));
+  assert.ok(mall.includes('setStoresDropdownOpen(false); setLocationPickerOpen'));
+  assert.ok(mall.includes('setLocationPickerOpen(false);\n                setStoresDropdownOpen'));
+  assert.ok(mall.includes('z-[80]'));
+  assert.ok(mall.includes('max-w-[calc(100vw-24px)]'));
+});
