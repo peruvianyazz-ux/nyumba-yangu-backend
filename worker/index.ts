@@ -394,6 +394,8 @@ const SENDS_PER_HOUR = 8;
 const WINDOW_SECONDS = 300;
 const USER_LOGIN_LIMIT = 5;
 const STAFF_PIN_ATTEMPT_LIMIT = 10;
+/** Per-till limit for named sign-in: stops one device spraying PINs across staff ids. */
+const STAFF_PIN_DEVICE_ATTEMPT_LIMIT = 6;
 const IP_LOGIN_LIMIT = 30;
 const SIGNUP_IP_LIMIT = 10;
 const MAX_MSG_BODY = 2000;
@@ -10036,6 +10038,69 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const pin = String(body.pin || '').trim();
         if (!/^\d{4}$/.test(pin)) return json({ error: 'Enter a 4-digit PIN' }, 400);
         const pinKey = `staffpin:${user.uid}`;
+        const namedStaffId = String(body.staff_id || '').trim().slice(0, 96);
+        if (namedStaffId) {
+          // A-3b: the person names themselves; their PIN is checked against their own row only.
+          const staffKey = `staffpin:${user.uid}:s:${namedStaffId}`;
+          const deviceId = String(request.headers.get('x-device-id') || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);
+          const keys: Array<[string, number]> = [[pinKey, STAFF_PIN_ATTEMPT_LIMIT], [staffKey, STAFF_PIN_ATTEMPT_LIMIT]];
+          if (deviceId) keys.push([`staffpin:${user.uid}:d:${deviceId}`, STAFF_PIN_DEVICE_ATTEMPT_LIMIT]);
+          const wait = await checkRateLimit(env.DB, keys);
+          if (wait > 0) {
+            throw new EdgeApiError(
+              429,
+              `Too many wrong PIN attempts. Try again in about ${Math.floor(wait / 60) + 1} min.`,
+              undefined,
+              wait
+            );
+          }
+          const row = await env.DB.prepare('SELECT * FROM shop_staff WHERE shop_uid = ? AND id = ? AND active = 1 LIMIT 1')
+            .bind(user.uid, namedStaffId)
+            .first<ShopStaffRow>();
+          // Unknown, inactive and wrong-PIN all look identical, and cost the same hash.
+          const candidate = await hashStaffPinEdge(pin, row?.pin_salt || 'maze-absent-staff-salt');
+          const pinOk = Boolean(row) && constantTimeEqualHex(candidate, row!.pin_hash);
+          if (!pinOk) {
+            for (const [k] of keys) await kvCountFailure(env.DB, `rl:${k}`, WINDOW_SECONDS);
+            return json({ error: 'Invalid staff ID or PIN' }, 401);
+          }
+          const matchedRow = row as ShopStaffRow;
+          const assigned = await env.DB.prepare(
+            'SELECT role_id FROM role_assignments WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND active = 1 LIMIT 50'
+          )
+            .bind(user.uid, matchedRow.id, matchedRow.id)
+            .all<{ role_id: string }>()
+            .catch(() => ({ results: [] as Array<{ role_id: string }> }));
+          const heldRoles = Array.from(new Set([matchedRow.role, ...(assigned.results || []).map((r) => r.role_id)]));
+          const requestedRole = String(body.requested_role || '').trim().slice(0, 64);
+          if (requestedRole && !heldRoles.includes(requestedRole)) {
+            return json({ error: 'That role is not assigned to you.' }, 403);
+          }
+          await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${staffKey}`).run();
+          const namedExp = Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS;
+          const namedToken = await signStaffToken(await sha256Hex(token), {
+            sid: matchedRow.id,
+            uid: user.uid,
+            exp: namedExp,
+            cv: Number((matchedRow as { credentials_version?: number | null }).credentials_version ?? 1) || 1,
+          });
+          return json({
+            ok: true,
+            staff_token: namedToken,
+            staff_token_expires_at: new Date(namedExp * 1000).toISOString(),
+            role: requestedRole || matchedRow.role,
+            roles: heldRoles,
+            unlocked_owner: matchedRow.role === 'owner' || matchedRow.role === 'manager',
+            staff: {
+              id: matchedRow.id,
+              shop_uid: matchedRow.shop_uid,
+              name: matchedRow.name,
+              role: matchedRow.role,
+              active: Boolean(matchedRow.active),
+              created: matchedRow.created,
+            } satisfies VendorStaffMember,
+          });
+        }
         const pinWait = await checkRateLimit(env.DB, [[pinKey, STAFF_PIN_ATTEMPT_LIMIT]]);
         if (pinWait > 0) {
           throw new EdgeApiError(
