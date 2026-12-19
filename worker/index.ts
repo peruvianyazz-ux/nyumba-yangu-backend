@@ -298,7 +298,7 @@ import { GuardError, resolveStaffActorForBusiness } from './modules/_shared/guar
 import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from './modules/_shared/staffToken.ts';
 import { getModuleRouter } from './modules/registry.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
-import { appendAuditEventD1, enforceRules } from './modules/governance/enforce.ts';
+import { appendAuditEventD1, enforceRules, ensureBusinessRulesSeeded } from './modules/governance/enforce.ts';
 import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
 import {
   evaluateBusinessEntitlementsFromWorker,
@@ -8303,6 +8303,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const saleApprovalId =
           typeof body.approval_id === 'string' ? body.approval_id : undefined;
 
+        // Both POS governance flows use the same tenant rule snapshot. Load/seed once
+        // per sale request, then evaluate the discount and sale flows independently.
+        const saleBusinessRules = await ensureBusinessRulesSeeded(env.DB, user.uid);
+
         if (preDiscountMinor > 0) {
           const discRule = await enforceRules({
             db: env.DB,
@@ -8328,6 +8332,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               discount_pct_bps: preDiscountBps,
             },
             approvalId: saleApprovalId,
+            rules: saleBusinessRules,
           });
           if (!discRule.allowed) {
             return json(
@@ -8364,6 +8369,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             item_count: itemsRaw.length,
           },
           approvalId: saleApprovalId,
+          rules: saleBusinessRules,
         });
         if (!saleRule.allowed) {
           return json(
