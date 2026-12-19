@@ -2800,13 +2800,24 @@ export const fleetModule: WorkerModule = {
         taxOutputAccountCode: taxRule?.output_account_code || '2100',
         createdBy: opts.actorUid,
       });
-      const saleBuild = await buildJournalStatementsForBusiness(
-        opts.db,
-        opts.businessId,
-        jSale.journal_input,
-        `${opts.idempotencyKey}:tkt:${ticketUuid}`
-      );
-      const stmts: D1Statement[] = [...saleBuild.statements];
+      const pendingJournals: BusinessJournalBuildInput[] = [];
+      const journalSlots: Array<{ journalIndex: number; beforeStatementIndex: number }> = [];
+      const saleJournalKey = `${opts.idempotencyKey}:tkt:${ticketUuid}`;
+      const saleJournalId = jSale.journal_input.id || nextId('jrn');
+      jSale.journal_input.id = saleJournalId;
+      const stmts: D1Statement[] = [];
+      if (opts.deferJournalBuild) {
+        journalSlots.push({ journalIndex: pendingJournals.length, beforeStatementIndex: 0 });
+        pendingJournals.push({ journalInput: jSale.journal_input, idempotencyKey: saleJournalKey });
+      } else {
+        const saleBuild = await buildJournalStatementsForBusiness(
+          opts.db,
+          opts.businessId,
+          jSale.journal_input,
+          saleJournalKey
+        );
+        stmts.push(...saleBuild.statements);
+      }
 
       const ticket: FleetTicketRecord = {
         id: ticketId,
@@ -2836,7 +2847,7 @@ export const fleetModule: WorkerModule = {
         boarding_status: 'BOOKED',
         issued_offline: opts.issuedOffline,
         issued_at: issuedAt,
-        journal_id: saleBuild.journal_id,
+        journal_id: saleJournalId,
         void_journal_id: null,
         void_reason: null,
         created_by: opts.actorUid,
@@ -2937,13 +2948,27 @@ export const fleetModule: WorkerModule = {
               commissionExpenseAccountCode: commExpAcct,
               createdBy: opts.actorUid,
             });
-            const commBuild = await buildJournalStatementsForBusiness(
-              opts.db,
-              opts.businessId,
-              jComm.journal_input,
-              `${opts.idempotencyKey}:comm:${ticketUuid}`
-            );
-            stmts.push(...commBuild.statements);
+            const commissionJournalKey = `${opts.idempotencyKey}:comm:${ticketUuid}`;
+            const commissionJournalId = jComm.journal_input.id || nextId('jrn');
+            jComm.journal_input.id = commissionJournalId;
+            if (opts.deferJournalBuild) {
+              journalSlots.push({
+                journalIndex: pendingJournals.length,
+                beforeStatementIndex: stmts.length,
+              });
+              pendingJournals.push({
+                journalInput: jComm.journal_input,
+                idempotencyKey: commissionJournalKey,
+              });
+            } else {
+              const commBuild = await buildJournalStatementsForBusiness(
+                opts.db,
+                opts.businessId,
+                jComm.journal_input,
+                commissionJournalKey
+              );
+              stmts.push(...commBuild.statements);
+            }
             stmts.push(
               opts.db
                 .prepare(
@@ -2965,7 +2990,7 @@ export const fleetModule: WorkerModule = {
                   split.net_minor,
                   comm.commission_bps,
                   comm.commission_minor,
-                  commBuild.journal_id,
+                  commissionJournalId,
                   nowIso
                 )
             );
@@ -2973,7 +2998,7 @@ export const fleetModule: WorkerModule = {
         }
       }
 
-      return { ticket, stmts };
+      return { ticket, stmts, pendingJournals, journalSlots };
     }
 
     // 14. Issue Single Ticket
