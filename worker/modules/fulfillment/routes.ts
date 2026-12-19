@@ -56,6 +56,45 @@ function pickCodeNo(prefix: string): string {
   return `${prefix}-${stamp}-${rand}`;
 }
 
+async function loadPickListStockRows(
+  db: Parameters<typeof loadOperationsRules>[0],
+  businessId: string,
+  branchId: string,
+  warehouseId: string,
+  skuIds: string[]
+): Promise<Map<string, { qty: number; reserved_qty: number }>> {
+  const uniqueIds = [...new Set(skuIds.filter(Boolean))];
+  const rowsBySku = new Map<string, { qty: number; reserved_qty: number }>();
+  for (let offset = 0; offset < uniqueIds.length; offset += 80) {
+    const chunk = uniqueIds.slice(offset, offset + 80);
+    try {
+      const result = await db.prepare(
+        `SELECT sku_id, qty, reserved_qty
+         FROM vendor_stock_levels
+         WHERE business_id = ? AND branch_id = ? AND warehouse_id = ?
+           AND deleted_at IS NULL
+           AND sku_id IN (${chunk.map(() => '?').join(', ')})`
+      ).bind(businessId, branchId, warehouseId, ...chunk)
+        .all<{ sku_id: string; qty: number; reserved_qty: number }>();
+      for (const row of result.results || []) rowsBySku.set(row.sku_id, row);
+    } catch {
+      // Preserve the old per-SKU fail-open lookup if a bulk read is unavailable.
+      for (const skuId of chunk) {
+        const row = await db.prepare(
+          `SELECT qty, reserved_qty FROM vendor_stock_levels
+           WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ?
+             AND deleted_at IS NULL
+           LIMIT 1`
+        ).bind(businessId, skuId, branchId, warehouseId)
+          .first<{ qty: number; reserved_qty: number }>()
+          .catch(() => null);
+        if (row) rowsBySku.set(skuId, row);
+      }
+    }
+  }
+  return rowsBySku;
+}
+
 export const fulfillmentModule: WorkerModule = {
   name: 'fulfillment',
   register(router) {
@@ -267,31 +306,41 @@ export const fulfillmentModule: WorkerModule = {
         notes: string | null;
       }> = [];
 
-      for (let i = 0; i < rawLines.length; i += 1) {
-        const ln = rawLines[i] as Record<string, unknown>;
-        const skuId = cleanText(ln.sku_id, 64);
-        const skuCode = cleanText(ln.sku_code, 64) || skuId || `SKU-${i + 1}`;
-        const skuName = cleanText(ln.sku_name, 140) || skuCode;
-        const reqQty = Number(ln.requested_qty || 0);
+      const normalizedLines = rawLines.map((raw, index) => {
+        const line = raw as Record<string, unknown>;
+        const skuId = cleanText(line.sku_id, 64);
+        const skuCode = cleanText(line.sku_code, 64) || skuId || `SKU-${index + 1}`;
+        const skuName = cleanText(line.sku_name, 140) || skuCode;
+        const reqQty = Number(line.requested_qty || 0);
         if (!skuId || !Number.isFinite(reqQty) || reqQty <= 0) {
           throw new GuardError(400, 'INVALID_PICK_LINE', 'Each pick line requires sku_id and requested_qty > 0.');
         }
+        return { line, skuId, skuCode, skuName, reqQty };
+      });
+      const shouldReserve = autoReserve && body.reserve_stock !== false;
+      const stockBySku = shouldReserve
+        ? await loadPickListStockRows(
+            env.DB,
+            businessId,
+            branchId,
+            warehouseId,
+            normalizedLines.map((line) => line.skuId)
+          )
+        : new Map<string, { qty: number; reserved_qty: number }>();
 
+      for (let i = 0; i < normalizedLines.length; i += 1) {
+        const { line, skuId, skuCode, skuName, reqQty } = normalizedLines[i];
         let reservationId: string | null = null;
-        if (autoReserve && body.reserve_stock !== false) {
-          const stockRow = await env.DB
-            .prepare(
-              `SELECT qty, reserved_qty FROM vendor_stock_levels
-               WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ? AND deleted_at IS NULL
-               LIMIT 1`
-            )
-            .bind(businessId, skuId, branchId, warehouseId)
-            .first<{ qty: number; reserved_qty: number }>()
-            .catch(() => null);
+        if (shouldReserve) {
+          const stockRow = stockBySku.get(skuId);
           const avail = Number(stockRow?.qty || 0) - Number(stockRow?.reserved_qty || 0);
           if (stockRow && avail + 1e-6 >= reqQty) {
             reservationId = nextId('res');
             reservationIds.push(reservationId);
+            stockBySku.set(skuId, {
+              ...stockRow,
+              reserved_qty: Number(stockRow.reserved_qty || 0) + reqQty,
+            });
             const resRefType =
               sourceType === 'SALES_ORDER' || sourceType === 'TRANSFER_ORDER'
                 ? sourceType
@@ -341,12 +390,12 @@ export const fulfillmentModule: WorkerModule = {
           sku_id: skuId,
           sku_code: skuCode,
           sku_name: skuName,
-          bin_location: cleanText(ln.bin_location, 48),
-          unit: cleanText(ln.unit, 24) || 'unit',
+          bin_location: cleanText(line.bin_location, 48),
+          unit: cleanText(line.unit, 24) || 'unit',
           requested_qty: reqQty,
-          lot_or_serial: cleanText(ln.lot_or_serial, 64),
+          lot_or_serial: cleanText(line.lot_or_serial, 64),
           reservation_id: reservationId,
-          notes: cleanText(ln.notes, 140),
+          notes: cleanText(line.notes, 140),
         });
       }
 

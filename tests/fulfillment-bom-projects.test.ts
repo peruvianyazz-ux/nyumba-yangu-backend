@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import test from 'node:test';
@@ -485,5 +486,56 @@ test('E2E: Phase-2 switches, Fulfillment Pick->Pack->DN->Dispatch->POD, BOM->Pro
 
   const glCheck = await callApi(env, 'tok_alpha', 'POST', '/api/v2/accounting/integrity/check', {});
   assert.equal(glCheck.status, 200, JSON.stringify(glCheck.data));
+
+  // Duplicate SKU lines must consume one request-scoped availability balance.
+  seedSkuWithStock(sqlite, {
+    business_id: 'biz_alpha',
+    sku_id: 'sku_duplicate_pick',
+    sku_code: 'DUP-PICK',
+    name: 'Duplicate Pick Test SKU',
+    qty: 100,
+    cost_minor: 1_000,
+  });
+  const duplicatePick = await callApi(
+    env,
+    'tok_alpha',
+    'POST',
+    '/api/v2/fulfillment/pick-lists',
+    {
+      customer_name: 'Duplicate Demand Test',
+      lines: [
+        { sku_id: 'sku_duplicate_pick', requested_qty: 60 },
+        { sku_id: 'sku_duplicate_pick', requested_qty: 50 },
+      ],
+    },
+    'idem_duplicate_pick_lines'
+  );
+  assert.equal(duplicatePick.status, 201, JSON.stringify(duplicatePick.data));
+  const duplicatePickId = (duplicatePick.data.pick_list as { id: string }).id;
+  const duplicateReservations = sqlite.prepare(
+    `SELECT COUNT(*) AS count FROM stock_reservations
+     WHERE business_id = 'biz_alpha' AND reference_id = ? AND status = 'ACTIVE'`
+  ).get(duplicatePickId) as { count: number };
+  assert.equal(duplicateReservations.count, 1);
+  const duplicateStock = sqlite.prepare(
+    `SELECT qty, reserved_qty FROM vendor_stock_levels
+     WHERE business_id = 'biz_alpha' AND sku_id = 'sku_duplicate_pick'
+       AND branch_id = 'main' AND warehouse_id = 'default'`
+  ).get() as { qty: number; reserved_qty: number };
+  assert.equal(duplicateStock.qty, 100);
+  assert.equal(duplicateStock.reserved_qty, 60);
+
   assert.equal(glCheck.data.status, 'OK');
+});
+
+
+test('fulfillment pick-list stock reservation prefetches distinct SKUs and updates availability in order', () => {
+  const source = readFileSync(new URL('../worker/modules/fulfillment/routes.ts', import.meta.url), 'utf8');
+  const start = source.indexOf("router.post('/api/v2/fulfillment/pick-lists'");
+  const end = source.indexOf("router.post('/api/v2/fulfillment/pick-lists/:id/confirm'", start);
+  const handler = source.slice(start, end);
+  assert.ok(handler.includes('loadPickListStockRows'));
+  assert.ok(handler.includes('normalizedLines.map((line) => line.skuId)'));
+  assert.ok(handler.includes('stockBySku.set(skuId'));
+  assert.ok(!handler.includes('SELECT qty, reserved_qty FROM vendor_stock_levels'));
 });
