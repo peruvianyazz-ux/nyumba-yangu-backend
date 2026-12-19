@@ -63,6 +63,7 @@ import {
 import { KENYA_COUNTIES, townsForCounty } from '../shared/kenyaLocations.ts';
 import { BUSINESS_VERTICALS } from '../shared/businessVerticals.ts';
 import { computePromoSavings } from '../shared/syncCore.ts';
+import { buildMallFeed } from './storefront/mallFeed';
 import type {
   AffiliateAttributionRecord,
   MarketplaceFulfillmentMode,
@@ -1838,86 +1839,107 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="space-y-6">
-                  {chunkMallRows(sortedListings, mallGridColumns * 3).map((batchItems, batchIdx, allBatches) => {
-                    const rotatedAds =
-                      ads.length > 0
-                        ? Array.from({ length: Math.min(3, ads.length) }, (_, offset) =>
-                            ads[(batchIdx * 2 + offset) % ads.length]
-                          )
-                        : [];
-                    const featuredAds = rotatedAds.filter((ad) => ad.ad_tier === 'featured');
-                    const compactAds = rotatedAds.filter((ad) => ad.ad_tier !== 'featured');
-                    const showPromoBand =
-                      rotatedAds.length > 0 &&
-                      (batchIdx < allBatches.length - 1 ||
-                        (allBatches.length === 1 && sortedListings.length >= mallGridColumns * 3));
-                    const brandBannerCandidates = allBatches
-                      .map((items, index) => ({ items, index }))
-                      .filter(({ items }) => items.length >= mallGridColumns * 2)
-                      .map(({ index }) => index);
-                    const brandBannerIndex = brandBannerCandidates.length > 0
-                      ? brandBannerCandidates[new Date().getDate() % brandBannerCandidates.length]
-                      : -1;
-                    const showBrandBanner = batchIdx === brandBannerIndex;
-                    const productRows = chunkMallRows(batchItems, mallGridColumns);
-                    const brandBannerRowIndex = Math.min(
-                      productRows.length - 2,
-                      new Date().getDate() % Math.max(1, productRows.length - 1)
-                    );
+                <div className="space-y-4">
+                  {(() => {
+                    const daySeed = new Date().toISOString().slice(0, 10);
+                    const feedBlocks = buildMallFeed({
+                      items: sortedListings,
+                      brandBanners: [],
+                      filter: dealsOnly ? 'promos' : 'all',
+                      seed: daySeed,
+                    });
+                    const rendered: React.ReactNode[] = [];
+                    let gridBuffer: typeof feedBlocks = [];
 
-                    return (
-                      <React.Fragment key={`mall-batch-${batchIdx}`}>
-                        <div className="space-y-3">
-                          {productRows.map((rowItems, rowIdx) => (
-                            <React.Fragment key={`mall-product-row-${batchIdx}-${rowIdx}`}>
-                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
-                                {rowItems.map((item) => renderProductCard(item))}
-                              </div>
-                              {showBrandBanner && rowIdx === brandBannerRowIndex && (
-                                <SponsoredSlotStrip
-                                  slot="featured_event_slot"
-                                  additionalSlots={['featured_store_row']}
-                                  surface="maze_mall_brand_events"
-                                  heading="Featured Brands & Events"
-                                  compact
-                                  limit={4}
-                                />
-                              )}
-                            </React.Fragment>
-                          ))}
+                    const flushGrid = (keyPrefix: string) => {
+                      if (gridBuffer.length === 0) return;
+                      rendered.push(
+                        <div
+                          key={keyPrefix}
+                          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3.5"
+                        >
+                          {gridBuffer.map((blk) =>
+                            blk.type === 'product' ? renderProductCard(blk.item) : null
+                          )}
                         </div>
-                        {showPromoBand && (
-                          <div className="space-y-3">
-                            {featuredAds.length > 0 && (
-                              <SponsoredAdBanner
-                                ads={featuredAds}
-                                promoListings={[]}
-                                variant="row_break"
-                                heading="Featured promotion"
-                                themeIndex={batchIdx}
-                                onMessageUser={handlePromoAdMessage}
-                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
-                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
-                              />
-                            )}
-                            {compactAds.length > 0 && (
-                              <SponsoredAdBanner
-                                ads={compactAds}
-                                promoListings={[]}
-                                variant="compact_row"
-                                themeIndex={batchIdx}
-                                onMessageUser={handlePromoAdMessage}
-                                onSelectPromoListing={(lst) => openProductDetail(lst, 'details')}
-                                onQuickAddPromoListing={(lst) => handleAddToBag(lst, 1)}
-                              />
-                            )}
-                          </div>
-                        )}
+                      );
+                      gridBuffer = [];
+                    };
 
-                      </React.Fragment>
-                    );
-                  })}
+                    feedBlocks.forEach((blk, idx) => {
+                      if (blk.type === 'product' && blk.variant !== 'promoted-wide') {
+                        gridBuffer.push(blk);
+                        return;
+                      }
+                      flushGrid(`mall-grid-${idx}`);
+                      if (blk.type === 'product' && blk.variant === 'promoted-wide') {
+                        rendered.push(
+                          <div key={`mall-wide-${blk.item.id}-${idx}`} className="w-full">
+                            {renderProductCard(blk.item)}
+                          </div>
+                        );
+                      } else if (blk.type === 'promoted-row') {
+                        const pr = effectiveListingUnitPrice(blk.item);
+                        rendered.push(
+                          <div
+                            key={`mall-promo-row-${blk.item.id}-${idx}`}
+                            onClick={() => openProductDetail(blk.item, 'details')}
+                            className="w-full rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] p-3 flex items-center gap-3 cursor-pointer"
+                          >
+                            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] overflow-hidden shrink-0">
+                              {blk.item.image_url ? (
+                                <img
+                                  src={blk.item.image_url}
+                                  alt={blk.item.product}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : null}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 mb-1">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FEF3C7] text-[#B45309] dark:bg-[#451A03] dark:text-[#FCD34D]">
+                                  Promoted
+                                </span>
+                                {pr.hasDeal && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FFE4E6] text-[#BE123C] dark:bg-[#4C0519] dark:text-[#FDA4AF]">
+                                    -{pr.discountPct}%
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-sm font-semibold text-[#141414] dark:text-white truncate">
+                                {blk.item.product}
+                              </p>
+                              <div className="flex items-baseline gap-2 mt-0.5 tabular-nums">
+                                <span className="text-sm font-bold text-[#141414] dark:text-white">
+                                  {formatKesAmount(pr.effective)}
+                                </span>
+                                {pr.hasDeal && (
+                                  <span className="text-xs line-through text-[#7A7A7E] dark:text-[#B4B4BA]">
+                                    {formatKesAmount(pr.regular)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      } else if (blk.type === 'brand-banner') {
+                        rendered.push(
+                          <div key={`mall-brand-banner-${idx}`} className="w-full h-28 sm:h-36 overflow-hidden rounded-[20px]">
+                            <SponsoredSlotStrip
+                              slot="featured_event_slot"
+                              additionalSlots={['featured_store_row']}
+                              surface="maze_mall_brand_events"
+                              heading="Featured Brands & Events"
+                              compact
+                              limit={4}
+                            />
+                          </div>
+                        );
+                      }
+                    });
+                    flushGrid('mall-grid-end');
+                    return rendered;
+                  })()}
                 </div>
               )}
             </section>

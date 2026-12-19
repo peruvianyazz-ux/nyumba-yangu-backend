@@ -735,3 +735,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Darkened primary orange fills and text accents from `#E85D04` to `#C94F03` where white/surface text needs readable contrast; the selected action, quick-add, checkout, product-detail and Market Prices buttons retain the directional specular border.
 - `#C94F03` provides 4.56:1 contrast with white text; hover darkens to `#B84300`.
 - Preserved the warm orange art direction while meeting the consumer UI contrast requirement. Regression assertions updated; full CI pending.
+
+## ui/mall2-feed-composition
+- Created `src/components/storefront/mallFeed.ts` (`buildMallFeed`, `effectiveListingUnitPrice`, `stableShuffle`) and `src/components/storefront/mallFeed.test.ts` (8 passing tests).
+- Wired `buildMallFeed` into `src/components/MarketplaceMallView.tsx` (+101/-79 lines), replacing inline batch/banner composition.
