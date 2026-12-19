@@ -822,7 +822,7 @@ test('business authorization context is reused only within the same request', as
   try {
     const request = makeRequest();
     const policies: Record<string, RoutePolicy> = {
-      'GET /api/v2/test-auth-context': { kind: 'business', branchScope: 'none' },
+      'GET /api/v2/test-auth-context': { kind: 'business', permission: 'reports.view', branchScope: 'none' },
     };
     await authorizeRoute(
       request,
@@ -858,7 +858,7 @@ test('business authorization context is reused only within the same request', as
       (err: unknown) =>
         err instanceof Error &&
         'code' in err &&
-        (err as { code?: unknown }).code === 'UNAUTHORIZED'
+        (err as { status?: unknown }).status === 401
     );
   } finally {
     sqlite.close();
