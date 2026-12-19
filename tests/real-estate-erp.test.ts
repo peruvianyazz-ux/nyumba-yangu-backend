@@ -11,6 +11,7 @@ function sha256Hex(value: string): string {
 }
 
 function createSqliteD1Adapter(sqlite: DatabaseSync) {
+  const queryLog: string[] = [];
   const wrapStmt = (sql: string, bound: unknown[] = []) => ({
     sql,
     bound,
@@ -38,7 +39,14 @@ function createSqliteD1Adapter(sqlite: DatabaseSync) {
 
   return {
     prepare(sql: string) {
+      queryLog.push(sql);
       return wrapStmt(sql, []);
+    },
+    getQueryLog() {
+      return [...queryLog];
+    },
+    clearQueryLog() {
+      queryLog.length = 0;
     },
     async batch(statements: Array<ReturnType<typeof wrapStmt>>) {
       const results: Array<{ success: boolean; results?: unknown[]; meta?: { changes?: number } }> = [];
@@ -183,7 +191,7 @@ async function apiCall(
 }
 
 test('E2E Real Estate ERP: listings-only enforcement, leases/deposits, scheduled rent jobs, meters, service charges, maintenance, arrears, landlord payout, tax & tenancy', async () => {
-  const { sqlite, env } = createMigratedTestEnv();
+  const { sqlite, db, env } = createMigratedTestEnv();
   const tokenA = 'tok_re_tenant_a';
   const tokenB = 'tok_re_tenant_b';
   seedTenant(sqlite, { uid: 'biz_re_a', username: 'kilimani_estates', token: tokenA });
@@ -437,6 +445,7 @@ test('E2E Real Estate ERP: listings-only enforcement, leases/deposits, scheduled
   });
   assert.equal(lease2Res.status, 201);
 
+  db.clearQueryLog();
   const scRes = await apiCall(env, tokenA, 'POST', '/api/v2/real-estate/service-charges/allocate', {
     property_id: propId,
     period_ym: '2026-06',
@@ -446,6 +455,15 @@ test('E2E Real Estate ERP: listings-only enforcement, leases/deposits, scheduled
     total_pool_minor: 1_000_000, // KES 10,000 across 1000 + 1500 sqft -> 400k (B1), 600k (B2)
   });
   assert.equal(scRes.status, 201);
+  const serviceChargeSql = db.getQueryLog();
+  const periodReads = serviceChargeSql.filter((sql: string) =>
+    /FROM accounting_periods\\s+WHERE business_id = \\?/i.test(sql)
+  );
+  const journalIdempotencyReads = serviceChargeSql.filter((sql: string) =>
+    /FROM journal_entries\\s+WHERE business_id = \\? AND idempotency_key/i.test(sql)
+  );
+  assert.equal(periodReads.length, 1, 'multiple service-charge journals should share one accounting-period read');
+  assert.equal(journalIdempotencyReads.length, 1, 'multiple service-charge journals should share one duplicate-key read');
   assert.equal(scRes.data.allocated_units_count, 2);
   assert.equal((scRes.data.invoice_ids as string[]).length, 2);
 
