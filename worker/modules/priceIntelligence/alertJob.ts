@@ -479,22 +479,35 @@ export async function runPriceAlertEvaluation(
     delivery_id: string | null;
   }> = [];
 
-  for (const t of triggers) {
-    if (mode === 'enqueue_jobs') {
-      const enq = await bus.enqueue({
-        business_id: t.alert.business_id || '__consumer__',
-        branch_id: t.alert.branch_id || 'main',
-        type: 'price_alert_dispatch',
-        payload: {
-          alert: t.alert,
-          offer: t.matching_offer,
-          previous_price_minor: t.previous_price_minor,
-          message: t.delivery_message,
-          delivery_idempotency_key: t.idempotency_key,
-        },
-        idempotency_key: `pad_${t.idempotency_key}`,
-        run_at: nowIso,
-      });
+  if (mode === 'enqueue_jobs') {
+    // D1JobBus.enqueueBatch is capped at 50 inputs; chunk here so the 100-alert
+    // evaluation limit cannot silently truncate dispatch jobs.
+    const enqueueResults = [];
+    for (let offset = 0; offset < triggers.length; offset += 50) {
+      const chunk = triggers.slice(offset, offset + 50);
+      const results = await bus.enqueueBatch(
+        chunk.map((t) => ({
+          business_id: t.alert.business_id || '__consumer__',
+          branch_id: t.alert.branch_id || 'main',
+          type: 'price_alert_dispatch' as const,
+          payload: {
+            alert: t.alert,
+            offer: t.matching_offer,
+            previous_price_minor: t.previous_price_minor,
+            message: t.delivery_message,
+            delivery_idempotency_key: t.idempotency_key,
+          },
+          idempotency_key: `pad_${t.idempotency_key}`,
+          run_at: nowIso,
+        }))
+      );
+      enqueueResults.push(...results);
+    }
+
+    for (let i = 0; i < triggers.length; i += 1) {
+      const t = triggers[i];
+      const enq = enqueueResults[i];
+      if (!enq) throw new Error('Price alert dispatch batch returned an incomplete result set.');
       if (!enq.deduplicated) dispatchedJobs += 1;
       outTriggers.push({
         alert_id: t.alert.id,
@@ -504,7 +517,11 @@ export async function runPriceAlertEvaluation(
         dispatch_job_id: enq.job.id,
         delivery_id: null,
       });
-    } else {
+    }
+  } else {
+    // Inline delivery has external notification side effects and intentionally
+    // remains per-trigger so each delivery retains its own failure isolation.
+    for (const t of triggers) {
       const del = await dispatchSingleAlertTrigger(env, {
         alert: t.alert,
         offer: t.matching_offer,
