@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import type { Env } from '../worker/index.ts';
-import { loadSkuValuationStates } from '../worker/modules/inventory/routes.ts';
+import { loadSkuValuationStates } from '../worker/modules/_shared/skuValuationBatch.ts';
+import { issueSkuStockForOperations } from '../worker/modules/_shared/operationsCommon.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 
@@ -90,6 +92,7 @@ test('bulk SKU valuation loader rejects missing SKUs with the existing domain er
         warehouseId: 'default',
         skuIds: ['missing_sku'],
         asOfDate: '2026-12-19',
+        requireSku: true,
       }),
       (error: unknown) =>
         error instanceof Error &&
@@ -99,4 +102,87 @@ test('bulk SKU valuation loader rejects missing SKUs with the existing domain er
   } finally {
     sqlite.close();
   }
+});
+
+
+test('batch SKU issue loads valuation datasets once and applies repeated SKU issues sequentially', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const nowIso = '2026-12-19T00:00:00.000Z';
+
+  sqlite.prepare(
+    `INSERT INTO vendor_skus (
+      business_id, id, branch_id, sku_code, name, category, unit,
+      cost_price_minor, sell_price_minor, tax_ty_cd, updated_at
+    ) VALUES (
+      'biz_issue_batch', 'sku_layered', 'main', 'LAYERED', 'Layered SKU', 'Pantry',
+      'unit', 900, 1500, 'NONE', ?
+    )`
+  ).run(nowIso);
+  sqlite.prepare(
+    `INSERT INTO vendor_stock_levels (
+      business_id, sku_id, branch_id, warehouse_id, qty, initial_qty, reorder_level, updated_at
+    ) VALUES ('biz_issue_batch', 'sku_layered', 'main', 'default', 10, 10, 1, ?)`
+  ).run(nowIso);
+  sqlite.prepare(
+    `INSERT INTO inventory_valuation_policies (
+      id, business_id, category, method, effective_from, verification_status,
+      created_at, updated_at
+    ) VALUES ('policy_pantry_issue', 'biz_issue_batch', 'Pantry', 'FIFO', '2026-01-01', 'VERIFIED', ?, ?)`
+  ).run(nowIso, nowIso);
+  sqlite.prepare(
+    `INSERT INTO inventory_cost_layers (
+      id, business_id, branch_id, warehouse_id, sku_id, category, layer_type,
+      receipt_date, seq, source_type, source_id, unit_cost_minor,
+      original_qty, remaining_qty, remaining_value_minor, status, created_at, updated_at
+    ) VALUES (
+      'layer_issue_batch', 'biz_issue_batch', 'main', 'default', 'sku_layered',
+      'Pantry', 'FIFO', '2026-12-01', 1, 'OPENING_BALANCE', 'opening_issue',
+      1200, 10, 10, 12000, 'ACTIVE', ?, ?
+    )`
+  ).run(nowIso, nowIso);
+
+  const adapter = createSqliteD1Adapter(sqlite);
+  const queries: string[] = [];
+  const db = {
+    prepare(sql: string) {
+      queries.push(sql);
+      return adapter.prepare(sql);
+    },
+  } as unknown as Env['DB'];
+
+  try {
+    const result = await issueSkuStockForOperations(db, {
+      businessId: 'biz_issue_batch',
+      branchId: 'main',
+      warehouseId: 'default',
+      issueDate: '2026-12-19',
+      actorUid: 'staff_issue_batch',
+      nowIso,
+      operations: [
+        { skuId: 'sku_layered', qty: 4, issueId: 'issue_1' },
+        { skuId: 'sku_layered', qty: 4, issueId: 'issue_2' },
+      ],
+    });
+
+    assert.equal(queries.filter((sql) => /^\s*SELECT\b/i.test(sql)).length, 6);
+    assert.deepEqual(
+      result.results.map((row) => [row.total_cost_minor, row.unit_cost_minor, row.qty_remaining]),
+      [[4800, 1200, 6], [4800, 1200, 2]]
+    );
+    assert.equal(result.persist_statements.length, 2, 'one final layer update and one stock-level upsert for the SKU');
+  } finally {
+    sqlite.close();
+  }
+});
+
+
+test('high-volume commerce and fulfillment stock issue paths use the shared batch operation', () => {
+  const commerce = readFileSync('worker/modules/commerce/routes.ts', 'utf8');
+  const fulfillment = readFileSync('worker/modules/fulfillment/routes.ts', 'utf8');
+
+  assert.ok(commerce.includes('const issueBatch = await issueSkuStockForOperations(env.DB'));
+  assert.ok(commerce.includes('operations: validatedLines.map'));
+  assert.ok(fulfillment.includes('const issueBatch = await issueSkuStockForOperations(env.DB'));
+  assert.ok(fulfillment.includes('operations: dnLines.map'));
 });

@@ -27,7 +27,7 @@ import {
   cleanText,
   effectiveActorUid,
   getEffectiveRule,
-  issueSkuStockForOperation,
+  issueSkuStockForOperations,
   loadOperationsRules,
   nextId,
   readJsonBody,
@@ -1029,21 +1029,25 @@ export const fulfillmentModule: WorkerModule = {
       let totalCostMinor = 0;
 
       try {
-        for (const ln of dnLines) {
-          const issued = await issueSkuStockForOperation(env.DB, {
-            businessId,
-            branchId: dn.branch_id,
-            warehouseId: dn.warehouse_id,
-            skuId: ln.sku_id,
-            qty: Number(ln.qty_dispatched),
-            issueDate: dispatchDate,
+        const issueBatch = await issueSkuStockForOperations(env.DB, {
+          businessId,
+          branchId: dn.branch_id,
+          warehouseId: dn.warehouse_id,
+          issueDate: dispatchDate,
+          actorUid: actor,
+          nowIso,
+          operations: dnLines.map((line) => ({
+            skuId: line.sku_id,
+            qty: Number(line.qty_dispatched),
             issueId: dn.id,
-            lotOrSerial: ln.lot_or_serial,
-            actorUid: actor,
-            nowIso,
-          });
+            lotOrSerial: line.lot_or_serial,
+          })),
+        });
+        stmts.push(...issueBatch.persist_statements);
+        for (let i = 0; i < dnLines.length; i += 1) {
+          const line = dnLines[i];
+          const issued = issueBatch.results[i];
           totalCostMinor += issued.total_cost_minor;
-          stmts.push(...issued.persist_statements);
           stmts.push(
             env.DB
               .prepare(
@@ -1051,7 +1055,7 @@ export const fulfillmentModule: WorkerModule = {
                  SET unit_cost_minor = ?, line_cost_minor = ?
                  WHERE business_id = ? AND id = ?`
               )
-              .bind(issued.unit_cost_minor, issued.total_cost_minor, businessId, ln.id)
+              .bind(issued.unit_cost_minor, issued.total_cost_minor, businessId, line.id)
           );
         }
       } catch (err) {
