@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { CANONICAL_PERMISSION_KEYS } from '../src/shared/orgRbac/permissions.ts';
-import { authorizeRoute } from '../worker/modules/_shared/guards.ts';
+import { authorizeRoute, requireBusiness } from '../worker/modules/_shared/guards.ts';
 import { signStaffToken } from '../worker/modules/_shared/staffToken.ts';
 import {
   ROUTE_POLICIES,
@@ -788,3 +788,88 @@ test('04A-4b: platform admins cannot attach tenant staff headers to business rou
   assert.equal(responseErrorCode(response.json), 'ROLE_ESCALATION_DENIED');
 });
 
+
+
+test('business authorization context is reused only within the same request', async () => {
+  const { sqlite, env } = createTestEnv();
+  const token = 'request-scoped-business-context-token';
+  seedAccount(sqlite, {
+    uid: 'biz_request_context',
+    username: 'request-context',
+    token,
+  });
+
+  const originalDb = env.DB;
+  let selectCount = 0;
+  env.DB = new Proxy(originalDb as object, {
+    get(target, property, receiver) {
+      if (property === 'prepare') {
+        return (sql: string) => {
+          if (/^\s*(SELECT|WITH|PRAGMA)\b/i.test(sql)) selectCount += 1;
+          return originalDb.prepare(sql);
+        };
+      }
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  }) as typeof env.DB;
+
+  const makeRequest = () =>
+    new Request('https://authz-test.local/api/v2/test-auth-context', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+  try {
+    const request = makeRequest();
+    const policies: Record<string, RoutePolicy> = {
+      'GET /api/v2/test-auth-context': { kind: 'business', permission: 'reports.view', branchScope: 'none' },
+    };
+    await authorizeRoute(
+      request,
+      env,
+      {
+        method: 'GET',
+        path: '/api/v2/test-auth-context',
+        url: new URL(request.url),
+      },
+      policies
+    );
+    const afterAuthorization = selectCount;
+    assert.ok(afterAuthorization > 0);
+
+    await requireBusiness(request, env);
+    assert.equal(
+      selectCount,
+      afterAuthorization,
+      'the handler must reuse the context already resolved by authorizeRoute'
+    );
+
+    await requireBusiness(makeRequest(), env);
+    assert.ok(
+      selectCount > afterAuthorization,
+      'a distinct Request must perform fresh session, staff, tenant and branch checks'
+    );
+
+    const standaloneRequest = makeRequest();
+    await requireBusiness(standaloneRequest, env);
+    const afterStandaloneFirstCall = selectCount;
+    await requireBusiness(standaloneRequest, env);
+    assert.ok(
+      selectCount > afterStandaloneFirstCall,
+      'standalone handler calls outside authorizeRoute retain fresh-check behavior'
+    );
+
+    sqlite
+      .prepare('UPDATE sessions SET expires = 0 WHERE uid = ?')
+      .run('biz_request_context');
+    await assert.rejects(
+      requireBusiness(makeRequest(), env),
+      (err: unknown) =>
+        err instanceof Error &&
+        'code' in err &&
+        (err as { status?: unknown }).status === 401
+    );
+  } finally {
+    sqlite.close();
+  }
+});
