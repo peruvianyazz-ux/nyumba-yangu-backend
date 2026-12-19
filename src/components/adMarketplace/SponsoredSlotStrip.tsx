@@ -105,7 +105,17 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
     }
   }, [enabled, items, surface]);
 
-  if (renderFeed) return <>{renderFeed(items, handleCardClick)}</>;
+  if (renderFeed) {
+    return (
+      <section
+        aria-label={sectionTitle}
+        data-sponsored-slot={[slot, ...additionalSlotKey.split('|').filter(Boolean)].join(',')}
+        className="w-full min-w-0"
+      >
+        {renderFeed(items, handleCardClick)}
+      </section>
+    );
+  }
 
   if (!enabled || (slot === 'hero_banner' && additionalSlotKey.length === 0) || items.length === 0) {
     return null;
