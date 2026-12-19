@@ -290,7 +290,6 @@ import {
   assertAccountingPeriodOpen,
   createAccountingPeriodGuard,
   findExistingJournalId,
-  findExistingJournalIds,
   prepareBalancedJournalRecordStatements,
 } from './modules/accounting/posting.ts';
 import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
