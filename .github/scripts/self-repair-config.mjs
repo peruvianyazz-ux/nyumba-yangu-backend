@@ -12,10 +12,11 @@ import { mkdirSync } from 'node:fs';
 
 const BASELINE = '03d162b52cbf58f1db455283ea8c6b591a091a77';
 const PINNED_PACKAGE_MANAGER = 'bun@1.4.5';
+// Protect project configuration only. Application/security logic must never be
+// restored from a pinned snapshot: doing so can silently undo validated fixes.
 const protectedFiles = [
   'tsconfig.json',
   'vite.config.ts',
-  'worker/modules/_shared/staffToken.ts',
   '.github/workflows/stabilisation-validation.yml',
 ];
 
