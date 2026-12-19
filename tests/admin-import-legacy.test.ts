@@ -14,11 +14,7 @@ test('admin legacy import batches local existence reads while preserving first-w
   const sqlite = new DatabaseSync(':memory:');
   applySqliteMigrations(sqlite);
   const db = createSqliteD1Adapter(sqlite, { recordSqlLog: true });
-  const env = {
-    DB: db,
-    JWT_SECRET: 'legacy-import-test-jwt',
-    R2_SIGNING_SECRET: 'legacy-import-test-r2',
-  } as unknown as Parameters<typeof workerApp.fetch>[1];
+  const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
 
   const token = 'legacy-import-admin-session';
   const nowIso = new Date().toISOString();
