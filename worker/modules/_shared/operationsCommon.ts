@@ -33,6 +33,7 @@ import {
   type BusinessContext,
 } from './guards.ts';
 import { buildPostingD1Statements, ensureBusinessCoa } from '../accounting/posting.ts';
+import { loadSkuValuationStates } from './skuValuationBatch.ts';
 import type { WorkerModule } from '../registry.ts';
 
 export type D1Statement = ReturnType<Env['DB']['prepare']>;
@@ -736,6 +737,101 @@ export function buildValuationStatePersistStatements(
   );
 
   return stmts;
+}
+
+export interface IssueSkuStockBatchOperation {
+  skuId: string;
+  qty: number;
+  issueId: string;
+  lotOrSerial?: string | null;
+}
+
+export async function issueSkuStockForOperations(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    issueDate: string;
+    actorUid: string;
+    nowIso: string;
+    operations: IssueSkuStockBatchOperation[];
+  }
+): Promise<{
+  results: Array<{
+    sku_id: string;
+    total_cost_minor: number;
+    unit_cost_minor: number;
+    qty_remaining: number;
+  }>;
+  persist_statements: D1Statement[];
+}> {
+  if (opts.operations.length === 0) {
+    return { results: [], persist_statements: [] };
+  }
+
+  const loadedBySku = await loadSkuValuationStates(db, {
+    businessId: opts.businessId,
+    branchId: opts.branchId,
+    warehouseId: opts.warehouseId,
+    skuIds: opts.operations.map((operation) => operation.skuId),
+    asOfDate: opts.issueDate,
+  });
+
+  const results: Array<{
+    sku_id: string;
+    total_cost_minor: number;
+    unit_cost_minor: number;
+    qty_remaining: number;
+  }> = [];
+  const modifiedSkuIds = new Set<string>();
+
+  // Preserve caller order. Repeated SKU issues consume the same in-memory
+  // valuation state sequentially, rather than reloading the unchanged DB state.
+  for (const operation of opts.operations) {
+    const loaded = loadedBySku.get(operation.skuId);
+    if (!loaded) {
+      throw new Error(`Unable to load valuation state for SKU ${operation.skuId}.`);
+    }
+    const issued = applyIssueToValuationState(
+      loaded.state,
+      {
+        issue_id: operation.issueId,
+        issue_date: opts.issueDate,
+        qty: operation.qty,
+        lot_or_serial: operation.lotOrSerial || null,
+        created_by: opts.actorUid,
+      },
+      { now_iso: opts.nowIso }
+    );
+    loaded.state = issued.next_state;
+    modifiedSkuIds.add(operation.skuId);
+    results.push({
+      sku_id: operation.skuId,
+      total_cost_minor: issued.cogs_minor,
+      unit_cost_minor: issued.unit_cost_minor,
+      qty_remaining: issued.next_state.qty_on_hand,
+    });
+  }
+
+  const persistStatements: D1Statement[] = [];
+  for (const skuId of modifiedSkuIds) {
+    const loaded = loadedBySku.get(skuId);
+    if (!loaded) continue;
+    persistStatements.push(
+      ...buildValuationStatePersistStatements(
+        db,
+        loaded.prevLayers,
+        loaded.state,
+        opts.nowIso
+      )
+    );
+  }
+
+  return {
+    results,
+    persist_statements: persistStatements,
+  };
 }
 
 export async function issueSkuStockForOperation(
