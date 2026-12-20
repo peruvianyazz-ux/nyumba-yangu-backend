@@ -17,6 +17,7 @@ import {
   buildJournalForPosSalesBatch,
 } from '../src/shared/erpAccounting.ts';
 import { BUSINESS_VERTICALS } from '../src/shared/businessVerticals.ts';
+import { decodeZ, encodeZ } from '../src/lib/compress.ts';
 import workerApp from '../worker/index.ts';
 
 class MemoryKvClient implements KvClient {
@@ -89,9 +90,9 @@ function updateSeedVendorState(
   mutate: (state: Record<string, unknown>) => void
 ): void {
   const row = sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string };
-  const state = JSON.parse(row.payload) as Record<string, unknown>;
+  const state = decodeZ<Record<string, unknown>>(row.payload);
   mutate(state);
-  sqlite.prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?').run(JSON.stringify(state), uid);
+  sqlite.prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?').run(encodeZ(state), uid);
 }
 
 function sha256Hex(value: string): string {
@@ -631,9 +632,9 @@ test('POS receipts require a successful matching payment record and reject uncon
       });
       assert.equal(response.status, 409, `${checkoutId} must not issue a receipt`);
     }
-    const stateAfterRejected = JSON.parse(
+    const stateAfterRejected = decodeZ<{ sales: unknown[]; skus: Array<{ units_remaining: number }> }>(
       (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get('biz_pos_payment_integrity') as { payload: string }).payload
-    ) as { sales: unknown[]; skus: Array<{ units_remaining: number }> };
+    );
     assert.equal(stateAfterRejected.sales.length, 0);
     assert.equal(stateAfterRejected.skus[0].units_remaining, 40);
 
@@ -696,9 +697,9 @@ test('POS receipts require a successful matching payment record and reject uncon
       credit_due_date: '2026-12-31',
     });
     assert.equal(unpaidCredit.status, 200);
-    const stateAfterBankRejection = JSON.parse(
+    const stateAfterBankRejection = decodeZ<{ sales: Array<{ payment_reference?: string }> }>(
       (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get('biz_pos_payment_integrity') as { payload: string }).payload
-    ) as { sales: Array<{ payment_reference?: string }> };
+    );
     assert.equal(stateAfterBankRejection.sales.some((sale) => sale.payment_reference === 'BANKREF123'), false);
   } finally {
     sqlite.close();
