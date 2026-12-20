@@ -511,7 +511,7 @@ export const analyticsModule: WorkerModule = {
                ORDER BY generated_at DESC, horizon ASC, forecast_date ASC
                LIMIT ?`
             )
-              .bind(...bindings, principal.businessId, horizon, limit)
+              .bind(...bindings, horizon, limit)
               .all<ForecastRecord & { forecast_slice_rank: number }>();
             return (sliced.results || []).map(({ forecast_slice_rank: _rank, ...row }) => ({
               ...row,
@@ -526,7 +526,7 @@ export const analyticsModule: WorkerModule = {
              ORDER BY f.generated_at DESC, f.horizon ASC, f.forecast_date ASC
              LIMIT ?`
           )
-            .bind(...bindings, principal.businessId, limit)
+            .bind(...bindings, limit)
             .all<ForecastRecord>();
           return allForecasts.results || [];
         })(),
