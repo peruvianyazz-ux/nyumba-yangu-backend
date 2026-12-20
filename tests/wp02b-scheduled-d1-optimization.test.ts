@@ -1230,6 +1230,35 @@ test('8. enqueueBatch persists up to 50 jobs with one D1 batch and preserves ide
   assert.equal(metrics.rowsWritten, 2, 'only the two new idempotency keys should insert');
 });
 
+test('enqueueBatch rejects more than 50 inputs without silently dropping jobs or writing partial work', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const { db, metrics, resetMetrics } = createInstrumentedD1(sqlite);
+  const bus = new D1JobBus(db as Env['DB']);
+  const inputs = Array.from({ length: 51 }, (_, index) => ({
+    business_id: 'biz_batch_overflow',
+    branch_id: 'main',
+    type: 'report_generate' as const,
+    payload: { report: index },
+    idempotency_key: `overflow-${index}`,
+  }));
+
+  resetMetrics();
+  await assert.rejects(
+    () => bus.enqueueBatch(inputs),
+    /enqueueBatch accepts at most 50 jobs per call/,
+  );
+  assert.equal(metrics.queriesExecuted, 0, 'oversized batches must be rejected before any SQL is issued');
+  assert.equal(metrics.rowsWritten, 0, 'oversized batches must not partially persist jobs');
+  assert.equal(
+    sqlite.prepare('SELECT COUNT(*) AS count FROM jobs WHERE business_id = ?')
+      .get('biz_batch_overflow')?.count,
+    0,
+  );
+  sqlite.close();
+});
+
+
 
 test('accounting schedule next-pending lookup uses the dedicated business/schedule/status/sequence index', () => {
   const sqlite = new DatabaseSync(':memory:');
