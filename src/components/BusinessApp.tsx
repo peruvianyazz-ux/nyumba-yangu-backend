@@ -14347,7 +14347,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </div>
 
                               <p className="text-[11px] text-slate-600">
-                                Confirm the bank transfer in Bank Reconciliation before completing this sale.
+                                The sale will be recorded for reconciliation. A receipt will be available after the bank payment is confirmed.
                               </p>
                             </div>
                           )}
