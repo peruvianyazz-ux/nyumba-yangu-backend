@@ -580,6 +580,10 @@ export async function queryTenantStkStatus(params: {
     return { pending: true, resultDesc: data.errorMessage || 'Awaiting customer PIN' };
   }
   const code = Number(data.ResultCode);
+  // Daraja uses 4999 while an STK request is still processing; it is not a payment failure.
+  if (code === 4999) {
+    return { pending: true, resultDesc: data.ResultDesc || 'Transaction is still processing' };
+  }
   return {
     pending: false,
     resultCode: Number.isFinite(code) ? code : 1,
