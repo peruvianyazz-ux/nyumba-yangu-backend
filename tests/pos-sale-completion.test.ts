@@ -680,6 +680,22 @@ test('POS receipts require a successful matching payment record and reject uncon
       settlement_status: 'verified',
     });
     assert.equal(bankSale.status, 409);
+    const cashWithoutTender = await postSale({ payment_method: 'cash', cash_amount: 0 });
+    assert.equal(cashWithoutTender.status, 400);
+    const paidCreditFlag = await postSale({
+      payment_method: 'credit',
+      paid: true,
+      customer_name: 'Test Customer',
+      credit_due_date: '2026-12-31',
+    });
+    assert.equal(paidCreditFlag.status, 409);
+    const unpaidCredit = await postSale({
+      payment_method: 'credit',
+      paid: false,
+      customer_name: 'Test Customer',
+      credit_due_date: '2026-12-31',
+    });
+    assert.equal(unpaidCredit.status, 200);
     const stateAfterBankRejection = JSON.parse(
       (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get('biz_pos_payment_integrity') as { payload: string }).payload
     ) as { sales: Array<{ payment_reference?: string }> };
