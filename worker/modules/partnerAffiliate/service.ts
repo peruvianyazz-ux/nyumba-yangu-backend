@@ -640,7 +640,7 @@ export async function ingestPartnerFeed(opts: {
           mapMethod,
           resolution.confidence_bps,
           JSON.stringify({ source_system: 'partner_feed', source_ref: partner.partner_code }),
-          opts.idempotencyKey || runId,
+          `${opts.idempotencyKey || runId}:seller:${item.external_item_id}`,
           opts.actorUid,
           nowIso,
           nowIso
@@ -707,7 +707,7 @@ export async function ingestPartnerFeed(opts: {
           JSON.stringify({ partner_id: partner.id, feed_run_id: runId }),
           listingStatus,
           nowIso,
-          opts.idempotencyKey || runId,
+          `${opts.idempotencyKey || runId}:listing:${item.external_item_id}`,
           opts.actorUid,
           nowIso,
           nowIso
@@ -789,7 +789,7 @@ export async function ingestPartnerFeed(opts: {
           top?.canonical_id ?? null,
           top?.score_bps ?? 0,
           opts.actorUid,
-          opts.idempotencyKey || runId,
+          `${opts.idempotencyKey || runId}:moderation:${item.external_item_id}`,
           nowIso,
           nowIso
         )
@@ -939,12 +939,13 @@ export async function ingestPartnerFeed(opts: {
   if (itemsToQueueImages.length > 0) {
     const chunkSize = Math.max(1, Math.min(5, config.image_sync_max_per_run));
     const bus = new D1JobBus(env.DB);
+    const jobInputs = [];
     for (let i = 0; i < itemsToQueueImages.length; i += chunkSize) {
       const chunk = itemsToQueueImages.slice(i, i + chunkSize);
-      const enq = await bus.enqueue({
+      jobInputs.push({
         business_id: businessId,
         branch_id: branchId,
-        type: 'partner_image_sync',
+        type: 'partner_image_sync' as const,
         payload: {
           partner_id: partner.id,
           item_ids: chunk,
@@ -952,7 +953,13 @@ export async function ingestPartnerFeed(opts: {
         idempotency_key: `pimg:${runId}:${i}`,
         run_at: nowIso,
       });
-      imageJobIds.push(enq.job.id);
+    }
+
+    // Keep each image-sync job's existing five-item payload, but batch queue writes.
+    // D1JobBus.enqueueBatch accepts at most 50 jobs per call.
+    for (let offset = 0; offset < jobInputs.length; offset += 50) {
+      const enqueued = await bus.enqueueBatch(jobInputs.slice(offset, offset + 50));
+      imageJobIds.push(...enqueued.map((result) => result.job.id));
     }
   }
 
