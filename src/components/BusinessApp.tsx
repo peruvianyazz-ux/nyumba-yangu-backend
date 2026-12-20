@@ -5630,8 +5630,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return;
     }
 
-    if (salePaymentMethod === 'card' && !overrides?.cardApproved && cardEcrAttempt?.status !== 'APPROVED') {
+    if (
+      (salePaymentMethod === 'card' || (salePaymentMethod === 'split' && parsedSplitCard > 0.01)) &&
+      !overrides?.cardApproved &&
+      cardEcrAttempt?.status !== 'APPROVED'
+    ) {
       onNotify('Complete the card payment on the terminal before issuing the receipt.', 'err');
+      return;
+    }
+    if (
+      (salePaymentMethod === 'wallet_qr' || (salePaymentMethod === 'split' && parsedSplitWallet > 0.01)) &&
+      !c2bVerifiedLock
+    ) {
+      onNotify('Match the incoming QR payment before completing the sale.', 'err');
       return;
     }
     if (
@@ -13611,7 +13622,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <span className="font-semibold text-[#248F3B]">
                                     {!effectiveEntitlements.feature_gates?.daraja_stk_push
-                                      ? 'Shop Daraja STK Push requires Growth Plan+ (manual M-Pesa ref & QR stay free)'
+                                      ? 'Shop Daraja STK Push requires Growth Plan+; match Till / Paybill payments from incoming transactions'
                                       : darajaConfig.enabled && darajaConfig.configured
                                         ? `Shop STK Ready · ${darajaConfig.shortcode_type.toUpperCase()} ${darajaConfig.shortcode}`
                                         : darajaConfig.shortcode
@@ -13634,7 +13645,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     {!isOnline && (
                                       <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold">
                                         <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                                        Offline Mode: Cash sales only
+                                        Offline Mode: Cash or credit sales only
                                       </div>
                                     )}
                                     <div className="flex flex-wrap items-center gap-2">
@@ -13966,12 +13977,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       />
                                     </div>
                                   </div>
+                                  <p className="mt-2 text-[11px] text-slate-600">
+                                    A manually entered slip reference cannot confirm settlement. Use a connected terminal to approve the payment before issuing a receipt.
+                                  </p>
                                 )}
 
                                 {cardEcrAttempt && (
                                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px]">
                                     <span>
-                                      ECR Status:{' '}
+                                      Payment status:{' '}
                                       <strong
                                         className={
                                           cardEcrAttempt.status === 'APPROVED'
@@ -13982,7 +13996,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               : 'text-[#D97706]'
                                         }
                                       >
-                                        {cardEcrAttempt.status}
+                                        {cardEcrAttempt.status === 'APPROVED' ? 'Confirmed' : cardEcrAttempt.status === 'PENDING' ? 'Awaiting confirmation' : 'Not approved'}
                                       </strong>
                                       {cardEcrAttempt.rrn ? ` · RRN ${cardEcrAttempt.rrn}` : ''}
                                       {cardEcrAttempt.authCode
