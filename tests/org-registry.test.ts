@@ -130,9 +130,17 @@ test('size templates use known roles and their allowed merges respect the duty c
   assert.equal(mergeIsAllowed('cashier', 'accountant').allowed, false);
 });
 
-test('licensed verticals mark a licensed role', () => {
-  for (const id of ['Pharmacy & Chemists', 'Agrovet & Farm']) {
-    const v = VERTICAL_PRESETS.find((x) => x.id === id);
-    assert.ok(v && v.licensedRoles.length === 1 && v.extraRoles.length === 1, id);
+test('vertical presets carry the owner role lists and the licensed roles', () => {
+  const total = VERTICAL_PRESETS.reduce((n, v) => n + v.extraRoles.length, 0);
+  assert.equal(VERTICAL_PRESETS.length, 21);
+  assert.equal(total, 157);
+  const ids = VERTICAL_PRESETS.flatMap((v) => v.extraRoles.map((r) => r.id));
+  assert.equal(new Set(ids).size, ids.length, 'vertical role ids are unique');
+  const rx = VERTICAL_PRESETS.find((x) => x.id === 'Pharmacy & Chemists');
+  assert.equal(rx?.licensedRoles.length, 3);
+  assert.equal(VERTICAL_PRESETS.find((x) => x.id === 'Agrovet & Farm')?.licensedRoles.length, 2);
+  for (const v of VERTICAL_PRESETS) for (const r of v.extraRoles) {
+    assert.ok(CORE_ROLES.some((c) => c.id === r.parent), `${r.id} reports to a known core role`);
+    assert.deepEqual([...r.permissions], [], `${r.id} has no owner-assigned permissions yet`);
   }
 });
