@@ -860,7 +860,7 @@ export async function ingestForecastsAndModel(
     };
   });
 
-  const groupKey = (row: ForecastGroup) =>
+  const groupKey = (row: Omit<ForecastGroup, 'granularity'> & { granularity?: string }) =>
     JSON.stringify([
       row.branch_id,
       row.entity_type,
