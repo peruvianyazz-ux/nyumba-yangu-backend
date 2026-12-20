@@ -1073,6 +1073,101 @@ test('Partner & Affiliate resource authorization isolates branch-owned partners,
       body: { branch_id: 'branch_b', amount_minor: 5000, settlement_channel: 'bank', idempotency_key: 'branch-b-settle' },
     });
     assert.equal(branchBSettle.status, 200, JSON.stringify(branchBSettle.json));
+
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Partner image feed batches bounded image-sync job enqueues', async () => {
+  const { sqlite, env, db } = createMigratedTestEnv();
+  try {
+    seedAccount(sqlite, { uid: 'biz_partner_image_batch', username: 'partnerimagebatch', token: 'tok_partner_image_batch' });
+    const nowIso = new Date().toISOString();
+    sqlite.prepare(
+      `INSERT INTO canonical_catalog (
+        id, name, standard_name, canonical_key, department, category, brand,
+        unit, unit_of_measure, specs, ref_price, ref_price_minor, barcode, gtin,
+        verification_status, status, created_at, updated_at
+      ) VALUES (
+        'canon_partner_image_batch', 'Synthetic Partner Image Batch', 'Synthetic Partner Image Batch',
+        'synthetic_partner_image_batch', 'Accessories', 'Accessories', 'BatchBrand',
+        'unit', 'unit', 'test', 10, 1000, '4006381333931', '4006381333931',
+        'VERIFIED', 'ACTIVE', ?, ?
+      )`
+    ).run(nowIso, nowIso);
+
+    const partnerRes = await callApi(env, 'POST', '/api/v2/partners', {
+      token: 'tok_partner_image_batch',
+      body: {
+        partner_code: 'IMAGE_BATCH_PARTNER',
+        name: 'Image Batch Partner',
+        listing_type: 'partner',
+        status: 'ACTIVE',
+        feed_format: 'CSV',
+        deep_link_base_url: 'https://partner.example.com/go',
+        settlement_channel: 'bank',
+        idempotency_key: 'create-image-batch-partner',
+      },
+    });
+    assert.equal(partnerRes.status, 201, JSON.stringify(partnerRes.json));
+    const partner = partnerRes.json.partner as { id: string };
+
+    const multiImageFeed = [
+      'sku,gtin,title,brand,category,unit,price,stock,url,image_url',
+      ...Array.from({ length: 11 }, (_, index) => {
+        const n = index + 1;
+        return `BATCH-IMG-${n},4006381333931,Synthetic Partner Image ${n},BatchBrand,Accessories,unit,1000,5,https://partner.example.com/batch-${n},https://cdn.example.com/batch-${n}.jpg`;
+      }),
+    ].join('\n');
+    const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
+    const imageImport = await callApi(env, 'POST', `/api/v2/partners/${partner.id}/feeds/import`, {
+      token: 'tok_partner_image_batch',
+      body: { format: 'CSV', payload: multiImageFeed, idempotency_key: 'import-image-batch-feed' },
+    });
+    assert.equal(imageImport.status, 201, JSON.stringify(imageImport.json));
+    assert.equal(imageImport.json.matched_canonical, 11);
+    const listingIdempotency = sqlite.prepare(
+      `SELECT COUNT(*) AS total, COUNT(DISTINCT idempotency_key) AS distinct_keys
+       FROM commerce_network_listings WHERE business_id = ? AND partner_code = ?`
+    ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as { total: number; distinct_keys: number };
+    assert.equal(listingIdempotency.total, 11);
+    assert.equal(listingIdempotency.distinct_keys, 11, 'each listing must retain a unique idempotency key');
+    assert.equal(imageImport.json.queued_moderation, 0);
+    assert.equal(imageImport.json.images_queued, 11);
+    const imageJobIds = imageImport.json.image_sync_job_ids as string[];
+    assert.equal(imageJobIds.length, 3, 'eleven images should retain three five-item-bounded image jobs');
+    assert.equal(
+      db.getTelemetry().batchesExecuted - batchesBeforeImageImport,
+      2,
+      'one feed persistence batch plus one bounded image-job enqueue batch should serve the import'
+    );
+    const persistedImageJobs = sqlite.prepare(
+      `SELECT id, payload FROM jobs WHERE id IN (${imageJobIds.map(() => '?').join(', ')})`
+    ).all(...imageJobIds) as Array<{ id: string; payload: string }>;
+    assert.equal(persistedImageJobs.length, 3);
+    assert.equal(
+      persistedImageJobs.reduce((total, job) => total + (JSON.parse(job.payload) as { item_ids: string[] }).item_ids.length, 0),
+      11
+    );
+
+    const unmatchedFeed = [
+      'sku,gtin,title,brand,category,unit,price,stock,url,image_url',
+      'UNMATCHED-1,,Unique Unmatched Item Alpha,UnknownBrand,Novelty,unit,500,2,https://partner.example.com/unmatched-1,',
+      'UNMATCHED-2,,Unique Unmatched Item Beta,UnknownBrand,Novelty,unit,600,3,https://partner.example.com/unmatched-2,',
+    ].join('\n');
+    const unmatchedImport = await callApi(env, 'POST', `/api/v2/partners/${partner.id}/feeds/import`, {
+      token: 'tok_partner_image_batch',
+      body: { format: 'CSV', payload: unmatchedFeed, idempotency_key: 'import-unmatched-batch-feed' },
+    });
+    assert.equal(unmatchedImport.status, 201, JSON.stringify(unmatchedImport.json));
+    assert.equal(unmatchedImport.json.queued_moderation, 2);
+    const moderationIdempotency = sqlite.prepare(
+      `SELECT COUNT(*) AS total, COUNT(DISTINCT idempotency_key) AS distinct_keys
+       FROM canonical_moderation_queue WHERE business_id = ? AND partner_code = ?`
+    ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as { total: number; distinct_keys: number };
+    assert.equal(moderationIdempotency.total, 2);
+    assert.equal(moderationIdempotency.distinct_keys, 2, 'each moderation item must retain a unique idempotency key');
   } finally {
     sqlite.close();
   }
