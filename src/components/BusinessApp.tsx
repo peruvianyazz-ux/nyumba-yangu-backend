@@ -5475,7 +5475,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
       setReceiptData(buildReceiptForSale(s, overrideSales, overrideSkus));
     },
-    [buildReceiptForSale]
+    [buildReceiptForSale, onNotify]
   );
 
   const executeSubmitSales = async (overrides?: {
@@ -6034,10 +6034,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           setPendingApprovalCount((c) => c + 1);
         }
         onNotify(err.message, 'err');
-      } else {
+      } else if (salePaymentMethod === 'cash' || salePaymentMethod === 'credit') {
         queueSaleLocally(
-          'Slow/offline connection — checkout saved locally and queued for fiscal sync.'
+          'Connection unavailable — checkout saved locally and queued for sync.'
         );
+      } else {
+        onNotify('The payment could not be confirmed with the server. No receipt was issued. Reconnect and check the payment status.', 'err');
       }
     } finally {
       setSaving(false);
