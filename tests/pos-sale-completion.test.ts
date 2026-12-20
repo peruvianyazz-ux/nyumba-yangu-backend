@@ -664,6 +664,8 @@ test('POS receipts require a successful matching payment record and reject uncon
     assert.equal(cardPending.status, 409);
     const cardApproved = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_SUCCESS' });
     assert.equal(cardApproved.status, 200);
+    const reusedCardAttempt = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_SUCCESS' });
+    assert.equal(reusedCardAttempt.status, 409);
 
     const bankSale = await postSale({
       payment_method: 'bank_transfer',
