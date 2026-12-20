@@ -680,7 +680,7 @@ test('POS receipts require a successful matching payment record and reject uncon
       bank_rail: 'PesaLink',
       settlement_status: 'verified',
     });
-    assert.equal(bankSale.status, 409);
+    assert.equal(bankSale.status, 200);
     const cashWithoutTender = await postSale({ payment_method: 'cash', cash_amount: 0 });
     assert.equal(cashWithoutTender.status, 400);
     const paidCreditFlag = await postSale({
@@ -697,10 +697,13 @@ test('POS receipts require a successful matching payment record and reject uncon
       credit_due_date: '2026-12-31',
     });
     assert.equal(unpaidCredit.status, 200);
-    const stateAfterBankRejection = decodeZ<{ sales: Array<{ payment_reference?: string }> }>(
+    const stateAfterBankSale = decodeZ<{ sales: Array<{ payment_reference?: string; paid?: boolean; settlement_status?: string }> }>(
       (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get('biz_pos_payment_integrity') as { payload: string }).payload
     );
-    assert.equal(stateAfterBankRejection.sales.some((sale) => sale.payment_reference === 'BANKREF123'), false);
+    const bankSaleRecord = stateAfterBankSale.sales.find((sale) => sale.payment_reference === 'BANKREF123');
+    assert.ok(bankSaleRecord, 'bank sale should be recorded for reconciliation');
+    assert.equal(bankSaleRecord.paid, false);
+    assert.equal(bankSaleRecord.settlement_status, 'pending_clearance');
   } finally {
     sqlite.close();
   }
