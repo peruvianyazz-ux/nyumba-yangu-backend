@@ -659,6 +659,12 @@ test('POS receipts require a successful matching payment record and reject uncon
       payment_reference: 'QWE7654321',
     });
     assert.equal(validStk.status, 200);
+    const reusedStkAttempt = await postSale({
+      payment_method: 'mpesa',
+      stk_checkout_request_id: 'STK_SUCCESS',
+      payment_reference: 'QWE7654321',
+    });
+    assert.equal(reusedStkAttempt.status, 409);
 
     const cardPending = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_PENDING' });
     assert.equal(cardPending.status, 409);
