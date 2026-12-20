@@ -10216,6 +10216,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .bind(stamp, user.uid, id, id)
             .run()
             .catch(() => undefined);
+          await env.DB.prepare(
+            `INSERT INTO role_assignment_events (
+              id, business_id, assignment_id, subject_uid, role_id, event_type,
+              from_status, to_status, starts_at, expires_at, actor_uid, created_at
+            )
+            SELECT 'rae_' || id || '_' || ?, business_id, id, subject_uid, role_id, 'revoked',
+              status, 'revoked', starts_at, expires_at, ?, ?
+            FROM role_assignments
+            WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND status <> 'revoked'`
+          )
+            .bind(stamp, user.uid, stamp, user.uid, id, id)
+            .run();
+          await env.DB.prepare(
+            `UPDATE role_assignments SET status = 'revoked', status_changed_at = ?, status_changed_by = ?
+             WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND status <> 'revoked'`
+          )
+            .bind(stamp, user.uid, user.uid, id, id)
+            .run();
           await touchVendorStateVersionEdge(env.DB, user.uid);
           const nextStaff = await listShopStaffEdge(env.DB, user.uid);
           await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, {
@@ -10304,6 +10322,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .bind(stamp, user.uid, id, id)
             .run()
             .catch(() => undefined);
+          await env.DB.prepare(
+            `INSERT INTO role_assignment_events (
+              id, business_id, assignment_id, subject_uid, role_id, event_type,
+              from_status, to_status, starts_at, expires_at, actor_uid, created_at
+            )
+            SELECT 'rae_' || id || '_' || ?, business_id, id, subject_uid, role_id, 'revoked',
+              status, 'revoked', starts_at, expires_at, ?, ?
+            FROM role_assignments
+            WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND status <> 'revoked'`
+          )
+            .bind(stamp, user.uid, stamp, user.uid, id, id)
+            .run();
+          await env.DB.prepare(
+            `UPDATE role_assignments SET status = 'revoked', status_changed_at = ?, status_changed_by = ?
+             WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND status <> 'revoked'`
+          )
+            .bind(stamp, user.uid, user.uid, id, id)
+            .run();
         }
         await touchVendorStateVersionEdge(env.DB, user.uid);
         const nextStaff = await listShopStaffEdge(env.DB, user.uid);
@@ -10361,9 +10397,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(nowSec + 12 * 3600, await sha256Hex(token))
           .run();
         const assigned = await env.DB.prepare(
-          'SELECT role_id FROM role_assignments WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND active = 1 LIMIT 50'
+          'SELECT role_id FROM role_assignments WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND active = 1 AND status = \'active\' AND (starts_at IS NULL OR starts_at <= ?) AND (expires_at IS NULL OR expires_at > ?) LIMIT 50'
         )
-          .bind(user.uid, row.id, row.id)
+          .bind(user.uid, row.id, row.id, new Date().toISOString(), new Date().toISOString())
           .all<{ role_id: string }>()
           .catch(() => ({ results: [] as Array<{ role_id: string }> }));
         const roles = Array.from(new Set([row.role, ...(assigned.results || []).map((r) => r.role_id)]));
@@ -10548,9 +10584,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .all<{ id: string; name: string; role: string }>()
           .catch(() => ({ results: [] as Array<{ id: string; name: string; role: string }> }));
         const assignRes = await env.DB.prepare(
-          'SELECT staff_id, role_id FROM role_assignments WHERE business_id = ? AND active = 1 AND staff_id IS NOT NULL LIMIT 2000'
+          'SELECT staff_id, role_id FROM role_assignments WHERE business_id = ? AND active = 1 AND status = \'active\' AND (starts_at IS NULL OR starts_at <= ?) AND (expires_at IS NULL OR expires_at > ?) AND staff_id IS NOT NULL LIMIT 2000'
         )
-          .bind(user.uid)
+          .bind(user.uid, new Date().toISOString(), new Date().toISOString())
           .all<{ staff_id: string; role_id: string }>()
           .catch(() => ({ results: [] as Array<{ staff_id: string; role_id: string }> }));
         const rolesByStaff = new Map<string, Set<string>>();
@@ -10611,9 +10647,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           const matchedRow = row as ShopStaffRow;
           const assigned = await env.DB.prepare(
-            'SELECT role_id FROM role_assignments WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND active = 1 LIMIT 50'
+            'SELECT role_id FROM role_assignments WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND active = 1 AND status = \'active\' AND (starts_at IS NULL OR starts_at <= ?) AND (expires_at IS NULL OR expires_at > ?) LIMIT 50'
           )
-            .bind(user.uid, matchedRow.id, matchedRow.id)
+            .bind(user.uid, matchedRow.id, matchedRow.id, new Date().toISOString(), new Date().toISOString())
             .all<{ role_id: string }>()
             .catch(() => ({ results: [] as Array<{ role_id: string }> }));
           const heldRoles = Array.from(new Set([matchedRow.role, ...(assigned.results || []).map((r) => r.role_id)]));

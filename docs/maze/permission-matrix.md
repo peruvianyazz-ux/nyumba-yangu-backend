@@ -115,7 +115,7 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 
 | Size | Default roles | Allowed merges |
 |---|---|---|
-| essential | owner, cashier | owner+accountant, owner+operations_manager, cashier+sales_attendant |
+| essential | owner, cashier | cashier+sales_attendant |
 | professional | owner, accountant, branch_manager, supervisor, cashier, sales_attendant, stock_controller | branch_manager+supervisor, supervisor+sales_attendant, procurement+operations_manager, customer_service+sales_attendant |
 | enterprise | owner, it_admin, accountant, procurement, stock_controller, operations_manager, branch_manager, supervisor, cashier, sales_attendant, auditor, customer_service | customer_service+sales_attendant |
 

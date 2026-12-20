@@ -251,7 +251,39 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE TABLE IF NOT EXISTS role_permissions ( role_id TEXT NOT NULL, permission_key TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (role_id, permission_key) )",
       "CREATE TABLE IF NOT EXISTS role_assignments ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, subject_uid TEXT NOT NULL, subject_type TEXT NOT NULL DEFAULT 'user' CHECK (subject_type IN ('user', 'staff')), staff_id TEXT, role_id TEXT NOT NULL, scope_type TEXT NOT NULL CHECK (scope_type IN ('organisation', 'entity', 'business', 'branch')), scope_id TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (business_id, subject_uid, role_id, scope_type, scope_id) )",
       "CREATE INDEX IF NOT EXISTS idx_role_assignments_biz_subject ON role_assignments (business_id, subject_uid, active)",
-      "CREATE INDEX IF NOT EXISTS idx_role_assignments_biz_scope ON role_assignments (business_id, scope_type, scope_id, active)"
+      "CREATE INDEX IF NOT EXISTS idx_role_assignments_biz_scope ON role_assignments (business_id, scope_type, scope_id, active)",
+      "CREATE TABLE IF NOT EXISTS role_assignment_events ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, assignment_id TEXT NOT NULL, subject_uid TEXT NOT NULL, role_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK (event_type IN ('created', 'updated', 'suspended', 'revoked', 'reactivated')), from_status TEXT, to_status TEXT NOT NULL, starts_at TEXT, expires_at TEXT, actor_uid TEXT NOT NULL, created_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_role_assignment_events_biz_assignment ON role_assignment_events (business_id, assignment_id, created_at)"
+    ]
+  },
+  {
+    "kind": "alter",
+    "alters": [
+      {
+        "table": "role_assignments",
+        "column": "status",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'revoked'))"
+      },
+      {
+        "table": "role_assignments",
+        "column": "starts_at",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN starts_at TEXT"
+      },
+      {
+        "table": "role_assignments",
+        "column": "expires_at",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN expires_at TEXT"
+      },
+      {
+        "table": "role_assignments",
+        "column": "status_changed_at",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN status_changed_at TEXT"
+      },
+      {
+        "table": "role_assignments",
+        "column": "status_changed_by",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN status_changed_by TEXT"
+      }
     ]
   },
   {

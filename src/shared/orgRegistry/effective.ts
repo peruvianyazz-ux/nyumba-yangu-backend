@@ -6,7 +6,7 @@ export interface AssignedRolePermissions {
   permissions: readonly string[];
   /** Licence type the holder must have on record ('none' or empty = no licence needed). */
   qualification?: string | null;
-  /** Sole authority roles (the owner) are exempt from separation-of-duty reporting. */
+  /** Sole authority marker (the owner). It grants no exemption from duty conflicts. */
   soleAuthority?: boolean;
 }
 
@@ -44,7 +44,6 @@ export function resolveEffectivePermissions(input: {
   const nowMs = input.now.getTime();
   const permissions = new Set<string>();
   const deniedRoles: EffectivePermissions['deniedRoles'] = [];
-  let anySole = false;
 
   for (const role of input.assignments) {
     if (!role.active) {
@@ -67,11 +66,10 @@ export function resolveEffectivePermissions(input: {
         continue;
       }
     }
-    if (role.soleAuthority) anySole = true;
     for (const key of role.permissions) permissions.add(key);
   }
 
-  return { permissions, deniedRoles, conflicts: anySole ? [] : findConflicts(permissions) };
+  return { permissions, deniedRoles, conflicts: findConflicts(permissions) };
 }
 
 const CHUNK = 50;

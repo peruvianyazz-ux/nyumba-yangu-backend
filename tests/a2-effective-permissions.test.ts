@@ -49,12 +49,12 @@ test('an expired licence removes only the licensed role, never permissions anoth
   assert.ok(r.permissions.has('sales.read'));
 });
 
-test('duty conflicts are reported for non-owners and exempt for sole authority', () => {
+test('duty conflicts are reported for the owner too: no sole-authority exemption', () => {
   const both = [role('x', ['pharmacy.dispense']), role('y', ['sell.take_payment'])];
   const r = resolveEffectivePermissions({ assignments: both, licences: [], now: NOW });
   assert.equal(r.conflicts.length, 1);
   const owner = resolveEffectivePermissions({ assignments: [...both, role('owner', ['sales.read'], { soleAuthority: true })], licences: [], now: NOW });
-  assert.equal(owner.conflicts.length, 0);
+  assert.equal(owner.conflicts.length, 1);
 });
 
 test('loadStaffLicences is scoped by business: the same staff id in another business is never returned', async () => {

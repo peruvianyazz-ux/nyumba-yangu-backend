@@ -155,3 +155,10 @@ Multiple roles, hidden features, the employee workspaces and contractor accounti
 4. Branch Manager is narrow under the approved mapping (reports, sales read, shifts, authorise). Confirm this is the intended level before branches are configured.
 5. Approval limits are now in minor units (KES x 100): Operations Manager 1,000,000 KES, Branch Manager 200,000 KES, Supervisor 20,000 KES, Accountant 50,000 KES. These were 100 times too small in the earlier registry.
 
+
+## 7. Status after the assignment-lifecycle change (21 Dec 2026)
+
+- **Duty conflicts apply to the Owner.** The soleAuthority exemption is removed from the permission resolver, the write path and `mergeIsAllowed()`. Business size does not change the rule.
+- **Blocker for the owner decision.** The approved Owner bundle (section 3) contains nine duty-conflict pairs by itself: purchase.po_create/stock.receive_goods, purchase.po_create/purchase.invoice_match, stock.receive_goods/purchase.invoice_match, stock.writeoff_request/stock.writeoff_approve, sell.take_payment/finance.reconcile, sell.take_payment/finance.journal_write, till.blind_close/till.variance_view, people.credential_reset/finance.capex_approve, stock.count_blind/stock.cost_view. Under the rule, the Owner role cannot be newly assigned until the owner decides how to split that bundle. No exemption has been added.
+- **The runtime catalogue is not the approved catalogue.** `roles` and `role_permissions` in the database still hold the legacy six roles (accountant, admin, auditor, cashier, manager, owner). The 12 approved core roles exist only in `src/shared/orgRegistry/roles.ts`. Until they are synced into the database, the write-path conflict check can only see the legacy bundles, and none of those contains a conflicting pair.
+- **Size templates.** The two Essential merges that involved the Owner (owner + accountant, owner + operations_manager) were removed, since both fail the rule.
