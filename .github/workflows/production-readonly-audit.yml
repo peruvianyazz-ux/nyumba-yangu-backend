@@ -123,38 +123,32 @@ jobs:
           }
           console.log('No application rows, credential values, or secret values were selected.');
           NODE
-      - name: Inspect encrypted artefact presence only (read-only)
+      - name: Inspect encrypted artefact metadata only (read-only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          cat > /tmp/maze-secret-artifact-presence.sql <<'SQL'
-          SELECT 'vendor_states.etims_cmc_enc' AS asset, SUM(CASE
-            WHEN json_valid(payload) AND COALESCE(json_extract(payload, '$.etims_cmc_enc'), '') <> '' THEN 1 ELSE 0 END) AS record_count
-          FROM vendor_states
+          cat > /tmp/maze-secret-artifact-metadata.sql <<'SQL'
+          SELECT 'vendor_states.total_rows' AS asset, COUNT(*) AS record_count FROM vendor_states
           UNION ALL
-          SELECT 'vendor_states.card_secrets_enc', SUM(CASE
-            WHEN json_valid(payload) AND COALESCE(json_extract(payload, '$.card_secrets_enc'), '') <> '' THEN 1 ELSE 0 END)
-          FROM vendor_states
+          SELECT 'vendor_states.compressed_rows', COUNT(*) FROM vendor_states WHERE substr(payload, 1, 2) = 'Z:'
           UNION ALL
-          SELECT 'vendor_states.signed_offline_license', SUM(CASE
-            WHEN json_valid(payload) AND COALESCE(json_extract(payload, '$.license.sig'), '') <> '' THEN 1 ELSE 0 END)
-          FROM vendor_states
+          SELECT 'business_licenses.nonempty_license_tokens', COUNT(*) FROM business_licenses WHERE length(trim(license_token)) > 0
           UNION ALL
-          SELECT 'platform_config.platform_stk_profiles.encrypted_credentials', COUNT(*)
+          SELECT 'platform_config.encrypted_platform_stk_profiles', COUNT(*)
           FROM platform_config p, json_each(
             CASE WHEN json_valid(p.payload_json) THEN p.payload_json ELSE '{}' END
           ) AS profile
           WHERE p.config_key = 'platform_stk_profiles'
             AND COALESCE(json_extract(profile.value, '$.secrets_enc'), '') <> '';
           SQL
-          npx --no-install wrangler d1 execute maze-db --remote --env="" --file=/tmp/maze-secret-artifact-presence.sql --json > /tmp/maze-secret-artifact-presence.json
+          npx --no-install wrangler d1 execute maze-db --remote --env="" --file=/tmp/maze-secret-artifact-metadata.sql --json > /tmp/maze-secret-artifact-metadata.json
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
-          const output = fs.readFileSync('/tmp/maze-secret-artifact-presence.json', 'utf8');
+          const output = fs.readFileSync('/tmp/maze-secret-artifact-metadata.json', 'utf8');
           const jsonStart = output.indexOf('[');
           if (jsonStart < 0) {
-            console.error('Wrangler did not return a JSON artefact-presence payload.');
+            console.error('Wrangler did not return a JSON metadata payload.');
             console.error(output.slice(-2000));
             process.exit(1);
           }
@@ -162,7 +156,7 @@ jobs:
           try {
             raw = JSON.parse(output.slice(jsonStart).trim());
           } catch (error) {
-            console.error('Could not parse Wrangler artefact-presence JSON:', error);
+            console.error('Could not parse Wrangler metadata JSON:', error);
             console.error(output.slice(jsonStart, jsonStart + 2000));
             process.exit(1);
           }
@@ -170,14 +164,15 @@ jobs:
             ? raw.flatMap((entry) => Array.isArray(entry?.results) ? entry.results : [])
             : [];
           if (rows.length !== 4) {
-            console.error(`Expected four aggregate presence counts; received ${rows.length}. Refusing to treat incomplete output as success.`);
+            console.error(`Expected four aggregate metadata counts; received ${rows.length}. Refusing to treat incomplete output as success.`);
             process.exit(1);
           }
-          console.log('Production encrypted/signed artefact presence (aggregate counts only):');
+          console.log('Production secret-dependent artefact metadata (aggregate counts only):');
           for (const row of rows) {
             console.log(`[${Number(row.record_count || 0)}] ${row.asset}`);
           }
-          console.log('No encrypted credential, licence signature, token, or secret values were selected or printed.');
+          console.log('Vendor-state payloads are compressed; their encrypted credential fields are deliberately not inspected or exported by this query.');
+          console.log('No application payloads, encrypted credentials, licence tokens, signatures, or secret values were selected or printed.');
           NODE
       - name: Inspect legacy key record existence only (read-only)
         env:
