@@ -1127,6 +1127,12 @@ test('Partner image feed batches bounded image-sync job enqueues', async () => {
     });
     assert.equal(imageImport.status, 201, JSON.stringify(imageImport.json));
     assert.equal(imageImport.json.matched_canonical, 11);
+    const listingIdempotency = sqlite.prepare(
+      `SELECT COUNT(*) AS total, COUNT(DISTINCT idempotency_key) AS distinct_keys
+       FROM commerce_network_listings WHERE business_id = ? AND partner_code = ?`
+    ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as { total: number; distinct_keys: number };
+    assert.equal(listingIdempotency.total, 11);
+    assert.equal(listingIdempotency.distinct_keys, 11, 'each listing must retain a unique idempotency key');
     assert.equal(imageImport.json.queued_moderation, 0);
     assert.equal(imageImport.json.images_queued, 11);
     const imageJobIds = imageImport.json.image_sync_job_ids as string[];
