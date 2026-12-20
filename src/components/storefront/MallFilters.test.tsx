@@ -50,7 +50,8 @@ describe('mallFilters and MarketplaceMallView contract', () => {
       })
     );
     assert.equal((html.match(/>All</g) || []).length, 1, 'All appears only once in the filter bar');
-    assert.ok(html.includes('Business type'));
+    // The picker shows the visible label 'Filter' and names itself 'Filter by business type' (title). Owner to confirm the wording.
+    assert.ok(html.includes('Filter by business type'));
     assert.ok(html.includes('Verified stores'));
     assert.ok(html.includes('Promos &amp; Offers') || html.includes('Promos & Offers'));
     assert.ok(html.includes('24') && html.includes('items'));
