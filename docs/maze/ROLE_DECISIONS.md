@@ -1,6 +1,6 @@
 # Role decisions and permission-mapping proposal
 
-Status: DECISIONS RECORDED; MAPPINGS PROPOSED, NOT ACTIVATED. Nothing in this file changes runtime authorization. Activation needs the owner's approval of the mappings in section 3 and enforcement of every key a mapping uses (section 4).
+Status: DECISIONS APPROVED WITH CORRECTIONS (owner, 21 Dec 2026). Section 3 is the approved mapping. Nothing here is active until the keys it uses are enforced on the backend with regression tests (section 4). Runtime authorization is unchanged by this document.
 
 Source: the owner's answers to the role questions (uploaded 21 Dec 2026), and the owner's rules for combined job roles.
 
@@ -33,7 +33,7 @@ Source: the owner's answers to the role questions (uploaded 21 Dec 2026), and th
 
 ### Workspaces
 - 12 reusable core workspace templates, not 169 separate interfaces. Each vertical-specific role reuses a template and adds its own tools, permissions, terminology and dashboard configuration.
-- Core templates as listed in the owner's answers: cashier, accountant, HR, warehouse, owner or executive, operations management, branch management, sales management, procurement, inventory management, customer service, marketing, IT or system administration. That is 13 names, while the answers say 12. To confirm: which one is merged or dropped.
+- Core workspace templates (12, approved): owner or executive; operations management; branch management; sales management; procurement; inventory and warehouse (merged); cashier; accountant; customer service; marketing; IT or system administration; auditor. HR is an administrative role with its own definition, not a core job role.
 - Priority: landing dashboard, navigation, primary actions, data visibility and operational workflow. A cashier opens into the sales workflow; an accountant into financial operations; a pharmacist into pharmacy operations, subject to licensing and assigned permissions.
 - The employee sees only the features they are cleared for. They are not told that other features exist.
 - Use the existing design system and DESIGN.md.
@@ -60,60 +60,98 @@ Source: the owner's answers to the role questions (uploaded 21 Dec 2026), and th
 
 Job titles, permission profiles and organisational scopes stay separate. Combining job roles never combines unrestricted access.
 
-## 3. Proposed permission mappings (for approval; not active)
+## 3. Approved permission mapping
 
-Key status: "enforced" keys are checked by routes today. "planned" keys are in the registry but not enforced, so granting them has no effect until enforcement is built. "new" keys are proposed here and do not exist yet. Scope is the default; the business may narrow it, never widen it beyond the role's own limit.
+Key status: "enforced" keys are checked by routes today. "planned" keys are in the registry and take no effect until their backend enforcement and regression tests pass. "new" keys are proposed in section 4 and approved; they are planned until enforced. Default scope is a ceiling; a business may narrow it, never widen it.
 
-Approval limits (owner's suggested starting values, KSh): Cashier none; Supervisor 20,000; Branch Manager 200,000; Operations Manager 1,000,000; Accountant 50,000; Owner configurable.
+Approval limits (KSh, starting values, configurable): Cashier none; Supervisor 20,000 per action; Branch Manager 200,000; Operations Manager 1,000,000; Accountant 50,000; Owner configurable, never platform-level.
 
 ### 3.1 Core roles
 
-| Role | Grants (enforced) | Grants (planned or new) | Must not hold | Default scope |
+| Role | Grants (enforced) | Grants (planned or new, effective only after enforcement) | Must not hold | Default scope |
 |---|---|---|---|---|
-| Owner / Director | all enforced keys | all planned keys except pharmacy.dispense and regulated keys | any bypass of audit records or regulated requirements | business |
-| HR Manager | staff.manage | people.add_employee (new), people.add_contractor (new), people.assign_roles (new), people.terminate (new), contracts.manage (new), people.roster | sales, ledger, till, cost or margin data | business or branch (set in settings) |
-| IT & Systems Administrator | sync.read, sync.write | devices.terminal_register, people.credential_reset | cost, margin, journals, payment approval, purchase approval | business |
-| Accountant / Finance Controller | reports.view, sales.read, ledger.post | finance.journal_write, finance.reconcile, finance.margin_view, finance.period_close, finance.tax_config, till.variance_view, payables.settle (new) | sales.create, shifts.manage, own-payment approval | business |
-| Procurement Officer | purchases.create (see note) | purchase.po_create | stock.receive_goods, purchase.supplier_pay, purchase.invoice_match, purchases.approve | business |
-| Stock / Inventory Controller | none enforced | stock.receive_goods, stock.count_blind, stock.transfer, stock.writeoff_request | stock.writeoff_approve, stock.cost_view, purchase.po_create | branch |
-| Operations Manager | reports.view, purchases.approve | settings.price_master, settings.promotions, sales.discount (enforced, see note) | finance.tax_config, settings.api_credentials | business |
-| Branch / Site Manager | reports.view, sales.read, shifts.manage | sales.void (via authorise, see note), approvals.authorize (new) | people.add_employee (request only), settings.api_credentials | branch |
-| Supervisor / Team Lead | shifts.manage | approvals.authorize (new, up to 20,000) | approving own transactions; seeing expected cash before blind close | branch |
-| Cashier / POS Operator | sales.create, sales.read | take_payment (sell.take_payment), till.blind_close, till.cash_drop, sell.hold_cart, shifts.manage (own shift) | sales.void, reports.view, price override, approvals | terminal |
+| Owner / Director | sales.create, sales.read, sales.void, sales.discount, shifts.manage, purchases.create, purchases.approve, inventory.adjust, ledger.post, reports.view, staff.manage, branches.manage, sync.read, sync.write | people.add_employee, people.add_contractor, people.assign_roles, people.terminate, contracts.manage, payables.settle, approvals.authorize, scope.manage, all other planned keys except pharmacy.dispense and regulated keys | platform administration (admin.catalog, migration.read, migration.write, settings.subscription); bypassing audit, separation-of-duty or licensing controls | business |
+| HR Manager (administrative, not a core job role) | staff.manage | people.add_employee, people.add_contractor, people.assign_roles, people.terminate, contracts.manage, scope.manage, people.roster | sales, ledger, till, cost or margin data, payment settlement, owner-level authority | business or branch (set in settings) |
+| IT & Systems Administrator | sync.read, sync.write | devices.terminal_register, people.credential_reset (technical provisioning and authentication support only) | cost, margin, journals, payment settlement, purchase approval, employment or permission decisions | business |
+| Accountant / Finance Controller | reports.view, sales.read, ledger.post (journal entries only) | finance.journal_write, finance.reconcile, finance.margin_view, finance.period_close, finance.tax_config, till.variance_view | payables.settle (payment is a separate key, not granted by default), sales.create, shifts.manage, approving own transactions | business |
+| Procurement Officer | purchase.po_create (not purchases.create) | purchase.invoice_match is NOT granted (separate matching role) | stock.receive_goods, payables.settle, purchases.approve, purchase.invoice_match | business |
+| Stock / Inventory Controller (merged into Inventory & Warehouse workspace; job roles kept distinct) | none enforced | stock.receive_goods, stock.count_blind, stock.transfer, stock.writeoff_request | stock.writeoff_approve, stock.cost_view, purchase.po_create, inventory.adjust | branch |
+| Warehouse Manager (wholesale vertical role; same workspace, distinct job role) | none enforced | stock.receive_goods, stock.transfer, stock.count_blind (manage counts, not see expected quantities during blind counts) | stock.writeoff_approve, stock.cost_view | branch |
+| Operations Manager | reports.view, purchases.approve (within 1,000,000) | settings.price_master, settings.promotions | sales.discount (unrestricted), finance.tax_config, settings.api_credentials | business |
+| Branch / Site Manager | reports.view, sales.read, shifts.manage | approvals.authorize (action-specific, up to 200,000) | sales.void and sales.discount unrestricted; any employee add, activate, role assignment or termination (request only) | branch |
+| Supervisor / Team Lead | shifts.manage | approvals.authorize (action-specific, up to 20,000: void, return, discount within cap) | approving own transactions; expected cash before blind close | branch |
+| Cashier / POS Operator | sales.create, sales.read | sell.take_payment, till.blind_close, till.cash_drop, sell.hold_cart, shifts.manage (own shift) | sales.void, sales.discount, reports.view, price override, any approval | terminal |
 | Sales Attendant / Frontline | sales.read | sell.build_quote, sell.hold_cart | sell.take_payment, till open or close | branch |
 | Auditor | audit.view, reports.view | audit.export | create, edit, approve or delete anything | business |
-| Customer Service Officer | sales.read | customers.manage (new), sell.return (request) | payment credentials, cost prices, accounting | branch |
+| Customer Service Officer | sales.read | customers.manage (contact details and order history only) | payment credentials, cost prices, payables, ledger, any financial figure beyond the customer's own order status | branch |
 
-Notes on the enforced keys:
-- purchases.create covers purchases, expenses and supplier invoices together. Procurement needs only purchase orders, so it should not get this key until purchase.po_create is enforced.
-- sales.discount is a single key with no cap. A cap must exist before Operations Manager receives it.
-- sales.void is enforced but has no approval step. It must not reach a cashier until authorise is enforced.
+Corrections applied from the owner's review:
+- Owner excludes platform administration and cannot bypass audit, separation-of-duty or licensing controls.
+- ledger.post is journal entries only. Supplier payment is a separate key (payables.settle). Accountant does not get it by default. Runtime still uses ledger.post for supplier payments until the split is enforced; that is a route change and is listed in section 5.
+- Procurement gets purchase.po_create only, not purchases.create.
+- Operations Manager gets no sales.discount until caps and approval rules are enforced.
+- Branch Manager gets no sales.void until the independent authorisation workflow exists.
+- Supervisor approvals are action-specific, scoped to the branch and terminal, and limited.
+- Customer management does not expose financial information or payment credentials.
+- Inventory & Warehouse is one workspace with two distinct job roles and their own permissions.
 
-### 3.2 Regulated roles (activate only with a verified credential)
+### 3.2 Regulated roles (credential-gated; a job title alone grants nothing)
 
-| Role | Grants | Credential | Restriction when credential missing or expired |
+| Role | Grants | Credential required | Restriction when absent or expired |
 |---|---|---|---|
 | Superintendent Pharmacist | pharmacy.dispense (planned), reports.view | pharmacist registration and practising status | all regulated keys off |
-| Pharmacist | pharmacy.dispense (planned) | pharmacist registration and practising status | dispensing off; counselling records off |
-| Pharmaceutical Technologist | none by default; scope per registration (to confirm) | pharmaceutical technologist registration | dispensing off |
+| Pharmacist | pharmacy.dispense (planned) | pharmacist registration and practising status | dispensing off |
+| Pharmaceutical Technologist | none by default (approved) | pharmaceutical technologist registration and scope of practice | any regulated permission stays off unless the owner adds one within the verified scope |
 | Licensed Agrovet Dispenser | agrovet.dispense (new) | agrovet authorisation | dispensing off |
 | Veterinary Professional | vet.service (new) | registration where the profession requires it | service records off |
 | Licensed Electrician | compliance.certify (new) | electrical licence or certification | certification off |
 
-Pharmacy cashier (in the pharmacy vertical) is a core cashier with payment only, and never gets pharmacy.dispense.
+Every regulated permission also needs the authorised branch. Pharmacy cashier is a core cashier with payment only and never gets pharmacy.dispense.
 
-## 4. Gaps that block activation
+### 3.3 Employee registration (approved)
+- Only the owner and authorised HR can add, activate, assign permissions to, or terminate employees.
+- Branch managers can submit requests for approval only.
+- IT administrators are limited to technical account provisioning and authentication support.
 
-1. Enforcement: planned keys (listed as not enforced in the registry) cannot take effect until they are enforced. A mapping is not active until its keys are enforced on the backend and covered by tests.
-2. New keys: people.add_employee, people.add_contractor, people.assign_roles, people.terminate, contracts.manage, payables.settle, approvals.authorize, customers.manage, agrovet.dispense, vet.service, compliance.certify, scope.manage. These need to be added to the registry as planned keys, then enforced.
-3. PIN conflict: approvals.override_pin is named for override PINs. The owner's decision is "no PINs". I propose renaming it to approvals.authorize, where a supervisor authorises with their company ID and password. This is a change to an existing key and needs your approval.
-4. Credentials: regulated keys need the credential check from section 2 (rule 5). The credential record and verification flow are not built yet.
-5. Cap for sales.discount and the approval limits in section 3 are not built yet.
-6. Versioned profiles: role-permission changes need a version and an audit migration. Not built.
+## 4. Permission keys (approved)
 
-## 5. What I need from the owner
+Add to the registry as planned. None takes effect until enforced and tested.
 
-- Approve or change the mappings in section 3.1 and 3.2.
-- Confirm the new key names in section 4, item 2, and the rename in item 3.
-- Confirm the Pharmaceutical Technologist scope.
-- Confirm which roles may add employees: owner and HR only (as decided), or also branch manager with a request flow.
+| Key | Area | Meaning |
+|---|---|---|
+| people.add_employee | people | Create an employee record |
+| people.add_contractor | people | Create a contractor record |
+| people.assign_roles | people | Assign or change job roles, within the assigner's authority |
+| people.terminate | people | Suspend or terminate an employee or contractor, subject to approval rules |
+| contracts.manage | people | Maintain contract records and renewals |
+| payables.settle | finance | Pay or settle a payable (separate from journal entries) |
+| approvals.authorize | approvals | Authorise one specific action with the approver's company ID and password (replaces approvals.override_pin) |
+| customers.manage | sell | Maintain customer contact details and order history only |
+| agrovet.dispense | sell | Dispense agrovet products under a verified authorisation |
+| vet.service | sell | Perform authorised veterinary services under verified registration |
+| compliance.certify | compliance | Issue certifications under a verified licence |
+| scope.manage | people | Manage a staff member's branch, department and scope assignments |
+
+Renamed: approvals.override_pin becomes approvals.authorize. The PIN wording goes away. Supervisor authorisation uses the supervisor's company ID and password through secure re-authentication, never a PIN, and is tied to the specific action, transaction, terminal, scope and expiry, with both initiator and authoriser recorded.
+
+## 5. What must happen before any mapping is active
+
+1. Enforcement of every key a mapping uses, on the backend, with regression tests. Existing broad keys (purchases.create, sales.discount, sales.void, inventory.adjust) must not bypass the new granular keys.
+2. Runtime split of ledger.post: supplier payment moves to payables.settle. This is a route change and needs its own review.
+3. Discount caps and approval rules for sales.discount and sales.void.
+4. The authorisation workflow for approvals.authorize (action-specific, scoped, expiring, both parties recorded).
+5. Credential records, verification, expiry and suspension for regulated roles, gating their keys.
+6. Versioned permission profiles with an audit trail.
+7. Multiple-role enforcement: independent profiles, scopes, effective dates and statuses per assignment; union only within scope; conflicts, self-approval, privilege escalation and cross-tenant access blocked server-side; removing one role does not remove another role's permissions; temporary assignments expire automatically.
+8. Removing "Staff & PINs" from navigation, keeping the underlying functions, moved under HR and security management.
+
+Multiple roles, hidden features, the employee workspaces and contractor accounting are still to be built, in that order.
+
+## 6. Open items from the build (for confirmation)
+
+1. Cashier sync: the approved mapping does not list sync.read or sync.write. They are left out of the cashier bundle. Till offline sync may need them as device plumbing; confirm before this is enforced.
+2. devices.pin_reset is not in any bundle (no PINs).
+3. settings.subscription is not in the owner's bundle; it is Maze billing, not business authority. Confirm.
+4. Branch Manager is narrow under the approved mapping (reports, sales read, shifts, authorise). Confirm this is the intended level before branches are configured.
+5. Approval limits are now in minor units (KES x 100): Operations Manager 1,000,000 KES, Branch Manager 200,000 KES, Supervisor 20,000 KES, Accountant 50,000 KES. These were 100 times too small in the earlier registry.
+
