@@ -6020,6 +6020,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           // Non-blocking loyalty award fallback
         }
       }
+      if (posLoyaltyCustomerId && loyaltyNewBal === undefined) {
+        try {
+          const refreshedAccounts = await listLoyaltyAccounts(session.token, staffActorHeaders);
+          const refreshedAccount = refreshedAccounts.find((account) => account.customer_id === posLoyaltyCustomerId);
+          if (refreshedAccount) loyaltyNewBal = Number(refreshedAccount.points_balance || 0);
+        } catch {
+          // Keep receipt issuance independent of a non-critical loyalty balance refresh.
+        }
+      }
       if (posLoyaltyCustomerId && loyaltyNewBal !== undefined) {
         setPosLoyaltyCustomers((prev) =>
           prev.map((c) =>
