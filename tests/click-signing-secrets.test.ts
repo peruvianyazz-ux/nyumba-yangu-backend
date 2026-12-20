@@ -7,13 +7,13 @@ const noDb = { prepare: () => { throw new Error('database must not be read when 
 const base = { DB: noDb, ENVIRONMENT: 'production' } as never;
 
 test('dedicated click secrets win, are independent, and never touch the database', async () => {
-  const env = { ...(base as object), R2_SIGNING_SECRET: 'r2-secret', AD_CLICK_SECRET: 'ad-secret', PARTNER_CLICK_SECRET: 'partner-secret' } as never;
-  assert.equal(await resolveAdSigningSecret(env), 'ad-secret');
-  assert.equal(await resolvePartnerSigningSecret(env), 'partner-secret');
+  const env = { ...(base as object), R2_SIGNING_SECRET: 'test-click-r2-value', AD_CLICK_SECRET: 'test-click-ad-value', PARTNER_CLICK_SECRET: 'test-click-partner-value' } as never;
+  assert.equal(await resolveAdSigningSecret(env), 'test-click-ad-value');
+  assert.equal(await resolvePartnerSigningSecret(env), 'test-click-partner-value');
 });
 
 test('without dedicated secrets the R2 signing secret is used, still without the database', async () => {
-  const env = { ...(base as object), R2_SIGNING_SECRET: 'r2-secret' } as never;
-  assert.equal(await resolveAdSigningSecret(env), 'r2-secret');
-  assert.equal(await resolvePartnerSigningSecret(env), 'r2-secret');
+  const env = { ...(base as object), R2_SIGNING_SECRET: 'test-click-r2-value' } as never;
+  assert.equal(await resolveAdSigningSecret(env), 'test-click-r2-value');
+  assert.equal(await resolvePartnerSigningSecret(env), 'test-click-r2-value');
 });
