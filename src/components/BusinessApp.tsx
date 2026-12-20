@@ -5410,7 +5410,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         paymentReference: primary.payment_reference,
         bankRail: primary.bank_rail,
         settlementStatus: primary.settlement_status,
-        customerName: primary.customer_name,
+        customerName: primary.customer_name?.trim().split(/\\s+/)[0] || undefined,
         customerPhone: primary.customer_phone,
         creditDueDate: primary.credit_due_date,
         customerKraPin: primary.customer_kra_pin,
@@ -5831,7 +5831,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         bankRail: bankPortionActive ? bankTransferRail : undefined,
         settlementStatus: bankPortionActive ? bankSettlementStatus : undefined,
         customerName:
-          salePaymentMethod === 'credit' ? creditCustomer.trim() || 'Walk-in Credit' : undefined,
+          salePaymentMethod === 'credit'
+            ? creditCustomer.trim().split(/\\s+/)[0] || 'Walk-in Credit'
+            : undefined,
         customerPhone:
           salePaymentMethod === 'credit' && creditCustomerPhone.trim()
             ? creditCustomerPhone.trim()
@@ -6025,6 +6027,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               ? { ...c, points_balance: Number(loyaltyNewBal), enrolled: true }
               : c
           )
+        );
+      }
+      if (posLoyaltyCustomerId) {
+        const loyaltyCustomerName = posLoyaltyCustomers.find((customer) => customer.id === posLoyaltyCustomerId)?.name;
+        const loyaltyCustomerFirstName = loyaltyCustomerName?.trim().split(/\\s+/)[0];
+        setReceiptData((prev) =>
+          prev && prev.receiptId === receiptId
+            ? {
+                ...prev,
+                ...(loyaltyCustomerFirstName ? { customerName: loyaltyCustomerFirstName } : {}),
+                loyaltyPointsEarned: Math.max(0, loyaltyEarnedPts),
+                ...(loyaltyNewBal !== undefined
+                  ? { loyaltyPointsBalance: Math.max(0, Number(loyaltyNewBal)) }
+                  : {}),
+              }
+            : prev
         );
       }
 
