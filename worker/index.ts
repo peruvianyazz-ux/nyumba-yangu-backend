@@ -297,8 +297,21 @@ import {
 import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
-import { GuardError, resolveStaffActorForBusiness } from './modules/_shared/guards.ts';
+import { GuardError, requireBusiness, requirePermission, resolveStaffActorForBusiness } from './modules/_shared/guards.ts';
 import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from './modules/_shared/staffToken.ts';
+import {
+  afterCorrectPassword,
+  afterWrongPassword,
+  blockReason,
+  COMPANY_ID_PATTERN,
+  FRESH_LOCK_STATE,
+  generateCompanyId,
+  generatePassword,
+  normaliseCompanyId,
+  roleCodeFor,
+  secureRandomIndex,
+  type LockState,
+} from './modules/_shared/companyLogin.ts';
 import { getModuleRouter } from './modules/registry.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
 import { appendAuditEventD1, enforceRules, ensureBusinessRulesSeeded } from './modules/governance/enforce.ts';
@@ -2445,6 +2458,16 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'ALTER TABLE market_prices ADD COLUMN image_url TEXT',
     "ALTER TABLE shop_staff ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
     'ALTER TABLE shop_staff ADD COLUMN credentials_version INTEGER NOT NULL DEFAULT 1',
+    // Company ID and password (migration 0095). Columns only; the unique index lives in the migration.
+    'ALTER TABLE shop_staff ADD COLUMN company_id TEXT',
+    'ALTER TABLE shop_staff ADD COLUMN password_salt TEXT',
+    'ALTER TABLE shop_staff ADD COLUMN password_hash TEXT',
+    'ALTER TABLE shop_staff ADD COLUMN password_set_at INTEGER',
+    'ALTER TABLE shop_staff ADD COLUMN contract_end TEXT',
+    'ALTER TABLE shop_staff ADD COLUMN lock_stage INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE shop_staff ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE shop_staff ADD COLUMN locked_until INTEGER',
+    'ALTER TABLE shop_staff ADD COLUMN permanently_locked INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'",
     "ALTER TABLE mpesa_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION'",
     "ALTER TABLE subscription_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'SUBSCRIPTION'",
@@ -4015,6 +4038,41 @@ async function activatePaidSubscriptionEdge(
 
 async function hashStaffPinEdge(pin: string, salt: string): Promise<string> {
   return sha256Hex(`maze-staff:${salt}:${pin}`);
+}
+
+/** Row shape read by the company-login route (migration 0095). */
+interface CompanyLoginRow {
+  id: string;
+  shop_uid: string;
+  name: string;
+  role: string;
+  active: number;
+  password_salt: string | null;
+  password_hash: string | null;
+  contract_end: string | null;
+  lock_stage: number | null;
+  failed_attempts: number | null;
+  locked_until: number | null;
+  permanently_locked: number | null;
+  credentials_version?: number | null;
+}
+
+function lockStateOf(row: CompanyLoginRow): LockState {
+  return {
+    stage: Number(row.lock_stage ?? 0),
+    failed: Number(row.failed_attempts ?? 0),
+    lockedUntil: row.locked_until ?? null,
+    permanent: Boolean(row.permanently_locked),
+  };
+}
+
+async function saveLockState(db: D1Database, shopUid: string, staffId: string, state: LockState): Promise<void> {
+  await db
+    .prepare(
+      'UPDATE shop_staff SET lock_stage = ?, failed_attempts = ?, locked_until = ?, permanently_locked = ? WHERE shop_uid = ? AND id = ?'
+    )
+    .bind(state.stage, state.failed, state.lockedUntil, state.permanent ? 1 : 0, shopUid, staffId)
+    .run();
 }
 
 function mapAdStatus(rawStatus: string | null, active: boolean): SponsoredAdStatus {
@@ -10197,6 +10255,132 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           managerCount: nextStaff.filter((s) => s.active !== false && s.role === 'manager').length,
         });
         return json({ staff: nextStaff });
+      }
+
+      // Company ID and password for staff (step 1). The business device session must already exist.
+      // A wrong ID, an unknown person and a wrong password return the same 401.
+      if (pathname === '/api/business/staff/company-login' && request.method === 'POST') {
+        const { user, token } = await requireSession(request, env, body, { allowSignin: true });
+        const companyId = normaliseCompanyId(body.company_id);
+        const password = typeof body.password === 'string' ? body.password : '';
+        const nowSec = Math.floor(Date.now() / 1000);
+        const row = COMPANY_ID_PATTERN.test(companyId)
+          ? await env.DB.prepare(
+              `SELECT id, shop_uid, name, role, active, password_salt, password_hash, contract_end,
+                      lock_stage, failed_attempts, locked_until, permanently_locked, credentials_version
+               FROM shop_staff WHERE shop_uid = ? AND company_id = ? AND active = 1 LIMIT 1`
+            )
+              .bind(user.uid, companyId)
+              .first<CompanyLoginRow>()
+          : null;
+        const state: LockState = row ? lockStateOf(row) : FRESH_LOCK_STATE;
+        const blocked = row ? blockReason(state, nowSec) : null;
+        if (blocked?.code === 'PERMANENT') {
+          return json({ error: 'This account is paused. Ask your IT admin to reopen it.', code: 'ACCOUNT_PAUSED' }, 423);
+        }
+        if (blocked?.code === 'COOLDOWN') {
+          return json(
+            { error: `Too many attempts. Try again in about ${Math.ceil(blocked.retryAfter / 60)} min.`, code: 'COOLDOWN', retry_after: blocked.retryAfter },
+            429
+          );
+        }
+        // Always pay one hash, so unknown IDs cost the same as wrong passwords.
+        const salt = row?.password_salt || '00'.repeat(16);
+        const candidate = await hashPasswordWeb(password, salt);
+        const ok = Boolean(row && row.password_hash) && constantTimeEqualHex(candidate, row!.password_hash as string);
+        if (!ok || !row) {
+          if (row) await saveLockState(env.DB, user.uid, row.id, afterWrongPassword(state, nowSec));
+          return json({ error: 'Company ID or password is not recognised.' }, 401);
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        if (row.contract_end && row.contract_end < today) {
+          return json({ error: 'This contract has ended. Ask HR.', code: 'CONTRACT_ENDED' }, 403);
+        }
+        await saveLockState(env.DB, user.uid, row.id, afterCorrectPassword(state));
+        await env.DB.prepare("UPDATE sessions SET scope = 'full', expires = MAX(expires, ?) WHERE digest = ? AND scope = 'signin'")
+          .bind(nowSec + 12 * 3600, await sha256Hex(token))
+          .run();
+        const assigned = await env.DB.prepare(
+          'SELECT role_id FROM role_assignments WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?) AND active = 1 LIMIT 50'
+        )
+          .bind(user.uid, row.id, row.id)
+          .all<{ role_id: string }>()
+          .catch(() => ({ results: [] as Array<{ role_id: string }> }));
+        const roles = Array.from(new Set([row.role, ...(assigned.results || []).map((r) => r.role_id)]));
+        const exp = nowSec + STAFF_TOKEN_TTL_SECONDS;
+        const staffToken = await signStaffToken(await sha256Hex(token), {
+          sid: row.id,
+          uid: user.uid,
+          exp,
+          cv: Number(row.credentials_version ?? 1) || 1,
+        });
+        return json({
+          ok: true,
+          staff_token: staffToken,
+          staff_token_expires_at: new Date(exp * 1000).toISOString(),
+          role: row.role,
+          roles,
+          unlocked_owner: row.role === 'owner' || row.role === 'manager',
+          staff: { id: row.id, name: row.name, role: row.role },
+        });
+      }
+
+      // Issue a company ID and a one-time password (HR registers the person; IT admin issues these).
+      // The password is returned once and only its salted hash is stored.
+      if (pathname === '/api/business/staff/credentials' && request.method === 'POST') {
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'staff.manage');
+        const staffId = String(body.staff_id || '').trim().slice(0, 96);
+        const member = staffId
+          ? await env.DB.prepare('SELECT id, role FROM shop_staff WHERE shop_uid = ? AND id = ? AND active = 1 LIMIT 1')
+              .bind(ctx.business_id, staffId)
+              .first<{ id: string; role: string }>()
+          : null;
+        if (!member) return json({ error: 'Staff member not found.' }, 404);
+        let companyId = '';
+        for (let attempt = 0; attempt < 5 && !companyId; attempt += 1) {
+          const candidate = generateCompanyId(roleCodeFor(member.role), secureRandomIndex);
+          const taken = await env.DB.prepare('SELECT 1 AS taken FROM shop_staff WHERE shop_uid = ? AND company_id = ? LIMIT 1')
+            .bind(ctx.business_id, candidate)
+            .first();
+          if (!taken) companyId = candidate;
+        }
+        if (!companyId) return json({ error: 'Could not issue a unique company ID. Try again.' }, 503);
+        const password = generatePassword(secureRandomIndex);
+        const saltBytes = new Uint8Array(16);
+        crypto.getRandomValues(saltBytes);
+        const salt = [...saltBytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+        const hash = await hashPasswordWeb(password, salt);
+        await env.DB.prepare(
+          `UPDATE shop_staff SET company_id = ?, password_salt = ?, password_hash = ?, password_set_at = ?,
+             lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
+           WHERE shop_uid = ? AND id = ?`
+        )
+          .bind(companyId, salt, hash, Math.floor(Date.now() / 1000), ctx.business_id, member.id)
+          .run();
+        return json({ ok: true, company_id: companyId, password, shown_once: true });
+      }
+
+      // Reopen a paused account. The owner can reopen anyone; anyone else with staff.manage cannot reopen an IT admin.
+      if (pathname === '/api/business/staff/unlock' && request.method === 'POST') {
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'staff.manage');
+        const staffId = String(body.staff_id || '').trim().slice(0, 96);
+        const member = staffId
+          ? await env.DB.prepare('SELECT id, role FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
+              .bind(ctx.business_id, staffId)
+              .first<{ id: string; role: string }>()
+          : null;
+        if (!member) return json({ error: 'Staff member not found.' }, 404);
+        if (member.role === 'it_admin' && ctx.role !== 'owner') {
+          return json({ error: 'Only the owner can reopen an IT admin account.', code: 'OWNER_ONLY' }, 403);
+        }
+        await env.DB.prepare(
+          'UPDATE shop_staff SET lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0 WHERE shop_uid = ? AND id = ?'
+        )
+          .bind(ctx.business_id, member.id)
+          .run();
+        return json({ ok: true });
       }
 
       if (pathname === '/api/business/staff/signin-options' && request.method === 'GET') {
