@@ -707,7 +707,7 @@ export async function ingestPartnerFeed(opts: {
           JSON.stringify({ partner_id: partner.id, feed_run_id: runId }),
           listingStatus,
           nowIso,
-          opts.idempotencyKey || runId,
+          `${opts.idempotencyKey || runId}:listing:${item.external_item_id}`,
           opts.actorUid,
           nowIso,
           nowIso
@@ -789,7 +789,7 @@ export async function ingestPartnerFeed(opts: {
           top?.canonical_id ?? null,
           top?.score_bps ?? 0,
           opts.actorUid,
-          opts.idempotencyKey || runId,
+          `${opts.idempotencyKey || runId}:moderation:${item.external_item_id}`,
           nowIso,
           nowIso
         )
