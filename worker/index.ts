@@ -8652,6 +8652,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               sumSplitBank += bankAmt;
 
               const isPaidLine = r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
+              if (pm === 'credit' && isPaidLine) {
+                throw new EdgeApiError(
+                  409,
+                  'Select the payment method used to settle this sale instead of marking a credit sale as paid.',
+                  'PAYMENT_CONFIRMATION_REQUIRED'
+                );
+              }
               if (pm === 'credit' && isPaidLine) batchCreditPaid = true;
 
               const catalogUnitPrice =
@@ -8729,6 +8736,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               .find(Boolean) || '').trim();
             const confirmationError = () =>
               new EdgeApiError(409, 'Payment confirmation is required before this sale can be completed.', 'PAYMENT_CONFIRMATION_REQUIRED');
+            const saleAmount = added.reduce((total, row) => total + Number(row.total || 0), 0);
+            if (batchPm === 'cash' && sumSplitCash < saleAmount - 0.01) {
+              throw new EdgeApiError(400, 'Cash received must cover the sale total.');
+            }
+            if (batchPm === 'split') {
+              const splitTenderTotal = sumSplitCash + sumSplitMpesa + sumSplitCard + sumSplitWallet + sumSplitBank;
+              if (splitTenderTotal < saleAmount - 2.01) {
+                throw new EdgeApiError(400, 'Split payment amounts do not cover the sale total.');
+              }
+              if (sumSplitCash <= 0.01 && splitTenderTotal > saleAmount + 2.01) {
+                throw new EdgeApiError(400, 'Split payment amounts exceed the sale total.');
+              }
+            }
 
             const c2bExpectedAmount =
               batchPm === 'wallet_qr' ? sumSplitWallet :
