@@ -8772,12 +8772,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
 
             if (batchPm === 'bank_transfer' || (batchPm === 'split' && sumSplitBank > 0.01)) {
-              // A bank reference entered at the till is not confirmation of settlement.
-              // Record the sale for reconciliation, but do not mark it paid or issue a receipt.
-              for (const row of added) {
-                row.paid = false;
-                row.settlement_status = 'pending_clearance';
-              }
+              throw new EdgeApiError(
+                409,
+                'Confirm the bank payment in Bank Reconciliation before completing this sale.',
+                'PAYMENT_CONFIRMATION_REQUIRED'
+              );
             }
 
             if (batchPm === 'bank_transfer' && (!batchPaymentRef || batchPaymentRef.length < 3)) {
