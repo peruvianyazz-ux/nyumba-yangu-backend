@@ -10112,6 +10112,35 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ staff: nextStaff });
       }
 
+      if (pathname === '/api/business/staff/signin-options' && request.method === 'GET') {
+        // Allowed in a sign-in-only session. Returns only what the role picker needs:
+        // id, name and roles. Never PIN material, contact details or other businesses.
+        const { user } = await requireSession(request, env, undefined, { allowSignin: true });
+        const staffRes = await env.DB.prepare(
+          'SELECT id, name, role FROM shop_staff WHERE shop_uid = ? AND active = 1 ORDER BY name ASC LIMIT 100'
+        )
+          .bind(user.uid)
+          .all<{ id: string; name: string; role: string }>()
+          .catch(() => ({ results: [] as Array<{ id: string; name: string; role: string }> }));
+        const assignRes = await env.DB.prepare(
+          'SELECT staff_id, role_id FROM role_assignments WHERE business_id = ? AND active = 1 AND staff_id IS NOT NULL LIMIT 2000'
+        )
+          .bind(user.uid)
+          .all<{ staff_id: string; role_id: string }>()
+          .catch(() => ({ results: [] as Array<{ staff_id: string; role_id: string }> }));
+        const rolesByStaff = new Map<string, Set<string>>();
+        for (const a of assignRes.results || []) {
+          if (!rolesByStaff.has(a.staff_id)) rolesByStaff.set(a.staff_id, new Set());
+          rolesByStaff.get(a.staff_id)!.add(a.role_id);
+        }
+        return json({
+          staff: (staffRes.results || []).map((r) => ({
+            id: r.id,
+            name: r.name,
+            roles: Array.from(new Set([r.role, ...(rolesByStaff.get(r.id) ?? [])])),
+          })),
+        });
+      }
       if (pathname === '/api/business/staff/verify-pin' && request.method === 'POST') {
         const { user, token } = await requireSession(request, env, body, { allowSignin: true });
         const upgradeSession = async () => {
