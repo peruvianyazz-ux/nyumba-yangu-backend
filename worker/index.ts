@@ -8718,6 +8718,69 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               });
             }
 
+            // A payment reference or client-supplied settlement flag is not proof of payment.
+            // Resolve every non-cash tender against server-side payment records before
+            // committing stock, sales, journals, or a receipt.
+            const stkCheckoutId = String(itemsRaw
+              .map((raw) => raw && typeof raw === 'object' ? String((raw as Record<string, unknown>).stk_checkout_request_id || '') : '')
+              .find(Boolean) || '').trim();
+            const cardAttemptId = String(itemsRaw
+              .map((raw) => raw && typeof raw === 'object' ? String((raw as Record<string, unknown>).card_attempt_id || '') : '')
+              .find(Boolean) || '').trim();
+            const confirmationError = () =>
+              new EdgeApiError(409, 'Payment confirmation is required before this sale can be completed.', 'PAYMENT_CONFIRMATION_REQUIRED');
+
+            const c2bExpectedAmount =
+              batchPm === 'wallet_qr' ? sumSplitWallet :
+              batchPm === 'split' ? sumSplitWallet + (stkCheckoutId ? 0 : sumSplitMpesa) :
+              sumSplitMpesa;
+            const c2bMatch = batchC2bTransId && c2bExpectedAmount > 0.01
+              ? (s.mpesa_c2b_pool || []).find((tx) =>
+                  tx.trans_id === batchC2bTransId &&
+                  tx.status === 'UNCLAIMED' &&
+                  Math.abs(Number(tx.amount || 0) - c2bExpectedAmount) <= 0.01
+                )
+              : undefined;
+            const stkMatch = stkCheckoutId && sumSplitMpesa > 0.01
+              ? (s.pos_stk_attempts || []).find((attempt) =>
+                  attempt.checkout_request_id === stkCheckoutId &&
+                  attempt.owner_uid === user.uid &&
+                  attempt.status === 'completed' &&
+                  Boolean(attempt.mpesa_receipt) &&
+                  attempt.mpesa_receipt?.toUpperCase() === batchPaymentRef &&
+                  Math.abs(Number(attempt.amount || 0) - sumSplitMpesa) <= 0.01
+                )
+              : undefined;
+
+            if (batchPm === 'mpesa' && !c2bMatch && !stkMatch) throw confirmationError();
+            if (batchPm === 'wallet_qr' && !c2bMatch) throw confirmationError();
+            if (batchPm === 'split') {
+              if (sumSplitMpesa > 0.01 && !stkMatch && !c2bMatch) throw confirmationError();
+              if (sumSplitWallet > 0.01 && !c2bMatch) throw confirmationError();
+            }
+
+            if (batchPm === 'card' || (batchPm === 'split' && sumSplitCard > 0.01)) {
+              const cardMatch = cardAttemptId
+                ? (s.pos_card_attempts || []).find((attempt) =>
+                    attempt.attempt_id === cardAttemptId &&
+                    attempt.owner_uid === user.uid &&
+                    attempt.status === 'APPROVED' &&
+                    Math.abs(Number(attempt.amount || 0) - sumSplitCard) <= 0.01
+                  )
+                : undefined;
+              if (!cardMatch) throw confirmationError();
+            }
+
+            // Bank transfer references and browser-supplied "verified" flags are not
+            // authoritative settlement evidence.
+            if (batchPm === 'bank_transfer' || (batchPm === 'split' && sumSplitBank > 0.01)) {
+              throw new EdgeApiError(
+                409,
+                'Confirm the bank payment in Bank Reconciliation before completing this sale.',
+                'PAYMENT_CONFIRMATION_REQUIRED'
+              );
+            }
+
             if (batchPm === 'bank_transfer' && (!batchPaymentRef || batchPaymentRef.length < 3)) {
               throw new EdgeApiError(400, 'Bank Transfer / PesaLink reference number is required');
             }
