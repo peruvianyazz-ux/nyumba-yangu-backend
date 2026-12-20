@@ -5670,6 +5670,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         payment_method: salePaymentMethod,
         capture_mode: resolvedCaptureMode,
         ...(c2bVerifiedLock ? { c2b_trans_id: c2bVerifiedLock.transId } : {}),
+        ...(stkAttempt?.checkout_request_id && (salePaymentMethod === 'mpesa' || salePaymentMethod === 'split')
+          ? { stk_checkout_request_id: stkAttempt.checkout_request_id }
+          : {}),
+        ...(cardEcrAttempt?.attempt_id && (salePaymentMethod === 'card' || salePaymentMethod === 'split')
+          ? { card_attempt_id: cardEcrAttempt.attempt_id }
+          : {}),
         ...(cleanProvider ? { payment_provider: cleanProvider } : {}),
         ...(cleanRef ? { payment_reference: cleanRef } : {}),
         ...(bankPortionActive
