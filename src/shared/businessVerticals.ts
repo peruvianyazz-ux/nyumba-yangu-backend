@@ -81,6 +81,8 @@ export interface BusinessVerticalConfig {
   moreHeadline: string;
   heroImage: string;
   heroAlt: string;
+  /** Background photo for this category's company sign-in page. Optional: none until the owner supplies one. */
+  backgroundImage?: string;
   galleryImages: readonly string[];
   purchaseMode: VerticalPurchaseMode;
   allowPhotoUpload: boolean;
@@ -2733,3 +2735,9 @@ export function formatCustomFieldBadges(
   return badges;
 }
 
+/** Background photo URL for a category's company sign-in page, or null while none is supplied (placeholder: surface colour). */
+export function verticalBackgroundImage(verticalId: string): string | null {
+  const config = BUSINESS_VERTICALS.find((v) => v.id === verticalId);
+  const url = config?.backgroundImage;
+  return typeof url === 'string' && url.startsWith('/') ? url : null;
+}

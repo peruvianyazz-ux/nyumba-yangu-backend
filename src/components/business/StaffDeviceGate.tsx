@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { SessionInfo } from '../../shared/types.ts';
+import { normalizeBusinessVerticalId, verticalBackgroundImage } from '../../shared/businessVerticals.ts';
 import { api } from '../../lib/api.ts';
+import { setStaffToken } from '../../lib/staffSession.ts';
 import { t } from '../../lib/i18n.ts';
 import { OwnerCompanySetup } from './OwnerCompanySetup.tsx';
 import { RoleSignInPanel } from './RoleSignInPanel.tsx';
@@ -21,6 +23,26 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
   const [setupOpen, setSetupOpen] = useState<boolean | null>(null);
   // Set once the owner has saved the password; the ID stays on screen until they continue.
   const [issuedId, setIssuedId] = useState<string | null>(null);
+  // The password just set is kept only in memory until the owner continues; it is never stored or shown.
+  const justSet = useRef<{ companyId: string; password: string } | null>(null);
+  const [continueError, setContinueError] = useState('');
+  const background = verticalBackgroundImage(normalizeBusinessVerticalId(session.vendor_profile?.business_type));
+
+  // Owner proceeds straight into the owner interface with the password they just set.
+  const continueAfterSetup = async () => {
+    const pending = justSet.current;
+    justSet.current = null;
+    if (!pending) { setSetupOpen(false); return; }
+    setContinueError('');
+    try {
+      const res = await api.companyLogin(session.token, { company_id: pending.companyId, password: pending.password });
+      setStaffToken(session.uid, res.staff_token);
+      onSignedIn();
+    } catch {
+      setContinueError('Sign in with your company ID and password to continue.');
+      setSetupOpen(false);
+    }
+  };
   useEffect(() => {
     let cancelled = false;
     api.ownerSetupStatus(session.token)
@@ -29,20 +51,30 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
     return () => { cancelled = true; };
   }, [session.token]);
   return (
-  <main className="min-h-screen flex items-center justify-center bg-[var(--maze-canvas)] p-4">
+  <main
+    className="min-h-screen flex items-center justify-center bg-[var(--maze-canvas)] p-4"
+    style={background ? { backgroundImage: `url(${background})`, backgroundSize: 'cover', backgroundPosition: 'center' } : undefined}
+  >
     <div className="w-full max-w-sm space-y-6 rounded-[20px] bg-[var(--maze-surface)] p-6 border border-[var(--maze-border)]">
       {setupOpen === null ? null : setupOpen ? (
         <>
-          <OwnerCompanySetup token={session.token} onComplete={(id) => setIssuedId(id)} />
+          <OwnerCompanySetup
+            token={session.token}
+            onComplete={(id, pw) => {
+              justSet.current = { companyId: id, password: pw };
+              setIssuedId(id);
+            }}
+          />
           {issuedId ? (
             <button
               type="button"
-              onClick={() => setSetupOpen(false)}
+              onClick={() => void continueAfterSetup()}
               className="w-full min-h-[44px] rounded-full bg-[var(--maze-accent)] text-[var(--maze-accent-ink,#fff)] font-semibold"
             >
-              Continue to sign in
+              Continue to the owner dashboard
             </button>
           ) : null}
+          {continueError ? <p role="alert" className="text-sm text-[var(--maze-danger)]">{continueError}</p> : null}
         </>
       ) : (
         <RoleSignInPanel uid={session.uid} token={session.token} onSignedIn={() => onSignedIn()} />
