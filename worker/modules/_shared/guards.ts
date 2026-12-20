@@ -15,6 +15,7 @@ import {
   type RoutePolicy,
 } from './routePolicies.ts';
 import { verifyStaffToken } from './staffToken.ts';
+import { LICENCE_GATE_ENABLED, applyLicenceGate } from '../../../src/shared/orgRegistry/licenceGate.ts';
 
 const SESSION_COOKIE = 'maze_session';
 
@@ -833,8 +834,22 @@ async function resolveBusinessContext(
       }
     }
 
+    let licenceDenied = false;
+    if (LICENCE_GATE_ENABLED && staffIdHdr && grouped.size > 0) {
+      const gated = await applyLicenceGate(env.DB, user.uid, staffIdHdr, Array.from(grouped.values()), new Date());
+      for (const row of Array.from(grouped.values())) {
+        if (gated.deniedRoleIds.includes(row.role_id)) {
+          grouped.delete(row.id);
+          licenceDenied = true;
+        }
+      }
+    }
     if (grouped.size > 0) {
       assignments = Array.from(grouped.values());
+      permissionsSource = 'db';
+    } else if (licenceDenied) {
+      // A licence-denied role must not fall back to the role's default permissions.
+      assignments = [];
       permissionsSource = 'db';
     } else {
       const rpRes = await env.DB.prepare(
