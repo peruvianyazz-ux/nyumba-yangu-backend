@@ -1843,6 +1843,12 @@ export const api = {
       roles: string[];
     }>('POST', '/api/business/staff/company-login', payload, token),
 
+  ownerSetupStatus: (token: string | null) =>
+    requestJson<{ ok: boolean; needs_setup: boolean; company_id: string | null }>('GET', '/api/business/owner-setup', undefined, token),
+
+  setOwnerCompanyPassword: (token: string | null, password: string) =>
+    requestJson<{ ok: boolean; company_id: string }>('POST', '/api/business/owner-setup', { password }, token),
+
   issueStaffCredentials: (token: string | null, staffId: string) =>
     requestJson<{ ok: boolean; company_id: string; password: string; shown_once: boolean }>(
       'POST',

@@ -359,6 +359,7 @@ import {
   type PosReceiptData,
 } from './BusinessModals.tsx';
 import { ProfilePageEditor } from './business/ProfilePageEditor.tsx';
+import { OwnerCompanySetup } from './business/OwnerCompanySetup.tsx';
 import { CameraPhotoModal } from './CameraPhotoModal.tsx';
 import { ProductThumbnail, resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
 import { LocationSearchSelect } from './LocationSearchSelect.tsx';
@@ -17892,6 +17893,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <div id="more-hub-section" className="max-w-5xl w-full mx-auto space-y-4 sm:space-y-5">
                 {/* Public business page editor. Hidden while a cashier holds the counter; the server enforces staff.manage on every save. */}
                 {!activeCashier && <ProfilePageEditor token={session.token} canManage />}
+                {!activeCashier && <OwnerCompanySetup token={session.token} />}
                 {/* Clean Shop Profile Header */}
                 <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 sm:p-5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
