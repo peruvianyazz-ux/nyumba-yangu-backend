@@ -24,6 +24,8 @@ test('AuthScreen renders the sign-in form with its submit handler and desktop ca
   assert.match(source, /<form onSubmit=\{handleSignIn\}/);
   assert.match(source, /const handleSignup = async/);
   assert.match(source, /<form onSubmit=\{handleSignup\}/);
+  assert.ok(source.includes('{mode === \'login\' && <div className="lg:hidden">{errorMessage}</div>}'));
+  assert.ok(source.includes('<div className="hidden lg:block">{errorMessage}</div>'));
 
   const loginStart = source.indexOf('<form onSubmit={handleSignIn}');
   const inlineError = source.indexOf('{errorMessage}', loginStart);
