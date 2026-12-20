@@ -312,6 +312,16 @@ import {
   secureRandomIndex,
   type LockState,
 } from './modules/_shared/companyLogin.ts';
+import {
+  DEFAULT_DEVICE_SESSION_HOURS,
+  deviceSessionExpiresAt,
+  DEVICE_SESSION_HOURS,
+  isDeviceSessionHours,
+  riskTierForRole,
+  SESSION_IDLE_CLAUSE,
+  touchSessionActivity,
+  type RiskTier,
+} from './modules/_shared/sessionPolicy.ts';
 import { getModuleRouter } from './modules/registry.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
 import { appendAuditEventD1, enforceRules, ensureBusinessRulesSeeded } from './modules/governance/enforce.ts';
@@ -1436,7 +1446,8 @@ async function createSession(
   req: Request,
   db: D1Database,
   uid: string,
-  scope: 'full' | 'signin' = 'full'
+  scope: 'full' | 'signin' = 'full',
+  policy?: { deviceHours?: number; tier?: RiskTier }
 ): Promise<string> {
   const token = randomHex(24);
   const digest = await sha256Hex(token);
@@ -1449,13 +1460,17 @@ async function createSession(
       .bind(nowSec)
       .run();
   }
-  const expires = nowSec + (scope === 'signin' ? 12 * 3600 : TOKEN_DAYS * 86_400);
+  const expires = scope === 'signin'
+    ? nowSec + 12 * 3600
+    : policy?.deviceHours
+      ? deviceSessionExpiresAt(nowSec, policy.deviceHours)
+      : nowSec + TOKEN_DAYS * 86_400;
   try {
     await db
       .prepare(
-        'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen, scope, last_active_sec, risk_tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
-      .bind(digest, digest.slice(0, 12), uid, expires, deviceLabelFromReq(req), stamp, stamp, scope)
+      .bind(digest, digest.slice(0, 12), uid, expires, deviceLabelFromReq(req), stamp, stamp, scope, nowSec, policy?.tier ?? 'normal')
       .run();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err || '');
@@ -1494,13 +1509,14 @@ async function requireSession(
   assertCsrfIfCookie(req, viaCookie);
   const digest = await sha256Hex(token);
   const nowSec = Math.floor(Date.now() / 1000);
-  const user = await firstWithSessionScope<DbUserRow & { session_scope?: string }>(env.DB, 'SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?', [digest, nowSec]);
+  const user = await firstWithSessionScope<DbUserRow & { session_scope?: string }>(env.DB, `SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? ${SESSION_IDLE_CLAUSE}`, [digest, nowSec, nowSec]);
   if (!user) throw new EdgeApiError(401, 'Please sign in again');
   if (user.session_scope === 'signin' && !opts?.allowSignin) {
     throw new EdgeApiError(403, 'Sign in with your role to continue.', 'SIGNIN_REQUIRED');
   }
   assertTestAccountEnabledForAuth(user.uid, env);
   if (user.pending || user.approved === 0) throw new EdgeApiError(401, 'Please sign in again');
+  await touchSessionActivity(env.DB, digest, nowSec);
   return { user, token, body: parsedBody || {} };
 }
 
@@ -2468,6 +2484,9 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'ALTER TABLE shop_staff ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE shop_staff ADD COLUMN locked_until INTEGER',
     'ALTER TABLE shop_staff ADD COLUMN permanently_locked INTEGER NOT NULL DEFAULT 0',
+    // Session policy (migration 0096).
+    'ALTER TABLE sessions ADD COLUMN last_active_sec INTEGER',
+    "ALTER TABLE sessions ADD COLUMN risk_tier TEXT NOT NULL DEFAULT 'normal'",
     "ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'",
     "ALTER TABLE mpesa_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'AD_PROMOTION'",
     "ALTER TABLE subscription_payments ADD COLUMN payment_purpose TEXT NOT NULL DEFAULT 'SUBSCRIPTION'",
@@ -4040,6 +4059,19 @@ async function hashStaffPinEdge(pin: string, salt: string): Promise<string> {
   return sha256Hex(`maze-staff:${salt}:${pin}`);
 }
 
+/** Device session length for a business account. Falls back to the default if the setting is missing or unreadable. */
+async function deviceSessionHoursFor(db: D1Database, businessUid: string): Promise<number> {
+  try {
+    const row = await db
+      .prepare('SELECT device_session_hours FROM business_security_settings WHERE business_id = ? LIMIT 1')
+      .bind(businessUid)
+      .first<{ device_session_hours: number }>();
+    return row && isDeviceSessionHours(row.device_session_hours) ? row.device_session_hours : DEFAULT_DEVICE_SESSION_HOURS;
+  } catch {
+    return DEFAULT_DEVICE_SESSION_HOURS;
+  }
+}
+
 /** Row shape read by the company-login route (migration 0095). */
 interface CompanyLoginRow {
   id: string;
@@ -4523,7 +4555,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!token) return json({ error: 'Not signed in' }, 401);
         const digest = await sha256Hex(token);
         const nowSec = Math.floor(Date.now() / 1000);
-        const user = await firstWithSessionScope<DbUserRow & { session_scope?: string }>(env.DB, 'SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ?', [digest, nowSec]);
+        const user = await firstWithSessionScope<DbUserRow & { session_scope?: string }>(env.DB, `SELECT u.*, s.scope AS session_scope FROM sessions s JOIN users u ON s.uid = u.uid WHERE s.digest = ? AND s.expires > ? ${SESSION_IDLE_CLAUSE}`, [digest, nowSec, nowSec]);
         if (!user) {
           return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
         }
@@ -4540,6 +4572,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (user.pending || user.approved === 0) {
           return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
         }
+        // Record activity only for a session that is actually accepted (after the test-account gate).
+        await touchSessionActivity(env.DB, digest, nowSec);
         if (user.session_scope === 'signin') {
           // No vault envelope and no data until a role signs in.
           return json({ ...formatSessionReply(user, token, null), signin_only: true });
@@ -4684,7 +4718,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
         }
         const signinOnly = body.dashboard_only === true;
-        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full');
+        // Business accounts (vendor role) get the device session length set by the IT admin and the
+        // 30-minute high-risk idle limit. Consumer accounts keep the defaults.
+        const isBusinessAccount = user.role === 'vendor';
+        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full', {
+          deviceHours: isBusinessAccount ? await deviceSessionHoursFor(env.DB, user.uid) : undefined,
+          tier: isBusinessAccount ? 'high' : 'normal',
+        });
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
@@ -10297,6 +10337,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'This contract has ended. Ask HR.', code: 'CONTRACT_ENDED' }, 403);
         }
         await saveLockState(env.DB, user.uid, row.id, afterCorrectPassword(state));
+        await env.DB.prepare('UPDATE sessions SET risk_tier = ? WHERE digest = ?')
+          .bind(riskTierForRole(row.role), await sha256Hex(token))
+          .run();
         await env.DB.prepare("UPDATE sessions SET scope = 'full', expires = MAX(expires, ?) WHERE digest = ? AND scope = 'signin'")
           .bind(nowSec + 12 * 3600, await sha256Hex(token))
           .run();
@@ -10359,6 +10402,36 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(companyId, salt, hash, Math.floor(Date.now() / 1000), ctx.business_id, member.id)
           .run();
         return json({ ok: true, company_id: companyId, password, shown_once: true });
+      }
+
+      // Device session length for the business account (step 2). IT admin or owner (staff.manage).
+      if (pathname === '/api/business/security-settings' && request.method === 'GET') {
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'staff.manage');
+        return json({
+          ok: true,
+          device_session_hours: await deviceSessionHoursFor(env.DB, ctx.business_id),
+          choices: DEVICE_SESSION_HOURS,
+        });
+      }
+      if (pathname === '/api/business/security-settings' && request.method === 'PUT') {
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'staff.manage');
+        // The shared body parser only reads JSON for POST/DELETE, so read this PUT's JSON here.
+        const putBody = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        const hours = Number(putBody.device_session_hours);
+        if (!isDeviceSessionHours(hours)) {
+          return json({ error: 'Choose 24 hours, 1 week, 30 days or 90 days.', code: 'INVALID_DEVICE_SESSION' }, 400);
+        }
+        await env.DB.prepare(
+          `INSERT INTO business_security_settings (business_id, device_session_hours, updated_at, updated_by)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(business_id) DO UPDATE SET device_session_hours = excluded.device_session_hours,
+             updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+        )
+          .bind(ctx.business_id, hours, new Date().toISOString(), ctx.uid)
+          .run();
+        return json({ ok: true, device_session_hours: hours });
       }
 
       // Reopen a paused account. The owner can reopen anyone; anyone else with staff.manage cannot reopen an IT admin.
@@ -10469,6 +10542,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(`rl:${staffKey}`).run();
           await upgradeSession();
+          await env.DB.prepare('UPDATE sessions SET risk_tier = ? WHERE digest = ?')
+            .bind(riskTierForRole(matchedRow.role), await sha256Hex(token))
+            .run();
           const namedExp = Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS;
           const namedToken = await signStaffToken(await sha256Hex(token), {
             sid: matchedRow.id,
