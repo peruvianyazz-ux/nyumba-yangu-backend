@@ -7802,10 +7802,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <span className="hidden xl:inline">Check out</span>
             </ActionButton>
 
-            {isCashierLocked || isReadOnlyFinanceRole ? (
+            {isCashierLocked && !isReadOnlyFinanceRole ? (
+              // A cashier's till is their workspace: no unlock or switch control. They check out at the end of the shift.
+              <span
+                data-testid="till-workspace-label"
+                className="maze-action-pill shrink-0 inline-flex items-center gap-1.5 rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] font-semibold min-h-[36px] px-2.5 max-w-[165px] sm:max-w-none"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Till: {activeCashier?.name}</span>
+              </span>
+            ) : isCashierLocked || isReadOnlyFinanceRole ? (
               <ActionButton
                 type="button"
                 hint="Unlock or switch the active cashier PIN."
+
                 onClick={() => setPinModalOpen(true)}
                 className="maze-action-pill shrink-0 inline-flex items-center rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] hover:bg-[#D1FAE5] font-semibold min-h-[36px] transition-colors max-w-[165px] sm:max-w-none"
               >
