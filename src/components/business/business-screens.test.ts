@@ -127,14 +127,16 @@ describe('staff modal: issue company ID', () => {
 });
 
 describe('StaffDeviceGate', () => {
-  it('renders the staff sign-in form and a sign-out control, and no business data', () => {
+  it('while the owner setup status is checking, shows only a sign-out control and no business data', () => {
+    // The gate asks the server whether the owner must set the company password first. Until it answers,
+    // neither the setup form nor the sign-in form is shown (static render does not run effects).
     const html = renderToStaticMarkup(h(StaffDeviceGate, {
       session: { uid: 'biz-1', token: 'tok', signin_only: true } as never,
       onSignedIn() {},
       onSignOut() {},
     }));
-    assert.ok(html.includes(t('signin.title')));
     assert.ok(html.includes(t('signin.sign_out')));
+    assert.doesNotMatch(html, /type="password"/);
     assert.doesNotMatch(html, /Sales|Inventory|Ledger/);
   });
 });

@@ -5,7 +5,7 @@ import { api, ApiHttpError } from '../../lib/api';
  * Owner first-time setup. The owner chooses the company password once; the company ID is issued and shown.
  * Only the owner sees this panel. After setup it shows the company ID only (changes come in a later step).
  */
-export function OwnerCompanySetup({ token }: { token: string }) {
+export function OwnerCompanySetup({ token, onComplete }: { token: string; onComplete?: (companyId: string) => void }) {
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [companyId, setCompanyId] = useState<string | null>(null);
@@ -44,6 +44,7 @@ export function OwnerCompanySetup({ token }: { token: string }) {
       setNeedsSetup(false);
       setPassword('');
       setConfirm('');
+      onComplete?.(res.company_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the company password.');
     } finally {

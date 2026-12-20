@@ -118,3 +118,28 @@ test('owner first-time setup: status, weak password refused, valid setup issues 
   const wrong = await call(env, 'POST', '/api/business/staff/company-login', 'tok_o_owner', { company_id: companyId, password: 'WrongOwner2026' });
   assert.equal(wrong.status, 401);
 });
+
+test('owner can finish setup from a sign-in-only session; afterwards that session cannot change the password', async () => {
+  const { sqlite, env } = createEnv();
+  seedBusiness(sqlite, 'biz_s', 'tok_s_owner');
+  sqlite.prepare("UPDATE sessions SET scope = 'signin' WHERE uid = 'biz_s'").run();
+
+  const status = await call(env, 'GET', '/api/business/owner-setup', 'tok_s_owner');
+  assert.equal(status.status, 200);
+  assert.equal(status.json.needs_setup, true);
+
+  const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_s_owner', { password: 'MazeOwner2026' });
+  assert.equal(setup.status, 200, JSON.stringify(setup.json));
+  const companyId = String(setup.json.company_id);
+
+  const afterStatus = await call(env, 'GET', '/api/business/owner-setup', 'tok_s_owner');
+  assert.equal(afterStatus.status, 403, 'after setup a sign-in-only session gets no owner data');
+
+  const again = await call(env, 'POST', '/api/business/owner-setup', 'tok_s_owner', { password: 'Hijacked2026' });
+  assert.equal(again.status, 403);
+
+  const login = await call(env, 'POST', '/api/business/staff/company-login', 'tok_s_owner', { company_id: companyId, password: 'MazeOwner2026' });
+  assert.equal(login.status, 200);
+  const scope = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_s'").get() as { scope: string };
+  assert.equal(scope.scope, 'full');
+});
