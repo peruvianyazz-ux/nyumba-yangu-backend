@@ -4954,6 +4954,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }, [etimsConfig, itemModelBySku, saleDate, saleRows, skus, vertical.capabilities]);
 
   const saleDraftTotal = saleCartSummary.totals.totAmt;
+  const requiresBankConfirmation =
+    salePaymentMethod === 'bank_transfer' ||
+    (salePaymentMethod === 'split' && Number(splitBank || 0) > 0.01);
 
   const applyC2bPaymentToCheckout = useCallback(
     (tx: C2bPoolTransaction, autoMatched = false) => {
@@ -5466,6 +5469,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const openReceiptForSale = useCallback(
     (s: VendorSale, overrideSales?: VendorSale[], overrideSkus?: VendorSku[]) => {
+      if (s.settlement_status === 'pending_clearance' || s.paid === false && (s.payment_method === 'bank_transfer' || s.payment_method === 'split')) {
+        onNotify('The receipt will be available after the bank payment is confirmed.', 'err');
+        return;
+      }
       setReceiptData(buildReceiptForSale(s, overrideSales, overrideSkus));
     },
     [buildReceiptForSale]
@@ -5617,6 +5624,24 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onNotify('Select a Payment Due Date for unpaid Credit sales.', 'err');
         return;
       }
+    }
+
+    if (!isOnline && salePaymentMethod !== 'cash' && salePaymentMethod !== 'credit') {
+      onNotify('Connect to the internet to confirm this payment before completing the sale.', 'err');
+      return;
+    }
+
+    if (salePaymentMethod === 'card' && cardEcrAttempt?.status !== 'APPROVED') {
+      onNotify('Complete the card payment on the terminal before issuing the receipt.', 'err');
+      return;
+    }
+    if (
+      (salePaymentMethod === 'mpesa' || (salePaymentMethod === 'split' && parsedSplitMpesa > 0.01)) &&
+      !c2bVerifiedLock &&
+      !(stkAttempt?.status === 'completed' && Boolean(stkAttempt.mpesa_receipt) && stkAttempt.mpesa_receipt?.toUpperCase() === cleanRef)
+    ) {
+      onNotify('The M-Pesa payment has not been confirmed. Please check its status before completing the sale.', 'err');
+      return;
     }
 
     const resolvedCaptureMode: SaleCaptureMode = !isOnline
@@ -5944,7 +5969,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
 
       const savedReceiptLines = updatedSales.filter((s) => s.receipt_id === receiptId);
-      if (savedReceiptLines.length > 0) {
+      if (requiresBankConfirmation) {
+        // Keep the sale available for Bank Reconciliation, but do not issue a receipt yet.
+      } else if (savedReceiptLines.length > 0) {
         openReceiptForSale(savedReceiptLines[0], updatedSales, updatedSkus);
       } else {
         showLocalReceipt();
@@ -5995,9 +6022,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           ? ` · +${loyaltyEarnedPts} loyalty pts (bal ${loyaltyNewBal ?? loyaltyEarnedPts})`
           : '';
       onNotify(
-        loadedB2bOrder
-          ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
-          : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
+        requiresBankConfirmation
+          ? 'Sale recorded. A receipt will be available after the bank payment is confirmed.'
+          : loadedB2bOrder
+            ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
+            : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
       );
     } catch (err) {
       if (err instanceof ApiHttpError && err.status >= 400) {
@@ -13608,7 +13637,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     {!isOnline && (
                                       <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold">
                                         <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                                        Offline Mode: Use Cash or Manual M-Pesa Code
+                                        Offline Mode: Cash sales only
                                       </div>
                                     )}
                                     <div className="flex flex-wrap items-center gap-2">
@@ -14288,42 +14317,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white p-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setBankSettlementStatus('verified')}
-                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
-                                      bankSettlementStatus === 'verified'
-                                        ? 'bg-[#2EAB48] text-white'
-                                        : 'text-slate-600 hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    Verified Received
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setBankSettlementStatus('pending_clearance')}
-                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
-                                      bankSettlementStatus === 'pending_clearance'
-                                        ? 'bg-amber-500 text-white'
-                                        : 'text-slate-600 hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    Pending Clearance
-                                  </button>
-                                </div>
-                                <span
-                                  className={`text-[11px] font-medium ${
-                                    bankSettlementStatus === 'pending_clearance'
-                                      ? 'text-[#B45309]'
-                                      : 'text-slate-500'
-                                  }`}
-                                >
-                                  {bankSettlementStatus === 'pending_clearance'
-                                    ? 'Flagged for owner/accountant bank statement verification before releasing wholesale stock.'
-                                    : 'Instant PesaLink / intra-bank credit confirmed at counter.'}
-                                </span>
+                              <p className="text-[11px] text-slate-600">
+                                The sale will be available for Bank Reconciliation. A receipt can be issued after the transfer is confirmed.
+                              </p>
                               </div>
                             </div>
                           )}
