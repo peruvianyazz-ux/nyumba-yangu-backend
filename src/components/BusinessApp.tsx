@@ -6699,8 +6699,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
-  const handleVerifyPin = async (payload: { pin?: string; password?: string }) => {
-    const res = await api.verifyStaffPin(session.token, payload);
+  const handleVerifyPin = async (payload: { company_id?: string; password: string }) => {
+    // Staff sign in with company ID and password. The owner password path stays on verify-pin.
+    const res = payload.company_id
+      ? await api.companyLogin(session.token, { company_id: payload.company_id, password: payload.password })
+      : await api.verifyStaffPin(session.token, { password: payload.password });
     if (res.unlocked_owner || res.staff?.role === 'manager') {
       clearStaffToken(session.uid);
       setActiveCashier(null);

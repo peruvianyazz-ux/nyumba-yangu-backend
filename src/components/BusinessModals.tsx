@@ -1287,7 +1287,6 @@ export const StaffManagerModal: React.FC<{
     id?: string;
     name?: string;
     role?: VendorStaffRole;
-    pin?: string;
     active?: boolean;
   }) => Promise<void>;
   onLockToCashier: (member: VendorStaffMember) => void;
@@ -1296,7 +1295,6 @@ export const StaffManagerModal: React.FC<{
   const [editId, setEditId] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<VendorStaffRole>('cashier');
-  const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [quotaError, setQuotaError] = useState(false);
   // Company sign-in credentials are shown once, then cleared from the screen.
@@ -1325,7 +1323,6 @@ export const StaffManagerModal: React.FC<{
     setEditId('');
     setName('');
     setRole('cashier');
-    setPin('');
     setError('');
     setQuotaError(false);
   };
@@ -1337,21 +1334,12 @@ export const StaffManagerModal: React.FC<{
       setError('Enter staff member name');
       return;
     }
-    if (!editId && !/^\d{4}$/.test(pin.trim())) {
-      setError('Enter a 4-digit numeric PIN');
-      return;
-    }
-    if (pin.trim() && !/^\d{4}$/.test(pin.trim())) {
-      setError('PIN must be exactly 4 digits');
-      return;
-    }
     try {
       await onSaveStaff({
         action: 'save',
         ...(editId ? { id: editId } : {}),
         name: name.trim(),
         role,
-        ...(pin.trim() ? { pin: pin.trim() } : {}),
         active: true,
       });
       resetForm();
@@ -1369,7 +1357,7 @@ export const StaffManagerModal: React.FC<{
       className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Shop Staff and 4-Digit Till PINs"
+      aria-label="Shop Staff"
     >
       {(issued || issueError) && (
         <div role="status" className="max-w-4xl mx-auto w-full px-5 pt-4">
@@ -1404,7 +1392,7 @@ export const StaffManagerModal: React.FC<{
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-[#2EAB48]" />
-              Shop Staff &amp; 4-Digit Till PINs
+              Shop Staff
             </h3>
             <p className="text-xs text-slate-500">
               Add cashiers or managers. Cashiers are restricted to Quick POS &amp; receipt generation only.
@@ -1530,8 +1518,7 @@ export const StaffManagerModal: React.FC<{
                           setEditId(m.id);
                           setName(m.name);
                           setRole(m.role);
-                          setPin('');
-                        }}
+                                              }}
                         className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium"
                       >
                         Edit
@@ -1601,20 +1588,6 @@ export const StaffManagerModal: React.FC<{
                   <option value="auditor">Auditor (Read-Only Statements &amp; Audit)</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  4-Digit PIN {editId ? '(Optional)' : '*'}
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value.replace(/\D+/g, '').slice(0, 4))}
-                  placeholder="e.g. 1234"
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-mono tracking-widest"
-                />
-              </div>
             </div>
             <div className="flex justify-end gap-2">
               {editId && (
@@ -1647,10 +1620,10 @@ export const PinSwitchModal: React.FC<{
   isLocked: boolean;
   activeCashierName?: string;
   onClose: () => void;
-  onVerify: (payload: { pin?: string; password?: string }) => Promise<void>;
+  onVerify: (payload: { company_id?: string; password: string }) => Promise<void>;
 }> = ({ open, isLocked, activeCashierName, onClose, onVerify }) => {
-  const [mode, setMode] = useState<'pin' | 'password'>('pin');
-  const [pin, setPin] = useState('');
+  const [mode, setMode] = useState<'staff' | 'password'>('staff');
+  const [companyId, setCompanyId] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1660,8 +1633,8 @@ export const PinSwitchModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (mode === 'pin' && !/^\d{4}$/.test(pin.trim())) {
-      setError('Enter a 4-digit Till PIN');
+    if (mode === 'staff' && !/^[A-Z]{3}-[A-Z2-9]{3}$/.test(companyId.trim().toUpperCase())) {
+      setError('Enter the company ID (format XXX-XXX)');
       return;
     }
     if (mode === 'password' && !password) {
@@ -1670,8 +1643,10 @@ export const PinSwitchModal: React.FC<{
     }
     setBusy(true);
     try {
-      await onVerify(mode === 'pin' ? { pin: pin.trim() } : { password });
-      setPin('');
+      await onVerify(
+        mode === 'staff' ? { company_id: companyId.trim().toUpperCase(), password } : { password }
+      );
+      setCompanyId('');
       setPassword('');
       onClose();
     } catch (err) {
@@ -1700,12 +1675,12 @@ export const PinSwitchModal: React.FC<{
               ) : (
                 <Lock className="w-4 h-4 text-[#2EAB48]" />
               )}
-              {isLocked ? 'Switch Cashier / Unlock' : 'Lock Counter with Till PIN'}
+              {isLocked ? 'Switch Cashier / Unlock' : 'Lock Counter to a Staff Member'}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {isLocked
-                ? `Active till operator: ${activeCashierName}. Enter a Manager PIN or Owner password to restore full access, or another Cashier PIN to switch shift.`
-                : 'Enter a Cashier 4-digit PIN (e.g. 1234) to lock this device strictly to the Quick POS counter.'}
+                ? `Active till operator: ${activeCashierName}. Enter a manager's company ID and password to restore full access, or another cashier's company ID to switch shift.`
+                : 'Enter the cashier\'s company ID and password to lock this device to the Quick POS counter.'}
             </p>
           </div>
           <button
@@ -1722,16 +1697,16 @@ export const PinSwitchModal: React.FC<{
           <button
             type="button"
             onClick={() => {
-              setMode('pin');
+              setMode('staff');
               setError('');
             }}
             className={`py-2 px-3 rounded-xl border text-xs font-semibold ${
-              mode === 'pin'
+              mode === 'staff'
                 ? 'bg-[#2EAB48] border-[#2EAB48] text-white'
                 : 'bg-white border-slate-200 text-slate-700'
             }`}
           >
-            4-Digit Till PIN
+            Company ID
           </button>
           <button
             type="button"
@@ -1755,20 +1730,29 @@ export const PinSwitchModal: React.FC<{
           </p>
         )}
 
-        {mode === 'pin' ? (
-          <div>
+        {mode === 'staff' ? (
+          <div className="space-y-2">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              4-Digit Staff PIN
+              Company ID
+            </label>
+            <input
+              type="text"
+              autoFocus
+              autoCapitalize="characters"
+              value={companyId}
+              onChange={(e) => setCompanyId(e.target.value.toUpperCase().slice(0, 7))}
+              placeholder="XXX-XXX"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 font-mono text-base tracking-widest"
+            />
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Password
             </label>
             <input
               type="password"
-              inputMode="numeric"
-              maxLength={4}
-              autoFocus
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D+/g, '').slice(0, 4))}
-              placeholder="••••"
-              className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 text-center font-mono text-lg tracking-widest"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 text-sm"
             />
           </div>
         ) : (

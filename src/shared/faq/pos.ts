@@ -72,17 +72,17 @@ export const POS_FAQ: FaqEntry[] = [
   {
     id: 'pos-staff-pins',
     portal: 'pos',
-    topic: 'Cashier PINs',
+    topic: 'Staff sign-in',
     questions: [
       'How do I give a cashier access to the till?',
-      'I forgot the cashier PIN',
-      'How do I reset a staff PIN?',
+      'I forgot my staff password',
+      'How do I reset a staff password?',
       'Can cashiers see my profit?',
     ],
     answer:
-      'Create 4-digit Cashier Lock PINs so attendants can serve customers without seeing wholesale cost or margins. If a PIN is forgotten, the store owner opens More, then Staff and Cashier PINs, to reset or revoke it.',
+      'Staff sign in on the counter with their company ID (format XXX-XXX) and password, so attendants serve customers without seeing wholesale cost or margins. The IT administrator issues the ID and password under Shop Staff. If a password is forgotten, the IT administrator issues a new one.',
     answerSw:
-      'Unda PIN za Kufunga Mhudumu za tarakimu 4 ili wahudumu wahudumie wateja bila kuona gharama ya jumla au faida. PIN ikisahaulika, mmiliki wa duka hufungua Zaidi kisha PIN za Wafanyakazi na Wahudumu kuiweka upya au kuifuta.',
+      'Wafanyakazi huingia kwenye kaunta kwa nambari ya kampuni (XXX-XXX) na nenosiri, ili wahudumu wahudumie wateja bila kuona gharama ya jumla au faida. Msimamizi wa IT hutoa nambari na nenosiri chini ya Wafanyakazi wa Duka. Nenosiri likisahaulika, msimamizi wa IT hutoa jipya.',
     related: ['pos-hide-cost'],
     links: ['business:more', 'business:sales'],
   },
