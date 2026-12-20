@@ -17,6 +17,7 @@ import {
   buildJournalForPosSalesBatch,
 } from '../src/shared/erpAccounting.ts';
 import { BUSINESS_VERTICALS } from '../src/shared/businessVerticals.ts';
+import { decodeZ, encodeZ } from '../src/lib/compress.ts';
 import workerApp from '../worker/index.ts';
 
 class MemoryKvClient implements KvClient {
@@ -81,6 +82,17 @@ function makeVendorUser(overrides: Partial<StoredUserRecord>): StoredUserRecord 
     created_ts: 1767225600,
     ...overrides,
   };
+}
+
+function updateSeedVendorState(
+  sqlite: DatabaseSync,
+  uid: string,
+  mutate: (state: Record<string, unknown>) => void
+): void {
+  const row = sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string };
+  const state = decodeZ<Record<string, unknown>>(row.payload);
+  mutate(state);
+  sqlite.prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?').run(encodeZ(state), uid);
 }
 
 function sha256Hex(value: string): string {
@@ -447,6 +459,13 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
     pricesTaxInclusive: true,
     businessType: 'Services',
   });
+  updateSeedVendorState(sqlite, 'biz_pos_a', (state) => {
+    state.daraja_config = { shortcode: '174379', store_shortcode: '174379', env: 'sandbox' };
+    state.mpesa_c2b_pool = [{
+      trans_id: 'C2BPOSA1001', short_code: '174379', amount: 102,
+      status: 'UNCLAIMED', received_at: new Date().toISOString(),
+    }];
+  });
 
   // 1. Split overpay (+2 KES tolerance) + Services commission reserve on DB without 0024 governance tables
   const vendorStateReadCount = () =>
@@ -473,6 +492,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
             payment_method: 'split',
             cash_amount: 0,
             mpesa_amount: 102,
+            c2b_trans_id: 'C2BPOSA1001',
           },
         ],
       }),
@@ -520,6 +540,13 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
     pricesTaxInclusive: false,
     businessType: 'Shopping',
   });
+  updateSeedVendorState(sqlite, 'biz_pos_b', (state) => {
+    state.daraja_config = { shortcode: '174379', store_shortcode: '174379', env: 'sandbox' };
+    state.mpesa_c2b_pool = [{
+      trans_id: 'C2BPOSB1001', short_code: '174379', amount: 100,
+      status: 'UNCLAIMED', received_at: new Date().toISOString(),
+    }];
+  });
 
   const resTaxEx = await workerApp.fetch(
     new Request('https://example.workers.dev/api/business/sales', {
@@ -538,6 +565,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
             payment_method: 'split',
             cash_amount: 16,
             mpesa_amount: 100,
+            c2b_trans_id: 'C2BPOSB1001',
           },
         ],
       }),
@@ -555,6 +583,133 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   assert.equal(taxExJournals.length, 1);
   assert.equal(taxExJournals[0].total_debit_minor, 16600);
   assert.equal(taxExJournals[0].total_credit_minor, 16600);
+});
+
+test('POS receipts require a successful matching payment record and reject unconfirmed bank transfers', async () => {
+  const { sqlite, env } = createMigratedWorkerEnv();
+  try {
+    const token = 'tok_pos_payment_integrity';
+    seedWorkerVendor(sqlite, {
+      uid: 'biz_pos_payment_integrity',
+      username: 'payment_integrity_shop',
+      token,
+    });
+    const stamp = new Date().toISOString();
+    updateSeedVendorState(sqlite, 'biz_pos_payment_integrity', (state) => {
+      state.daraja_config = { shortcode: '174379', store_shortcode: '174379', env: 'sandbox' };
+      state.pos_stk_attempts = [
+        { checkout_request_id: 'STK_PENDING', owner_uid: 'biz_pos_payment_integrity', amount: 100, reference: 'POS', status: 'pending', created: stamp, updated: stamp },
+        { checkout_request_id: 'STK_FAILED', owner_uid: 'biz_pos_payment_integrity', amount: 100, reference: 'POS', status: 'failed', created: stamp, updated: stamp },
+        { checkout_request_id: 'STK_WRONG_AMOUNT', owner_uid: 'biz_pos_payment_integrity', amount: 99, reference: 'POS', status: 'completed', mpesa_receipt: 'QWE1234567', created: stamp, updated: stamp },
+        { checkout_request_id: 'STK_SUCCESS', owner_uid: 'biz_pos_payment_integrity', amount: 100, reference: 'POS', status: 'completed', mpesa_receipt: 'QWE7654321', created: stamp, updated: stamp },
+      ];
+      state.pos_card_attempts = [
+        { attempt_id: 'CARD_PENDING', owner_uid: 'biz_pos_payment_integrity', mode: 'ECR_CLOUD', status: 'PENDING', amount: 100, kraPaymentCode: '04', updated: stamp },
+        { attempt_id: 'CARD_WRONG_AMOUNT', owner_uid: 'biz_pos_payment_integrity', mode: 'ECR_CLOUD', status: 'APPROVED', amount: 99, kraPaymentCode: '04', updated: stamp },
+        { attempt_id: 'CARD_SUCCESS', owner_uid: 'biz_pos_payment_integrity', mode: 'ECR_CLOUD', status: 'APPROVED', amount: 100, kraPaymentCode: '04', updated: stamp },
+      ];
+      state.mpesa_c2b_pool = [
+        { trans_id: 'C2B_WRONG_AMOUNT', short_code: '174379', amount: 95, status: 'UNCLAIMED', received_at: stamp },
+        { trans_id: 'C2B_WRONG_SHORTCODE', short_code: '999999', amount: 100, status: 'UNCLAIMED', received_at: stamp },
+        { trans_id: 'C2B_ALREADY_USED', short_code: '174379', amount: 100, status: 'CLAIMED', received_at: stamp, claimed_receipt_id: 'rcpt_existing' },
+      ];
+    });
+
+    const postSale = async (item: Record<string, unknown>) => workerApp.fetch(
+      new Request('https://example.workers.dev/api/business/sales', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: '2026-12-20', items: [{ sku_id: 'sku_biz_pos_payment_integrity_1', qty: 1, unit_price: 100, ...item }] }),
+      }),
+      env
+    );
+
+    for (const checkoutId of ['STK_PENDING', 'STK_FAILED', 'STK_WRONG_AMOUNT']) {
+      const receipt = checkoutId === 'STK_WRONG_AMOUNT' ? 'QWE1234567' : undefined;
+      const response = await postSale({
+        payment_method: 'mpesa',
+        stk_checkout_request_id: checkoutId,
+        ...(receipt ? { payment_reference: receipt } : {}),
+      });
+      assert.equal(response.status, 409, `${checkoutId} must not issue a receipt`);
+    }
+    const stateAfterRejected = decodeZ<{ sales: unknown[]; skus: Array<{ units_remaining: number }> }>(
+      (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get('biz_pos_payment_integrity') as { payload: string }).payload
+    );
+    assert.equal(stateAfterRejected.sales.length, 0);
+    assert.equal(stateAfterRejected.skus[0].units_remaining, 40);
+
+    const c2bWrongAmount = await postSale({
+      payment_method: 'mpesa',
+      c2b_trans_id: 'C2B_WRONG_AMOUNT',
+    });
+    assert.equal(c2bWrongAmount.status, 409);
+    const c2bAlreadyUsed = await postSale({
+      payment_method: 'mpesa',
+      c2b_trans_id: 'C2B_ALREADY_USED',
+    });
+    assert.equal(c2bAlreadyUsed.status, 409);
+    const c2bWrongShortcode = await postSale({
+      payment_method: 'mpesa',
+      c2b_trans_id: 'C2B_WRONG_SHORTCODE',
+    });
+    assert.equal(c2bWrongShortcode.status, 409);
+
+    const validStk = await postSale({
+      payment_method: 'mpesa',
+      stk_checkout_request_id: 'STK_SUCCESS',
+      payment_reference: 'QWE7654321',
+    });
+    assert.equal(validStk.status, 200);
+    const reusedStkAttempt = await postSale({
+      payment_method: 'mpesa',
+      stk_checkout_request_id: 'STK_SUCCESS',
+      payment_reference: 'QWE7654321',
+    });
+    assert.equal(reusedStkAttempt.status, 409);
+
+    const cardPending = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_PENDING' });
+    assert.equal(cardPending.status, 409);
+    const cardWrongAmount = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_WRONG_AMOUNT' });
+    assert.equal(cardWrongAmount.status, 409);
+    const cardApproved = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_SUCCESS' });
+    assert.equal(cardApproved.status, 200);
+    const reusedCardAttempt = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_SUCCESS' });
+    assert.equal(reusedCardAttempt.status, 409);
+
+    const bankSale = await postSale({
+      payment_method: 'bank_transfer',
+      payment_reference: 'BANKREF123',
+      bank_rail: 'PesaLink',
+      settlement_status: 'verified',
+    });
+    assert.equal(bankSale.status, 200);
+    const cashWithoutTender = await postSale({ payment_method: 'cash', cash_amount: 0 });
+    assert.equal(cashWithoutTender.status, 400);
+    const paidCreditFlag = await postSale({
+      payment_method: 'credit',
+      paid: true,
+      customer_name: 'Test Customer',
+      credit_due_date: '2026-12-31',
+    });
+    assert.equal(paidCreditFlag.status, 409);
+    const unpaidCredit = await postSale({
+      payment_method: 'credit',
+      paid: false,
+      customer_name: 'Test Customer',
+      credit_due_date: '2026-12-31',
+    });
+    assert.equal(unpaidCredit.status, 200);
+    const stateAfterBankSale = decodeZ<{ sales: Array<{ payment_reference?: string; paid?: boolean; settlement_status?: string }> }>(
+      (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get('biz_pos_payment_integrity') as { payload: string }).payload
+    );
+    const bankSaleRecord = stateAfterBankSale.sales.find((sale) => sale.payment_reference === 'BANKREF123');
+    assert.ok(bankSaleRecord, 'bank sale should be recorded for reconciliation');
+    assert.equal(bankSaleRecord.paid, false);
+    assert.equal(bankSaleRecord.settlement_status, 'pending_clearance');
+  } finally {
+    sqlite.close();
+  }
 });
 
 test('legacy fixed-asset depreciation shares journal idempotency and period reads across assets', async () => {

@@ -727,6 +727,7 @@ export interface PosStkPaymentAttempt {
   amount: number;
   reference: string;
   status: 'pending' | 'completed' | 'failed';
+  claimed_receipt_id?: string;
   mpesa_receipt?: string;
   result_code?: number;
   result_desc?: string;
@@ -782,6 +783,7 @@ export interface UnifiedCardPaymentResult {
   owner_uid?: string;
   mode: 'MANUAL' | 'ECR_CLOUD' | 'ECR_LOCAL';
   status: 'PENDING' | 'APPROVED' | 'DECLINED' | 'TIMEOUT';
+  claimed_receipt_id?: string;
   amount: number;
   rrn?: string;
   authCode?: string;

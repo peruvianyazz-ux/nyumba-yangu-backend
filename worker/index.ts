@@ -8604,13 +8604,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               const bankRail = sanitizeBankTransferRail(r.bank_rail);
               const bankAccountId = String(r.bank_account_id || '').trim().slice(0, 48) || undefined;
               const rawSettlement = sanitizeBankSettlementStatus(r.settlement_status);
+              // Bank transfers require an explicit reconciliation action. Never trust
+              // a settlement flag supplied by the browser or the selected bank rail.
               const settlementStatus: BankSettlementStatus | undefined =
-                rawSettlement ||
-                (pm === 'bank_transfer'
-                  ? bankRail === 'EFT' || bankRail === 'RTGS'
-                    ? 'pending_clearance'
-                    : 'verified'
-                  : undefined);
+                pm === 'bank_transfer' || (pm === 'split' && Number(r.bank_amount || 0) > 0.01)
+                  ? 'pending_clearance'
+                  : rawSettlement;
               if (paymentReference) batchPaymentRef = paymentReference;
               if (c2bTransId) batchC2bTransId = c2bTransId;
 
@@ -8651,7 +8650,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               sumSplitWallet += walletAmt;
               sumSplitBank += bankAmt;
 
-              const isPaidLine = r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
+              const requiresBankClearance =
+                pm === 'bank_transfer' || (pm === 'split' && bankAmt > 0.01);
+              const isPaidLine = requiresBankClearance
+                ? false
+                : r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
+              if (pm === 'credit' && isPaidLine) {
+                throw new EdgeApiError(
+                  409,
+                  'Select the payment method used to settle this sale instead of marking a credit sale as paid.',
+                  'PAYMENT_CONFIRMATION_REQUIRED'
+                );
+              }
               if (pm === 'credit' && isPaidLine) batchCreditPaid = true;
 
               const catalogUnitPrice =
@@ -8718,12 +8728,86 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               });
             }
 
-            if (batchPm === 'bank_transfer' && (!batchPaymentRef || batchPaymentRef.length < 3)) {
-              throw new EdgeApiError(400, 'Bank Transfer / PesaLink reference number is required');
+            // A payment reference or client-supplied settlement flag is not proof of payment.
+            // Resolve every non-cash tender against server-side payment records before
+            // committing stock, sales, journals, or a receipt.
+            const stkCheckoutId = String(itemsRaw
+              .map((raw) => raw && typeof raw === 'object' ? String((raw as Record<string, unknown>).stk_checkout_request_id || '') : '')
+              .find(Boolean) || '').trim();
+            const cardAttemptId = String(itemsRaw
+              .map((raw) => raw && typeof raw === 'object' ? String((raw as Record<string, unknown>).card_attempt_id || '') : '')
+              .find(Boolean) || '').trim();
+            const confirmationError = () =>
+              new EdgeApiError(409, 'Payment confirmation is required before this sale can be completed.', 'PAYMENT_CONFIRMATION_REQUIRED');
+            const saleAmount = added.reduce((total, row) => total + Number(row.total || 0), 0);
+            if (batchPm === 'cash' && sumSplitCash < saleAmount - 0.01) {
+              throw new EdgeApiError(400, 'Cash received must cover the sale total.');
             }
-            if (batchPm === 'split' && sumSplitBank > 0.01 && (!batchPaymentRef || batchPaymentRef.length < 3)) {
-              throw new EdgeApiError(400, 'Bank Transfer / PesaLink reference number is required for split bank payments');
+            if (batchPm === 'split') {
+              const splitTenderTotal = sumSplitCash + sumSplitMpesa + sumSplitCard + sumSplitWallet + sumSplitBank;
+              if (splitTenderTotal < saleAmount - 2.01) {
+                throw new EdgeApiError(400, 'Split payment amounts do not cover the sale total.');
+              }
+              if (sumSplitCash <= 0.01 && splitTenderTotal > saleAmount + 2.01) {
+                throw new EdgeApiError(400, 'Split payment amounts exceed the sale total.');
+              }
             }
+
+            const c2bExpectedAmount =
+              batchPm === 'wallet_qr' ? sumSplitWallet :
+              batchPm === 'split' ? sumSplitWallet + (stkCheckoutId ? 0 : sumSplitMpesa) :
+              sumSplitMpesa;
+            const expectedC2bShortcodes = new Set(
+              [s.daraja_config?.shortcode, s.daraja_config?.store_shortcode, sellerProfile?.mpesa_till_or_paybill]
+                .map((value) => String(value || '').trim())
+                .filter(Boolean)
+            );
+            const c2bMatch = batchC2bTransId && c2bExpectedAmount > 0.01 && expectedC2bShortcodes.size > 0
+              ? (s.mpesa_c2b_pool || []).find((tx) =>
+                  tx.trans_id === batchC2bTransId &&
+                  expectedC2bShortcodes.has(String(tx.short_code || '').trim()) &&
+                  tx.status === 'UNCLAIMED' &&
+                  Math.abs(Number(tx.amount || 0) - c2bExpectedAmount) <= 0.01
+                )
+              : undefined;
+            const stkMatch = stkCheckoutId && sumSplitMpesa > 0.01
+              ? (s.pos_stk_attempts || []).find((attempt) =>
+                  attempt.checkout_request_id === stkCheckoutId &&
+                  attempt.owner_uid === user.uid &&
+                  attempt.status === 'completed' &&
+                  !attempt.claimed_receipt_id &&
+                  Boolean(attempt.mpesa_receipt) &&
+                  attempt.mpesa_receipt?.toUpperCase() === batchPaymentRef &&
+                  Math.abs(Number(attempt.amount || 0) - sumSplitMpesa) <= 0.01
+                )
+              : undefined;
+
+            if (batchPm === 'mpesa' && !c2bMatch && !stkMatch) throw confirmationError();
+            if (batchPm === 'wallet_qr' && !c2bMatch) throw confirmationError();
+            if (batchPm === 'split') {
+              if (sumSplitMpesa > 0.01 && !stkMatch && !c2bMatch) throw confirmationError();
+              if (sumSplitWallet > 0.01 && !c2bMatch) throw confirmationError();
+            }
+
+            if (batchPm === 'card' || (batchPm === 'split' && sumSplitCard > 0.01)) {
+              const cardMatch = cardAttemptId
+                ? (s.pos_card_attempts || []).find((attempt) =>
+                    attempt.attempt_id === cardAttemptId &&
+                    attempt.owner_uid === user.uid &&
+                    attempt.status === 'APPROVED' &&
+                    !attempt.claimed_receipt_id &&
+                    Math.abs(Number(attempt.amount || 0) - sumSplitCard) <= 0.01
+                  )
+                : undefined;
+              if (!cardMatch) throw confirmationError();
+              cardMatch.claimed_receipt_id = batchReceiptId;
+            }
+            if (stkMatch) {
+              stkMatch.claimed_receipt_id = batchReceiptId;
+            }
+
+            // Bank-funded sales are recorded for reconciliation, but remain unpaid
+            // and cannot produce a receipt until an authorized clearance action.
             if (batchPm === 'credit') {
               if (!batchCustName) {
                 throw new EdgeApiError(400, 'Customer name is required for Credit (Accounts Receivable) sales');
@@ -8768,7 +8852,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               (batchPm === 'mpesa' ||
                 batchPm === 'wallet_qr' ||
                 batchPm === 'card' ||
-                batchPm === 'bank_transfer' ||
                 batchPm === 'split')
             ) {
               const claimedC2b = (s.mpesa_c2b_pool || []).find(
@@ -9238,6 +9321,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
           }
         }
+        if (action === 'confirm_bank_clearance' && !['owner', 'manager', 'accountant', 'admin'].includes(voidStaffActor.actorRole)) {
+          throw new EdgeApiError(403, 'Only an owner, manager, or accountant can confirm a bank payment.');
+        }
         if (action === 'record_credit_payment') {
           const creditPayDate = String(body.date || stamp.slice(0, 10)).slice(0, 10);
           await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(creditPayDate));
@@ -9263,6 +9349,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             for (const row of s.sales) {
               if ((row.receipt_id || row.id) === targetReceiptKey) {
                 row.settlement_status = nextStatus;
+                row.paid = nextStatus === 'verified';
               }
             }
           } else if (action === 'record_credit_payment') {

@@ -5466,14 +5466,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const openReceiptForSale = useCallback(
     (s: VendorSale, overrideSales?: VendorSale[], overrideSkus?: VendorSku[]) => {
+      if (s.settlement_status === 'pending_clearance' || s.paid === false && (s.payment_method === 'bank_transfer' || s.payment_method === 'split')) {
+        onNotify('The receipt will be available after the bank payment is confirmed.', 'err');
+        return;
+      }
       setReceiptData(buildReceiptForSale(s, overrideSales, overrideSkus));
     },
-    [buildReceiptForSale]
+    [buildReceiptForSale, onNotify]
   );
 
   const executeSubmitSales = async (overrides?: {
     paymentProvider?: string;
     paymentReference?: string;
+    cardAttemptId?: string;
+    cardApproved?: boolean;
   }) => {
     const validRows = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
     if (validRows.length === 0) {
@@ -5598,6 +5604,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
       return;
     }
+    if (salePaymentMethod === 'credit' && creditPaid) {
+      onNotify('To record a payment received today, select the payment method used instead of marking this credit sale as settled.', 'err');
+      return;
+    }
     if (salePaymentMethod === 'credit') {
       if (
         !creditPaid &&
@@ -5617,6 +5627,41 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onNotify('Select a Payment Due Date for unpaid Credit sales.', 'err');
         return;
       }
+    }
+
+    if (!isOnline && salePaymentMethod !== 'cash' && salePaymentMethod !== 'credit') {
+      onNotify('Connect to the internet to confirm this payment before completing the sale.', 'err');
+      return;
+    }
+
+    if (
+      (salePaymentMethod === 'card' || (salePaymentMethod === 'split' && parsedSplitCard > 0.01)) &&
+      (
+        (!overrides?.cardApproved && cardEcrAttempt?.status !== 'APPROVED') ||
+        (overrides?.cardApproved && !overrides?.cardAttemptId) ||
+        (!overrides?.cardAttemptId && cardEcrAttempt?.mode !== 'ECR_CLOUD')
+      )
+    ) {
+      onNotify(
+        'A card payment must be confirmed by a connected Cloud ECR terminal before a receipt can be issued.',
+        'err'
+      );
+      return;
+    }
+    if (
+      (salePaymentMethod === 'wallet_qr' || (salePaymentMethod === 'split' && parsedSplitWallet > 0.01)) &&
+      !c2bVerifiedLock
+    ) {
+      onNotify('Match the incoming QR payment before completing the sale.', 'err');
+      return;
+    }
+    if (
+      (salePaymentMethod === 'mpesa' || (salePaymentMethod === 'split' && parsedSplitMpesa > 0.01)) &&
+      !c2bVerifiedLock &&
+      !(stkAttempt?.status === 'completed' && Boolean(stkAttempt.mpesa_receipt) && stkAttempt.mpesa_receipt?.toUpperCase() === cleanRef)
+    ) {
+      onNotify('The M-Pesa payment has not been confirmed. Please check its status before completing the sale.', 'err');
+      return;
     }
 
     const resolvedCaptureMode: SaleCaptureMode = !isOnline
@@ -5670,6 +5715,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         payment_method: salePaymentMethod,
         capture_mode: resolvedCaptureMode,
         ...(c2bVerifiedLock ? { c2b_trans_id: c2bVerifiedLock.transId } : {}),
+        ...(stkAttempt?.checkout_request_id && (salePaymentMethod === 'mpesa' || salePaymentMethod === 'split')
+          ? { stk_checkout_request_id: stkAttempt.checkout_request_id }
+          : {}),
+        ...((overrides?.cardAttemptId || cardEcrAttempt?.attempt_id) && (salePaymentMethod === 'card' || salePaymentMethod === 'split')
+          ? { card_attempt_id: overrides?.cardAttemptId || cardEcrAttempt?.attempt_id }
+          : {}),
         ...(cleanProvider ? { payment_provider: cleanProvider } : {}),
         ...(cleanRef ? { payment_reference: cleanRef } : {}),
         ...(bankPortionActive
@@ -5753,6 +5804,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     };
 
     const showLocalReceipt = (etimsMeta?: VendorSale['etims']) => {
+      if (salePaymentMethod === 'bank_transfer' || (salePaymentMethod === 'split' && parsedSplitBank > 0.01)) {
+        onNotify('The receipt will be available after the bank payment is confirmed.', 'err');
+        return;
+      }
       const totSummary = calculateEtimsReceiptTotals(lineSpecs.map((x) => x.taxCalc));
       setReceiptData({
         receiptId,
@@ -5988,10 +6043,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         loyaltyEarnedPts > 0
           ? ` · +${loyaltyEarnedPts} loyalty pts (bal ${loyaltyNewBal ?? loyaltyEarnedPts})`
           : '';
+      const requiresBankClearance =
+        salePaymentMethod === 'bank_transfer' ||
+        (salePaymentMethod === 'split' && parsedSplitBank > 0.01);
       onNotify(
-        loadedB2bOrder
-          ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
-          : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
+        requiresBankClearance
+          ? `Sale ${receiptNo} recorded. The receipt will be available after bank reconciliation.${loyaltySuffix}`
+          : loadedB2bOrder
+            ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
+            : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
       );
     } catch (err) {
       if (err instanceof ApiHttpError && err.status >= 400) {
@@ -5999,10 +6059,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           setPendingApprovalCount((c) => c + 1);
         }
         onNotify(err.message, 'err');
-      } else {
+      } else if (salePaymentMethod === 'cash' || salePaymentMethod === 'credit') {
         queueSaleLocally(
-          'Slow/offline connection — checkout saved locally and queued for fiscal sync.'
+          'Connection unavailable — checkout saved locally and queued for sync.'
         );
+      } else {
+        onNotify('The payment could not be confirmed with the server. No receipt was issued. Reconnect and check the payment status.', 'err');
       }
     } finally {
       setSaving(false);
@@ -6028,9 +6090,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     const refStr = formatCardPaymentReference(nextRrn, nextLast4);
     setSalePaymentProvider(providerStr);
     setSalePaymentReference(refStr);
+    if (res.mode !== 'ECR_CLOUD') {
+      onNotify('The local terminal response cannot be confirmed by Maze. Use a connected Cloud ECR terminal before issuing a receipt.', 'err');
+      return;
+    }
     onNotify(`Card payment approved${refStr ? ` (${refStr})` : ''}!`);
     if (allowAutoComplete && cardEcrConfig.auto_complete_on_approval) {
-      void executeSubmitSales({ paymentProvider: providerStr, paymentReference: refStr });
+      void executeSubmitSales({ paymentProvider: providerStr, paymentReference: refStr, cardAttemptId: res.attempt_id, cardApproved: res.status === 'APPROVED' });
     }
   };
 
@@ -13579,7 +13645,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <span className="font-semibold text-[#248F3B]">
                                     {!effectiveEntitlements.feature_gates?.daraja_stk_push
-                                      ? 'Shop Daraja STK Push requires Growth Plan+ (manual M-Pesa ref & QR stay free)'
+                                      ? 'Shop Daraja STK Push requires Growth Plan+; match Till / Paybill payments from incoming transactions'
                                       : darajaConfig.enabled && darajaConfig.configured
                                         ? `Shop STK Ready · ${darajaConfig.shortcode_type.toUpperCase()} ${darajaConfig.shortcode}`
                                         : darajaConfig.shortcode
@@ -13602,7 +13668,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     {!isOnline && (
                                       <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold">
                                         <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                                        Offline Mode: Use Cash or Manual M-Pesa Code
+                                        Offline Mode: Cash or credit sales only
                                       </div>
                                     )}
                                     <div className="flex flex-wrap items-center gap-2">
@@ -13633,7 +13699,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 {stkAttempt && (
                                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px]">
                                     <span>
-                                      STK Status:{' '}
+                                      Payment status:{' '}
                                       <strong
                                         className={
                                           stkAttempt.status === 'completed'
@@ -13643,7 +13709,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               : 'text-[#D97706]'
                                         }
                                       >
-                                        {stkAttempt.status.toUpperCase()}
+                                        {stkAttempt.status === 'completed'
+                                          ? 'Confirmed'
+                                          : stkAttempt.status === 'failed'
+                                            ? 'Not completed'
+                                            : 'Awaiting confirmation'}
                                       </strong>
                                       {stkAttempt.mpesa_receipt ? ` · Ref ${stkAttempt.mpesa_receipt}` : ''}
                                       {stkAttempt.result_desc ? ` · ${stkAttempt.result_desc}` : ''}
@@ -13929,13 +13999,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                                       />
                                     </div>
+                                  <p className="sm:col-span-4 mt-2 text-[11px] text-slate-600">
+                                    A manually entered slip reference cannot confirm settlement. Use a connected Cloud ECR terminal before issuing a receipt.
+                                  </p>
                                   </div>
                                 )}
 
                                 {cardEcrAttempt && (
                                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px]">
                                     <span>
-                                      ECR Status:{' '}
+                                      Payment status:{' '}
                                       <strong
                                         className={
                                           cardEcrAttempt.status === 'APPROVED'
@@ -13946,7 +14019,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               : 'text-[#D97706]'
                                         }
                                       >
-                                        {cardEcrAttempt.status}
+                                        {cardEcrAttempt.status === 'APPROVED' ? 'Confirmed' : cardEcrAttempt.status === 'PENDING' ? 'Awaiting confirmation' : 'Not approved'}
                                       </strong>
                                       {cardEcrAttempt.rrn ? ` · RRN ${cardEcrAttempt.rrn}` : ''}
                                       {cardEcrAttempt.authCode
@@ -14282,43 +14355,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white p-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setBankSettlementStatus('verified')}
-                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
-                                      bankSettlementStatus === 'verified'
-                                        ? 'bg-[#2EAB48] text-white'
-                                        : 'text-slate-600 hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    Verified Received
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setBankSettlementStatus('pending_clearance')}
-                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
-                                      bankSettlementStatus === 'pending_clearance'
-                                        ? 'bg-amber-500 text-white'
-                                        : 'text-slate-600 hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    Pending Clearance
-                                  </button>
-                                </div>
-                                <span
-                                  className={`text-[11px] font-medium ${
-                                    bankSettlementStatus === 'pending_clearance'
-                                      ? 'text-[#B45309]'
-                                      : 'text-slate-500'
-                                  }`}
-                                >
-                                  {bankSettlementStatus === 'pending_clearance'
-                                    ? 'Flagged for owner/accountant bank statement verification before releasing wholesale stock.'
-                                    : 'Instant PesaLink / intra-bank credit confirmed at counter.'}
-                                </span>
-                              </div>
+                              <p className="text-[11px] text-slate-600">
+                                The sale will be recorded for reconciliation. A receipt will be available after the bank payment is confirmed.
+                              </p>
                             </div>
                           )}
 
