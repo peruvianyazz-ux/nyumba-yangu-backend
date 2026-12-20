@@ -107,6 +107,8 @@ export const MallFeed: React.FC<MallFeedProps> = ({
                     item={listing}
                     onOpen={() => onOpenListing(listing)}
                     onAdd={() => onAddListing(listing)}
+                    ratingAverage={listing.rating_average ?? null}
+                    ratingCount={listing.rating_count ?? null}
                   />
                 </div>
               );

@@ -826,6 +826,9 @@ export interface VendorListing {
   promo_discount_pct?: number;
   promo_label?: string;
   promo_ends_at?: string;
+  /** Review summary attached by the server; null when no published reviews. */
+  rating_average?: number | null;
+  rating_count?: number | null;
   store_slug?: string;
   affiliate_opt_in?: boolean;
   listing_type?: 'direct_vendor' | 'partner' | 'affiliate';

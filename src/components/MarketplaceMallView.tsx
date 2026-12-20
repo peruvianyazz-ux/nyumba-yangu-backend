@@ -1122,6 +1122,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         unit={item.unit}
         offerTag={offerTag}
         stockLevel={stockMeta.label === 'Partner Link' ? null : stockMeta.level}
+        ratingAverage={item.rating_average ?? null}
+        ratingCount={item.rating_count ?? null}
         actionKind="bag"
         justAdded={justAdded}
         isSaved={isSaved}

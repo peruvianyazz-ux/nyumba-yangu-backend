@@ -1,4 +1,5 @@
 import { firstWithSessionScope } from './modules/_shared/sessionScope.ts';
+import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
 import { deflate, inflate } from 'pako';
 import {
   Argon2BusyError,
@@ -6075,9 +6076,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
 
         const publishedListings = await applyCommercePublishFilterToListings(env.DB, listings);
+        const rated = await attachListingRatings(env.DB, publishedListings);
 
         if (compressed) {
-          const vendorsZ = encodeZ({ listings: publishedListings });
+          const vendorsZ = encodeZ({ listings: rated });
           if (!hasFilter && limit === 300 && rev > 0) {
             cachedVendorFeed = { rev, vendorsZ };
           }
@@ -6087,7 +6089,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             { 'Cache-Control': 'private, max-age=15' }
           );
         }
-        return json({ changed: true, rev, listings: publishedListings }, 200, { 'Cache-Control': 'private, max-age=15' });
+        return json({ changed: true, rev, listings: rated }, 200, { 'Cache-Control': 'private, max-age=15' });
       }
 
       if (pathname === '/api/consumer/basket-optimize' && request.method === 'POST') {
