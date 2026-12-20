@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionButton } from './components/ui/ActionButton';
+import { PublicBusinessPage, parsePublicBusinessSlug } from './components/business/PublicBusinessPage';
 import {
   AlertCircle,
   BarChart3,
@@ -1552,6 +1553,10 @@ export default function App() {
         ? ['shared']
         : [businessSearchAccess, 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])]
       : ['consumer', 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])];
+
+  // Public business page (/b/<slug>): no sign-in needed, shows only what the business publishes.
+  const publicSlug = typeof window !== 'undefined' ? parsePublicBusinessSlug(window.location.pathname) : null;
+  if (publicSlug) return <PublicBusinessPage slug={publicSlug} />;
 
   return (
     <>

@@ -136,6 +136,8 @@ export const UI_VOCABULARY_EN = {
   'profile.field.about': 'About',
   'profile.field.theme': 'Colours',
   'profile.field.sections': 'Sections',
+  'public.loading': 'Loading business page...',
+  'public.unavailable': 'This business page is not available.',
 } as const;
 
 export type I18nKey = keyof typeof UI_VOCABULARY_EN;
