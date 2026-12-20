@@ -112,6 +112,40 @@ async function buildReviewSummary(db: ReviewD1Database, listingId: string) {
   };
 }
 
+/**
+ * Attach a review summary to listing rows with ONE batched query per chunk of listing ids
+ * (never one query per card). Listings with no published reviews get null, not 0.
+ * D1 caps bound parameters per statement, so ids are chunked.
+ */
+export async function attachListingRatings<T extends { id: string }>(
+  db: ReviewD1Database,
+  listings: T[]
+): Promise<Array<T & { rating_average: number | null; rating_count: number | null }>> {
+  const summary = new Map<string, { average: number; count: number }>();
+  const ids = Array.from(new Set(listings.map((l) => l.id).filter(Boolean)));
+  const CHUNK = 90;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const placeholders = chunk.map(() => '?').join(',');
+    const res = await db
+      .prepare(
+        `SELECT listing_id, COUNT(*) AS review_count, COALESCE(AVG(rating), 0) AS average_rating
+         FROM marketplace_product_reviews
+         WHERE status = 'published' AND listing_id IN (${placeholders})
+         GROUP BY listing_id`
+      )
+      .bind(...chunk)
+      .all<{ listing_id: string; review_count: number; average_rating: number }>();
+    for (const row of res.results || []) {
+      summary.set(row.listing_id, { average: Number(row.average_rating), count: Number(row.review_count) });
+    }
+  }
+  return listings.map((l) => {
+    const hit = summary.get(l.id);
+    return { ...l, rating_average: hit && hit.count > 0 ? hit.average : null, rating_count: hit && hit.count > 0 ? hit.count : null };
+  });
+}
+
 export const marketplaceProductReviewsModule: WorkerModule = {
   name: 'marketplace_product_reviews',
   register(router) {
@@ -147,7 +181,7 @@ export const marketplaceProductReviewsModule: WorkerModule = {
       if (rating === null) {
         throw new GuardError(400, 'INVALID_RATING', 'Choose a star rating from 1 to 5.');
       }
-      const reviewText = cleanText(body.review_text, 600);
+      const reviewText = cleanText(body.review_text, 600) ?? '';
       const now = new Date().toISOString();
       const reviewId = nextId('mrev');
 
