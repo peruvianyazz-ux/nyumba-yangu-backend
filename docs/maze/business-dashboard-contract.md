@@ -22,6 +22,15 @@ Routes that hold data refuse a sign-in-only session with `403 SIGNIN_REQUIRED` (
 - Never returns PIN salt or hash, contact details or any other business.
 - A request without a session returns `401`.
 
+## Licence gate (A-3b, off by default)
+
+- Code: `src/shared/orgRegistry/licenceGate.ts`, called from the staff path of `authorizeBusinessContext` in `worker/modules/_shared/guards.ts`.
+- Switch: `LICENCE_GATE_ENABLED` (a constant in code, not an environment variable). It is `false`. Turning it on is a reviewed code change, not a production setting.
+- Rule: a role whose licence (`qualification`) is missing, expired or suspended is removed for that person. Other roles they hold are kept. The gate never grants a permission.
+- Licences are read only from the person's own business (`professional_licences`, scoped by `business_id`).
+- Fail closed: if the licence read fails, licensed roles are removed. The gate never falls back to the role's default permissions for a removed role.
+- Not yet covered: vertical roles that need a licence (for example pharmacist, agrovet dispenser) are not in the core role registry. They must be added with a `qualification` in A-1 before the gate has any effect.
+
 ## Named staff sign-in
 
 `POST /api/business/staff/verify-pin`
@@ -55,7 +64,8 @@ Both require `staff.manage`. Editable fields: `slug`, `headline` (max 80), `tagl
 
 ## Not yet in place (do not build screens that depend on these)
 
-- Guard wiring of `resolveEffectivePermissions` and the licence gate (A-2b, A-3 step 3). It is not connected to live routes yet. Permissions on screens come from the server responses above, not from this module.
+- Licence gate turned on for live routes (`LICENCE_GATE_ENABLED`, see the licence gate section). It ships `false`. No core role declares a licence yet, so turning it on changes nothing until the vertical presets (A-1) add licensed roles.
+- Permissions on screens come from the server responses above, not from `resolveEffectivePermissions` directly.
 - Role-specific default workspaces (A-5) depend on this contract plus the navigation map.
 
 ## Update: staff sign-in uses company ID and password (signup finish)
