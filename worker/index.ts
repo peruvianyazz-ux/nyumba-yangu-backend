@@ -10224,11 +10224,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const existing = await env.DB.prepare('SELECT * FROM shop_staff WHERE id = ? AND shop_uid = ?')
           .bind(id, user.uid)
           .first<ShopStaffRow>();
-        if (!existing && !/^\d{4}$/.test(pinRaw)) {
-          return json({ error: 'Enter a 4-digit numeric Till PIN' }, 400);
-        }
-        if (pinRaw && !/^\d{4}$/.test(pinRaw)) {
-          return json({ error: 'PIN must be exactly 4 digits' }, 400);
+        // PINs are phased out: no new PIN is accepted. Staff sign in with a company ID and password,
+        // issued after saving (POST /api/business/staff/credentials). Existing PIN hashes are kept only for the legacy verify-pin fallback.
+        if (pinRaw) {
+          return json({ error: 'Till PINs are no longer set. Save the staff member, then issue their company ID and password.' }, 400);
         }
         const active = body.active === undefined ? 1 : body.active ? 1 : 0;
         const currentStaff = await listShopStaffEdge(env.DB, user.uid);
@@ -10245,11 +10244,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           throw err;
         }
-        const pinSalt = pinRaw ? randomHex(8) : existing!.pin_salt;
-        const pinHash = pinRaw ? await hashStaffPinEdge(pinRaw, pinSalt) : existing!.pin_hash;
+        // New staff get an unusable PIN hash (random secret nobody knows), so verify-pin can never sign them in.
+        const pinSalt = existing ? existing.pin_salt : randomHex(8);
+        const pinHash = existing ? existing.pin_hash : await hashStaffPinEdge(randomHex(16), pinSalt);
         const credentialsChanged =
           Boolean(existing) &&
-          (Boolean(pinRaw) || existing!.role !== role || Boolean(existing!.active) !== Boolean(active));
+          (existing!.role !== role || Boolean(existing!.active) !== Boolean(active));
         const existingVersion = Number((existing as { credentials_version?: number | null } | null)?.credentials_version ?? 1) || 1;
         // New rows start at an epoch-based version so a re-created id can never revive an old token.
         const nextVersion = existing

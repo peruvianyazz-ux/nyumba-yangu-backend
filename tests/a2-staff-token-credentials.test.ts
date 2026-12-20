@@ -278,30 +278,26 @@ test('changing a staff PIN or role through the save endpoint revokes the old tok
   assert.equal(same.status, 200);
   assert.equal((await probe(token)).status, 404, 'no credential change keeps the token');
 
+  // PINs are phased out: a save that sets a PIN is refused and changes nothing, so the token survives.
   const pin = await save({ id: 'st_cash', name: 'Cash', role: 'cashier', pin: '7391' });
-  assert.equal(pin.status, 200);
+  assert.equal(pin.status, 400);
+  assert.equal((await probe(token)).status, 404, 'a refused save keeps the token');
+
+  // A role change still revokes the token.
+  const role = await save({ id: 'st_cash', name: 'Cash', role: 'auditor' });
+  assert.equal(role.status, 200);
   const res = await probe(token);
   assert.equal(res.status, 401);
   assert.equal(res.json.code, 'STAFF_TOKEN_REVOKED');
   const row = sqlite.prepare("SELECT credentials_version AS v FROM shop_staff WHERE id = 'st_cash'").get() as { v: number };
   assert.equal(row.v, 2);
-
-  const fresh = await login2(env, '7391');
-  assert.equal(cvOf(fresh), 2);
-  assert.equal((await probe(fresh)).status, 404);
 });
-
-async function login2(env: Parameters<typeof workerApp.fetch>[1], pin: string) {
-  const res = await workerReq(env, { method: 'POST', path: '/api/business/staff/verify-pin', token: OWNER_TOKEN, body: { pin } });
-  assert.equal(res.status, 200);
-  return String(res.json.staff_token);
-}
 
 test('a re-created staff id starts at a high version so an old token cannot revive', async () => {
   const { sqlite, env, probe, login } = await setup();
   const token = await login();
   await workerReq(env, { method: 'POST', path: '/api/business/staff/save', token: OWNER_TOKEN, body: { action: 'delete', id: 'st_cash' } });
-  await workerReq(env, { method: 'POST', path: '/api/business/staff/save', token: OWNER_TOKEN, body: { id: 'st_cash', name: 'Cash', role: 'cashier', pin: '2468' } });
+  await workerReq(env, { method: 'POST', path: '/api/business/staff/save', token: OWNER_TOKEN, body: { id: 'st_cash', name: 'Cash', role: 'cashier' } });
   const row = sqlite.prepare("SELECT credentials_version AS v FROM shop_staff WHERE id = 'st_cash'").get() as { v: number };
   assert.ok(row.v > 1);
   assert.equal((await probe(token)).status, 401);
@@ -314,4 +310,14 @@ test('signed staff tokens with malformed credentials versions are rejected', asy
   const res = await probe(invalid);
   assert.equal(res.status, 401);
   assert.equal(res.json.code, 'STAFF_TOKEN_INVALID');
+});
+
+test('a staff member saved without a PIN cannot sign in with any PIN (PINs are phased out)', async () => {
+  const { env } = await setup();
+  const created = await workerReq(env, { method: 'POST', path: '/api/business/staff/save', token: OWNER_TOKEN, body: { id: 'st_nopin', name: 'No Pin', role: 'cashier' } });
+  assert.equal(created.status, 200);
+  for (const pin of ['0000', '1234', '9999']) {
+    const res = await workerReq(env, { method: 'POST', path: '/api/business/staff/verify-pin', token: OWNER_TOKEN, body: { staff_id: 'st_nopin', pin } });
+    assert.equal(res.status, 401, `pin ${pin} must not sign in`);
+  }
 });

@@ -130,7 +130,7 @@ export const PLATFORM_AND_GENERAL_DOCS: DocSectionItem[] = [
       'Queue to Customer Cart: Scan barcodes via USB scanner or camera, search SKUs, or type the SKU/reference code. Items queue into a single multi-line cart for one combined receipt.',
       'Accept All Kenyan Payment Rails: Choose Cash (auto change calculator), M-Pesa Express STK Push or match Unclaimed C2B Till payments, Card / PDQ ECR terminal, Mobile Wallet QR, Direct Bank Transfer (PesaLink / EFT / RTGS with Pending vs Verified settlement tracking), Split Payment across multiple rails, or Customer Credit (Amount owed) with phone number & due date.',
       'KRA eTIMS OSCU / VSCU & Tax Bands: Open Tax & eTIMS Settings to choose OSCU (continuous online) or VSCU (virtual store unit), enter your Business KRA PIN / Branch ID / Device Serial, and apply Finance Act Tax Bands (A Exempt, B 16% VAT, C 0% Zero-Rated, D Non-VAT, E 8% Reduced) automatically by category or per-SKU override.',
-      'Shifts, Z-Reports & Staff Till Lock: Open/close cashier shifts, record petty-cash movements, print A4 or 80mm thermal Z-Reports, and create 4-digit Cashier Lock PINs so counter attendants check out customers cleanly without seeing private profit margins or wholesale costs.',
+      'Shifts, Z-Reports & Staff Till Lock: Open/close cashier shifts, record petty-cash movements, print A4 or 80mm thermal Z-Reports, and issue company IDs and passwords so counter attendants check out customers cleanly without seeing private profit margins or wholesale costs.',
     ],
   },
   {
@@ -162,8 +162,8 @@ export const PLATFORM_AND_GENERAL_DOCS: DocSectionItem[] = [
   {
     id: 'troubleshoot-android-camera-offline',
     category: 'troubleshooting',
-    title: 'Android APK Install, Barcode Camera, Offline Sync Conflicts & PIN Recovery',
-    summary: 'Quick answers for app installation warnings, scanner camera permissions, sync conflicts, and forgotten passwords/PINs.',
+    title: 'Android APK Install, Barcode Camera, Offline Sync Conflicts & Password Recovery',
+    summary: 'Quick answers for app installation warnings, scanner camera permissions, sync conflicts, and forgotten passwords.',
     steps: [
       'Android "Install Unknown Apps" or Play Protect Prompt: Because our compact APK installs directly from our official Release Portal, tap Settings -> Allow from this source for Chrome/Files, verify the publisher filename (maze.apk / maze-business.apk), and tap Install anyway if Play Protect shows an unrecognised-source notice.',
       'Barcode Camera Black or Denied: Grant Camera permission in browser Site Settings or Android App Info -> Permissions -> Camera. Ensure no other app is holding the camera.',
