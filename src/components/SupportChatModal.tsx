@@ -44,6 +44,8 @@ import { ChatMediaBubble } from './chat/ChatMediaBubble.tsx';
 import { ChatMediaStagingTray } from './chat/ChatMediaStagingTray.tsx';
 import { VoiceNoteRecorderBar, type RecordedVoiceNote } from './chat/VoiceNoteRecorderBar.tsx';
 import { EnergyOrb } from './EnergyOrb.tsx';
+import { ThinkingOrbit } from './ui/ThinkingOrbit.tsx';
+import { pickFriendlyLine } from '../lib/friendlyChatLines.ts';
 import { StoreAvatar } from './StoreIconPicker.tsx';
 
 interface LocalMediaThreadEntry {
@@ -405,6 +407,21 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     });
   }, [threads, listFilter, inboxFilter]);
 
+  // Esc closes the full-screen messages view; focus returns to the element that opened it.
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !attachMenuOpen) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      opener?.focus?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
   if (!open) return null;
 
   const isAnnouncements = activeThreadId === ANNOUNCEMENTS_THREAD_ID;
@@ -697,7 +714,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 w-full h-full flex flex-col bg-[#F8F8F8] dark:bg-black text-[var(--maze-text)]"
+      className="fixed inset-0 z-50 w-full h-[100dvh] flex flex-col bg-[#F8F8F8] dark:bg-black text-[var(--maze-text)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
       role="dialog"
       aria-modal="true"
       aria-label="Maze Messages"
@@ -1159,8 +1176,11 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     ? isAdmin
                       ? 'Broadcast updates, promos, or system alerts below.'
                       : 'Important updates and official notices from Maze Admin appear here.'
-                    : isPeerThread && !activeThreadSummary
-                      ? 'Send your message below to start the direct chat with this vendor or member.'
+                    : isPeerThread
+                      ? activeThreadSummary?.subtitle?.trim() ||
+                        (activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor'
+                          ? 'A shop on Maze. Ask about stock, prices or delivery.'
+                          : pickFriendlyLine(activeThreadId))
                       : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting.`}
                 </p>
 
@@ -1333,6 +1353,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                 );
               })
             )}
+            {sending && !isPeerThread && !isAnnouncements ? (
+              <div className="flex justify-start px-1 py-2"><ThinkingOrbit phase="loading" size={40} /></div>
+            ) : null}
             <div ref={bottomRef} />
           </div>
 

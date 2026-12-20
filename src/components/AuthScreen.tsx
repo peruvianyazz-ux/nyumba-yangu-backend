@@ -641,7 +641,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div
-      className="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-8 overflow-x-hidden"
+      className="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-8 lg:px-12 lg:py-10 overflow-x-hidden"
       style={{
         background: isBusiness
           ? 'radial-gradient(circle at 18% 18%, rgba(16, 185, 129, 0.42), transparent 46%), radial-gradient(circle at 85% 22%, rgba(163, 230, 53, 0.25), transparent 42%), linear-gradient(135deg, #062114 0%, #0d3622 52%, #07190e 100%)'
@@ -669,9 +669,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <div className="relative z-10 w-full mx-auto my-auto flex flex-col items-center justify-center py-2">
         <div
           className={`isolate w-full ${
-            mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl' : 'max-w-md'
+            mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl' : 'max-w-md lg:max-w-[440px]'
           } transition-all duration-300 ${
-            isBusiness ? 'rounded-[24px] p-5 sm:p-8' : 'rounded-[28px] p-6 sm:p-8'
+            isBusiness ? 'rounded-[24px] p-5 sm:p-8 lg:p-10' : 'rounded-[28px] p-6 sm:p-8 lg:p-10'
           } text-white shadow-[0_24px_64px_rgba(2,6,23,0.55)]`}
           style={{
             backdropFilter: isBusiness ? 'blur(18px) saturate(160%)' : 'blur(22px) saturate(155%)',
@@ -731,6 +731,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             )}
           </div>
 
+          <p data-desktop-blurb="true" className="hidden lg:block mb-4 text-sm leading-relaxed text-white/80">
+            {isBusiness
+              ? 'Maze® Business runs your till, stock, staff and accounts in one place.'
+              : 'Maze® helps households compare prices, plan shopping trips and track what they buy.'}
+          </p>
           <div className="mb-5">
             <h2 className={`${!isBusiness && mode === 'login' ? 'text-2xl sm:text-[26px] tracking-tight' : 'text-lg sm:text-xl'} font-bold text-white`}>
               {mode === 'login' && (isBusiness ? 'Sign in to Maze® Business' : 'Login')}
