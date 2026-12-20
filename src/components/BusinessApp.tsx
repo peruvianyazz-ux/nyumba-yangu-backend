@@ -5636,10 +5636,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
     if (
       (salePaymentMethod === 'card' || (salePaymentMethod === 'split' && parsedSplitCard > 0.01)) &&
-      !overrides?.cardApproved &&
-      cardEcrAttempt?.status !== 'APPROVED'
+      (!overrides?.cardApproved && cardEcrAttempt?.status !== 'APPROVED') ||
+      (overrides?.cardApproved && !cardAttemptId) ||
+      (!overrides?.cardAttemptId && cardEcrAttempt?.mode !== 'ECR_CLOUD')
     ) {
-      onNotify('Complete the card payment on the terminal before issuing the receipt.', 'err');
+      onNotify(
+        'A card payment must be confirmed by a connected Cloud ECR terminal before a receipt can be issued.',
+        'err'
+      );
       return;
     }
     if (
@@ -6075,6 +6079,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     const refStr = formatCardPaymentReference(nextRrn, nextLast4);
     setSalePaymentProvider(providerStr);
     setSalePaymentReference(refStr);
+    if (res.mode !== 'ECR_CLOUD') {
+      onNotify('The local terminal response cannot be confirmed by Maze. Use a connected Cloud ECR terminal before issuing a receipt.', 'err');
+      return;
+    }
     onNotify(`Card payment approved${refStr ? ` (${refStr})` : ''}!`);
     if (allowAutoComplete && cardEcrConfig.auto_complete_on_approval) {
       void executeSubmitSales({ paymentProvider: providerStr, paymentReference: refStr, cardAttemptId: res.attempt_id, cardApproved: res.status === 'APPROVED' });
@@ -13981,7 +13989,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       />
                                     </div>
                                   <p className="sm:col-span-4 mt-2 text-[11px] text-slate-600">
-                                    A manually entered slip reference cannot confirm settlement. Use a connected terminal to approve the payment before issuing a receipt.
+                                    A manually entered slip reference cannot confirm settlement. Use a connected Cloud ECR terminal before issuing a receipt.
                                   </p>
                                   </div>
                                 )}
