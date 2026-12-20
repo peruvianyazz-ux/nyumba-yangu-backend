@@ -10719,21 +10719,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             );
           }
 
-          const nextConsumerKey = clearCreds
-            ? ''
-            : typeof body.consumer_key === 'string' && body.consumer_key.trim()
+          const nextConsumerKey =
+            typeof body.consumer_key === 'string' && body.consumer_key.trim()
               ? body.consumer_key.trim()
-              : existingSecrets?.consumer_key || '';
-          const nextConsumerSecret = clearCreds
-            ? ''
-            : typeof body.consumer_secret === 'string' && body.consumer_secret.trim()
+              : clearCreds ? '' : existingSecrets?.consumer_key || '';
+          const nextConsumerSecret =
+            typeof body.consumer_secret === 'string' && body.consumer_secret.trim()
               ? body.consumer_secret.trim()
-              : existingSecrets?.consumer_secret || '';
-          const nextPasskey = clearCreds
-            ? ''
-            : typeof body.passkey === 'string' && body.passkey.trim()
+              : clearCreds ? '' : existingSecrets?.consumer_secret || '';
+          const nextPasskey =
+            typeof body.passkey === 'string' && body.passkey.trim()
               ? body.passkey.trim()
-              : existingSecrets?.passkey || '';
+              : clearCreds ? '' : existingSecrets?.passkey || '';
 
           const mergedSecrets = {
             consumer_key: nextConsumerKey,

@@ -3344,6 +3344,9 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
         ...(consumerKey.trim() ? { consumer_key: consumerKey.trim() } : {}),
         ...(consumerSecret.trim() ? { consumer_secret: consumerSecret.trim() } : {}),
         ...(passkey.trim() ? { passkey: passkey.trim() } : {}),
+        ...(consumerKey.trim() && consumerSecret.trim() && passkey.trim()
+          ? { clear_credentials: true }
+          : {}),
       });
       onClose();
     } catch (err) {
