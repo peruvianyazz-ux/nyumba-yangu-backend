@@ -9,6 +9,9 @@ import type {
   TerminalRecord,
   WarehouseRecord,
 } from '../../../src/shared/orgRbac/permissions.ts';
+import { qualificationForRole } from '../../../src/shared/orgRegistry/licenceGate.ts';
+import { loadStaffLicences } from '../../../src/shared/orgRegistry/effective.ts';
+import { checkCandidateAssignment } from '../../../src/shared/orgRegistry/multiRole.ts';
 import type { Env } from '../../index.ts';
 import {
   GuardError,
@@ -833,6 +836,70 @@ export const orgRbacModule: WorkerModule = {
         active: Boolean(active),
         permissions: (permsRes.results || []).map((p) => p.permission_key),
       };
+
+      if (active) {
+        // Duty-conflict refusal: a new active grant may not create a separation-of-duty conflict with the
+        // subject's other active grants that overlap its scope. Withdrawn or expired grants are not counted.
+        const otherRows = (
+          await env.DB.prepare(
+            `SELECT id, role_id, scope_type, scope_id
+             FROM role_assignments
+             WHERE business_id = ? AND subject_uid = ? AND active = 1 AND id <> ?
+               AND NOT (role_id = ? AND scope_type = ? AND scope_id = ?)
+             LIMIT 200`
+          )
+            .bind(businessId, subjectUid, assignmentId, roleId, scopeType, scopeId)
+            .all<{ id: string; role_id: string; scope_type: OrgScopeType; scope_id: string }>()
+        ).results || [];
+        const otherRoleIds = Array.from(new Set(otherRows.map((r) => r.role_id)));
+        const otherPerms = new Map<string, string[]>();
+        if (otherRoleIds.length > 0) {
+          const marks = otherRoleIds.map(() => '?').join(',');
+          const rp = await env.DB.prepare(
+            `SELECT role_id, permission_key FROM role_permissions WHERE role_id IN (${marks}) LIMIT 5000`
+          )
+            .bind(...otherRoleIds)
+            .all<RolePermissionRow>();
+          for (const p of rp.results || []) {
+            const list = otherPerms.get(p.role_id) ?? [];
+            list.push(p.permission_key);
+            otherPerms.set(p.role_id, list);
+          }
+        }
+        const licences = staffId
+          ? (await loadStaffLicences(env.DB, businessId, [staffId])).get(staffId) ?? []
+          : [];
+        const check = checkCandidateAssignment({
+          existing: otherRows.map((r) => ({
+            assignmentId: r.id,
+            roleId: r.role_id,
+            active: true,
+            permissions: otherPerms.get(r.role_id) ?? [],
+            qualification: qualificationForRole(r.role_id),
+            soleAuthority: r.role_id === 'owner',
+            scope: { scopeType: r.scope_type, scopeId: r.scope_id },
+          })),
+          candidate: {
+            assignmentId,
+            roleId,
+            active: true,
+            permissions: assignment.permissions,
+            qualification: qualificationForRole(roleId),
+            soleAuthority: roleId === 'owner',
+            scope: { scopeType, scopeId },
+          },
+          licences,
+          now: new Date(),
+        });
+        if (!check.ok) {
+          const reasons = check.conflicts.map((c) => `${c.a} with ${c.b}`).join('; ');
+          throw new GuardError(
+            409,
+            'DUTY_CONFLICT',
+            `This role would combine conflicting duties for this person (${reasons}). Remove one of the conflicting roles first.`
+          );
+        }
+      }
 
       const stmts: D1Statement[] = [
         env.DB.prepare(
