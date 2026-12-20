@@ -151,7 +151,7 @@ test('forecast read returns the first requested number of longest-horizon dates 
     `INSERT INTO analytics_api_keys (
       id, business_id, branch_id, name, key_prefix, key_hash, scopes_json,
       active, created_by, created_at
-    ) VALUES (?, ?, 'main', 'synthetic read', 'mza_synthe', ?, '["analytics:read"]', 1, 'synthetic-actor', ?)`
+    ) VALUES (?, ?, NULL, 'synthetic read', 'mza_synthe', ?, '["analytics:read"]', 1, 'synthetic-actor', ?)`
   ).run(
     'synthetic_forecast_api_key',
     businessId,
