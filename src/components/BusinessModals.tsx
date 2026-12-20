@@ -2355,7 +2355,6 @@ export const EtimsSettingsModal: React.FC<{
   const [oscuProbeMsg, setOscuProbeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [vscuProbeMsg, setVscuProbeMsg] = useState('');
   const [error, setError] = useState('');
-  const [qrCameraOpen, setQrCameraOpen] = useState(false);
 
   React.useEffect(() => {
     if (open) {
@@ -3259,6 +3258,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
   const [consumerSecret, setConsumerSecret] = useState('');
   const [passkey, setPasskey] = useState('');
   const [error, setError] = useState('');
+  const [qrCameraOpen, setQrCameraOpen] = useState(false);
 
   React.useEffect(() => {
     if (!open) return;
