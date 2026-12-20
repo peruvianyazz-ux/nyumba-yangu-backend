@@ -5636,9 +5636,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
     if (
       (salePaymentMethod === 'card' || (salePaymentMethod === 'split' && parsedSplitCard > 0.01)) &&
-      (!overrides?.cardApproved && cardEcrAttempt?.status !== 'APPROVED') ||
-      (overrides?.cardApproved && !cardAttemptId) ||
-      (!overrides?.cardAttemptId && cardEcrAttempt?.mode !== 'ECR_CLOUD')
+      (
+        (!overrides?.cardApproved && cardEcrAttempt?.status !== 'APPROVED') ||
+        (overrides?.cardApproved && !overrides?.cardAttemptId) ||
+        (!overrides?.cardAttemptId && cardEcrAttempt?.mode !== 'ECR_CLOUD')
+      )
     ) {
       onNotify(
         'A card payment must be confirmed by a connected Cloud ECR terminal before a receipt can be issued.',
