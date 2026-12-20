@@ -879,8 +879,8 @@ export async function ingestForecastsAndModel(
   const groups = Array.from(groupedIncoming.values()).map((rows) => rows[0]);
   const storedMaxByGroup = new Map<string, number>();
   // Keep the composite lookup below the SQLite/D1 bind-variable ceiling.
-  for (let offset = 0; offset < groups.length; offset += 30) {
-    const chunk = groups.slice(offset, offset + 30);
+  for (let offset = 0; offset < groups.length; offset += 19) {
+    const chunk = groups.slice(offset, offset + 19);
     const groupClauses = chunk.map(() =>
       '(branch_id = ? AND entity_type = ? AND entity_id = ? AND granularity = ? AND model_version = ?)'
     );
