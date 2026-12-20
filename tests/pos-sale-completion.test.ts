@@ -608,6 +608,7 @@ test('POS receipts require a successful matching payment record and reject uncon
       ];
       state.mpesa_c2b_pool = [
         { trans_id: 'C2B_WRONG_AMOUNT', short_code: '174379', amount: 95, status: 'UNCLAIMED', received_at: stamp },
+        { trans_id: 'C2B_WRONG_SHORTCODE', short_code: '999999', amount: 100, status: 'UNCLAIMED', received_at: stamp },
         { trans_id: 'C2B_ALREADY_USED', short_code: '174379', amount: 100, status: 'CLAIMED', received_at: stamp, claimed_receipt_id: 'rcpt_existing' },
       ];
     });
@@ -646,6 +647,11 @@ test('POS receipts require a successful matching payment record and reject uncon
       c2b_trans_id: 'C2B_ALREADY_USED',
     });
     assert.equal(c2bAlreadyUsed.status, 409);
+    const c2bWrongShortcode = await postSale({
+      payment_method: 'mpesa',
+      c2b_trans_id: 'C2B_WRONG_SHORTCODE',
+    });
+    assert.equal(c2bWrongShortcode.status, 409);
 
     const validStk = await postSale({
       payment_method: 'mpesa',
