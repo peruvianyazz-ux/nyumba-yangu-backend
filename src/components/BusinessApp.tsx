@@ -5604,6 +5604,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
       return;
     }
+    if (salePaymentMethod === 'credit' && creditPaid) {
+      onNotify('To record a payment received today, select the payment method used instead of marking this credit sale as settled.', 'err');
+      return;
+    }
     if (salePaymentMethod === 'credit') {
       if (
         !creditPaid &&
