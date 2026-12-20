@@ -5804,6 +5804,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     };
 
     const showLocalReceipt = (etimsMeta?: VendorSale['etims']) => {
+      if (salePaymentMethod === 'bank_transfer' || (salePaymentMethod === 'split' && parsedSplitBank > 0.01)) {
+        onNotify('The receipt will be available after the bank payment is confirmed.', 'err');
+        return;
+      }
       const totSummary = calculateEtimsReceiptTotals(lineSpecs.map((x) => x.taxCalc));
       setReceiptData({
         receiptId,
