@@ -1499,6 +1499,22 @@ async function createSession(
   return token;
 }
 
+/**
+ * Who may run owner first-time setup. Before a company ID exists, the business account's own session
+ * (sign-in only or full) may. After it exists, only an owner with a staff token (full session) may.
+ */
+async function ownerSetupAccess(request: Request, env: Env, body: Record<string, unknown>): Promise<{ businessId: string } | null> {
+  const { user } = await requireSession(request, env, body, { allowSignin: true });
+  if (user.role !== 'vendor') return null;
+  const row = await env.DB.prepare('SELECT company_id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
+    .bind(user.uid, ownerStaffId(user.uid))
+    .first<{ company_id: string | null }>();
+  if (!row?.company_id) return { businessId: user.uid };
+  const ctx = await requireBusiness(request, env);
+  if (ctx.role !== 'owner') return null;
+  return { businessId: ctx.business_id };
+}
+
 async function requireSession(
   req: Request,
   env: Env,
@@ -10406,29 +10422,31 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       // Owner first-time setup: the owner chooses the company password once and receives the company ID.
-      // Only the business owner can call these. A second call after setup returns 409 (changes come later).
+      // Before any company ID exists, the owner's business session may be sign-in only (the gate is shown
+      // first). Once set, only an owner session with a staff token may call these routes. A second setup returns 409.
       if (pathname === '/api/business/owner-setup' && request.method === 'GET') {
-        const ctx = await requireBusiness(request, env);
-        if (ctx.role !== 'owner') return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
+        const access = await ownerSetupAccess(request, env, body);
+        if (!access) return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
         const row = await env.DB.prepare('SELECT company_id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
-          .bind(ctx.business_id, ownerStaffId(ctx.business_id))
+          .bind(access.businessId, ownerStaffId(access.businessId))
           .first<{ company_id: string | null }>();
         return json({ ok: true, needs_setup: !row?.company_id, company_id: row?.company_id ?? null });
       }
       if (pathname === '/api/business/owner-setup' && request.method === 'POST') {
-        const ctx = await requireBusiness(request, env);
-        if (ctx.role !== 'owner') return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
+        const access = await ownerSetupAccess(request, env, body);
+        if (!access) return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
+        const businessId = access.businessId;
         const password = typeof body.password === 'string' ? body.password : '';
-        const ownerId = ownerStaffId(ctx.business_id);
+        const ownerId = ownerStaffId(businessId);
         const existing = await env.DB.prepare('SELECT company_id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
-          .bind(ctx.business_id, ownerId)
+          .bind(businessId, ownerId)
           .first<{ company_id: string | null }>();
         if (existing?.company_id) return json({ error: 'The company password is already set.', code: 'ALREADY_SET' }, 409);
         let companyId = '';
         for (let attempt = 0; attempt < 5 && !companyId; attempt += 1) {
           const candidate = generateCompanyId(roleCodeFor('owner'), secureRandomIndex);
           const taken = await env.DB.prepare('SELECT 1 AS taken FROM shop_staff WHERE shop_uid = ? AND company_id = ? LIMIT 1')
-            .bind(ctx.business_id, candidate)
+            .bind(businessId, candidate)
             .first();
           if (!taken) companyId = candidate;
         }
@@ -10445,14 +10463,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           `INSERT OR IGNORE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version)
            VALUES (?, ?, 'Owner', 'owner', ?, ?, 1, 'active', ?, 2)`
         )
-          .bind(ownerId, ctx.business_id, randomHex(8), randomHex(16), nowIso)
+          .bind(ownerId, businessId, randomHex(8), randomHex(16), nowIso)
           .run();
         const updated = await env.DB.prepare(
           `UPDATE shop_staff SET company_id = ?, password_salt = ?, password_hash = ?, password_set_at = ?,
              lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
            WHERE shop_uid = ? AND id = ? AND company_id IS NULL`
         )
-          .bind(companyId, salt, hash, Math.floor(Date.now() / 1000), ctx.business_id, ownerId)
+          .bind(companyId, salt, hash, Math.floor(Date.now() / 1000), businessId, ownerId)
           .run();
         if (!(updated.meta?.changes ?? 0)) return json({ error: 'The company password is already set.', code: 'ALREADY_SET' }, 409);
         return json({ ok: true, company_id: companyId });
