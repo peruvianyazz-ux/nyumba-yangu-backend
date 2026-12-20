@@ -8604,13 +8604,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               const bankRail = sanitizeBankTransferRail(r.bank_rail);
               const bankAccountId = String(r.bank_account_id || '').trim().slice(0, 48) || undefined;
               const rawSettlement = sanitizeBankSettlementStatus(r.settlement_status);
+              // Bank transfers require an explicit reconciliation action. Never trust
+              // a settlement flag supplied by the browser or the selected bank rail.
               const settlementStatus: BankSettlementStatus | undefined =
-                rawSettlement ||
-                (pm === 'bank_transfer'
-                  ? bankRail === 'EFT' || bankRail === 'RTGS'
-                    ? 'pending_clearance'
-                    : 'verified'
-                  : undefined);
+                pm === 'bank_transfer' || (pm === 'split' && Number(r.bank_amount || 0) > 0.01)
+                  ? 'pending_clearance'
+                  : rawSettlement;
               if (paymentReference) batchPaymentRef = paymentReference;
               if (c2bTransId) batchC2bTransId = c2bTransId;
 
@@ -8651,7 +8650,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               sumSplitWallet += walletAmt;
               sumSplitBank += bankAmt;
 
-              const isPaidLine = r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
+              const requiresBankClearance =
+                pm === 'bank_transfer' || (pm === 'split' && bankAmt > 0.01);
+              const isPaidLine = requiresBankClearance
+                ? false
+                : r.paid === undefined ? pm !== 'credit' : Boolean(r.paid);
               if (pm === 'credit' && isPaidLine) {
                 throw new EdgeApiError(
                   409,
@@ -8803,14 +8806,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               stkMatch.claimed_receipt_id = batchReceiptId;
             }
 
-            if (batchPm === 'bank_transfer' || (batchPm === 'split' && sumSplitBank > 0.01)) {
-              throw new EdgeApiError(
-                409,
-                'Confirm the bank payment in Bank Reconciliation before completing this sale.',
-                'PAYMENT_CONFIRMATION_REQUIRED'
-              );
-            }
-
+            // Bank-funded sales are recorded for reconciliation, but remain unpaid
+            // and cannot produce a receipt until an authorized clearance action.
             if (batchPm === 'credit') {
               if (!batchCustName) {
                 throw new EdgeApiError(400, 'Customer name is required for Credit (Accounts Receivable) sales');
