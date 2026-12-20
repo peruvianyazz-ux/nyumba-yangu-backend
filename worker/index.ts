@@ -8734,9 +8734,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               batchPm === 'wallet_qr' ? sumSplitWallet :
               batchPm === 'split' ? sumSplitWallet + (stkCheckoutId ? 0 : sumSplitMpesa) :
               sumSplitMpesa;
-            const c2bMatch = batchC2bTransId && c2bExpectedAmount > 0.01
+            const expectedC2bShortcodes = new Set(
+              [s.daraja_config?.shortcode, s.daraja_config?.store_shortcode, sellerProfile?.mpesa_till_or_paybill]
+                .map((value) => String(value || '').trim())
+                .filter(Boolean)
+            );
+            const c2bMatch = batchC2bTransId && c2bExpectedAmount > 0.01 && expectedC2bShortcodes.size > 0
               ? (s.mpesa_c2b_pool || []).find((tx) =>
                   tx.trans_id === batchC2bTransId &&
+                  expectedC2bShortcodes.has(String(tx.short_code || '').trim()) &&
                   tx.status === 'UNCLAIMED' &&
                   Math.abs(Number(tx.amount || 0) - c2bExpectedAmount) <= 0.01
                 )
