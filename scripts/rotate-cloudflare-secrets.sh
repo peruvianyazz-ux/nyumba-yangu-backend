@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Generates five fresh random secrets on THIS machine and stores each directly as a Cloudflare Worker secret.
+# Generates seven fresh random secrets on THIS machine and stores each directly as a Cloudflare Worker secret.
 # Values are piped from openssl into wrangler: never printed, never written to a file, never in shell history.
 # Run it yourself, logged in to Cloudflare (npx wrangler login). Read docs/maze/SECRETS_RUNBOOK.md first.
 set -euo pipefail
 umask 077
 
 WORKER_NAME="${WORKER_NAME:-nyumba-yangu-backend}"
-SECRETS=(DARAJA_KEK_SECRET CARD_ECR_KEK_SECRET ETIMS_KEK_SECRET MAZE_LICENSE_SECRET R2_SIGNING_SECRET)
+SECRETS=(DARAJA_KEK_SECRET CARD_ECR_KEK_SECRET ETIMS_KEK_SECRET MAZE_LICENSE_SECRET R2_SIGNING_SECRET AD_CLICK_SECRET PARTNER_CLICK_SECRET)
 
 command -v openssl >/dev/null || { echo "openssl is required"; exit 1; }
 command -v npx >/dev/null || { echo "npx (Node) is required"; exit 1; }

@@ -1,10 +1,12 @@
 # Production secrets runbook (Cloudflare Worker secrets)
 
-Secrets covered: `DARAJA_KEK_SECRET`, `CARD_ECR_KEK_SECRET`, `ETIMS_KEK_SECRET`, `MAZE_LICENSE_SECRET`, `R2_SIGNING_SECRET`.
+Secrets covered (seven, each with its own independent random value): `DARAJA_KEK_SECRET`, `CARD_ECR_KEK_SECRET`, `ETIMS_KEK_SECRET`, `MAZE_LICENSE_SECRET`, `R2_SIGNING_SECRET`, `AD_CLICK_SECRET`, `PARTNER_CLICK_SECRET`.
+
+Goal: no key material in the database. `AD_CLICK_SECRET` and `PARTNER_CLICK_SECRET` are new dedicated secrets so ad clicks, partner clicks and storage links no longer share one signing key.
 
 ## Why
 
-The Worker looks for each secret in its Cloudflare environment first. If it is missing, a copy can be read from, or generated into, the database table `kv_store` (keys `sys:daraja_kek`, `sys:etims_kek`, `sys:card_ecr_kek`, `sys:license_hmac_key`, `sys:r2_signing_hmac_key`). A key kept in the same database as the data it protects gives little protection. Cloudflare secrets live outside the database, are encrypted by Cloudflare and are never shown again after they are set.
+The Worker looks for each secret in its Cloudflare environment first. If it is missing, a copy can be read from, or generated into, the database table `kv_store` (keys `sys:daraja_kek`, `sys:etims_kek`, `sys:card_ecr_kek`, `sys:license_hmac_key`, `sys:r2_signing_hmac_key`, `sys:ad_click_hmac_key`, `sys:partner_click_hmac_key`). A key kept in the same database as the data it protects gives little protection. Cloudflare secrets live outside the database, are encrypted by Cloudflare and are never shown again after they are set.
 
 ## What changes when you rotate (read this before running anything)
 
@@ -15,6 +17,7 @@ The Worker looks for each secret in its Cloudflare environment first. If it is m
 | CARD_ECR_KEK_SECRET | Stored card terminal (ECR) credentials cannot be decrypted. Re-enter them. |
 | MAZE_LICENSE_SECRET | Previously issued licence tokens fail verification. Re-issue licences. |
 | R2_SIGNING_SECRET | Previously signed storage links stop working (they are short lived). |
+| AD_CLICK_SECRET, PARTNER_CLICK_SECRET | Previously issued ad and partner click links stop validating (short lived). |
 
 With only test accounts and no clients this is acceptable. With real clients you would first add a re-encryption step. Do not rotate again after launch without one.
 
@@ -42,9 +45,9 @@ It asks you to type ROTATE, generates five independent random values with `opens
 1. Wait about a minute (each secret change deploys a new Worker version).
 2. Check the app: sign in, load a business dashboard, open a storage-backed page. Then re-enter the M-Pesa, eTIMS and card terminal credentials of any test business that uses them and confirm they save and read back.
 3. Only after step 2 passes, remove the old copies from the database (D1 console):
-   `DELETE FROM kv_store WHERE k IN ('sys:daraja_kek','sys:etims_kek','sys:card_ecr_kek','sys:license_hmac_key','sys:r2_signing_hmac_key');`
-   Once these are gone, the keys exist only in Cloudflare.
-4. Not covered here but stored the same way: `sys:ad_click_hmac_key` and `sys:partner_click_hmac_key`. Ask before moving those.
+   `DELETE FROM kv_store WHERE k IN ('sys:daraja_kek','sys:etims_kek','sys:card_ecr_kek','sys:license_hmac_key','sys:r2_signing_hmac_key','sys:ad_click_hmac_key','sys:partner_click_hmac_key');`
+   Then confirm none remain: `SELECT k FROM kv_store WHERE k LIKE 'sys:%hmac%' OR k LIKE 'sys:%kek%';` must return no rows.
+4. In production the Worker never generates or stores these keys itself: a missing secret stops the request with an error instead of creating a key in the database. That fail-closed behaviour is why the database copies can be deleted safely.
 5. Set `REQUIRE_STAFF_TOKEN` only after the till sign-in test (separate task).
 
 ## Rules
