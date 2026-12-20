@@ -6039,10 +6039,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         loyaltyEarnedPts > 0
           ? ` · +${loyaltyEarnedPts} loyalty pts (bal ${loyaltyNewBal ?? loyaltyEarnedPts})`
           : '';
+      const requiresBankClearance =
+        salePaymentMethod === 'bank_transfer' ||
+        (salePaymentMethod === 'split' && parsedSplitBank > 0.01);
       onNotify(
-        loadedB2bOrder
-          ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
-          : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
+        requiresBankClearance
+          ? `Sale ${receiptNo} recorded. The receipt will be available after bank reconciliation.${loyaltySuffix}`
+          : loadedB2bOrder
+            ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
+            : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
       );
     } catch (err) {
       if (err instanceof ApiHttpError && err.status >= 400) {
