@@ -605,6 +605,7 @@ test('POS receipts require a successful matching payment record and reject uncon
       ];
       state.pos_card_attempts = [
         { attempt_id: 'CARD_PENDING', owner_uid: 'biz_pos_payment_integrity', mode: 'ECR_CLOUD', status: 'PENDING', amount: 100, kraPaymentCode: '04', updated: stamp },
+        { attempt_id: 'CARD_WRONG_AMOUNT', owner_uid: 'biz_pos_payment_integrity', mode: 'ECR_CLOUD', status: 'APPROVED', amount: 99, kraPaymentCode: '04', updated: stamp },
         { attempt_id: 'CARD_SUCCESS', owner_uid: 'biz_pos_payment_integrity', mode: 'ECR_CLOUD', status: 'APPROVED', amount: 100, kraPaymentCode: '04', updated: stamp },
       ];
       state.mpesa_c2b_pool = [
@@ -669,6 +670,8 @@ test('POS receipts require a successful matching payment record and reject uncon
 
     const cardPending = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_PENDING' });
     assert.equal(cardPending.status, 409);
+    const cardWrongAmount = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_WRONG_AMOUNT' });
+    assert.equal(cardWrongAmount.status, 409);
     const cardApproved = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_SUCCESS' });
     assert.equal(cardApproved.status, 200);
     const reusedCardAttempt = await postSale({ payment_method: 'card', card_attempt_id: 'CARD_SUCCESS' });
