@@ -697,11 +697,6 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                   </p>
                 )}
 
-                {selectedAd.mpesa_receipt && (
-                  <p className="text-[11px] text-[#6B7280] font-mono">
-                    Verified Ad Ref: {selectedAd.mpesa_receipt}
-                  </p>
-                )}
               </div>
             </div>
 
