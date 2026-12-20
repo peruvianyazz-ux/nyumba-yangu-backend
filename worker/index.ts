@@ -373,6 +373,10 @@ export interface Env {
   ETIMS_KEK_SECRET?: string;
   MAZE_LICENSE_SECRET?: string;
   R2_SIGNING_SECRET?: string;
+  /** Dedicated signing secret for ad click links (falls back to R2_SIGNING_SECRET and the rest of the chain). */
+  AD_CLICK_SECRET?: string;
+  /** Dedicated signing secret for partner click links (same fallback chain). */
+  PARTNER_CLICK_SECRET?: string;
   /** Set to 'true' once all tills send x-staff-token; then x-staff-id/x-staff-role alone are rejected. */
   REQUIRE_STAFF_TOKEN?: string;
   KRA_ETIMS_ENV?: string;

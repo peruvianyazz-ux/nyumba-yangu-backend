@@ -225,12 +225,13 @@ export async function resolveAdSigningSecret(env: Env): Promise<string> {
   const kvKey = 'sys:ad_click_hmac_key';
   return resolveSecretWithKvFallback({
     chain: [
+      { name: 'AD_CLICK_SECRET', value: env.AD_CLICK_SECRET },
       { name: 'R2_SIGNING_SECRET', value: env.R2_SIGNING_SECRET },
       { name: 'MAZE_LICENSE_SECRET', value: env.MAZE_LICENSE_SECRET },
       { name: 'DARAJA_KEK_SECRET', value: env.DARAJA_KEK_SECRET },
       { name: 'ETIMS_KEK_SECRET', value: env.ETIMS_KEK_SECRET },
     ],
-    missingLabel: 'R2_SIGNING_SECRET',
+    missingLabel: 'AD_CLICK_SECRET',
     input: env,
     readExisting: async () => {
       const existing = await env.DB.prepare('SELECT v FROM kv_store WHERE k = ? LIMIT 1')
