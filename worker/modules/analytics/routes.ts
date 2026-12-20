@@ -467,35 +467,69 @@ export const analyticsModule: WorkerModule = {
         Math.min(250, Math.trunc(Number(url.searchParams.get('limit') || 200)))
       );
 
-      const clauses: string[] = ['business_id = ?'];
+      const clauses: string[] = [];
       const bindings: unknown[] = [principal.businessId];
       if (principal.branchId) {
-        clauses.push('branch_id = ?');
+        clauses.push('f.branch_id = ?');
         bindings.push(principal.branchId);
       }
       if (entityType) {
-        clauses.push('entity_type = ?');
+        clauses.push('f.entity_type = ?');
         bindings.push(entityType);
       }
       if (granularity && ['day', 'week', 'month'].includes(granularity)) {
-        clauses.push('granularity = ?');
+        clauses.push('f.granularity = ?');
         bindings.push(granularity);
       }
-      if (horizon && horizon > 0) {
-        clauses.push('horizon = ?');
-        bindings.push(horizon);
-      }
-      bindings.push(limit);
 
-      const [forecastsRes, modelsRes] = await Promise.all([
-        env.DB.prepare(
-          `SELECT * FROM forecasts
-           WHERE ${clauses.join(' AND ')}
-           ORDER BY generated_at DESC, horizon ASC, forecast_date ASC
-           LIMIT ?`
-        )
-          .bind(...bindings)
-          .all<ForecastRecord>(),
+      const [forecasts, modelsRes] = await Promise.all([
+        (async (): Promise<ForecastRecord[]> => {
+          if (horizon && horizon > 0) {
+            const sliced = await env.DB.prepare(
+              `SELECT * FROM (
+                 SELECT f.*,
+                        ROW_NUMBER() OVER (
+                          PARTITION BY f.business_id, f.branch_id, f.entity_type,
+                                       f.entity_id, f.granularity, f.model_version
+                          ORDER BY f.forecast_date ASC
+                        ) AS forecast_slice_rank
+                 FROM forecasts f
+                 WHERE f.business_id = ?
+                   ${clauses.length ? `AND ${clauses.join(' AND ')}` : ''}
+                   AND f.horizon = (
+                     SELECT MAX(f2.horizon)
+                     FROM forecasts f2
+                     WHERE f2.business_id = f.business_id
+                       AND f2.branch_id = f.branch_id
+                       AND f2.entity_type = f.entity_type
+                       AND f2.entity_id = f.entity_id
+                       AND f2.granularity = f.granularity
+                       AND f2.model_version = f.model_version
+                   )
+               )
+               WHERE forecast_slice_rank <= ?
+               ORDER BY generated_at DESC, horizon ASC, forecast_date ASC
+               LIMIT ?`
+            )
+              .bind(...bindings, horizon, limit)
+              .all<ForecastRecord & { forecast_slice_rank: number }>();
+            return (sliced.results || []).map(({ forecast_slice_rank: _rank, ...row }) => ({
+              ...row,
+              horizon,
+            }));
+          }
+
+          const allForecasts = await env.DB.prepare(
+            `SELECT f.* FROM forecasts f
+             WHERE f.business_id = ?
+               ${clauses.length ? `AND ${clauses.join(' AND ')}` : ''}
+             ORDER BY f.generated_at DESC, f.horizon ASC, f.forecast_date ASC
+             LIMIT ?`
+          )
+            .bind(...bindings, limit)
+            .all<ForecastRecord>();
+          return allForecasts.results || [];
+        })(),
         env.DB.prepare(
           `SELECT * FROM model_registry
            WHERE business_id IN (?, '*')
@@ -509,7 +543,7 @@ export const analyticsModule: WorkerModule = {
       return jsonResponse({
         ok: true,
         business_id: principal.businessId,
-        forecasts: forecastsRes.results || [],
+        forecasts,
         models: modelsRes.results || [],
       });
     });

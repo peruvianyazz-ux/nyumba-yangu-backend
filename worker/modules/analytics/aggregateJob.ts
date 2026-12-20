@@ -833,9 +833,14 @@ export async function ingestForecastsAndModel(
     );
   }
 
-  const savedForecasts: ForecastRecord[] = [];
-  for (let i = 0; i < opts.forecastsRaw.length; i += 1) {
-    const raw = opts.forecastsRaw[i];
+  type ForecastGroup = {
+    branch_id: string;
+    entity_type: string;
+    entity_id: string;
+    granularity: string;
+    model_version: string;
+  };
+  const normalizedForecasts: ForecastRecord[] = opts.forecastsRaw.map((raw, i) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new AnalyticsDomainError(
         400,
@@ -843,61 +848,176 @@ export async function ingestForecastsAndModel(
         `Forecast row at index ${i} must be an object.`
       );
     }
-    const norm = validateAndNormalizeForecastInput(raw as Record<string, unknown>, {
-      businessId: opts.businessId,
-      defaultBranchId: opts.defaultBranchId,
-      defaultModelId: savedModel?.model_id,
-      defaultModelVersion: savedModel?.version,
-      nowIso: opts.nowIso,
-    });
-    const fId = nextId('fcst');
-    savedForecasts.push({
-      id: fId,
-      ...norm,
-    });
+    return {
+      id: nextId('fcst'),
+      ...validateAndNormalizeForecastInput(raw as Record<string, unknown>, {
+        businessId: opts.businessId,
+        defaultBranchId: opts.defaultBranchId,
+        defaultModelId: savedModel?.model_id,
+        defaultModelVersion: savedModel?.version,
+        nowIso: opts.nowIso,
+      }),
+    };
+  });
 
+  const groupKey = (row: Omit<ForecastGroup, 'granularity'> & { granularity?: string }) =>
+    JSON.stringify([
+      row.branch_id,
+      row.entity_type,
+      row.entity_id,
+      row.granularity,
+      row.model_version,
+    ]);
+  const groupedIncoming = new Map<string, ForecastRecord[]>();
+  for (const forecast of normalizedForecasts) {
+    const key = groupKey(forecast);
+    const rows = groupedIncoming.get(key);
+    if (rows) rows.push(forecast);
+    else groupedIncoming.set(key, [forecast]);
+  }
+
+  const groups = Array.from(groupedIncoming.values()).map((rows) => rows[0]);
+  const storedMaxByGroup = new Map<string, number>();
+  // Keep the composite lookup below the SQLite/D1 bind-variable ceiling.
+  for (let offset = 0; offset < groups.length; offset += 19) {
+    const chunk = groups.slice(offset, offset + 19);
+    const groupClauses = chunk.map(() =>
+      '(branch_id = ? AND entity_type = ? AND entity_id = ? AND granularity = ? AND model_version = ?)'
+    );
+    const groupBindings = chunk.flatMap((row) => [
+      row.branch_id,
+      row.entity_type,
+      row.entity_id,
+      row.granularity,
+      row.model_version,
+    ]);
+    const existing = await db
+      .prepare(
+        `SELECT branch_id, entity_type, entity_id, granularity, model_version, MAX(horizon) AS max_horizon
+         FROM forecasts
+         WHERE business_id = ? AND (${groupClauses.join(' OR ')})
+         GROUP BY branch_id, entity_type, entity_id, granularity, model_version`
+      )
+      .bind(opts.businessId, ...groupBindings)
+      .all<ForecastGroup & { max_horizon: number }>();
+    for (const row of existing.results || []) {
+      storedMaxByGroup.set(groupKey(row), Number(row.max_horizon));
+    }
+  }
+
+  const savedForecasts: ForecastRecord[] = [];
+  for (const [key, rows] of groupedIncoming) {
+    const incomingMax = Math.max(...rows.map((row) => row.horizon));
+    const storedMax = storedMaxByGroup.get(key) || 0;
+    if (incomingMax < storedMax) continue;
+
+    const longestRows = rows.filter((row) => row.horizon === incomingMax);
+    for (const norm of longestRows) {
+      savedForecasts.push(norm);
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO forecasts (
+              id, business_id, branch_id, entity_type, entity_id, granularity, horizon,
+              forecast_date, p10, p50, p90, model_id, model_version,
+              selected_model, backtest_mape, backtest_wape, stockout_days_corrected, generated_at
+            )
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (
+              SELECT 1 FROM forecasts existing
+              WHERE existing.business_id = ?
+                AND existing.branch_id = ?
+                AND existing.entity_type = ?
+                AND existing.entity_id = ?
+                AND existing.granularity = ?
+                AND existing.model_version = ?
+                AND existing.horizon > ?
+            )
+            ON CONFLICT(business_id, branch_id, entity_type, entity_id, granularity, horizon, forecast_date, model_version)
+            DO UPDATE SET
+              p10 = excluded.p10,
+              p50 = excluded.p50,
+              p90 = excluded.p90,
+              model_id = excluded.model_id,
+              selected_model = excluded.selected_model,
+              backtest_mape = excluded.backtest_mape,
+              backtest_wape = excluded.backtest_wape,
+              stockout_days_corrected = excluded.stockout_days_corrected,
+              generated_at = excluded.generated_at`
+          )
+          .bind(
+            norm.id,
+            norm.business_id,
+            norm.branch_id,
+            norm.entity_type,
+            norm.entity_id,
+            norm.granularity,
+            norm.horizon,
+            norm.forecast_date,
+            norm.p10,
+            norm.p50,
+            norm.p90,
+            norm.model_id,
+            norm.model_version,
+            norm.selected_model,
+            norm.backtest_mape,
+            norm.backtest_wape,
+            norm.stockout_days_corrected,
+            norm.generated_at,
+            norm.business_id,
+            norm.branch_id,
+            norm.entity_type,
+            norm.entity_id,
+            norm.granularity,
+            norm.model_version,
+            norm.horizon
+          )
+      );
+    }
+  }
+
+  // Delete shorter rows only after longest-horizon upserts. The insert guard above
+  // also prevents a concurrent shorter ingest from recreating rows after an upgrade.
+  for (const [key, rows] of groupedIncoming) {
+    const incomingMax = Math.max(...rows.map((row) => row.horizon));
+    const storedMax = storedMaxByGroup.get(key) || 0;
+    if (incomingMax <= storedMax) continue;
+    const group = rows[0];
     stmts.push(
       db
         .prepare(
-          `INSERT INTO forecasts (
-            id, business_id, branch_id, entity_type, entity_id, granularity, horizon,
-            forecast_date, p10, p50, p90, model_id, model_version,
-            selected_model, backtest_mape, backtest_wape, stockout_days_corrected, generated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(business_id, branch_id, entity_type, entity_id, granularity, horizon, forecast_date, model_version)
-          DO UPDATE SET
-            p10 = excluded.p10,
-            p50 = excluded.p50,
-            p90 = excluded.p90,
-            model_id = excluded.model_id,
-            selected_model = excluded.selected_model,
-            backtest_mape = excluded.backtest_mape,
-            backtest_wape = excluded.backtest_wape,
-            stockout_days_corrected = excluded.stockout_days_corrected,
-            generated_at = excluded.generated_at`
+          `DELETE FROM forecasts
+           WHERE business_id = ? AND branch_id = ? AND entity_type = ?
+             AND entity_id = ? AND granularity = ? AND model_version = ?
+             AND horizon < ?`
         )
         .bind(
-          fId,
-          norm.business_id,
-          norm.branch_id,
-          norm.entity_type,
-          norm.entity_id,
-          norm.granularity,
-          norm.horizon,
-          norm.forecast_date,
-          norm.p10,
-          norm.p50,
-          norm.p90,
-          norm.model_id,
-          norm.model_version,
-          norm.selected_model,
-          norm.backtest_mape,
-          norm.backtest_wape,
-          norm.stockout_days_corrected,
-          norm.generated_at
+          opts.businessId,
+          group.branch_id,
+          group.entity_type,
+          group.entity_id,
+          group.granularity,
+          group.model_version,
+          incomingMax
         )
     );
   }
+
+  const retentionCutoff = new Date(
+    Date.parse(opts.nowIso) - 14 * 86_400_000
+  ).toISOString();
+  stmts.push(
+    db
+      .prepare(
+        `DELETE FROM forecasts
+         WHERE business_id = ?
+           AND id IN (
+             SELECT id FROM forecasts
+             WHERE business_id = ? AND generated_at < ?
+           )`
+      )
+      .bind(opts.businessId, opts.businessId, retentionCutoff)
+  );
 
   const result = {
     ok: true as const,
