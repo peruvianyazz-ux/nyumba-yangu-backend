@@ -8811,12 +8811,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               );
             }
 
-            if (batchPm === 'bank_transfer' && (!batchPaymentRef || batchPaymentRef.length < 3)) {
-              throw new EdgeApiError(400, 'Bank Transfer / PesaLink reference number is required');
-            }
-            if (batchPm === 'split' && sumSplitBank > 0.01 && (!batchPaymentRef || batchPaymentRef.length < 3)) {
-              throw new EdgeApiError(400, 'Bank Transfer / PesaLink reference number is required for split bank payments');
-            }
             if (batchPm === 'credit') {
               if (!batchCustName) {
                 throw new EdgeApiError(400, 'Customer name is required for Credit (Accounts Receivable) sales');
@@ -8861,7 +8855,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               (batchPm === 'mpesa' ||
                 batchPm === 'wallet_qr' ||
                 batchPm === 'card' ||
-                batchPm === 'bank_transfer' ||
                 batchPm === 'split')
             ) {
               const claimedC2b = (s.mpesa_c2b_pool || []).find(
