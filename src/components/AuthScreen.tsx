@@ -777,6 +777,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </p>
           </div>
 
+          {mode === 'login' && <div className="lg:hidden">{errorMessage}</div>}
           {mode !== 'login' && errorMessage}
 
           {info && (
@@ -894,7 +895,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </>
               )}
 
-              {errorMessage}
+              <div className="hidden lg:block">{errorMessage}</div>
 
               <div className="flex items-center justify-between gap-2">
                 <label className="flex items-center gap-2.5 text-xs sm:text-sm text-white/90 cursor-pointer select-none">
