@@ -66,6 +66,7 @@ import {
   WifiOff,
   X,
   CalendarDays,
+  LogOut,
 } from 'lucide-react';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import {
@@ -6701,6 +6702,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
+  // Check out ends this employee's shift: the server drops the device session to sign-in only, so the
+  // staff token stops working, and the page reloads into the company sign-in for the next person.
+  const handleCheckOut = async () => {
+    try {
+      await api.staffCheckout(session.token);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not check out. Try again.', 'err');
+      return;
+    }
+    clearStaffToken(session.uid);
+    setActiveCashier(null);
+    window.location.reload();
+  };
+
   const handleVerifyPin = async (payload: { company_id?: string; password: string }) => {
     // Staff sign in with company ID and password. The owner password path stays on verify-pin.
     const res = payload.company_id
@@ -7774,6 +7789,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   : undefined
               }
             />
+
+            <ActionButton
+              type="button"
+              hint="End your shift and return to the company sign-in."
+              onClick={() => void handleCheckOut()}
+              aria-label="Check out"
+              title="Check out"
+              className="maze-action-pill shrink-0 inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--maze-border)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-glass)] font-medium min-h-[36px] px-2.5"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">Check out</span>
+            </ActionButton>
 
             {isCashierLocked || isReadOnlyFinanceRole ? (
               <ActionButton
