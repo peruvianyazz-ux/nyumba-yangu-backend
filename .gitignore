@@ -13,3 +13,8 @@ release-desktop/
 .wrangler/
 *.keystore
 *.jks
+
+# Local encrypted production-secret recovery material (never commit)
+secure-backups/
+*.vault
+*.secrets.json
