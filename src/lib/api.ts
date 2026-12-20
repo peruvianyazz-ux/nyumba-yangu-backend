@@ -1849,6 +1849,9 @@ export const api = {
   setOwnerCompanyPassword: (token: string | null, password: string) =>
     requestJson<{ ok: boolean; company_id: string }>('POST', '/api/business/owner-setup', { password }, token),
 
+  staffCheckout: (token: string | null) =>
+    requestJson<{ ok: boolean; signed_out: boolean }>('POST', '/api/business/staff/checkout', {}, token),
+
   issueStaffCredentials: (token: string | null, staffId: string) =>
     requestJson<{ ok: boolean; company_id: string; password: string; shown_once: boolean }>(
       'POST',

@@ -10385,6 +10385,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
       }
 
+      // Check out: the employee's shift ends. The device session drops back to sign-in only, so the
+      // staff token stops working everywhere (the guard refuses sign-in-only sessions) and the next person
+      // signs in with their own company ID and password. The owner account session is covered the same way.
+      if (pathname === '/api/business/staff/checkout' && request.method === 'POST') {
+        const { token } = await requireSession(request, env, body, { allowSignin: true });
+        await env.DB.prepare("UPDATE sessions SET scope = 'signin' WHERE digest = ?").bind(await sha256Hex(token)).run();
+        return json({ ok: true, signed_out: true });
+      }
+
       // Issue a company ID and a one-time password (HR registers the person; IT admin issues these).
       // The password is returned once and only its salted hash is stored.
       if (pathname === '/api/business/staff/credentials' && request.method === 'POST') {
