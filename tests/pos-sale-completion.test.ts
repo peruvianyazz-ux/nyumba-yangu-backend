@@ -603,6 +603,10 @@ test('POS receipts require a successful matching payment record and hold bank re
         { attempt_id: 'CARD_PENDING', owner_uid: 'biz_pos_payment_integrity', mode: 'ECR_CLOUD', status: 'PENDING', amount: 100, kraPaymentCode: '04', updated: stamp },
         { attempt_id: 'CARD_SUCCESS', owner_uid: 'biz_pos_payment_integrity', mode: 'ECR_CLOUD', status: 'APPROVED', amount: 100, kraPaymentCode: '04', updated: stamp },
       ];
+      state.mpesa_c2b_pool = [
+        { trans_id: 'C2B_WRONG_AMOUNT', short_code: '174379', amount: 95, status: 'UNCLAIMED', received_at: stamp },
+        { trans_id: 'C2B_ALREADY_USED', short_code: '174379', amount: 100, status: 'CLAIMED', received_at: stamp, claimed_receipt_id: 'rcpt_existing' },
+      ];
     });
 
     const postSale = async (item: Record<string, unknown>) => workerApp.fetch(
@@ -628,6 +632,17 @@ test('POS receipts require a successful matching payment record and hold bank re
     ) as { sales: unknown[]; skus: Array<{ units_remaining: number }> };
     assert.equal(stateAfterRejected.sales.length, 0);
     assert.equal(stateAfterRejected.skus[0].units_remaining, 40);
+
+    const c2bWrongAmount = await postSale({
+      payment_method: 'mpesa',
+      c2b_trans_id: 'C2B_WRONG_AMOUNT',
+    });
+    assert.equal(c2bWrongAmount.status, 409);
+    const c2bAlreadyUsed = await postSale({
+      payment_method: 'mpesa',
+      c2b_trans_id: 'C2B_ALREADY_USED',
+    });
+    assert.equal(c2bAlreadyUsed.status, 409);
 
     const validStk = await postSale({
       payment_method: 'mpesa',
