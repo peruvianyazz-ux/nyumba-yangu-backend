@@ -51,6 +51,7 @@ import {
   wrapDekWithPassword,
 } from './lib/crypto.ts';
 import { firebaseSignOut, testConnection } from './lib/firebase.ts';
+import { StaffDeviceGate } from './components/business/StaffDeviceGate.tsx';
 import {
   IS_BUSINESS_FLAVOR,
   IS_CONSUMER_FLAVOR,
@@ -1589,6 +1590,28 @@ export default function App() {
                 setAccountModal({ open: false, tab: 'account' });
               }}
               onNotify={notify}
+            />
+          ) : session.signin_only ? (
+            <StaffDeviceGate
+              session={session}
+              onSignedIn={async () => {
+                try {
+                  const next = await api.restoreSession();
+                  setSession(next);
+                } catch {
+                  notify('Could not open the business dashboard. Try again.', 'err');
+                }
+              }}
+              onSignOut={async () => {
+                const uid = session.uid;
+                await api.signOut(session.token).catch(() => null);
+                await firebaseSignOut();
+                await clearDecryptedFileCacheForUser(uid).catch(() => undefined);
+                lockAndWipeDek();
+                setConsumerLocation(null);
+                setSession(null);
+                setAccountModal({ open: false, tab: 'account' });
+              }}
             />
           ) : (
             <BusinessApp

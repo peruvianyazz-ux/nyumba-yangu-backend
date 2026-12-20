@@ -461,12 +461,14 @@ export const api = {
 
   restoreSession: () => requestJson<SessionInfo>('GET', '/api/session'),
 
-  signIn: async (username: string, password: string, remember: boolean) => {
+  signIn: async (username: string, password: string, remember: boolean, dashboardOnly = false) => {
     const res = await requestJson<SessionInfo>('POST', '/api/sign-in', {
       username,
       password,
       remember,
       web_cookie: !isNativeShell(),
+      // Staff sign-in on this device: a sign-in-only session until a staff member signs in with company ID and password.
+      ...(dashboardOnly ? { dashboard_only: true } : {}),
     });
     if (res.token) setStoredToken(res.token);
     return res;
@@ -1829,6 +1831,25 @@ export const api = {
       role?: string;
       roles?: string[];
     }>('POST', '/api/business/staff/verify-pin', payload, token),
+
+  companyLogin: (token: string | null, payload: { company_id: string; password: string }) =>
+    requestJson<{
+      ok: boolean;
+      unlocked_owner: boolean;
+      staff: VendorStaffMember | null;
+      staff_token: string;
+      staff_token_expires_at: string;
+      role: string;
+      roles: string[];
+    }>('POST', '/api/business/staff/company-login', payload, token),
+
+  issueStaffCredentials: (token: string | null, staffId: string) =>
+    requestJson<{ ok: boolean; company_id: string; password: string; shown_once: boolean }>(
+      'POST',
+      '/api/business/staff/credentials',
+      { staff_id: staffId },
+      token
+    ),
 
   staffSignInOptions: (token: string | null) =>
     requestJson<{ staff: Array<{ id: string; name: string; roles: string[] }> }>(

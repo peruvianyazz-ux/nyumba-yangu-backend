@@ -1,57 +1,43 @@
-// Pure logic for the business role sign-in panel (A-3ui). No React, no network.
-// Server contract: docs/maze/business-dashboard-contract.md (verify-pin and signin-options).
+// Pure logic for the staff company sign-in (A-3ui, replaces the PIN panel). No React, no network.
+// Server contract: POST /api/business/staff/company-login (worker/index.ts). PINs are retired.
 import type { I18nKey } from '../../lib/i18n.ts';
 
-export interface SignInStaffOption {
-  id: string;
-  name: string;
-  roles: string[];
+export interface CompanyLoginBody {
+  company_id: string;
+  password: string;
 }
 
-export interface VerifyPinBody {
-  staff_id: string;
-  pin: string;
-  requested_role?: string;
-}
-
-export type RoleSignInValidation =
-  | { ok: true; body: VerifyPinBody }
+export type CompanyLoginValidation =
+  | { ok: true; body: CompanyLoginBody }
   | { ok: false; messageKey: I18nKey };
 
-const PIN_PATTERN = /^\d{4}$/;
+/** Format issued by the IT administrator: three letters, a dash, three characters (no 0, O, 1 or I). */
+export const COMPANY_ID_PATTERN = /^[A-Z]{3}-[A-Z2-9]{3}$/;
 
-/** Checks the form before any request. Returns the exact verify-pin body when valid. */
-export function validateRoleSignIn(input: {
-  staffId: string;
-  pin: string;
-  role: string;
-  heldRoles: readonly string[];
-}): RoleSignInValidation {
-  const staffId = input.staffId.trim();
-  if (!staffId) return { ok: false, messageKey: 'signin.error.pick_staff' };
-  const pin = input.pin.trim();
-  if (!PIN_PATTERN.test(pin)) return { ok: false, messageKey: 'signin.error.pin_digits' };
-  const role = input.role.trim();
-  // With more than one role the person must say which one they are working in.
-  if (input.heldRoles.length > 1 && !role) return { ok: false, messageKey: 'signin.error.pick_role' };
-  const body: VerifyPinBody = { staff_id: staffId, pin };
-  if (role) body.requested_role = role;
-  return { ok: true, body };
-}
-
-/** Roles the chosen person may pick from, taken from the server's sign-in options. */
-export function rolesForStaff(options: readonly SignInStaffOption[], staffId: string): string[] {
-  const match = options.find((o) => o.id === staffId);
-  return match ? [...match.roles] : [];
+/** Checks the form before any request. Returns the exact company-login body when valid. */
+export function validateCompanyLogin(input: { companyId: string; password: string }): CompanyLoginValidation {
+  const companyId = input.companyId.trim().toUpperCase();
+  if (!COMPANY_ID_PATTERN.test(companyId)) return { ok: false, messageKey: 'signin.error.company_id' };
+  if (!input.password) return { ok: false, messageKey: 'signin.error.password' };
+  return { ok: true, body: { company_id: companyId, password: input.password } };
 }
 
 /**
- * Maps a verify-pin failure to a message. A wrong ID, an inactive person and a wrong PIN all
- * return the same 401, so the screen never says which one it was.
+ * Maps a company-login failure to a message. An unknown company ID and a wrong password both
+ * return 401, so the screen never says which one it was.
  */
-export function verifyPinMessageKey(status: number): I18nKey {
+export function companyLoginMessageKey(status: number): I18nKey {
   if (status === 401) return 'signin.error.generic';
-  if (status === 403) return 'signin.error.role_not_assigned';
-  if (status === 429) return 'signin.error.rate_limited';
+  if (status === 423) return 'signin.error.paused';
+  if (status === 429) return 'signin.error.cooldown';
+  if (status === 403) return 'signin.error.contract_ended';
   return 'signin.error.other';
+}
+
+/** Roles that the till lock understands (BusinessApp restores these from sessionStorage). */
+const LOCKABLE_ROLES = new Set(['cashier', 'accountant', 'auditor']);
+
+/** True when the staff member should be locked to a counter view after sign-in. */
+export function shouldLockToCounter(role: string): boolean {
+  return LOCKABLE_ROLES.has(role);
 }

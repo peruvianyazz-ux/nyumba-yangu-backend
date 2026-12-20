@@ -13,6 +13,7 @@ import {
   User,
 } from 'lucide-react';
 import { ApiHttpError, api } from '../lib/api.ts';
+import { t } from '../lib/i18n.ts';
 import {
   IS_BUSINESS_FLAVOR,
   IS_CONSUMER_FLAVOR,
@@ -104,6 +105,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [maskedEmail, setMaskedEmail] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [remember, setRemember] = useState(true);
+  const [deviceStaff, setDeviceStaff] = useState(false);
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -203,7 +205,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     setLoading(true);
     try {
-      const session = await api.signIn(username.trim(), password, remember);
+      const session = await api.signIn(username.trim(), password, remember, isBusiness && deviceStaff);
       if (session.vault_envelope?.wrapped_dek_pw && session.vault_envelope.vault_salt) {
         const dek = await unwrapDekWithPassword(
           session.vault_envelope.wrapped_dek_pw,
@@ -900,6 +902,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   />
                   <span>{isBusiness ? 'Keep me signed in on this device' : 'Remember me'}</span>
                 </label>
+                {isBusiness && (
+                  <label className="flex items-center gap-2.5 text-xs sm:text-sm text-white/90 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={deviceStaff}
+                      onChange={(e) => setDeviceStaff(e.target.checked)}
+                      className={`h-4 w-4 rounded border-white/50 bg-white/15 ${accentCheckbox}`}
+                      aria-describedby="device-staff-hint"
+                    />
+                    <span>{t('signin.device_option')}</span>
+                  </label>
+                )}
+                {isBusiness && deviceStaff && (
+                  <p id="device-staff-hint" className="text-xs text-white/70">{t('signin.device_hint')}</p>
+                )}
 
                 {!isBusiness && (
                   <button

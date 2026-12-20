@@ -19141,6 +19141,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         }}
         onClose={() => setStaffModalOpen(false)}
         onSaveStaff={handleSaveStaff}
+        onIssueCredentials={(member) => api.issueStaffCredentials(session.token, member.id)}
         onLockToCashier={(member) => {
           setStaffModalOpen(false);
           if (member.role === 'cashier') {

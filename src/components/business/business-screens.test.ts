@@ -4,58 +4,53 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { t, UI_VOCABULARY_EN } from '../../lib/i18n.ts';
 import {
-  rolesForStaff,
-  validateRoleSignIn,
-  verifyPinMessageKey,
-  type SignInStaffOption,
+  COMPANY_ID_PATTERN,
+  companyLoginMessageKey,
+  shouldLockToCounter,
+  validateCompanyLogin,
 } from './roleSignInModel.ts';
-import { RoleSignInForm, RoleSignInPanel } from './RoleSignInPanel.tsx';
+import { RoleSignInForm, storeCounterLock } from './RoleSignInPanel.tsx';
+import { StaffDeviceGate } from './StaffDeviceGate.tsx';
+import { StaffManagerModal } from '../BusinessModals.tsx';
 import { publicTitle, safeColour, visibleSections } from './publicBusinessModel.ts';
 import { PublicBusinessView } from './PublicBusinessView.tsx';
 import { ProfilePageEditor } from './ProfilePageEditor.tsx';
 import { toEditorState, toSaveBody, toggle, type ProfileEditorState } from './profilePageModel.ts';
 
-const STAFF: SignInStaffOption[] = [
-  { id: 'st-1', name: 'Wanjiru', roles: ['cashier'] },
-  { id: 'st-2', name: 'Otieno', roles: ['cashier', 'supervisor'] },
-];
-
-describe('validateRoleSignIn', () => {
-  it('asks for a name, then a 4-digit PIN', () => {
-    assert.deepEqual(validateRoleSignIn({ staffId: '', pin: '1234', role: '', heldRoles: [] }), { ok: false, messageKey: 'signin.error.pick_staff' });
-    assert.deepEqual(validateRoleSignIn({ staffId: 'st-1', pin: '123', role: '', heldRoles: ['cashier'] }), { ok: false, messageKey: 'signin.error.pin_digits' });
-    assert.deepEqual(validateRoleSignIn({ staffId: 'st-1', pin: '12a4', role: '', heldRoles: ['cashier'] }), { ok: false, messageKey: 'signin.error.pin_digits' });
+describe('validateCompanyLogin', () => {
+  it('asks for a company ID in the XXX-XXX shape and a password', () => {
+    assert.deepEqual(validateCompanyLogin({ companyId: '', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
+    assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P3', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
+    assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P0O', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
+    assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P34', password: '' }), { ok: false, messageKey: 'signin.error.password' });
   });
 
-  it('requires a role choice only when the person holds more than one', () => {
-    assert.deepEqual(validateRoleSignIn({ staffId: 'st-2', pin: '1234', role: '', heldRoles: ['cashier', 'supervisor'] }), { ok: false, messageKey: 'signin.error.pick_role' });
-    const single = validateRoleSignIn({ staffId: 'st-1', pin: '1234', role: '', heldRoles: ['cashier'] });
-    assert.deepEqual(single, { ok: true, body: { staff_id: 'st-1', pin: '1234' } });
+  it('builds the exact company-login body, trimmed and upper-cased, password untouched', () => {
+    const r = validateCompanyLogin({ companyId: ' sup-w75 ', password: ' Secret pass 1 ' });
+    assert.deepEqual(r, { ok: true, body: { company_id: 'SUP-W75', password: ' Secret pass 1 ' } });
   });
 
-  it('builds the exact verify-pin body, trimmed, with requested_role when chosen', () => {
-    const r = validateRoleSignIn({ staffId: ' st-2 ', pin: ' 4321 ', role: 'supervisor', heldRoles: ['cashier', 'supervisor'] });
-    assert.deepEqual(r, { ok: true, body: { staff_id: 'st-2', pin: '4321', requested_role: 'supervisor' } });
+  it('accepts the format the IT administrator issues and nothing else', () => {
+    assert.match('CAS-P34', COMPANY_ID_PATTERN);
+    assert.match('SUP-W75', COMPANY_ID_PATTERN);
+    assert.doesNotMatch('CAS-P3', COMPANY_ID_PATTERN);
+    assert.doesNotMatch('CAS_P34', COMPANY_ID_PATTERN);
   });
 });
 
-describe('rolesForStaff and error mapping', () => {
-  it('returns only the chosen person roles', () => {
-    assert.deepEqual(rolesForStaff(STAFF, 'st-2'), ['cashier', 'supervisor']);
-    assert.deepEqual(rolesForStaff(STAFF, 'missing'), []);
+describe('companyLoginMessageKey', () => {
+  it('gives the same message for a wrong password and an unknown company ID (401)', () => {
+    assert.equal(companyLoginMessageKey(401), 'signin.error.generic');
   });
 
-  it('gives the same message for a wrong PIN and an unknown person (401)', () => {
-    assert.equal(verifyPinMessageKey(401), 'signin.error.generic');
+  it('maps paused, cooldown and contract end to their own messages', () => {
+    assert.equal(companyLoginMessageKey(423), 'signin.error.paused');
+    assert.equal(companyLoginMessageKey(429), 'signin.error.cooldown');
+    assert.equal(companyLoginMessageKey(403), 'signin.error.contract_ended');
+    assert.equal(companyLoginMessageKey(500), 'signin.error.other');
   });
 
-  it('maps 403 to role not assigned and 429 to a rate-limit message', () => {
-    assert.equal(verifyPinMessageKey(403), 'signin.error.role_not_assigned');
-    assert.equal(verifyPinMessageKey(429), 'signin.error.rate_limited');
-    assert.equal(verifyPinMessageKey(500), 'signin.error.other');
-  });
-
-  it('never uses the word "locked" in new text', () => {
+  it('never uses the word "locked" in new sign-in text', () => {
     for (const [key, value] of Object.entries(UI_VOCABULARY_EN)) {
       if (/^(signin|publicpage|profile)\./.test(key)) {
         assert.doesNotMatch(value, /\block(ed|out)?\b/i, key);
@@ -64,31 +59,83 @@ describe('rolesForStaff and error mapping', () => {
   });
 });
 
-describe('RoleSignInForm markup', () => {
-  const base = { staff: STAFF, busy: false, error: '', pin: '', role: '', onStaffChange() {}, onPinChange() {}, onRoleChange() {}, onSubmit() {} };
+describe('counter lock after staff sign-in', () => {
+  it('locks cashier, accountant and auditor to the counter, and no other role', () => {
+    assert.equal(shouldLockToCounter('cashier'), true);
+    assert.equal(shouldLockToCounter('accountant'), true);
+    assert.equal(shouldLockToCounter('auditor'), true);
+    assert.equal(shouldLockToCounter('supervisor'), false);
+    assert.equal(shouldLockToCounter('manager'), false);
+  });
 
-  it('renders a masked numeric PIN field and autocomplete off', () => {
-    const html = renderToStaticMarkup(h(RoleSignInForm, { ...base, staffId: '' }));
+  it('writes the lock record for this tab and clears it for other roles', () => {
+    const store = new Map<string, string>();
+    (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+    try {
+      storeCounterLock('owner-1', { id: 'st-1', name: 'Wanjiru', role: 'cashier' }, 'cashier');
+      assert.deepEqual(JSON.parse(store.get('maze_cashier_owner-1') || 'null'), { id: 'st-1', name: 'Wanjiru', role: 'cashier' });
+      storeCounterLock('owner-1', { id: 'st-2', name: 'Otieno', role: 'supervisor' }, 'supervisor');
+      assert.equal(store.has('maze_cashier_owner-1'), false);
+    } finally {
+      delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+    }
+  });
+});
+
+describe('RoleSignInForm markup', () => {
+  const base = { busy: false, error: '', companyId: '', password: '', onCompanyIdChange() {}, onPasswordChange() {}, onSubmit() {} };
+
+  it('renders a company ID text field and a password field, never a PIN', () => {
+    const html = renderToStaticMarkup(h(RoleSignInForm, base));
+    assert.match(html, /placeholder="XXX-XXX"/);
     assert.match(html, /type="password"/);
-    assert.match(html, /inputMode="numeric"|inputmode="numeric"/);
-    assert.match(html, /maxLength="4"|maxlength="4"/);
-    assert.match(html, /autoComplete="off"|autocomplete="off"/);
+    assert.doesNotMatch(html, /inputMode="numeric"|inputmode="numeric"/);
+    assert.doesNotMatch(html, /\bPIN\b/);
     assert.doesNotMatch(html, /\blocked\b/i);
   });
 
-  it('shows the role picker only for a person with more than one role', () => {
-    assert.doesNotMatch(renderToStaticMarkup(h(RoleSignInForm, { ...base, staffId: 'st-1' })), new RegExp(t('signin.role')));
-    assert.match(renderToStaticMarkup(h(RoleSignInForm, { ...base, staffId: 'st-2' })), new RegExp(t('signin.role')));
+  it('shows the error text when one is given', () => {
+    const html = renderToStaticMarkup(h(RoleSignInForm, { ...base, error: t('signin.error.generic') }));
+    assert.ok(html.includes(t('signin.error.generic')));
+  });
+});
+
+describe('staff modal: issue company ID', () => {
+  const member = { id: 'st-9', name: 'Wanjiru', role: 'cashier', active: true } as never;
+  const common = {
+    open: true,
+    staff: [member],
+    saving: false,
+    onClose() {},
+    onSaveStaff: async () => {},
+    onLockToCashier() {},
+  };
+
+  it('offers Issue company ID for each member when the handler is provided', () => {
+    const html = renderToStaticMarkup(h(StaffManagerModal, { ...common, onIssueCredentials: async () => ({ company_id: 'CAS-P34', password: 'x' }) }));
+    assert.match(html, /Issue company ID/);
   });
 
-  it('shows the empty message when no staff are set up', () => {
-    const html = renderToStaticMarkup(h(RoleSignInForm, { ...base, staff: [], staffId: '' }));
-    assert.ok(html.includes(t('signin.empty')));
+  it('does not offer it when no handler is provided', () => {
+    const html = renderToStaticMarkup(h(StaffManagerModal, common));
+    assert.doesNotMatch(html, /Issue company ID/);
   });
+});
 
-  it('shows the loading text before the names arrive', () => {
-    const html = renderToStaticMarkup(h(RoleSignInPanel, { uid: 'u1', token: null, onSignedIn() {} }));
-    assert.ok(html.includes(t('signin.loading')));
+describe('StaffDeviceGate', () => {
+  it('renders the staff sign-in form and a sign-out control, and no business data', () => {
+    const html = renderToStaticMarkup(h(StaffDeviceGate, {
+      session: { uid: 'biz-1', token: 'tok', signin_only: true } as never,
+      onSignedIn() {},
+      onSignOut() {},
+    }));
+    assert.ok(html.includes(t('signin.title')));
+    assert.ok(html.includes(t('signin.sign_out')));
+    assert.doesNotMatch(html, /Sales|Inventory|Ledger/);
   });
 });
 

@@ -1291,15 +1291,35 @@ export const StaffManagerModal: React.FC<{
     active?: boolean;
   }) => Promise<void>;
   onLockToCashier: (member: VendorStaffMember) => void;
-}> = ({ open, staff, saving, entitlements, onGoToPlans, onClose, onSaveStaff, onLockToCashier }) => {
+  onIssueCredentials?: (member: VendorStaffMember) => Promise<{ company_id: string; password: string }>;
+}> = ({ open, staff, saving, entitlements, onGoToPlans, onClose, onSaveStaff, onLockToCashier, onIssueCredentials }) => {
   const [editId, setEditId] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<VendorStaffRole>('cashier');
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [quotaError, setQuotaError] = useState(false);
+  // Company sign-in credentials are shown once, then cleared from the screen.
+  const [issued, setIssued] = useState<{ name: string; company_id: string; password: string } | null>(null);
+  const [issueError, setIssueError] = useState('');
+  const [issuingId, setIssuingId] = useState('');
 
   if (!open) return null;
+
+  const issueCredentials = async (member: VendorStaffMember) => {
+    if (!onIssueCredentials) return;
+    setIssueError('');
+    setIssuingId(member.id);
+    try {
+      const res = await onIssueCredentials(member);
+      setIssued({ name: member.name, company_id: res.company_id, password: res.password });
+    } catch (err) {
+      setIssued(null);
+      setIssueError(err instanceof Error ? err.message : 'Could not issue a company ID');
+    } finally {
+      setIssuingId('');
+    }
+  };
 
   const resetForm = () => {
     setEditId('');
@@ -1351,6 +1371,34 @@ export const StaffManagerModal: React.FC<{
       aria-modal="true"
       aria-label="Shop Staff and 4-Digit Till PINs"
     >
+      {(issued || issueError) && (
+        <div role="status" className="max-w-4xl mx-auto w-full px-5 pt-4">
+          {issued && (
+            <div className="rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] p-4 space-y-2">
+              <p className="text-sm font-semibold text-slate-900">
+                Company ID for {issued.name}
+              </p>
+              <p className="text-sm font-mono text-slate-900">
+                ID: <span data-testid="issued-company-id">{issued.company_id}</span>
+              </p>
+              <p className="text-sm font-mono text-slate-900">
+                Password: <span data-testid="issued-password">{issued.password}</span>
+              </p>
+              <p className="text-xs text-slate-600">
+                Shown once. Give both to {issued.name} now. Issuing a new ID later replaces this one.
+              </p>
+              <button
+                type="button"
+                onClick={() => setIssued(null)}
+                className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold"
+              >
+                Done, hide these
+              </button>
+            </div>
+          )}
+          {issueError && <p className="text-sm text-red-600">{issueError}</p>}
+        </div>
+      )}
       <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-4xl mx-auto w-full flex-1 flex flex-col">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
@@ -1464,6 +1512,16 @@ export const StaffManagerModal: React.FC<{
                         >
                           <Lock className="w-3 h-3" />
                           Switch Counter
+                        </button>
+                      )}
+                      {onIssueCredentials && (
+                        <button
+                          type="button"
+                          onClick={() => void issueCredentials(m)}
+                          disabled={issuingId === m.id}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold hover:bg-slate-50 disabled:opacity-60"
+                        >
+                          {issuingId === m.id ? 'Issuing...' : 'Issue company ID'}
                         </button>
                       )}
                       <button
