@@ -3258,6 +3258,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
   const [consumerSecret, setConsumerSecret] = useState('');
   const [passkey, setPasskey] = useState('');
   const [error, setError] = useState('');
+  const [qrCameraOpen, setQrCameraOpen] = useState(false);
 
   React.useEffect(() => {
     if (!open) return;
@@ -3295,8 +3296,6 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
         reference: accountRefPrefix.trim() || undefined,
       })
     : '';
-
-  const [qrCameraOpen, setQrCameraOpen] = useState(false);
 
   const handleAttachQrFile = async (file: File) => {
     setError('');
