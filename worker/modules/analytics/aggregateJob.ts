@@ -912,28 +912,6 @@ export async function ingestForecastsAndModel(
     if (incomingMax < storedMax) continue;
 
     const longestRows = rows.filter((row) => row.horizon === incomingMax);
-    if (incomingMax > storedMax) {
-      const group = longestRows[0];
-      stmts.push(
-        db
-          .prepare(
-            `DELETE FROM forecasts
-             WHERE business_id = ? AND branch_id = ? AND entity_type = ?
-               AND entity_id = ? AND granularity = ? AND model_version = ?
-               AND horizon < ?`
-          )
-          .bind(
-            opts.businessId,
-            group.branch_id,
-            group.entity_type,
-            group.entity_id,
-            group.granularity,
-            group.model_version,
-            incomingMax
-          )
-      );
-    }
-
     for (const norm of longestRows) {
       savedForecasts.push(norm);
       stmts.push(
@@ -943,7 +921,18 @@ export async function ingestForecastsAndModel(
               id, business_id, branch_id, entity_type, entity_id, granularity, horizon,
               forecast_date, p10, p50, p90, model_id, model_version,
               selected_model, backtest_mape, backtest_wape, stockout_days_corrected, generated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            )
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (
+              SELECT 1 FROM forecasts existing
+              WHERE existing.business_id = ?
+                AND existing.branch_id = ?
+                AND existing.entity_type = ?
+                AND existing.entity_id = ?
+                AND existing.granularity = ?
+                AND existing.model_version = ?
+                AND existing.horizon > ?
+            )
             ON CONFLICT(business_id, branch_id, entity_type, entity_id, granularity, horizon, forecast_date, model_version)
             DO UPDATE SET
               p10 = excluded.p10,
@@ -974,10 +963,44 @@ export async function ingestForecastsAndModel(
             norm.backtest_mape,
             norm.backtest_wape,
             norm.stockout_days_corrected,
-            norm.generated_at
+            norm.generated_at,
+            norm.business_id,
+            norm.branch_id,
+            norm.entity_type,
+            norm.entity_id,
+            norm.granularity,
+            norm.model_version,
+            norm.horizon
           )
       );
     }
+  }
+
+  // Delete shorter rows only after longest-horizon upserts. The insert guard above
+  // also prevents a concurrent shorter ingest from recreating rows after an upgrade.
+  for (const [key, rows] of groupedIncoming) {
+    const incomingMax = Math.max(...rows.map((row) => row.horizon));
+    const storedMax = storedMaxByGroup.get(key) || 0;
+    if (incomingMax <= storedMax) continue;
+    const group = rows[0];
+    stmts.push(
+      db
+        .prepare(
+          `DELETE FROM forecasts
+           WHERE business_id = ? AND branch_id = ? AND entity_type = ?
+             AND entity_id = ? AND granularity = ? AND model_version = ?
+             AND horizon < ?`
+        )
+        .bind(
+          opts.businessId,
+          group.branch_id,
+          group.entity_type,
+          group.entity_id,
+          group.granularity,
+          group.model_version,
+          incomingMax
+        )
+    );
   }
 
   const retentionCutoff = new Date(
