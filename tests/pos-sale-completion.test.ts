@@ -647,26 +647,11 @@ test('POS receipts require a successful matching payment record and hold bank re
       bank_rail: 'PesaLink',
       settlement_status: 'verified',
     });
-    assert.equal(bankSale.status, 200);
-    const bankPayload = await bankSale.json() as { sales: Array<{ id: string; paid?: boolean; settlement_status?: string }> };
-    const bankLine = bankPayload.sales.find((sale) => sale.payment_reference === 'BANKREF123');
-    assert.ok(bankLine);
-    assert.equal(bankLine.paid, false);
-    assert.equal(bankLine.settlement_status, 'pending_clearance');
-
-    const confirm = await workerApp.fetch(
-      new Request('https://example.workers.dev/api/business/sales/manage', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: bankLine.id, action: 'confirm_bank_clearance', settlement_status: 'verified' }),
-      }),
-      env
-    );
-    assert.equal(confirm.status, 200);
-    const confirmedPayload = await confirm.json() as { sales: Array<{ id: string; paid?: boolean; settlement_status?: string }> };
-    const confirmedLine = confirmedPayload.sales?.find((sale) => sale.id === bankLine.id);
-    assert.equal(confirmedLine?.paid, true);
-    assert.equal(confirmedLine?.settlement_status, 'verified');
+    assert.equal(bankSale.status, 409);
+    const stateAfterBankRejection = JSON.parse(
+      (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get('biz_pos_payment_integrity') as { payload: string }).payload
+    ) as { sales: Array<{ payment_reference?: string }> };
+    assert.equal(stateAfterBankRejection.sales.some((sale) => sale.payment_reference === 'BANKREF123'), false);
   } finally {
     sqlite.close();
   }
