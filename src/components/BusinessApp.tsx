@@ -5481,6 +5481,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const executeSubmitSales = async (overrides?: {
     paymentProvider?: string;
     paymentReference?: string;
+    cardAttemptId?: string;
+    cardApproved?: boolean;
   }) => {
     const validRows = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
     if (validRows.length === 0) {
@@ -5631,7 +5633,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return;
     }
 
-    if (salePaymentMethod === 'card' && cardEcrAttempt?.status !== 'APPROVED') {
+    if (salePaymentMethod === 'card' && !overrides?.cardApproved && cardEcrAttempt?.status !== 'APPROVED') {
       onNotify('Complete the card payment on the terminal before issuing the receipt.', 'err');
       return;
     }
@@ -5698,8 +5700,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ...(stkAttempt?.checkout_request_id && (salePaymentMethod === 'mpesa' || salePaymentMethod === 'split')
           ? { stk_checkout_request_id: stkAttempt.checkout_request_id }
           : {}),
-        ...(cardEcrAttempt?.attempt_id && (salePaymentMethod === 'card' || salePaymentMethod === 'split')
-          ? { card_attempt_id: cardEcrAttempt.attempt_id }
+        ...((overrides?.cardAttemptId || cardEcrAttempt?.attempt_id) && (salePaymentMethod === 'card' || salePaymentMethod === 'split')
+          ? { card_attempt_id: overrides?.cardAttemptId || cardEcrAttempt?.attempt_id }
           : {}),
         ...(cleanProvider ? { payment_provider: cleanProvider } : {}),
         ...(cleanRef ? { payment_reference: cleanRef } : {}),
@@ -6067,7 +6069,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSalePaymentReference(refStr);
     onNotify(`Card payment approved${refStr ? ` (${refStr})` : ''}!`);
     if (allowAutoComplete && cardEcrConfig.auto_complete_on_approval) {
-      void executeSubmitSales({ paymentProvider: providerStr, paymentReference: refStr });
+      void executeSubmitSales({ paymentProvider: providerStr, paymentReference: refStr, cardAttemptId: res.attempt_id, cardApproved: res.status === 'APPROVED' });
     }
   };
 
@@ -13670,7 +13672,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 {stkAttempt && (
                                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px]">
                                     <span>
-                                      STK Status:{' '}
+                                      Payment status:{' '}
                                       <strong
                                         className={
                                           stkAttempt.status === 'completed'
@@ -13680,7 +13682,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               : 'text-[#D97706]'
                                         }
                                       >
-                                        {stkAttempt.status.toUpperCase()}
+                                        {stkAttempt.status === 'completed'
+                                          ? 'Confirmed'
+                                          : stkAttempt.status === 'failed'
+                                            ? 'Not completed'
+                                            : 'Awaiting confirmation'}
                                       </strong>
                                       {stkAttempt.mpesa_receipt ? ` · Ref ${stkAttempt.mpesa_receipt}` : ''}
                                       {stkAttempt.result_desc ? ` · ${stkAttempt.result_desc}` : ''}
