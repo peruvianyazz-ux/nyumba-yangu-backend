@@ -192,3 +192,30 @@ test('the settings are per business: one business cannot change another', async 
   const b = await call(env, 'GET', '/api/business/security-settings', 'tok_b');
   assert.equal(b.json.device_session_hours, 720);
 });
+
+test('a database without migration 0096 still finds the session, without the idle clause', async () => {
+  const { firstWithSessionScope } = await import('../worker/modules/_shared/sessionScope.ts');
+  const { SESSION_IDLE_CLAUSE } = await import('../worker/modules/_shared/sessionPolicy.ts');
+  const seen: { sql: string; binds: unknown[] }[] = [];
+  const db = {
+    prepare(sql: string) {
+      return {
+        bind(...binds: unknown[]) {
+          seen.push({ sql, binds });
+          return {
+            async first<R>() {
+              if (sql.includes('last_active_sec')) throw new Error('no such column: s.last_active_sec');
+              return { uid: 'u1' } as unknown as R;
+            },
+          };
+        },
+      };
+    },
+  };
+  const sql = `SELECT u.* FROM sessions s WHERE s.digest = ? AND s.expires > ? ${SESSION_IDLE_CLAUSE}`;
+  const row = await firstWithSessionScope<{ uid: string }>(db, sql, ['d', 100, 100]);
+  assert.deepEqual(row, { uid: 'u1' });
+  assert.equal(seen.length, 2);
+  assert.ok(!seen[1].sql.includes('last_active_sec'));
+  assert.deepEqual(seen[1].binds, ['d', 100]);
+});

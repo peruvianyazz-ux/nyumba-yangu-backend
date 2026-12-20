@@ -45,8 +45,22 @@ interface TouchDb {
   };
 }
 
+// Per-database record of when each session was last written, so a busy session does not issue an
+// UPDATE on every request. Keyed weakly by the database handle; cleared if it grows very large.
+const lastTouchByDb = new WeakMap<object, Map<string, number>>();
+const MAX_TRACKED_SESSIONS = 5000;
+
 /** Records activity for an authenticated request, at most once per ACTIVITY_TOUCH_SECONDS. Never fails the request. */
 export async function touchSessionActivity(db: TouchDb, digest: string, nowSec: number): Promise<void> {
+  let touches = lastTouchByDb.get(db);
+  if (!touches) {
+    touches = new Map<string, number>();
+    lastTouchByDb.set(db, touches);
+  }
+  const last = touches.get(digest);
+  if (last !== undefined && nowSec - last < ACTIVITY_TOUCH_SECONDS) return;
+  if (touches.size >= MAX_TRACKED_SESSIONS) touches.clear();
+  touches.set(digest, nowSec);
   try {
     await db
       .prepare('UPDATE sessions SET last_active_sec = ? WHERE digest = ? AND (last_active_sec IS NULL OR last_active_sec <= ?)')
