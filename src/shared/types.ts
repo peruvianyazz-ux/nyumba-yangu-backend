@@ -1796,6 +1796,8 @@ export interface SessionInfo {
   auth_provider?: 'password' | 'google' | 'phone';
   has_local_password?: boolean;
   msg_visible: boolean;
+  /** True while the business session is sign-in only (no data until a role signs in). */
+  signin_only?: boolean;
   vendor_profile?: VendorProfile | null;
   vault_envelope?: VaultEnvelope | null;
 }

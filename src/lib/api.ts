@@ -353,7 +353,13 @@ async function requestJson<T>(
     const errInfo = extractApiErrorInfo(data, 'Request failed. Please try again.');
     if (response.status === 401 && isStaffTokenErrorCode(errInfo.code)) {
       reportStaffTokenRejected(errInfo.message);
-    } else if (response.status === 401 && typeof window !== 'undefined' && path !== '/api/session') {
+    } else if (
+      response.status === 401 &&
+      typeof window !== 'undefined' &&
+      path !== '/api/session' &&
+      // A wrong PIN is a 401 too. It must not end the whole session (A-3ui).
+      path !== '/api/business/staff/verify-pin'
+    ) {
       try {
         window.dispatchEvent(
           new CustomEvent('maze:unauthorized', {
@@ -1812,7 +1818,7 @@ export const api = {
 
   verifyStaffPin: (
     token: string | null,
-    payload: { pin?: string; password?: string }
+    payload: { pin?: string; password?: string; staff_id?: string; requested_role?: string }
   ) =>
     requestJson<{
       ok: boolean;
@@ -1820,7 +1826,36 @@ export const api = {
       staff: VendorStaffMember | null;
       staff_token?: string;
       staff_token_expires_at?: string;
+      role?: string;
+      roles?: string[];
     }>('POST', '/api/business/staff/verify-pin', payload, token),
+
+  staffSignInOptions: (token: string | null) =>
+    requestJson<{ staff: Array<{ id: string; name: string; roles: string[] }> }>(
+      'GET',
+      '/api/business/staff/signin-options',
+      undefined,
+      token
+    ),
+
+  getPublicBusinessPage: (slug: string) =>
+    requestJson<{ ok: boolean; page: Record<string, unknown> }>(
+      'GET',
+      `/api/v2/business/${encodeURIComponent(slug)}/public`,
+      undefined,
+      null
+    ),
+
+  getProfilePage: (token: string | null) =>
+    requestJson<{ ok: boolean; page: Record<string, unknown> | null }>(
+      'GET',
+      '/api/v2/business/profile-page',
+      undefined,
+      token
+    ),
+
+  saveProfilePage: (token: string | null, body: Record<string, unknown>) =>
+    requestJson<{ ok: boolean }>('PUT', '/api/v2/business/profile-page', body, token),
 
   lockToStaff: (token: string | null, staffId: string) =>
     requestJson<{ ok: boolean; staff_token: string; staff_token_expires_at: string }>(
