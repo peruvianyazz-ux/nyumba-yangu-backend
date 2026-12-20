@@ -1150,6 +1150,24 @@ test('Partner image feed batches bounded image-sync job enqueues', async () => {
       persistedImageJobs.reduce((total, job) => total + (JSON.parse(job.payload) as { item_ids: string[] }).item_ids.length, 0),
       11
     );
+
+    const unmatchedFeed = [
+      'sku,gtin,title,brand,category,unit,price,stock,url,image_url',
+      'UNMATCHED-1,,Unique Unmatched Item Alpha,UnknownBrand,Novelty,unit,500,2,https://partner.example.com/unmatched-1,',
+      'UNMATCHED-2,,Unique Unmatched Item Beta,UnknownBrand,Novelty,unit,600,3,https://partner.example.com/unmatched-2,',
+    ].join('\\n');
+    const unmatchedImport = await callApi(env, 'POST', `/api/v2/partners/${partner.id}/feeds/import`, {
+      token: 'tok_partner_image_batch',
+      body: { format: 'CSV', payload: unmatchedFeed, idempotency_key: 'import-unmatched-batch-feed' },
+    });
+    assert.equal(unmatchedImport.status, 201, JSON.stringify(unmatchedImport.json));
+    assert.equal(unmatchedImport.json.queued_moderation, 2);
+    const moderationIdempotency = sqlite.prepare(
+      `SELECT COUNT(*) AS total, COUNT(DISTINCT idempotency_key) AS distinct_keys
+       FROM canonical_moderation_queue WHERE business_id = ? AND partner_code = ?`
+    ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as { total: number; distinct_keys: number };
+    assert.equal(moderationIdempotency.total, 2);
+    assert.equal(moderationIdempotency.distinct_keys, 2, 'each moderation item must retain a unique idempotency key');
   } finally {
     sqlite.close();
   }
