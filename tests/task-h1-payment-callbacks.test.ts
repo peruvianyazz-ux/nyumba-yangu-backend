@@ -813,7 +813,15 @@ test('Worker marketplace order STK uses merchant shop-callback token, Card ECR v
       .get('ws_CO_ORD_H1') as { payment_status: string };
     assert.equal(ordRowBefore.payment_status, 'STK_PENDING_VENDOR_DIRECT');
 
-    // Polling stk-status settles order via tenant STK query -> PAID_VENDOR_DIRECT
+    // A Daraja 4999 result means the request is still processing, not failed or paid.
+    tenantQueryResult = { ResponseCode: '0', ResultCode: '4999', ResultDesc: 'The transaction is still under processing' };
+    const pendingOrd = await callWorker(env, 'GET', '/api/business/mpesa/stk-status/ws_CO_ORD_H1', {
+      token: 'tok_shop_1',
+    });
+    assert.equal((pendingOrd.json.attempt as { status: string }).status, 'pending');
+
+    // Polling stk-status settles the order only after Daraja confirms ResultCode 0.
+    tenantQueryResult = { ResponseCode: '0', ResultCode: '0', ResultDesc: 'Paid' };
     const pollOrd = await callWorker(env, 'GET', '/api/business/mpesa/stk-status/ws_CO_ORD_H1', {
       token: 'tok_shop_1',
     });
