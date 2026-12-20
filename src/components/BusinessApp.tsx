@@ -4954,9 +4954,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }, [etimsConfig, itemModelBySku, saleDate, saleRows, skus, vertical.capabilities]);
 
   const saleDraftTotal = saleCartSummary.totals.totAmt;
-  const requiresBankConfirmation =
-    salePaymentMethod === 'bank_transfer' ||
-    (salePaymentMethod === 'split' && Number(splitBank || 0) > 0.01);
 
   const applyC2bPaymentToCheckout = useCallback(
     (tx: C2bPoolTransaction, autoMatched = false) => {
@@ -5971,9 +5968,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
 
       const savedReceiptLines = updatedSales.filter((s) => s.receipt_id === receiptId);
-      if (requiresBankConfirmation) {
-        // Keep the sale available for Bank Reconciliation, but do not issue a receipt yet.
-      } else if (savedReceiptLines.length > 0) {
+      if (savedReceiptLines.length > 0) {
         openReceiptForSale(savedReceiptLines[0], updatedSales, updatedSkus);
       } else {
         showLocalReceipt();
@@ -6024,11 +6019,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           ? ` · +${loyaltyEarnedPts} loyalty pts (bal ${loyaltyNewBal ?? loyaltyEarnedPts})`
           : '';
       onNotify(
-        requiresBankConfirmation
-          ? 'Sale recorded. A receipt will be available after the bank payment is confirmed.'
-          : loadedB2bOrder
-            ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
-            : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
+        loadedB2bOrder
+          ? `Checked out B2B order ${loadedB2bOrder.order_code || loadedB2bOrder.po_number} (${receiptNo}) & marked COMPLETED.${loyaltySuffix}`
+          : `Checked out ${cleaned.length} line(s) on 1 receipt (${receiptNo})${loyaltySuffix}`
       );
     } catch (err) {
       if (err instanceof ApiHttpError && err.status >= 400) {
@@ -14326,7 +14319,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </div>
 
                               <p className="text-[11px] text-slate-600">
-                                The sale will be available for Bank Reconciliation. A receipt can be issued after the transfer is confirmed.
+                                Confirm the bank transfer in Bank Reconciliation before completing this sale.
                               </p>
                               </div>
                             </div>
