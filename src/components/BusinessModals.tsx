@@ -2355,6 +2355,7 @@ export const EtimsSettingsModal: React.FC<{
   const [oscuProbeMsg, setOscuProbeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [vscuProbeMsg, setVscuProbeMsg] = useState('');
   const [error, setError] = useState('');
+  const [qrCameraOpen, setQrCameraOpen] = useState(false);
 
   React.useEffect(() => {
     if (open) {
@@ -3295,8 +3296,6 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
         reference: accountRefPrefix.trim() || undefined,
       })
     : '';
-
-  const [qrCameraOpen, setQrCameraOpen] = useState(false);
 
   const handleAttachQrFile = async (file: File) => {
     setError('');
