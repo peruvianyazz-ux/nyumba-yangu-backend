@@ -233,7 +233,7 @@ export const PosReceiptModal: React.FC<{
 
   if (!receipt) return null;
 
-  const receiptCustomerFirstName = receipt.customerName?.trim().split(/\\s+/)[0] || '';
+  const receiptCustomerFirstName = receipt.customerName?.trim().split(/\s+/)[0] || '';
   const showLoyaltySummary = Boolean(receiptCustomerFirstName) && receipt.loyaltyPointsBalance !== undefined;
   const isCreditNote = receipt.rcptTyCd === 'R' || receipt.etims?.rcpt_ty_cd === 'R';
   const complianceBadge = getEtimsComplianceBadge({
