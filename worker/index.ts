@@ -8752,6 +8752,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   attempt.checkout_request_id === stkCheckoutId &&
                   attempt.owner_uid === user.uid &&
                   attempt.status === 'completed' &&
+                  !attempt.claimed_receipt_id &&
                   Boolean(attempt.mpesa_receipt) &&
                   attempt.mpesa_receipt?.toUpperCase() === batchPaymentRef &&
                   Math.abs(Number(attempt.amount || 0) - sumSplitMpesa) <= 0.01
@@ -8771,10 +8772,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                     attempt.attempt_id === cardAttemptId &&
                     attempt.owner_uid === user.uid &&
                     attempt.status === 'APPROVED' &&
+                    !attempt.claimed_receipt_id &&
                     Math.abs(Number(attempt.amount || 0) - sumSplitCard) <= 0.01
                   )
                 : undefined;
               if (!cardMatch) throw confirmationError();
+              cardMatch.claimed_receipt_id = batchReceiptId;
+            }
+            if (stkMatch) {
+              stkMatch.claimed_receipt_id = batchReceiptId;
             }
 
             if (batchPm === 'bank_transfer' || (batchPm === 'split' && sumSplitBank > 0.01)) {
