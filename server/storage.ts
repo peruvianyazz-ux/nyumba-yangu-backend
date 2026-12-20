@@ -10759,21 +10759,18 @@ export class HouseholdStore {
           'CREDENTIALS_DECRYPT_FAILED'
         );
       }
-      const nextConsumerKey = clearCreds
-        ? ''
-        : typeof payload.consumer_key === 'string' && payload.consumer_key.trim()
+      const nextConsumerKey =
+        typeof payload.consumer_key === 'string' && payload.consumer_key.trim()
           ? payload.consumer_key.trim()
-          : existingSecrets?.consumer_key || '';
-      const nextConsumerSecret = clearCreds
-        ? ''
-        : typeof payload.consumer_secret === 'string' && payload.consumer_secret.trim()
+          : clearCreds ? '' : existingSecrets?.consumer_key || '';
+      const nextConsumerSecret =
+        typeof payload.consumer_secret === 'string' && payload.consumer_secret.trim()
           ? payload.consumer_secret.trim()
-          : existingSecrets?.consumer_secret || '';
-      const nextPasskey = clearCreds
-        ? ''
-        : typeof payload.passkey === 'string' && payload.passkey.trim()
+          : clearCreds ? '' : existingSecrets?.consumer_secret || '';
+      const nextPasskey =
+        typeof payload.passkey === 'string' && payload.passkey.trim()
           ? payload.passkey.trim()
-          : existingSecrets?.passkey || '';
+          : clearCreds ? '' : existingSecrets?.passkey || '';
 
       const mergedSecrets = {
         consumer_key: nextConsumerKey,
