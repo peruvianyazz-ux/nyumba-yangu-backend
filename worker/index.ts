@@ -8771,14 +8771,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               if (!cardMatch) throw confirmationError();
             }
 
-            // Bank transfer references and browser-supplied "verified" flags are not
-            // authoritative settlement evidence.
             if (batchPm === 'bank_transfer' || (batchPm === 'split' && sumSplitBank > 0.01)) {
-              throw new EdgeApiError(
-                409,
-                'Confirm the bank payment in Bank Reconciliation before completing this sale.',
-                'PAYMENT_CONFIRMATION_REQUIRED'
-              );
+              // A bank reference entered at the till is not confirmation of settlement.
+              // Record the sale for reconciliation, but do not mark it paid or issue a receipt.
+              for (const row of added) {
+                row.paid = false;
+                row.settlement_status = 'pending_clearance';
+              }
             }
 
             if (batchPm === 'bank_transfer' && (!batchPaymentRef || batchPaymentRef.length < 3)) {
@@ -9326,6 +9325,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             for (const row of s.sales) {
               if ((row.receipt_id || row.id) === targetReceiptKey) {
                 row.settlement_status = nextStatus;
+                row.paid = nextStatus === 'verified';
               }
             }
           } else if (action === 'record_credit_payment') {
