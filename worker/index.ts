@@ -9331,8 +9331,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
           }
         }
-        if (action === 'confirm_bank_clearance' && !['owner', 'manager', 'admin'].includes(voidStaffActor.actorRole)) {
-          throw new EdgeApiError(403, 'Only an owner or manager can confirm a bank payment.');
+        if (action === 'confirm_bank_clearance' && !['owner', 'manager', 'accountant', 'admin'].includes(voidStaffActor.actorRole)) {
+          throw new EdgeApiError(403, 'Only an owner, manager, or accountant can confirm a bank payment.');
         }
         if (action === 'record_credit_payment') {
           const creditPayDate = String(body.date || stamp.slice(0, 10)).slice(0, 10);
