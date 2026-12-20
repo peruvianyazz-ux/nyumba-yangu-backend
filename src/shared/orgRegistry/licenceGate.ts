@@ -1,4 +1,5 @@
 import { CORE_ROLES } from './roles.ts';
+import { verticalRoleQualification } from './verticalRoles.ts';
 import { loadStaffLicences, resolveEffectivePermissions, type LicenceRecord } from './effective.ts';
 
 /**
@@ -19,7 +20,8 @@ export interface GateableAssignment {
 /** Licence type a core role needs ('none' or unknown role = no licence needed). */
 export function qualificationForRole(roleId: string): string {
   const role = CORE_ROLES.find((r) => r.id === roleId);
-  return role ? role.qualification : 'none';
+  if (role) return role.qualification;
+  return verticalRoleQualification(roleId);
 }
 
 /**
