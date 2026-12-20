@@ -141,7 +141,10 @@ export class D1JobBus implements JobBus {
   async enqueueBatch<T extends Record<string, unknown>>(
     inputs: Array<EnqueueJobInput<T>>
   ): Promise<EnqueueJobResult[]> {
-    const boundedInputs = inputs.slice(0, MAX_BATCH_SIZE);
+    if (inputs.length > MAX_BATCH_SIZE) {
+      throw new RangeError(`enqueueBatch accepts at most ${MAX_BATCH_SIZE} jobs per call.`);
+    }
+    const boundedInputs = inputs;
     if (boundedInputs.length === 0) return [];
 
     const nowIso = new Date().toISOString();
