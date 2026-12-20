@@ -13980,10 +13980,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                                       />
                                     </div>
-                                  </div>
-                                  <p className="mt-2 text-[11px] text-slate-600">
+                                  <p className="sm:col-span-4 mt-2 text-[11px] text-slate-600">
                                     A manually entered slip reference cannot confirm settlement. Use a connected terminal to approve the payment before issuing a receipt.
                                   </p>
+                                  </div>
                                 )}
 
                                 {cardEcrAttempt && (
