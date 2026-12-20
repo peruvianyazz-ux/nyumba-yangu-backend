@@ -641,6 +641,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         background: 'linear-gradient(90deg, #3b8ec5 0%, #2563eb 52%, #1d4ed8 100%)',
       };
 
+  const errorMessage = error ? (
+    <div
+      role="alert"
+      className="mb-4 rounded-xl border border-red-300/50 bg-red-950/75 px-3.5 py-2.5 text-xs sm:text-sm text-red-100"
+    >
+      {error}
+    </div>
+  ) : null;
+
   return (
     <div
       className="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-8 lg:px-12 lg:py-10 overflow-x-hidden"
@@ -671,7 +680,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <div className="relative z-10 w-full mx-auto my-auto flex flex-col items-center justify-center py-2">
         <div
           className={`isolate w-full ${
-            mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl' : 'max-w-md lg:max-w-[440px]'
+            mode === 'signup' && accountRole === 'vendor' ? 'max-w-2xl lg:max-w-[440px]' : 'max-w-md lg:max-w-[440px]'
           } transition-all duration-300 ${
             isBusiness ? 'rounded-[24px] p-5 sm:p-8 lg:p-10' : 'rounded-[28px] p-6 sm:p-8 lg:p-10'
           } text-white shadow-[0_24px_64px_rgba(2,6,23,0.55)]`}
@@ -768,14 +777,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </p>
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="mb-4 rounded-xl border border-red-300/50 bg-red-950/75 px-3.5 py-2.5 text-xs sm:text-sm text-red-100"
-            >
-              {error}
-            </div>
-          )}
+          {mode !== 'login' && errorMessage}
 
           {info && (
             <div
@@ -891,6 +893,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </div>
                 </>
               )}
+
+              {errorMessage}
 
               <div className="flex items-center justify-between gap-2">
                 <label className="flex items-center gap-2.5 text-xs sm:text-sm text-white/90 cursor-pointer select-none">
