@@ -459,6 +459,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
     businessType: 'Services',
   });
   updateSeedVendorState(sqlite, 'biz_pos_a', (state) => {
+    state.daraja_config = { shortcode: '174379', store_shortcode: '174379', env: 'sandbox' };
     state.mpesa_c2b_pool = [{
       trans_id: 'C2BPOSA1001', short_code: '174379', amount: 102,
       status: 'UNCLAIMED', received_at: new Date().toISOString(),
@@ -539,6 +540,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
     businessType: 'Shopping',
   });
   updateSeedVendorState(sqlite, 'biz_pos_b', (state) => {
+    state.daraja_config = { shortcode: '174379', store_shortcode: '174379', env: 'sandbox' };
     state.mpesa_c2b_pool = [{
       trans_id: 'C2BPOSB1001', short_code: '174379', amount: 100,
       status: 'UNCLAIMED', received_at: new Date().toISOString(),
@@ -582,7 +584,7 @@ test('Worker POST /api/business/sales handles split overpay, tax-exclusive split
   assert.equal(taxExJournals[0].total_credit_minor, 16600);
 });
 
-test('POS receipts require a successful matching payment record and hold bank receipts until owner confirmation', async () => {
+test('POS receipts require a successful matching payment record and reject unconfirmed bank transfers', async () => {
   const { sqlite, env } = createMigratedWorkerEnv();
   try {
     const token = 'tok_pos_payment_integrity';
@@ -593,6 +595,7 @@ test('POS receipts require a successful matching payment record and hold bank re
     });
     const stamp = new Date().toISOString();
     updateSeedVendorState(sqlite, 'biz_pos_payment_integrity', (state) => {
+      state.daraja_config = { shortcode: '174379', store_shortcode: '174379', env: 'sandbox' };
       state.pos_stk_attempts = [
         { checkout_request_id: 'STK_PENDING', owner_uid: 'biz_pos_payment_integrity', amount: 100, reference: 'POS', status: 'pending', created: stamp, updated: stamp },
         { checkout_request_id: 'STK_FAILED', owner_uid: 'biz_pos_payment_integrity', amount: 100, reference: 'POS', status: 'failed', created: stamp, updated: stamp },
