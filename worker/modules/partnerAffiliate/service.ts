@@ -640,7 +640,7 @@ export async function ingestPartnerFeed(opts: {
           mapMethod,
           resolution.confidence_bps,
           JSON.stringify({ source_system: 'partner_feed', source_ref: partner.partner_code }),
-          opts.idempotencyKey || runId,
+          `${opts.idempotencyKey || runId}:seller:${item.external_item_id}`,
           opts.actorUid,
           nowIso,
           nowIso
