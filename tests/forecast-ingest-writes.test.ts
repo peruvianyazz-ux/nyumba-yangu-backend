@@ -13,10 +13,11 @@ import { createSqliteD1Adapter } from './helpers/testDb.ts';
 function createDb() {
   const sqlite = new DatabaseSync(':memory:');
   applySqliteMigrations(sqlite);
+  const db = createSqliteD1Adapter(sqlite);
   return {
     sqlite,
-    db: createSqliteD1Adapter(sqlite),
-    env: { DB: createSqliteD1Adapter(sqlite) } as unknown as Parameters<typeof workerApp.fetch>[1],
+    db,
+    env: { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1],
   };
 }
 
@@ -136,7 +137,7 @@ test('forecast horizon upgrades and cleanup stay isolated by business_id for a s
 });
 
 test('forecast read returns the first requested number of longest-horizon dates with the requested horizon', async () => {
-  const { db, env } = createDb();
+  const { sqlite, db, env } = createDb();
   const businessId = 'synthetic_read_business';
   const nowIso = '2026-12-20T00:00:00.000Z';
   await ingest(
@@ -146,7 +147,7 @@ test('forecast read returns the first requested number of longest-horizon dates 
     nowIso
   );
   const token = 'mza_synthetic_forecast_read';
-  db.prepare(
+  sqlite.prepare(
     `INSERT INTO analytics_api_keys (
       id, business_id, branch_id, name, key_prefix, key_hash, scopes_json,
       active, created_by, created_at
