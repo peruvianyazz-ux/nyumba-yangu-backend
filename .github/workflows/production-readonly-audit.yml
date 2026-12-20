@@ -181,7 +181,7 @@ jobs:
         run: |
           cat > /tmp/maze-key-presence.sql <<'SQL'
           SELECT k FROM kv_store
-          WHERE k IN ('sys:daraja_kek', 'sys:card_ecr_kek', 'sys:etims_kek', 'sys:license_hmac_key', 'sys:r2_signing_hmac_key')
+          WHERE k IN ('sys:daraja_kek', 'sys:card_ecr_kek', 'sys:etims_kek', 'sys:license_hmac_key', 'sys:r2_signing_hmac_key', 'sys:ad_click_hmac_key', 'sys:partner_click_hmac_key')
           ORDER BY k;
           SQL
           npx --no-install wrangler d1 execute maze-db --remote --env="" --file=/tmp/maze-key-presence.sql --json > /tmp/maze-key-presence.json
@@ -206,7 +206,7 @@ jobs:
           }
           const rows = Array.isArray(raw) ? raw.flatMap((entry) => Array.isArray(entry?.results) ? entry.results : []) : [];
           const present = new Set(rows.map((row) => String(row?.k || '')));
-          for (const key of ['sys:daraja_kek', 'sys:card_ecr_kek', 'sys:etims_kek', 'sys:license_hmac_key', 'sys:r2_signing_hmac_key']) {
+          for (const key of ['sys:daraja_kek', 'sys:card_ecr_kek', 'sys:etims_kek', 'sys:license_hmac_key', 'sys:r2_signing_hmac_key', 'sys:ad_click_hmac_key', 'sys:partner_click_hmac_key']) {
             console.log(`[${present.has(key) ? 'PRESENT' : 'ABSENT'}] ${key}`);
           }
           console.log('No secret values are selected or printed.');
