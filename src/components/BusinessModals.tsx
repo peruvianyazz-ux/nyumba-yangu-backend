@@ -138,6 +138,8 @@ export interface PosReceiptData {
   bankRail?: BankTransferRail;
   settlementStatus?: BankSettlementStatus;
   customerName?: string;
+  loyaltyPointsEarned?: number;
+  loyaltyPointsBalance?: number;
   customerPhone?: string;
   customerKraPin?: string;
   creditDueDate?: string;
@@ -231,6 +233,8 @@ export const PosReceiptModal: React.FC<{
 
   if (!receipt) return null;
 
+  const receiptCustomerFirstName = receipt.customerName?.trim().split(/\\s+/)[0] || '';
+  const showLoyaltySummary = Boolean(receiptCustomerFirstName) && receipt.loyaltyPointsBalance !== undefined;
   const isCreditNote = receipt.rcptTyCd === 'R' || receipt.etims?.rcpt_ty_cd === 'R';
   const complianceBadge = getEtimsComplianceBadge({
     mode: receipt.etims?.mode,
@@ -333,8 +337,8 @@ export const PosReceiptModal: React.FC<{
         : [`RECEIPT NO: ${receipt.receiptNo}`]),
       `Date: ${kraTimestamp.dateLabel}  Time: ${kraTimestamp.timeLabel}`,
       `Cashier: ${receipt.cashierName}`,
-      ...(receipt.customerName
-        ? [`Customer: ${receipt.customerName}${receipt.customerPhone ? ` (${receipt.customerPhone})` : ''}`]
+      ...(receiptCustomerFirstName
+        ? [`Customer: ${receiptCustomerFirstName}${receipt.customerPhone ? ` (${receipt.customerPhone})` : ''}`]
         : []),
       ...(receipt.customerKraPin ? [`Customer PIN: ${receipt.customerKraPin}`] : []),
       ...(receipt.creditDueDate ? [`Credit Due Date: ${receipt.creditDueDate}`] : []),
@@ -355,6 +359,9 @@ export const PosReceiptModal: React.FC<{
           ]
         : []),
       `${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}: ${formatMoney(signedGrandTotal)}`,
+      ...(showLoyaltySummary
+        ? [`Loyalty points earned: +${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}`, `New points balance: ${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}`]
+        : []),
       `${isCreditNote ? 'Refund Method' : 'Tender'}: ${paymentMeta.label} (${paymentMeta.kraLabel})${
         receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
       }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
@@ -414,7 +421,7 @@ export const PosReceiptModal: React.FC<{
                <div><strong>RECEIPT NO:</strong> ${escapeReceiptHtml(receipt.receiptNo)}</div>
                <div>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)} &nbsp; Time: ${escapeReceiptHtml(kraTimestamp.timeLabel)}</div>
                <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
-               ${receipt.customerName ? `<div>Customer: ${escapeReceiptHtml(receipt.customerName)}${receipt.customerPhone ? ` (${escapeReceiptHtml(receipt.customerPhone)})` : ''}</div>` : ''}
+               ${receiptCustomerFirstName ? `<div>Customer: ${escapeReceiptHtml(receiptCustomerFirstName)}${receipt.customerPhone ? ` (${escapeReceiptHtml(receipt.customerPhone)})` : ''}</div>` : ''}
                ${receipt.customerKraPin ? `<div>Customer PIN: ${escapeReceiptHtml(receipt.customerKraPin)}</div>` : ''}
              </div>`
       }
@@ -452,6 +459,7 @@ export const PosReceiptModal: React.FC<{
           <span>${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
           <span>${escapeReceiptHtml(formatMoney(signedGrandTotal))}</span>
         </div>
+        ${showLoyaltySummary ? `<div style="display:flex;justify-content:space-between;margin-top:4px"><span>Points earned</span><strong>+${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}</strong></div><div style="display:flex;justify-content:space-between"><span>New points balance</span><strong>${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}</strong></div>` : ''}
         <div style="display:flex;justify-content:space-between;margin-top:3px"><span>${isCreditNote ? 'Refund Tender' : 'Tender'}</span><strong>${escapeReceiptHtml(paymentMeta.label)} (${escapeReceiptHtml(paymentMeta.kraCode)})</strong></div>
         ${receipt.paymentProvider ? `<div style="display:flex;justify-content:space-between"><span>Channel</span><span>${escapeReceiptHtml(receipt.paymentProvider)}</span></div>` : ''}
         ${receipt.paymentReference ? `<div style="display:flex;justify-content:space-between"><span>Ref / Auth</span><strong>${escapeReceiptHtml(receipt.paymentReference)}</strong></div>` : ''}
@@ -572,13 +580,13 @@ export const PosReceiptModal: React.FC<{
               </p>
             </div>
 
-            {(receipt.customerName || receipt.customerKraPin) && (
+            {(receiptCustomerFirstName || receipt.customerKraPin) && (
               <div className="border-b border-dashed border-slate-200 pb-2 text-[11px] text-slate-700 space-y-0.5">
-                {receipt.customerName && (
+                {receiptCustomerFirstName && (
                   <div className="flex justify-between">
                     <span>Customer</span>
                     <span className="font-semibold">
-                      {receipt.customerName}
+                      {receiptCustomerFirstName}
                       {receipt.customerPhone ? ` · ${receipt.customerPhone}` : ''}
                     </span>
                   </div>
@@ -653,6 +661,12 @@ export const PosReceiptModal: React.FC<{
                 <span>{isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
                 <span className="tabular-nums">{formatMoney(signedGrandTotal)}</span>
               </div>
+              {showLoyaltySummary && (
+                <div className="border-t border-dotted border-slate-200 pt-1 text-[11px] text-slate-700 space-y-0.5">
+                  <div className="flex justify-between"><span>Points earned</span><strong>+{Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}</strong></div>
+                  <div className="flex justify-between"><span>New points balance</span><strong>{Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}</strong></div>
+                </div>
+              )}
               <div className="flex justify-between text-[11px] text-slate-600">
                 <span>{isCreditNote ? 'Refund Method' : 'Tender'}</span>
                 <span className="uppercase font-semibold">
