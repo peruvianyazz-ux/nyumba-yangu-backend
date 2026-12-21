@@ -18,6 +18,8 @@ Counts of `requirePermission(ctx, key)` calls under worker/ and route policies i
 | sales.discount | 7 | 7 |
 | sales.read | 65 | 62 |
 | sales.void | 3 | 3 |
+| settings.api_credentials | 0 | 0 |
+| settings.subscription | 0 | 0 |
 | shifts.manage | 3 | 4 |
 | staff.manage | 26 | 18 |
 | sync.read | 7 | 7 |

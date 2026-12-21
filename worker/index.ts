@@ -1158,6 +1158,17 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
 }
 
 // Business type is permanent once set. A different type is refused; an omitted type keeps the stored one.
+// Legacy business routes were gated only by "is a vendor account". This adds the permission check for the acting
+// staff member (or the owner), using the same resolver as the v2 routes.
+async function requireLegacyPermission(
+  request: Request,
+  env: Env,
+  key: Parameters<typeof requirePermission>[1]
+): Promise<void> {
+  const ctx = await requireBusiness(request, env);
+  requirePermission(ctx, key);
+}
+
 function lockBusinessType(existing: VendorProfile | null, next: VendorProfile | null): VendorProfile | null {
   const current = existing?.business_type ? normalizeBusinessVerticalId(existing.business_type) : '';
   if (!current) return next;
@@ -10260,6 +10271,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/staff/save' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'staff.manage');
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Business account required' }, 403);
@@ -11238,6 +11250,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/mpesa/config' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
@@ -11260,6 +11273,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/mpesa/config' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
@@ -11942,6 +11956,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       // ---------- Multi-Tenant Kenyan Card & PDQ ECR Routes ----------
       if (pathname === '/api/business/card/config' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
@@ -11960,6 +11975,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/card/config' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
@@ -12351,6 +12367,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/pos/key' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         const rawKey = `maze_pos_${randomHex(18)}`;
         const keyHash = await sha256Hex(rawKey);
@@ -12606,6 +12623,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/etims/config' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env);
         const state = await loadVendorState(env.DB, user.uid);
         return json({
@@ -12619,6 +12637,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/etims/config' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         const mode = body.mode === 'oscu' || body.mode === 'vscu' ? body.mode : 'disabled';
         if (mode !== 'disabled') {
@@ -13224,6 +13243,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/subscription/checkout' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.subscription');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);

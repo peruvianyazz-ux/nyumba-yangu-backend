@@ -11,6 +11,8 @@ import type {
 } from '../../../src/shared/orgRbac/permissions.ts';
 import { qualificationForRole } from '../../../src/shared/orgRegistry/licenceGate.ts';
 import { appendAuditEventD1 } from '../governance/enforce.ts';
+import { CANONICAL_PERMISSION_KEYS, evaluatePermission } from '../../../src/shared/orgRbac/permissions.ts';
+import { PERMISSION_REGISTRY } from '../../../src/shared/orgRegistry/permissions.ts';
 import { VERTICAL_PRESETS } from '../../../src/shared/orgRegistry/verticals.ts';
 import { normalizeBusinessVerticalId } from '../../../src/shared/businessVerticals.ts';
 import { loadStaffLicences } from '../../../src/shared/orgRegistry/effective.ts';
@@ -240,6 +242,16 @@ async function requireAccountOwner(ctx: BusinessContext, env: Env, businessId: s
 export const orgRbacModule: WorkerModule = {
   name: 'org_rbac',
   register(router) {
+    // What the signed-in member may do here. The UI uses this to hide controls; the server still enforces every action.
+    router.get('/api/v2/business/me/permissions', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      const rawBranch = url.searchParams.get('branch_id');
+      const branchId = rawBranch ? resolveTenantBranchId(ctx, rawBranch) : undefined;
+      const keys = new Set<string>([...CANONICAL_PERMISSION_KEYS, ...PERMISSION_REGISTRY.map((p) => p.key)]);
+      const allowed = [...keys].filter((k) => evaluatePermission(ctx, k, branchId).allowed).sort();
+      return jsonResponse({ business_id: ctx.business_id, branch_id: branchId ?? null, role: ctx.role, permissions: allowed });
+    });
+
     router.get('/api/v2/business/group/consolidation', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'group.consolidation_manage');

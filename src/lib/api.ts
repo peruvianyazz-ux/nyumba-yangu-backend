@@ -1616,6 +1616,14 @@ export const api = {
       state_version?: string | null;
     }>('POST', '/api/business/shifts/close', payload, token),
 
+  getMyPermissions: (token: string | null, branchId?: string) =>
+    requestJson<{ business_id: string; branch_id: string | null; role: string; permissions: string[] }>(
+      'GET',
+      `/api/v2/business/me/permissions${branchId ? `?branch_id=${encodeURIComponent(branchId)}` : ''}`,
+      undefined,
+      token
+    ),
+
   getShiftVariance: (token: string | null, shiftId: string) =>
     requestJson<{
       shift: { id: string; z_report_seq: string; status: string };

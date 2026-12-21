@@ -25,6 +25,8 @@ export const CANONICAL_PERMISSION_KEYS = [
   'sync.write',
   'migration.read',
   'migration.write',
+  'settings.api_credentials',
+  'settings.subscription',
   'group.consolidation_manage',
 ] as const;
 
