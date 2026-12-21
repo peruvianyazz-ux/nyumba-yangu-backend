@@ -47,6 +47,7 @@ import { EnergyOrb } from './EnergyOrb.tsx';
 import { ThinkingOrbit } from './ui/ThinkingOrbit.tsx';
 import { pickFriendlyLine } from '../lib/friendlyChatLines.ts';
 import { StoreAvatar } from './StoreIconPicker.tsx';
+import { GlassPanel } from './ui/GlassPanel.tsx';
 
 interface LocalMediaThreadEntry {
   msg: ChatMessage;
@@ -260,6 +261,10 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const attachMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const modalRootRef = useRef<HTMLDivElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const attachMenuOpenRef = useRef(attachMenuOpen);
+  attachMenuOpenRef.current = attachMenuOpen;
   const stagedEntriesRef = useRef<StagedMediaEntry[]>([]);
   const localMediaRef = useRef<Record<string, LocalMediaThreadEntry[]>>({});
   const wasOpenRef = useRef(false);
@@ -346,6 +351,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
       setMediaNotice(null);
       lastDmKeyRef.current = dmKey;
     }
+    if (isFreshOpen) openerRef.current = document.activeElement as HTMLElement | null;
     wasOpenRef.current = true;
   }, [open, initialTopic, activeThreadId, threads.length]);
 
@@ -407,20 +413,41 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     });
   }, [threads, listFilter, inboxFilter]);
 
-  // Esc closes the full-screen messages view; focus returns to the element that opened it.
+  // Keep keyboard focus inside the full-screen dialog and restore it to the opener on close.
   useEffect(() => {
     if (!open) return;
-    const opener = document.activeElement as HTMLElement | null;
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !attachMenuOpen) onClose();
+      if (ev.key === 'Escape' && !attachMenuOpenRef.current) {
+        onClose();
+        return;
+      }
+      if (ev.key !== 'Tab') return;
+      const root = modalRootRef.current;
+      const focusable = root?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusable?.length) {
+        ev.preventDefault();
+        root?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (ev.shiftKey && (document.activeElement === first || !root?.contains(document.activeElement))) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && (document.activeElement === last || !root?.contains(document.activeElement))) {
+        ev.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      opener?.focus?.();
+      openerRef.current?.focus();
+      openerRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -714,15 +741,19 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
   return (
     <div
+      ref={modalRootRef}
+      tabIndex={-1}
       className="fixed inset-0 z-50 w-full h-[100dvh] flex flex-col bg-[#F8F8F8] dark:bg-black text-[var(--maze-text)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
       role="dialog"
       aria-modal="true"
       aria-label="Maze Messages"
     >
-      <div className="w-full h-full flex flex-col md:grid md:grid-cols-[360px_1fr] md:grid-rows-[minmax(0,1fr)] overflow-hidden">
+      <div className="w-full h-full flex flex-col md:grid md:grid-cols-[320px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] overflow-hidden">
         {/* LEFT PANE: Minimalist Chats List */}
-        <aside
-          className={`relative z-10 flex flex-col min-h-0 md:h-full overflow-hidden bg-[var(--maze-surface)] border-b md:border-b-0 md:border-r border-[#E5E5E7] dark:border-[#262626] ${
+        <GlassPanel
+          as="aside"
+          level={1}
+          className={`rounded-none relative z-10 flex flex-col min-h-0 md:h-full overflow-hidden bg-[var(--maze-surface)] border-b md:border-b-0 md:border-r border-[#E5E5E7] dark:border-[#262626] ${
             mobilePane === 'list' ? 'flex-1 md:flex-initial' : 'hidden md:flex'
           }`}
         >
@@ -951,11 +982,13 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               <EnergyOrb size="sm" active={sending || loading} />
             </button>
           </div>
-        </aside>
+        </GlassPanel>
 
         {/* RIGHT PANE: Full-Screen Conversation View */}
-        <section
-          className={`relative z-10 flex flex-col min-h-0 md:h-full overflow-hidden flex-1 bg-[#F8F8F8] dark:bg-black ${
+        <GlassPanel
+          as="section"
+          level={1}
+          className={`rounded-none relative z-10 flex flex-col min-h-0 md:h-full overflow-hidden flex-1 bg-[#F8F8F8] dark:bg-black ${
             mobilePane === 'chat' ? 'flex' : 'hidden md:flex'
           }`}
           onDragOver={(e) => {
@@ -1179,8 +1212,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                     : isPeerThread
                       ? activeThreadSummary?.subtitle?.trim() ||
                         (activeThreadSummary?.role === 'vendor' || activeSearchPeer?.role === 'vendor'
-                          ? 'A shop on Maze. Ask about stock, prices or delivery.'
-                          : pickFriendlyLine(activeThreadId))
+                          ? ''
+                          : pickFriendlyLine(myUid))
                       : `Send a message to ${activeThreadSummary?.shop_name || activeThreadSummary?.username || 'Maze Support'} below, or tap Find User / Store to start chatting.`}
                 </p>
 
@@ -1289,8 +1322,8 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
                         <div
                           className={`rounded-2xl px-4 py-2.5 text-sm ${
                             mine
-                              ? 'bg-[#141414] text-white dark:bg-[#262626] dark:text-white rounded-br-sm'
-                              : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#141414] dark:text-white border border-[#E5E5E7] dark:border-[#262626] rounded-bl-sm'
+                              ? 'bg-[#141414] text-white dark:bg-[#141414] dark:text-white rounded-br-sm'
+                              : 'bg-[#F0F0F2] text-[#141414] dark:bg-[#262626] dark:text-white border border-[#E5E5E7] dark:border-[#3A3A3C] rounded-bl-sm'
                           }`}
                         >
                           {!mine && (
@@ -1609,7 +1642,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               )}
             </form>
           )}
-        </section>
+        </GlassPanel>
       </div>
     </div>
   );
