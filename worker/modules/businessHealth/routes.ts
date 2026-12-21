@@ -41,6 +41,7 @@ import {
   resolveConsolidatedOrBranchScope,
   type BusinessContext,
 } from '../_shared/guards.ts';
+import { evaluatePermission } from '../../../src/shared/orgRbac/permissions.ts';
 import {
   buildIdempotencyStatement,
   checkIdempotencyReplay,
@@ -625,6 +626,8 @@ export const businessHealthModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      // Expected cash and variance are restricted to till.variance_view holders (blind-close rule).
+      const canSeeCashVariance = evaluatePermission(ctx, 'till.variance_view', branchScope === '__consolidated__' ? undefined : branchScope).allowed;
       await ensureBusinessHealthSchema(env.DB, env);
       const singleBranch = branchScope === '__consolidated__' ? null : branchScope;
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
@@ -1001,9 +1004,10 @@ export const businessHealthModule: WorkerModule = {
         etims_queue: etimsQueueRes.results || [],
         vat_returns_count: Math.round(Number(vatReturnsRow?.cnt || 0)),
         devices: devicesRes.results || [],
-        shifts: shiftsRes.results || [],
+        shifts: canSeeCashVariance ? shiftsRes.results || [] : [],
         accounting_periods: periodsRes.results || [],
         active_staff_count: Math.round(Number(staffCountRow?.cnt || 0)),
+        cash_variance_restricted: !canSeeCashVariance,
       };
 
       const policy = resolveHealthPolicyBundle(rules, {

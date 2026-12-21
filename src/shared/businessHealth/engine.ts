@@ -1488,7 +1488,9 @@ export function computeBusinessHealthAssessment(
   const shiftMissing: string[] = [];
   let lowVarShifts = 0;
   let shiftScoreBps: number | null = null;
-  if (closedShifts.length === 0) {
+  if (dataset.cash_variance_restricted) {
+    shiftMissing.push('Cash variance is restricted: it requires the till.variance_view permission.');
+  } else if (closedShifts.length === 0) {
     shiftMissing.push('No closed POS register shifts found for cash variance audit.');
   } else {
     lowVarShifts = closedShifts.filter((s) => {

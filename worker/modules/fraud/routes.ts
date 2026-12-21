@@ -35,6 +35,7 @@ import {
   resolveConsolidatedOrBranchScope,
   type BusinessContext,
 } from '../_shared/guards.ts';
+import { evaluatePermission } from '../../../src/shared/orgRbac/permissions.ts';
 import {
   buildIdempotencyStatement,
   checkIdempotencyReplay,
@@ -458,6 +459,8 @@ export const fraudDetectionModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveScopeBranch(ctx, url.searchParams.get('branch_id'));
       requirePermission(ctx, 'reports.view', branchScope === '__consolidated__' ? undefined : branchScope);
+      // Expected cash and variance are restricted to till.variance_view holders (blind-close rule).
+      const canSeeCashVariance = evaluatePermission(ctx, 'till.variance_view', branchScope === '__consolidated__' ? undefined : branchScope).allowed;
       await ensureFraudSchema(env.DB, env);
       const asOfDate = cleanText(url.searchParams.get('as_of_date'), 10) || todayIsoDate();
       const lookbackDays = Math.max(
@@ -795,7 +798,7 @@ export const fraudDetectionModule: WorkerModule = {
         timezone_offset_minutes: tzOffsetMinutes,
         sales: salesRes.results || [],
         pos_audit_events: posAuditRes.results || [],
-        shifts: shiftsRes.results || [],
+        shifts: canSeeCashVariance ? shiftsRes.results || [] : [],
         stock_adjustments: [
           ...(invMovRes.results || []),
           ...(stocktakeRes.results || []),
