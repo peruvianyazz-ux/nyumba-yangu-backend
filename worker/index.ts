@@ -1156,6 +1156,21 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   };
 }
 
+// Business type is permanent once set. A different type is refused; an omitted type keeps the stored one.
+function lockBusinessType(existing: VendorProfile | null, next: VendorProfile | null): VendorProfile | null {
+  const current = existing?.business_type ? normalizeBusinessVerticalId(existing.business_type) : '';
+  if (!current) return next;
+  const requested = next?.business_type ? normalizeBusinessVerticalId(next.business_type) : '';
+  if (requested && requested !== current) {
+    throw new EdgeApiError(
+      409,
+      'Business type cannot be changed. Register a separate business for a different type.'
+    );
+  }
+  if (!next) return existing;
+  return { ...next, business_type: current };
+}
+
 function attachGrowthTrialDatesEdge(
   profile: VendorProfile | null,
   existingProfile?: VendorProfile | null,
@@ -5328,10 +5343,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             body.vendor_profile,
             Boolean(body.enable_vendor || nextRole === 'vendor')
           );
-          nextProfile =
-            nextRole === 'vendor'
-              ? attachGrowthTrialDatesEdge(normalized, existingProf)
-              : normalized;
+          nextProfile = lockBusinessType(
+            existingProf,
+            nextRole === 'vendor' ? attachGrowthTrialDatesEdge(normalized, existingProf) : normalized
+          );
         } else if (nextRole === 'vendor' && nextProfile) {
           nextProfile = attachGrowthTrialDatesEdge(nextProfile, existingProf);
         }

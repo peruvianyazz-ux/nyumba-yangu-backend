@@ -25,6 +25,7 @@ export const CANONICAL_PERMISSION_KEYS = [
   'sync.write',
   'migration.read',
   'migration.write',
+  'group.consolidation_manage',
 ] as const;
 
 export type CanonicalPermissionKey = (typeof CANONICAL_PERMISSION_KEYS)[number];

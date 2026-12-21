@@ -10,6 +10,9 @@ import type {
   WarehouseRecord,
 } from '../../../src/shared/orgRbac/permissions.ts';
 import { qualificationForRole } from '../../../src/shared/orgRegistry/licenceGate.ts';
+import { appendAuditEventD1 } from '../governance/enforce.ts';
+import { VERTICAL_PRESETS } from '../../../src/shared/orgRegistry/verticals.ts';
+import { normalizeBusinessVerticalId } from '../../../src/shared/businessVerticals.ts';
 import { loadStaffLicences } from '../../../src/shared/orgRegistry/effective.ts';
 import {
   checkCandidateAssignment,
@@ -201,9 +204,93 @@ async function runBatch(db: Env['DB'], statements: D1Statement[]): Promise<void>
   for (const s of statements) await s.run();
 }
 
+// Vertical roles form one global catalogue. A business may assign only the vertical roles of its own business type.
+// Core roles are not vertical roles and are not affected.
+async function assertRoleFitsBusinessType(env: Env, businessId: string, roleId: string): Promise<void> {
+  const verticalRoleIds = new Set(VERTICAL_PRESETS.flatMap((p) => p.extraRoles.map((r) => r.id.toLowerCase())));
+  if (!verticalRoleIds.has(roleId)) return;
+  const row = await env.DB.prepare('SELECT business_type FROM businesses WHERE id = ? LIMIT 1')
+    .bind(businessId)
+    .first<{ business_type: string | null }>();
+  const businessType = row?.business_type ? normalizeBusinessVerticalId(row.business_type) : '';
+  const preset = VERTICAL_PRESETS.find((p) => p.id === businessType);
+  if (!preset || !preset.extraRoles.some((r) => r.id.toLowerCase() === roleId)) {
+    throw new GuardError(
+      409,
+      'ROLE_NOT_FOR_BUSINESS_TYPE',
+      'This role belongs to a different business type and cannot be assigned in this business.'
+    );
+  }
+}
+
+// Group consolidation is the account owner's decision only. Staff (including anyone holding the owner role
+// through an assignment) are refused, and so is any caller whose uid is not the business owner.
+async function requireAccountOwner(ctx: BusinessContext, env: Env, businessId: string): Promise<void> {
+  if (ctx.staff_id) {
+    throw new GuardError(403, 'OWNER_ONLY', 'Only the business owner can change group consolidation');
+  }
+  const row = await env.DB.prepare('SELECT owner_uid FROM businesses WHERE id = ? LIMIT 1')
+    .bind(businessId)
+    .first<{ owner_uid: string }>();
+  if (!row || row.owner_uid !== ctx.uid) {
+    throw new GuardError(403, 'OWNER_ONLY', 'Only the business owner can change group consolidation');
+  }
+}
+
 export const orgRbacModule: WorkerModule = {
   name: 'org_rbac',
   register(router) {
+    router.get('/api/v2/business/group/consolidation', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'group.consolidation_manage');
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      await requireAccountOwner(ctx, env, businessId);
+      const row = await env.DB.prepare(
+        'SELECT consolidation_enabled, updated_by, updated_at FROM business_group_settings WHERE business_id = ? LIMIT 1'
+      )
+        .bind(businessId)
+        .first<{ consolidation_enabled: number; updated_by: string | null; updated_at: string }>();
+      return jsonResponse({
+        business_id: businessId,
+        consolidation_enabled: Boolean(row?.consolidation_enabled),
+        updated_by: row?.updated_by ?? null,
+        updated_at: row?.updated_at ?? null,
+      });
+    });
+
+    router.post('/api/v2/business/group/consolidation', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      requirePermission(ctx, 'group.consolidation_manage');
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      await requireAccountOwner(ctx, env, businessId);
+      if (typeof body.enabled !== 'boolean') {
+        return jsonResponse({ error: 'enabled must be true or false' }, 400);
+      }
+      const stamp = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO business_group_settings (business_id, consolidation_enabled, updated_by, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(business_id) DO UPDATE SET
+           consolidation_enabled = excluded.consolidation_enabled,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+        .bind(businessId, body.enabled ? 1 : 0, ctx.uid, stamp)
+        .run();
+      await appendAuditEventD1(env.DB, {
+        businessId,
+        eventType: 'GROUP_CONSOLIDATION_CHANGED',
+        entityType: 'business',
+        entityId: businessId,
+        actorUid: ctx.uid,
+        actorRole: ctx.role,
+        payload: { consolidation_enabled: body.enabled },
+        createdAt: stamp,
+      });
+      return jsonResponse({ business_id: businessId, consolidation_enabled: body.enabled, updated_at: stamp });
+    });
+
     router.get('/api/v2/business/org/structure', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
@@ -758,6 +845,7 @@ export const orgRbacModule: WorkerModule = {
       if (roleId === 'admin' && ctx.role !== 'admin') {
         throw new GuardError(403, 'FORBIDDEN', 'Only platform admins may assign admin role.');
       }
+      await assertRoleFitsBusinessType(env, businessId, roleId);
 
       const subjectType =
         String(body.subject_type || 'staff').trim().toLowerCase() === 'user' ? 'user' : 'staff';

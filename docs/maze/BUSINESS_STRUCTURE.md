@@ -4,6 +4,12 @@ Status: architecture principles recorded for the foundations. Multi-business and
 implementation is NOT started. Per the owner's instruction, complete subsidiary registration and
 consolidation are deferred; only the foundations below are to be accounted for now.
 
+Foundations implemented (validated, no subsidiary registration yet):
+- Business type lock: database trigger (migration 0098) and profile-save guard. A set business type cannot change; an omitted type keeps the stored one.
+- Owner-only consolidation setting (migration 0099, routes `GET/POST /api/v2/business/group/consolidation`): default off; requires the enforced `group.consolidation_manage` key (owner bundle) and the account owner (no staff session).
+- Vertical roles are assignable only in a business whose type's preset includes them (`ROLE_NOT_FOR_BUSINESS_TYPE`); core roles are unaffected.
+- Customer order codes (migration 0100, `/api/v2/business/order-codes`): see the decision below.
+
 ## Terms
 
 - **Company**: the legal owner (a person, or a corporate group).
@@ -55,5 +61,4 @@ These are related but not the same thing.
 - Whether a subsidiary shares the parent's company-level identity and billing, or has its own
   subscription (the spec lists subscriptions as per business).
 - The treatment and elimination rules for intercompany transactions in consolidated reports.
-- Customer order codes: the spec requires that a customer's order codes are stored for future reference
-  and for in-store lookup. The data model for this has not been specified yet.
+- Customer order codes: implemented as `customer_order_codes` (one row per code, unique per business, 8 characters from an unambiguous alphabet, optional link to a sales order, text `customer_id` because customers are not one table yet). Remaining decision: whether codes should expire or be retired after use.

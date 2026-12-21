@@ -1616,6 +1616,14 @@ export const api = {
       state_version?: string | null;
     }>('POST', '/api/business/shifts/close', payload, token),
 
+  getShiftVariance: (token: string | null, shiftId: string) =>
+    requestJson<{
+      shift: { id: string; z_report_seq: string; status: string };
+      declared_cash_kes: number | null;
+      expected_cash_kes: number | null;
+      cash_variance_kes: number | null;
+    }>('GET', `/api/business/shifts/variance?shift_id=${encodeURIComponent(shiftId)}`, undefined, token),
+
   logPosAuditEvents: (
     token: string | null,
     payload: {

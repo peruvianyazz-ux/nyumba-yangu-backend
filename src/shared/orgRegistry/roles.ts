@@ -38,7 +38,7 @@ export const CORE_ROLES: readonly CoreRole[] = [
       'settings.api_credentials', 'settings.price_master', 'settings.promotions', 'settings.backup_export', 'settings.role_assign',
       'sell.price_override', 'sell.return', 'sell.no_sale', 'sell.hold_cart', 'sell.build_quote',
       'till.open_close', 'till.cash_drop', 'till.variance_view',
-      'stock.transfer', 'stock.writeoff_approve', 'stock.cost_view',
+      'stock.transfer', 'stock.writeoff_approve', 'stock.cost_view', 'group.consolidation_manage',
       'finance.margin_view', 'finance.journal_write', 'finance.reconcile', 'finance.tax_config', 'finance.period_close', 'finance.capex_approve',
       'audit.view', 'audit.export'],
     restrictions: ['no platform administration', 'cannot bypass audit, separation-of-duty or licensing controls'], approvalLimitMinor: 'unlimited',
