@@ -11,7 +11,12 @@ import type {
 } from '../../../src/shared/orgRbac/permissions.ts';
 import { qualificationForRole } from '../../../src/shared/orgRegistry/licenceGate.ts';
 import { loadStaffLicences } from '../../../src/shared/orgRegistry/effective.ts';
-import { checkCandidateAssignment } from '../../../src/shared/orgRegistry/multiRole.ts';
+import {
+  checkCandidateAssignment,
+  lifecycleEventType,
+  type AssignmentStatus,
+  type ScopedRoleGrant,
+} from '../../../src/shared/orgRegistry/multiRole.ts';
 import type { Env } from '../../index.ts';
 import {
   GuardError,
@@ -26,6 +31,31 @@ import type { WorkerModule } from '../registry.ts';
 
 const IDEMPOTENCY_TTL_SEC = 86_400;
 const VALID_SCOPES = new Set<OrgScopeType>(['organisation', 'entity', 'business', 'branch']);
+const ASSIGNMENT_STATUSES = new Set<string>(['active', 'suspended', 'revoked']);
+
+interface LifecycleRow {
+  id: string;
+  active: number;
+  status: string;
+  starts_at: string | null;
+  expires_at: string | null;
+}
+
+interface OtherGrantRow extends LifecycleRow {
+  role_id: string;
+  scope_type: OrgScopeType;
+  scope_id: string;
+}
+
+/** Optional timestamp input. Stored as a normalised ISO string so that stored values compare correctly. */
+function parseOptionalInstant(value: unknown, field: string): string | null {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  const t = Date.parse(String(value));
+  if (!Number.isFinite(t)) {
+    throw new GuardError(400, 'INVALID_DATE', `${field} must be a valid date-time.`);
+  }
+  return new Date(t).toISOString();
+}
 
 type D1Statement = ReturnType<Env['DB']['prepare']>;
 
@@ -737,7 +767,25 @@ export const orgRbacModule: WorkerModule = {
           : subjectType === 'staff'
             ? subjectUid
             : null;
-      const active = body.active === false || body.active === 0 ? 0 : 1;
+      const statusInput =
+        body.status === undefined || body.status === null || String(body.status).trim() === ''
+          ? null
+          : String(body.status).trim().toLowerCase();
+      if (statusInput !== null && !ASSIGNMENT_STATUSES.has(statusInput)) {
+        throw new GuardError(400, 'INVALID_STATUS', 'Status must be active, suspended or revoked.');
+      }
+      const legacyActive = body.active === false || body.active === 0 ? 0 : 1;
+      const status: AssignmentStatus =
+        (statusInput as AssignmentStatus | null) ?? (legacyActive === 1 ? 'active' : 'revoked');
+      if (body.active !== undefined && legacyActive !== (status === 'active' ? 1 : 0)) {
+        throw new GuardError(400, 'CONFLICTING_STATUS', 'active and status disagree. Send status only.');
+      }
+      const active = status === 'active' ? 1 : 0;
+      const startsAt = parseOptionalInstant(body.starts_at, 'starts_at');
+      const expiresAt = parseOptionalInstant(body.expires_at, 'expires_at');
+      if (startsAt && expiresAt && Date.parse(expiresAt) <= Date.parse(startsAt)) {
+        throw new GuardError(400, 'INVALID_WINDOW', 'expires_at must be after starts_at.');
+      }
 
       const roleCheck = await env.DB.prepare(
         'SELECT id FROM roles WHERE id = ? AND (business_id IS NULL OR business_id = ?) LIMIT 1'
@@ -837,82 +885,108 @@ export const orgRbacModule: WorkerModule = {
         permissions: (permsRes.results || []).map((p) => p.permission_key),
       };
 
-      if (active) {
-        // Duty-conflict refusal: a new active grant may not create a separation-of-duty conflict with the
-        // subject's other active grants that overlap its scope. Withdrawn or expired grants are not counted.
-        const otherRows = (
+      const beforeRow = await env.DB.prepare(
+        `SELECT id, active, status, starts_at, expires_at
+         FROM role_assignments
+         WHERE business_id = ? AND subject_uid = ? AND role_id = ? AND scope_type = ? AND scope_id = ?
+         LIMIT 1`
+      )
+        .bind(businessId, subjectUid, roleId, scopeType, scopeId)
+        .first<LifecycleRow>();
+      const candidateId = beforeRow?.id ?? assignmentId;
+
+      // Duty-conflict refusal, applied to every write: the result may not hold a duty conflict among this
+      // subject's grants that overlap the scope. The owner is not exempt and business size does not matter.
+      // Withdrawn, expired and other-business grants are not counted.
+      const others =
+        (
           await env.DB.prepare(
-            `SELECT id, role_id, scope_type, scope_id
+            `SELECT id, role_id, scope_type, scope_id, active, status, starts_at, expires_at
              FROM role_assignments
-             WHERE business_id = ? AND subject_uid = ? AND active = 1 AND id <> ?
-               AND NOT (role_id = ? AND scope_type = ? AND scope_id = ?)
+             WHERE business_id = ? AND subject_uid = ? AND NOT (role_id = ? AND scope_type = ? AND scope_id = ?)
              LIMIT 200`
           )
-            .bind(businessId, subjectUid, assignmentId, roleId, scopeType, scopeId)
-            .all<{ id: string; role_id: string; scope_type: OrgScopeType; scope_id: string }>()
+            .bind(businessId, subjectUid, roleId, scopeType, scopeId)
+            .all<OtherGrantRow>()
         ).results || [];
-        const otherRoleIds = Array.from(new Set(otherRows.map((r) => r.role_id)));
-        const otherPerms = new Map<string, string[]>();
-        if (otherRoleIds.length > 0) {
-          const marks = otherRoleIds.map(() => '?').join(',');
-          const rp = await env.DB.prepare(
-            `SELECT role_id, permission_key FROM role_permissions WHERE role_id IN (${marks}) LIMIT 5000`
-          )
-            .bind(...otherRoleIds)
-            .all<RolePermissionRow>();
-          for (const p of rp.results || []) {
-            const list = otherPerms.get(p.role_id) ?? [];
-            list.push(p.permission_key);
-            otherPerms.set(p.role_id, list);
-          }
-        }
-        const licences = staffId
-          ? (await loadStaffLicences(env.DB, businessId, [staffId])).get(staffId) ?? []
-          : [];
-        const check = checkCandidateAssignment({
-          existing: otherRows.map((r) => ({
-            assignmentId: r.id,
-            roleId: r.role_id,
-            active: true,
-            permissions: otherPerms.get(r.role_id) ?? [],
-            qualification: qualificationForRole(r.role_id),
-            soleAuthority: r.role_id === 'owner',
-            scope: { scopeType: r.scope_type, scopeId: r.scope_id },
-          })),
-          candidate: {
-            assignmentId,
-            roleId,
-            active: true,
-            permissions: assignment.permissions,
-            qualification: qualificationForRole(roleId),
-            soleAuthority: roleId === 'owner',
-            scope: { scopeType, scopeId },
-          },
-          licences,
-          now: new Date(),
-        });
-        if (!check.ok) {
-          const reasons = check.conflicts.map((c) => `${c.a} with ${c.b}`).join('; ');
-          throw new GuardError(
-            409,
-            'DUTY_CONFLICT',
-            `This role would combine conflicting duties for this person (${reasons}). Remove one of the conflicting roles first.`
-          );
+      const otherRoleIds = Array.from(new Set(others.map((r) => r.role_id)));
+      const otherPerms = new Map<string, string[]>();
+      if (otherRoleIds.length > 0) {
+        const marks = otherRoleIds.map(() => '?').join(',');
+        const rp = await env.DB.prepare(
+          `SELECT role_id, permission_key FROM role_permissions WHERE role_id IN (${marks}) LIMIT 5000`
+        )
+          .bind(...otherRoleIds)
+          .all<RolePermissionRow>();
+        for (const p of rp.results || []) {
+          const list = otherPerms.get(p.role_id) ?? [];
+          list.push(p.permission_key);
+          otherPerms.set(p.role_id, list);
         }
       }
+      const licences = staffId
+        ? (await loadStaffLicences(env.DB, businessId, [staffId])).get(staffId) ?? []
+        : [];
+      const check = checkCandidateAssignment({
+        existing: others.map(
+          (r): ScopedRoleGrant => ({
+            assignmentId: r.id,
+            businessId,
+            roleId: r.role_id,
+            active: Number(r.active) === 1,
+            status: r.status,
+            startsAt: r.starts_at,
+            expiresAt: r.expires_at,
+            permissions: otherPerms.get(r.role_id) ?? [],
+            qualification: qualificationForRole(r.role_id),
+            scope: { scopeType: r.scope_type, scopeId: r.scope_id },
+          })
+        ),
+        candidate: {
+          assignmentId: candidateId,
+          businessId,
+          roleId,
+          active: active === 1,
+          status,
+          startsAt,
+          expiresAt,
+          permissions: assignment.permissions,
+          qualification: qualificationForRole(roleId),
+          scope: { scopeType, scopeId },
+        },
+        licences,
+        now: new Date(),
+      });
+      if (!check.ok) {
+        const reasons = check.conflicts.map((c) => `${c.a} with ${c.b}`).join('; ');
+        throw new GuardError(
+          409,
+          'DUTY_CONFLICT',
+          `This role would combine conflicting duties for this person (${reasons}). Remove one of the conflicting roles first.`
+        );
+      }
 
+      const eventType = lifecycleEventType(beforeRow ? { status: beforeRow.status } : null, { status });
       const stmts: D1Statement[] = [
         env.DB.prepare(
           `INSERT INTO role_assignments (
             id, business_id, subject_uid, subject_type, staff_id, role_id,
-            scope_type, scope_id, active, created_by, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            scope_type, scope_id, active, created_by, created_at, updated_at,
+            status, starts_at, expires_at, status_changed_at, status_changed_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(business_id, subject_uid, role_id, scope_type, scope_id) DO UPDATE SET
             staff_id = excluded.staff_id,
             active = excluded.active,
+            status = excluded.status,
+            starts_at = excluded.starts_at,
+            expires_at = excluded.expires_at,
+            status_changed_at = CASE WHEN role_assignments.status <> excluded.status
+              THEN excluded.status_changed_at ELSE role_assignments.status_changed_at END,
+            status_changed_by = CASE WHEN role_assignments.status <> excluded.status
+              THEN excluded.status_changed_by ELSE role_assignments.status_changed_by END,
             updated_at = excluded.updated_at`
         ).bind(
-          assignment.id,
+          candidateId,
           businessId,
           subjectUid,
           subjectType,
@@ -923,6 +997,30 @@ export const orgRbacModule: WorkerModule = {
           active,
           ctx.uid,
           nowIso,
+          nowIso,
+          status,
+          startsAt,
+          expiresAt,
+          nowIso,
+          ctx.uid
+        ),
+        env.DB.prepare(
+          `INSERT INTO role_assignment_events (
+            id, business_id, assignment_id, subject_uid, role_id, event_type,
+            from_status, to_status, starts_at, expires_at, actor_uid, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          `rae_${crypto.randomUUID()}`,
+          businessId,
+          candidateId,
+          subjectUid,
+          roleId,
+          eventType,
+          beforeRow?.status ?? null,
+          status,
+          startsAt,
+          expiresAt,
+          ctx.uid,
           nowIso
         ),
       ];
@@ -931,6 +1029,7 @@ export const orgRbacModule: WorkerModule = {
         ok: true,
         business_id: businessId,
         assignment,
+        lifecycle: { status, starts_at: startsAt, expires_at: expiresAt },
       };
       if (idempotencyKey) {
         stmts.push(

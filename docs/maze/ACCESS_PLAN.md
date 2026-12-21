@@ -49,6 +49,8 @@ Adjusted for your Free plan:
 - Turso stays a test environment only. It must never receive production writes.
 
 ## 5. Migration 0089 (one file)
+
+> **Numbering reconciled (21 Dec 2026).** On `main` the latest migration was `0096_session_policy.sql`. The number `0089` is already used by `0089_procurement_supplier_score_index.sql`, and `0091` by `0091_access_workspaces.sql`, so neither number is free for this plan. The role-assignment lifecycle columns and audit table are shipped as `migrations/0097_role_assignment_lifecycle.sql`. The "0089" and "0091" wording elsewhere in this plan refers to the plan's content, not to file numbers. Any next migration takes the next free number after the highest one on `main` at the time.
 All `CREATE TABLE IF NOT EXISTS` or `ALTER TABLE ADD COLUMN`. Every new business table has the owner's business id and, where it holds shared ids, a composite key with `business_id`.
 - `business_profile_pages`: dashboard content and theme the business controls (public fields flagged).
 - `staff_role_assignments_v2` is **not** created. Extend the existing `role_assignments` with department and approval-limit fields instead.

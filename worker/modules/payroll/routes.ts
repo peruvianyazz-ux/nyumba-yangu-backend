@@ -865,9 +865,9 @@ export const payrollModule: WorkerModule = {
       if (userUid && userUid !== businessId && userUid !== ctx.uid) {
         const memberRole = await env.DB
           .prepare(
-            'SELECT id FROM role_assignments WHERE business_id = ? AND subject_uid = ? AND active = 1 LIMIT 1'
+            'SELECT id FROM role_assignments WHERE business_id = ? AND subject_uid = ? AND active = 1 AND status = \'active\' AND (starts_at IS NULL OR starts_at <= ?) AND (expires_at IS NULL OR expires_at > ?) LIMIT 1'
           )
-          .bind(businessId, userUid)
+          .bind(businessId, userUid, new Date().toISOString(), new Date().toISOString())
           .first<{ id: string }>();
         if (!memberRole) {
           throw new GuardError(403, 'FORBIDDEN', 'user_uid does not belong to this business.');

@@ -7,13 +7,18 @@ import {
 } from './effective.ts';
 
 /**
- * Multi-role rules for one employee (approved 21 Dec):
- * - each role assignment carries its own scope, status and optional expiry;
- * - permissions are a union only within a scope: a grant applies to the scope it was made for;
- * - a new assignment that creates a duty conflict with the employee's other usable grants is refused;
- * - removing one assignment removes only that assignment's permissions;
- * - an expired assignment grants nothing, with no manual step needed.
+ * Multi-role rules for one employee.
+ * - Each role assignment carries its own scope, status, start date and expiry.
+ * - Permissions are a union only within a scope; a grant applies only to the scope it was made for.
+ *   Organisation and business scopes overlap every branch.
+ * - A grant that is not live (inactive, suspended, revoked, not yet started, expired, or with an unreadable date) grants nothing.
+ * - A write that would leave any duty conflict in an overlapping scope is refused. The owner is not exempt.
+ *   Business size never changes this rule.
+ * - Removing or expiring one assignment removes only its own permissions.
+ * - Grants from another business never overlap, never conflict and never grant.
  */
+
+export type AssignmentStatus = 'active' | 'suspended' | 'revoked';
 
 export interface ScopeRef {
   scopeType: 'organisation' | 'entity' | 'business' | 'branch';
@@ -23,10 +28,18 @@ export interface ScopeRef {
 export interface ScopedRoleGrant extends AssignedRolePermissions {
   /** Assignment id, used to tell the candidate apart from existing grants. */
   assignmentId: string;
+  /** Business that owns this assignment. Grants from different businesses never interact. */
+  businessId?: string;
   scope: ScopeRef;
+  /** Lifecycle status. Anything other than 'active' grants nothing. */
+  status?: AssignmentStatus | string;
+  /** ISO timestamp before which the grant does not apply. Null or empty means it applies from the start. */
+  startsAt?: string | null;
   /** ISO timestamp after which the grant stops applying. Null or empty means no expiry. */
   expiresAt?: string | null;
 }
+
+export type LiveReason = 'inactive' | 'suspended' | 'revoked' | 'not_started' | 'expired' | 'bad_date' | 'bad_status';
 
 const WIDE_SCOPES = new Set<ScopeRef['scopeType']>(['organisation', 'business']);
 
@@ -36,37 +49,65 @@ export function scopesOverlap(a: ScopeRef, b: ScopeRef): boolean {
   return WIDE_SCOPES.has(a.scopeType) || WIDE_SCOPES.has(b.scopeType);
 }
 
-function isExpired(grant: ScopedRoleGrant, nowMs: number): boolean {
-  const raw = grant.expiresAt;
-  if (raw === null || raw === undefined || String(raw).trim() === '') return false;
+/** Parses a stored timestamp. Empty is 'none'; unreadable is null and must be treated as failing. */
+function parseBound(raw: string | null | undefined): number | 'none' | null {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return 'none';
   const t = Date.parse(String(raw));
-  // An unreadable expiry is treated as expired: a grant must never outlive a date we cannot read.
-  return !Number.isFinite(t) || t <= nowMs;
+  return Number.isFinite(t) ? t : null;
 }
 
-/** Grants that apply to one scope: in that scope, not expired, and not withdrawn. */
-function grantsForScope(grants: readonly ScopedRoleGrant[], scope: ScopeRef, nowMs: number): ScopedRoleGrant[] {
-  return grants.filter(
-    (g) => g.scope.scopeType === scope.scopeType && g.scope.scopeId === scope.scopeId && !isExpired(g, nowMs)
-  );
+/** Why a grant grants nothing right now, or null when it is live. */
+export function liveReason(grant: Pick<ScopedRoleGrant, 'active' | 'status' | 'startsAt' | 'expiresAt'>, now: Date): LiveReason | null {
+  if (!grant.active) return 'inactive';
+  const status = grant.status === undefined || grant.status === null ? '' : String(grant.status);
+  if (status === 'suspended') return 'suspended';
+  if (status === 'revoked') return 'revoked';
+  if (status !== 'active') return 'bad_status';
+  const nowMs = now.getTime();
+  const start = parseBound(grant.startsAt);
+  if (start === null) return 'bad_date';
+  if (start !== 'none' && start > nowMs) return 'not_started';
+  const end = parseBound(grant.expiresAt);
+  if (end === null) return 'bad_date';
+  if (end !== 'none' && end <= nowMs) return 'expired';
+  return null;
 }
 
 /**
- * Effective permissions for one scope. Only grants made for that scope count. Licence and inactive
- * rules come from resolveEffectivePermissions, so a denied role still grants nothing.
+ * Whether a grant may come into effect later: it is not withdrawn and has not expired.
+ * Used for conflict checks, so a future-dated assignment is considered before it starts.
+ */
+function isPotentiallyLive(grant: ScopedRoleGrant, now: Date): boolean {
+  if (!grant.active || grant.status !== 'active') return false;
+  const end = parseBound(grant.expiresAt);
+  if (end === null) return false;
+  return end === 'none' || end > now.getTime();
+}
+
+function sameBusiness(a: ScopedRoleGrant, b: ScopedRoleGrant): boolean {
+  if (a.businessId === undefined || b.businessId === undefined) return true;
+  return a.businessId === b.businessId;
+}
+
+/**
+ * Effective permissions for one scope. Only live grants made for that scope, in that business, count.
+ * Licence rules are applied by resolveEffectivePermissions, so a denied role still grants nothing.
  */
 export function resolveScopedPermissions(input: {
   grants: readonly ScopedRoleGrant[];
   licences: readonly LicenceRecord[];
   scope: ScopeRef;
+  businessId?: string;
   now: Date;
 }): EffectivePermissions {
-  const nowMs = input.now.getTime();
-  return resolveEffectivePermissions({
-    assignments: grantsForScope(input.grants, input.scope, nowMs),
-    licences: input.licences,
-    now: input.now,
-  });
+  const live = input.grants.filter(
+    (g) =>
+      g.scope.scopeType === input.scope.scopeType &&
+      g.scope.scopeId === input.scope.scopeId &&
+      (input.businessId === undefined || g.businessId === undefined || g.businessId === input.businessId) &&
+      liveReason(g, input.now) === null
+  );
+  return resolveEffectivePermissions({ assignments: live, licences: input.licences, now: input.now });
 }
 
 export type AssignmentCheck =
@@ -74,9 +115,9 @@ export type AssignmentCheck =
   | { ok: false; code: 'DUTY_CONFLICT'; conflicts: DutyConflict[] };
 
 /**
- * Decides whether a candidate assignment may be saved. It is refused when it creates a duty conflict
- * that did not exist before, across every grant that overlaps its scope. Conflicts that already exist
- * are not charged to the candidate. A sole authority (the owner) is exempt, as in resolveEffectivePermissions.
+ * Decides whether a candidate assignment may be saved. It is refused when any duty conflict exists among
+ * the candidate and the subject's grants that overlap its scope and business. No exemption is made for the owner.
+ * A candidate that can never become live (withdrawn or expired) is not refused, since it grants nothing.
  */
 export function checkCandidateAssignment(input: {
   existing: readonly ScopedRoleGrant[];
@@ -84,22 +125,36 @@ export function checkCandidateAssignment(input: {
   licences: readonly LicenceRecord[];
   now: Date;
 }): AssignmentCheck {
-  const nowMs = input.now.getTime();
-  if (!input.candidate.active || isExpired(input.candidate, nowMs)) return { ok: true };
+  const cand = input.candidate;
+  if (!isPotentiallyLive(cand, input.now)) return { ok: true };
 
   const overlapping = input.existing.filter(
-    (g) => g.assignmentId !== input.candidate.assignmentId && scopesOverlap(g.scope, input.candidate.scope) && !isExpired(g, nowMs)
+    (g) =>
+      g.assignmentId !== cand.assignmentId &&
+      sameBusiness(g, cand) &&
+      scopesOverlap(g.scope, cand.scope) &&
+      isPotentiallyLive(g, input.now)
   );
-  if (overlapping.some((g) => g.soleAuthority) || input.candidate.soleAuthority) return { ok: true };
-
-  const before = resolveEffectivePermissions({ assignments: overlapping, licences: input.licences, now: input.now });
   const after = resolveEffectivePermissions({
-    assignments: [...overlapping, input.candidate],
+    assignments: [...overlapping, cand],
     licences: input.licences,
     now: input.now,
   });
-  const beforeKeys = new Set(findConflicts(before.permissions).map((c) => `${c.a}|${c.b}`));
-  const introduced = findConflicts(after.permissions).filter((c) => !beforeKeys.has(`${c.a}|${c.b}`));
-  if (introduced.length === 0) return { ok: true };
-  return { ok: false, code: 'DUTY_CONFLICT', conflicts: introduced };
+  const conflicts = findConflicts(after.permissions);
+  if (conflicts.length === 0) return { ok: true };
+  return { ok: false, code: 'DUTY_CONFLICT', conflicts };
+}
+
+/** Event recorded for a write, given the state before it (null for a new assignment) and after it. */
+export type LifecycleEventType = 'created' | 'updated' | 'suspended' | 'revoked' | 'reactivated';
+
+export function lifecycleEventType(
+  before: { status: string } | null,
+  after: { status: string }
+): LifecycleEventType {
+  if (!before) return 'created';
+  if (after.status === 'suspended' && before.status !== 'suspended') return 'suspended';
+  if (after.status === 'revoked' && before.status !== 'revoked') return 'revoked';
+  if (after.status === 'active' && (before.status === 'suspended' || before.status === 'revoked')) return 'reactivated';
+  return 'updated';
 }

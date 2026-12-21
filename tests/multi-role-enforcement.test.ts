@@ -19,7 +19,7 @@ function grant(
   scope: { scopeType: ScopedRoleGrant['scope']['scopeType']; scopeId: string },
   extra: Partial<ScopedRoleGrant> = {}
 ): ScopedRoleGrant {
-  return { assignmentId, roleId, active: true, permissions, scope, ...extra };
+  return { assignmentId, roleId, active: true, status: 'active', permissions, scope, ...extra };
 }
 
 test('permissions apply only within the scope they were granted for', () => {
@@ -88,13 +88,13 @@ test('an expired existing grant is not charged to the candidate', () => {
   assert.equal(checkCandidateAssignment({ existing, candidate, licences: [], now: NOW }).ok, true);
 });
 
-test('a conflict that already existed is not newly charged to an unrelated candidate', () => {
+test('any conflict in the resulting set is refused, even one that already existed', () => {
   const existing = [
     grant('a1', 'procurement', ['purchase.po_create'], BR1),
     grant('a2', 'stock_controller', ['stock.receive_goods'], BR1),
   ];
   const candidate = grant('a3', 'auditor', ['audit.view'], BR1);
-  assert.equal(checkCandidateAssignment({ existing, candidate, licences: [], now: NOW }).ok, true);
+  assert.equal(checkCandidateAssignment({ existing, candidate, licences: [], now: NOW }).ok, false);
 });
 
 test('an inactive candidate is never refused', () => {
@@ -103,10 +103,10 @@ test('an inactive candidate is never refused', () => {
   assert.equal(checkCandidateAssignment({ existing, candidate, licences: [], now: NOW }).ok, true);
 });
 
-test('a sole authority (owner) is exempt from duty-conflict refusal', () => {
+test('the owner is not exempt from duty-conflict refusal', () => {
   const existing = [grant('a1', 'procurement', ['purchase.po_create'], BUSINESS)];
   const candidate = grant('a2', 'owner', ['stock.receive_goods'], BUSINESS, { soleAuthority: true });
-  assert.equal(checkCandidateAssignment({ existing, candidate, licences: [], now: NOW }).ok, true);
+  assert.equal(checkCandidateAssignment({ existing, candidate, licences: [], now: NOW }).ok, false);
 });
 
 test('a candidate whose licence is missing grants nothing, so it cannot conflict', () => {

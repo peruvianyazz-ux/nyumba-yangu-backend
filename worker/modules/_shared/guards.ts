@@ -1,3 +1,4 @@
+import { liveReason } from '../../../src/shared/orgRegistry/multiRole.ts';
 import { SESSION_IDLE_CLAUSE, touchSessionActivity } from './sessionPolicy.ts';
 import { firstWithSessionScope } from './sessionScope.ts';
 import {
@@ -339,6 +340,26 @@ export function assertStaffTokenCredentialsFresh(
   }
 }
 
+interface AssignmentLifecycleRow {
+  id: string;
+  role_id: string;
+  active: number;
+  status: string;
+  starts_at: string | null;
+  expires_at: string | null;
+}
+
+/** A role assignment row counts only when it is live now: active, status 'active', started and not expired. */
+function isLiveAssignmentRow(row: { active: number; status: string; starts_at: string | null; expires_at: string | null }): boolean {
+  // Map the column names explicitly: a missed start or expiry would silently stop being enforced.
+  return (
+    liveReason(
+      { active: Number(row.active) === 1, status: row.status, startsAt: row.starts_at, expiresAt: row.expires_at },
+      new Date()
+    ) === null
+  );
+}
+
 interface AssignmentJoinedRow {
   id: string;
   business_id: string;
@@ -349,6 +370,9 @@ interface AssignmentJoinedRow {
   scope_type: OrgScopeType;
   scope_id: string;
   active: number;
+  status: string;
+  starts_at: string | null;
+  expires_at: string | null;
   permission_key: string | null;
 }
 
@@ -495,20 +519,20 @@ export async function resolveStaffActorForBusiness(
 
     const assignRows = await db
       .prepare(
-        `SELECT id, role_id, active
+        `SELECT id, role_id, active, status, starts_at, expires_at
          FROM role_assignments
          WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)
          LIMIT 50`
       )
       .bind(user.uid, staffIdHdr, staffIdHdr)
-      .all<{ id: string; role_id: string; active: number }>()
+      .all<AssignmentLifecycleRow>()
       .catch((err) => {
-        if (isMissingTableError(err)) return { results: [] as Array<{ id: string; role_id: string; active: number }> };
+        if (isMissingTableError(err)) return { results: [] as Array<AssignmentLifecycleRow> };
         throw err;
       });
 
     const allAssigns = assignRows.results || [];
-    const activeAssigns = allAssigns.filter((r) => Number(r.active) === 1);
+    const activeAssigns = allAssigns.filter((r) => isLiveAssignmentRow(r));
     if (allAssigns.length > 0 && activeAssigns.length === 0) {
       throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff role assignment has been revoked.');
     }
@@ -547,20 +571,20 @@ export async function resolveStaffActorForBusiness(
 
   const userAssignsRes = await db
     .prepare(
-      `SELECT id, role_id, active
+      `SELECT id, role_id, active, status, starts_at, expires_at
        FROM role_assignments
        WHERE business_id = ? AND subject_uid = ?
        LIMIT 50`
     )
     .bind(user.uid, user.uid)
-    .all<{ id: string; role_id: string; active: number }>()
+    .all<AssignmentLifecycleRow>()
     .catch((err) => {
-      if (isMissingTableError(err)) return { results: [] as Array<{ id: string; role_id: string; active: number }> };
+      if (isMissingTableError(err)) return { results: [] as Array<AssignmentLifecycleRow> };
       throw err;
     });
 
   const allUserAssigns = userAssignsRes.results || [];
-  const activeUserAssigns = allUserAssigns.filter((r) => Number(r.active) === 1);
+  const activeUserAssigns = allUserAssigns.filter((r) => isLiveAssignmentRow(r));
   if (allUserAssigns.length > 0 && activeUserAssigns.length === 0) {
     throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Business role assignment has been revoked.');
   }
@@ -694,7 +718,7 @@ async function resolveBusinessContext(
         }),
       env.DB.prepare(
         `SELECT ra.id, ra.business_id, ra.subject_uid, ra.subject_type, ra.staff_id,
-                ra.role_id, ra.scope_type, ra.scope_id, ra.active, rp.permission_key
+                ra.role_id, ra.scope_type, ra.scope_id, ra.active, ra.status, ra.starts_at, ra.expires_at, rp.permission_key
          FROM role_assignments ra
          LEFT JOIN role_permissions rp ON rp.role_id = ra.role_id
          WHERE ra.business_id = ? AND (ra.subject_uid = ? OR (? != '' AND ra.staff_id = ?))
@@ -735,7 +759,7 @@ async function resolveBusinessContext(
     }
 
     const allAssignRows = assignRes.results || [];
-    const activeAssignRows = allAssignRows.filter((r) => Number(r.active) === 1);
+    const activeAssignRows = allAssignRows.filter((r) => isLiveAssignmentRow(r));
 
     if (staffIdHdr) {
       if (!shopStaffRow) {
