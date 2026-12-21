@@ -1088,22 +1088,19 @@ test('7. Reproducible before-vs-after synthetic benchmark measures queries, rows
   const optIdleD1 = createInstrumentedD1(optIdleSqlite);
   const optEnv = makeTestEnv(optIdleD1.db);
 
-  // Warm schema readiness once
+  // Warm both sides identically, so neither side pays first-call cost in the measured runs.
   await runScheduledJobsBatch(optEnv, { nowIso: '2026-12-14T10:05:00.000Z', maxJobs: 10 });
+  await runBaselineIdleCron(baseIdleD1.db, '2026-12-14T10:05:00.000Z');
   baseIdleD1.resetMetrics();
   optIdleD1.resetMetrics();
 
-  const tBaseStart = performance.now();
+  // Counted pass: the deterministic query and row metrics are read from this single pass only.
   for (let i = 0; i < 10; i += 1) {
     await runBaselineIdleCron(baseIdleD1.db, '2026-12-14T10:15:00.000Z');
   }
-  const baseIdleMs = performance.now() - tBaseStart;
-
-  const tOptStart = performance.now();
   for (let i = 0; i < 10; i += 1) {
     await runScheduledJobsBatch(optEnv, { nowIso: '2026-12-14T10:15:00.000Z', maxJobs: 10 });
   }
-  const optIdleMs = performance.now() - tOptStart;
 
   // Baseline still executes 10 ignored INSERT OR IGNORE writes & scans price_alerts/re_leases/partners.
   // Optimized executes 0 INSERTs (reclaim + claim UPDATEs modify 0 rows when queue is idle).
@@ -1114,9 +1111,29 @@ test('7. Reproducible before-vs-after synthetic benchmark measures queries, rows
     'Optimized idle cron must execute 0 INSERT queries'
   );
   assert.equal(optIdleD1.metrics.rowsWritten, 0);
+
+  // Timing: five interleaved trials per side, each trial is 10 iterations. The best trial of each side is compared,
+  // so one trial slowed by scheduler contention (for example, the full suite running in parallel) cannot decide it.
+  // The comparison itself is unchanged: optimized must be faster than baseline.
+  const baseTrials: number[] = [];
+  const optTrials: number[] = [];
+  for (let trial = 0; trial < 5; trial += 1) {
+    const tb = performance.now();
+    for (let i = 0; i < 10; i += 1) {
+      await runBaselineIdleCron(baseIdleD1.db, '2026-12-14T10:15:00.000Z');
+    }
+    baseTrials.push(performance.now() - tb);
+    const to = performance.now();
+    for (let i = 0; i < 10; i += 1) {
+      await runScheduledJobsBatch(optEnv, { nowIso: '2026-12-14T10:15:00.000Z', maxJobs: 10 });
+    }
+    optTrials.push(performance.now() - to);
+  }
+  const baseIdleMs = Math.min(...baseTrials);
+  const optIdleMs = Math.min(...optTrials);
   assert.ok(
     optIdleMs < baseIdleMs,
-    `Expected optimized idle cron (${optIdleMs.toFixed(2)}ms) < baseline (${baseIdleMs.toFixed(2)}ms)`
+    `Expected optimized idle cron (${optIdleMs.toFixed(2)}ms) < baseline (${baseIdleMs.toFixed(2)}ms); trials base=[${baseTrials.map((t) => t.toFixed(1)).join(', ')}] opt=[${optTrials.map((t) => t.toFixed(1)).join(', ')}]`
   );
 
   // 2) Benchmark Claiming 10 due jobs (10 iterations x 10 jobs = 100 jobs)
