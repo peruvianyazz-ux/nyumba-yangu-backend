@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SearchableSelect } from './SearchableSelect';
 import { ActionButton } from './ui/ActionButton';
 import { ERP_NAV_CATEGORIES } from './erp/erpNavCategories';
 import { t } from '../lib/i18n';
@@ -14731,31 +14732,30 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <span className="text-[11px] font-semibold text-slate-600">
                                     Saved Account Customer:
                                   </span>
-                                  <select
-                                    aria-label="Pick saved credit customer"
+                                  <SearchableSelect
+                                    ariaLabel="Pick saved credit customer"
                                     value=""
-                                    onChange={(e) => {
-                                      const picked = savedCreditCustomers.find(
-                                        (c) => c.name === e.target.value
-                                      );
+                                    includeEmpty={false}
+                                    emptyLabel="Quick-pick existing customer..."
+                                    className="min-w-[180px]"
+                                    options={savedCreditCustomers.map((c) => ({
+                                      value: c.name,
+                                      label: `${c.name}${
+                                        c.outstandingBalance > 0
+                                          ? ` (Owes ${formatMoney(c.outstandingBalance)})`
+                                          : ' (Settled)'
+                                      }`,
+                                      searchText: c.phone || '',
+                                    }))}
+                                    onChange={(name) => {
+                                      const picked = savedCreditCustomers.find((c) => c.name === name);
                                       if (picked) {
                                         setCreditCustomer(picked.name);
                                         if (picked.phone) setCreditCustomerPhone(picked.phone);
                                         if (picked.kraPin) setSaleCustomerKraPin(picked.kraPin);
                                       }
                                     }}
-                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
-                                  >
-                                    <option value="">Quick-pick existing customer...</option>
-                                    {savedCreditCustomers.map((c) => (
-                                      <option key={c.name} value={c.name}>
-                                        {c.name}
-                                        {c.outstandingBalance > 0
-                                          ? ` (Owes ${formatMoney(c.outstandingBalance)})`
-                                          : ' (Settled)'}
-                                      </option>
-                                    ))}
-                                  </select>
+                                  />
                                 </div>
                               )}
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -14823,21 +14823,21 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     <Award className="w-3.5 h-3.5 text-[#248F3B]" />
                                     Loyalty Customer:
                                   </span>
-                                  <select
-                                    aria-label="Select loyalty customer for this sale"
+                                  <SearchableSelect
+                                    ariaLabel="Select loyalty customer for this sale"
                                     value={posLoyaltyCustomerId}
-                                    onChange={(e) => setPosLoyaltyCustomerId(e.target.value)}
-                                    className="flex-1 min-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                                  >
-                                    <option value="">Walk-in (No Loyalty Points)</option>
-                                    {posLoyaltyCustomers.map((c) => (
-                                      <option key={c.id} value={c.id}>
-                                        {c.name}
-                                        {c.phone ? ` · ${c.phone}` : ''}
-                                        {c.enrolled ? ` (${c.points_balance} pts)` : ' (Not enrolled)'}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    emptyLabel="Walk-in (No Loyalty Points)"
+                                    placeholder="Search name or phone..."
+                                    className="flex-1 min-w-[180px]"
+                                    options={posLoyaltyCustomers.map((c) => ({
+                                      value: c.id,
+                                      label: `${c.name}${c.phone ? ` · ${c.phone}` : ''}${
+                                        c.enrolled ? ` (${c.points_balance} pts)` : ' (Not enrolled)'
+                                      }`,
+                                      searchText: `${c.phone || ''}`,
+                                    }))}
+                                    onChange={setPosLoyaltyCustomerId}
+                                  />
                                   {(() => {
                                     const picked = posLoyaltyCustomers.find(
                                       (c) => c.id === posLoyaltyCustomerId
