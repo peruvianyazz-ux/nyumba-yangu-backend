@@ -425,9 +425,11 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
       }
       if (ev.key !== 'Tab') return;
       const root = modalRootRef.current;
-      const focusable = root?.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      );
+      const focusable = Array.from(
+        root?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) || []
+      ).filter((element) => element.getClientRects().length > 0);
       if (!focusable?.length) {
         ev.preventDefault();
         root?.focus();
