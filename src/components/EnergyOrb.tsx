@@ -25,8 +25,7 @@ interface LatticePoint {
 }
 
 /**
- * Live dotted 3D wave energy orb inspired by a luminous cyan-to-slate
- * particle sphere morphing continuously over a deep obsidian backdrop.
+ * Live dotted 3D wave energy orb using a restrained monochrome neutral palette.
  */
 export const EnergyOrb: React.FC<EnergyOrbProps> = ({
   size = 'lg',
@@ -105,20 +104,8 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       const cy = px * 0.5;
       const baseR = px * 0.345;
 
-      // Subtle deep-space backdrop glow inside the obsidian orb
-      const coreGlow = ctx.createRadialGradient(
-        cx - px * 0.08,
-        cy - px * 0.1,
-        px * 0.04,
-        cx,
-        cy,
-        px * 0.48
-      );
-      coreGlow.addColorStop(0, 'rgba(56, 189, 248, 0.20)');
-      coreGlow.addColorStop(0.55, 'rgba(99, 102, 241, 0.12)');
-      coreGlow.addColorStop(0.85, 'rgba(168, 85, 247, 0.08)');
-      coreGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = coreGlow;
+      // A quiet neutral core keeps the orb distinct without a coloured gradient.
+      ctx.fillStyle = 'rgba(220, 220, 220, 0.07)';
       ctx.beginPath();
       ctx.arc(cx, cy, px * 0.49, 0, Math.PI * 2);
       ctx.fill();
@@ -173,13 +160,9 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
         const alpha = 0.14 + depth * 0.84;
         const radius = (0.45 + depth * 0.85 + pt.crest * 0.18) * cfg.dotScale;
 
-        // Smooth electric cyan (top/crests) -> sky/cobalt -> deep slate-blue (bottom/folds)
-        const depthMix = Math.max(0, Math.min(1, pt.yNorm * 0.92 + (1 - pt.crest) * 0.28 - 0.15));
-        const rCol = Math.round(56 + depthMix * (148 - 56) + pt.crest * (1 - depthMix) * 85);
-        const gCol = Math.round(210 - depthMix * (210 - 163) + pt.crest * 28);
-        const bCol = Math.round(252 - depthMix * 24);
-
-        ctx.fillStyle = `rgba(${Math.min(255, rCol)}, ${Math.min(255, gCol)}, ${Math.min(255, bCol)}, ${alpha.toFixed(3)})`;
+        // Neutral silver points vary only in luminance to show spherical depth.
+        const shade = Math.round(132 + depth * 108 + pt.crest * 12);
+        ctx.fillStyle = `rgba(${shade}, ${shade}, ${shade}, ${alpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(pt.sx, pt.sy, radius, 0, Math.PI * 2);
         ctx.fill();
@@ -220,18 +203,15 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       style={{
         boxShadow:
           size === 'sm'
-            ? '0 0 14px rgba(56, 189, 248, 0.36), inset 0 0 8px rgba(168, 85, 247, 0.24)'
-            : '0 0 36px rgba(56, 189, 248, 0.28), 0 12px 32px rgba(124, 58, 237, 0.26), inset 0 0 18px rgba(56, 189, 248, 0.14)',
-        border: '1px solid rgba(125, 211, 252, 0.26)',
+            ? '0 0 14px rgba(220, 220, 220, 0.18), inset 0 0 8px rgba(220, 220, 220, 0.08)'
+            : '0 0 36px rgba(220, 220, 220, 0.16), 0 12px 32px rgba(220, 220, 220, 0.08), inset 0 0 18px rgba(220, 220, 220, 0.07)',
+        border: '1px solid rgba(220, 220, 220, 0.22)',
       }}
     >
-      {/* Subtle outer cyan/sky atmospheric halo */}
+      {/* Subtle monochrome outer halo */}
       <div
         className="maze-orb-pulse pointer-events-none absolute -inset-2.5 rounded-full blur-xl opacity-70"
-        style={{
-          background:
-            'radial-gradient(circle, rgba(56,189,248,0.34) 0%, rgba(99,102,241,0.22) 52%, rgba(168,85,247,0.14) 76%, rgba(0,0,0,0) 100%)',
-        }}
+        style={{ background: 'rgba(220, 220, 220, 0.08)' }}
       />
       <canvas
         ref={canvasRef}
