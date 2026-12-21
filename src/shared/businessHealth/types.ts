@@ -202,6 +202,8 @@ export interface HealthDatasetPayload {
   vat_returns_count: number;
   devices: HealthDeviceRow[];
   shifts: HealthShiftRow[];
+  /** True when the caller lacks till.variance_view: shift cash variance is withheld, not zero. */
+  cash_variance_restricted?: boolean;
   accounting_periods: HealthAccountingPeriodRow[];
   active_staff_count: number;
 }

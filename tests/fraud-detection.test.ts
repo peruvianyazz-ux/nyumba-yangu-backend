@@ -600,6 +600,21 @@ test('Fraud Worker endpoints enforce tenancy, idempotency, ranked inbox, status 
   );
   assert.equal(crossRes.status, 403);
 
+  // Blind-close rule: register-shift cash variance is withheld unless the caller holds till.variance_view.
+  sqlite.prepare("DELETE FROM role_permissions WHERE role_id = 'owner' AND permission_key = 'till.variance_view'").run();
+  const restrictedRes = await workerApp.fetch(
+    new Request(`http://localhost/api/v2/fraud/inputs?as_of_date=${today}&lookback_days=30`, {
+      headers: { Authorization: 'Bearer tok_fd_a' },
+    }),
+    env
+  );
+  assert.equal(restrictedRes.status, 200);
+  const restrictedJson = (await restrictedRes.json()) as { dataset: FraudDatasetInput };
+  assert.equal(restrictedJson.dataset.shifts.length, 0, 'shift variance must be withheld without till.variance_view');
+  sqlite
+    .prepare("INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at) VALUES ('owner', 'till.variance_view', '2026-06-15T10:00:00.000Z')")
+    .run();
+
   // 4. Bounded inputs -> Web Worker scan -> POST /runs
   const inputsRes = await workerApp.fetch(
     new Request(`http://localhost/api/v2/fraud/inputs?as_of_date=${today}&lookback_days=30`, {
