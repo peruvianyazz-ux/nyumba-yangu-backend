@@ -14,9 +14,9 @@ Counts of `requirePermission(ctx, key)` calls under worker/ and route policies i
 | purchases.approve | 15 | 14 |
 | purchases.create | 32 | 28 |
 | reports.view | 219 | 220 |
-| sales.create | 101 | 90 |
+| sales.create | 102 | 91 |
 | sales.discount | 7 | 7 |
-| sales.read | 64 | 61 |
+| sales.read | 65 | 62 |
 | sales.void | 3 | 3 |
 | shifts.manage | 3 | 4 |
 | staff.manage | 26 | 18 |
