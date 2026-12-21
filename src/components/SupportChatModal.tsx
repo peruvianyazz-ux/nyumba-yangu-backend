@@ -264,7 +264,9 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
   const modalRootRef = useRef<HTMLDivElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const attachMenuOpenRef = useRef(attachMenuOpen);
+  const onCloseRef = useRef(onClose);
   attachMenuOpenRef.current = attachMenuOpen;
+  onCloseRef.current = onClose;
   const stagedEntriesRef = useRef<StagedMediaEntry[]>([]);
   const localMediaRef = useRef<Record<string, LocalMediaThreadEntry[]>>({});
   const wasOpenRef = useRef(false);
@@ -418,7 +420,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
     if (!open) return;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && !attachMenuOpenRef.current) {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (ev.key !== 'Tab') return;
@@ -447,7 +449,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
       openerRef.current?.focus();
       openerRef.current = null;
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
