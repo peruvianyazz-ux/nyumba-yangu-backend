@@ -152,9 +152,21 @@ export interface PermissionEvaluationResult {
   reason?: string;
 }
 
+export const OWNER_EXCLUDED_KEYS: readonly string[] = [
+  'purchase.po_create',
+  'stock.receive_goods',
+  'purchase.invoice_match',
+  'stock.writeoff_request',
+  'sell.take_payment',
+  'till.blind_close',
+  'people.credential_reset',
+  'stock.count_blind',
+];
+
 export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly string[]> = {
   admin: [...CANONICAL_PERMISSION_KEYS, 'admin.*', 'platform.*'],
-  owner: [...CANONICAL_PERMISSION_KEYS],
+  // The owner holds every canonical key except the eight held by other roles since 21 Dec 2026 (see docs/maze/ROLE_DECISIONS.md).
+  owner: CANONICAL_PERMISSION_KEYS.filter((k) => !OWNER_EXCLUDED_KEYS.includes(k)),
   manager: [
     'sales.create',
     'sales.read',
