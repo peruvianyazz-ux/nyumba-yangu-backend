@@ -4,6 +4,7 @@ import { CORE_ROLES } from '../src/shared/orgRegistry/roles.ts';
 import { DUTY_CONFLICTS, findConflicts } from '../src/shared/orgRegistry/conflicts.ts';
 import { mergeIsAllowed } from '../src/shared/orgRegistry/sizes.ts';
 import { checkCandidateAssignment, type ScopedRoleGrant } from '../src/shared/orgRegistry/multiRole.ts';
+import { resolveEffectivePermissions } from '../src/shared/orgRegistry/effective.ts';
 
 const owner = CORE_ROLES.find((r) => r.id === 'owner');
 if (!owner) throw new Error('owner role missing from registry');
@@ -116,4 +117,59 @@ test('size templates: owner merges pass the rule, and a conflicting owner merge 
 test('the owner keeps till.variance_view; its visibility gate is planned, not yet enforced', () => {
   // till.variance_view stays planned until its route gate is implemented and tested.
   assert.equal(ownerPerms.includes('till.variance_view'), true);
+});
+
+// Full effective-union checks: a merge is the union of both bundles, so check the complete union and the
+// assignment path, not only the merge helper.
+function bundleOf(id: string): readonly string[] {
+  const role = CORE_ROLES.find((r) => r.id === id);
+  if (!role) throw new Error(`${id} missing from registry`);
+  return role.permissions;
+}
+
+test('owner + accountant: the complete effective union has no duty conflict', () => {
+  const union = new Set([...bundleOf('owner'), ...bundleOf('accountant')]);
+  assert.deepEqual(findConflicts(union), []);
+  const r = resolveEffectivePermissions({
+    assignments: [
+      { roleId: 'owner', active: true, permissions: [...bundleOf('owner')] },
+      { roleId: 'accountant', active: true, permissions: [...bundleOf('accountant')] },
+    ],
+    licences: [],
+    now: new Date('2026-12-21T10:00:00Z'),
+  });
+  assert.deepEqual(r.conflicts, []);
+  assert.equal(r.permissions.size, union.size);
+});
+
+test('owner + operations_manager: the complete effective union has no duty conflict', () => {
+  const union = new Set([...bundleOf('owner'), ...bundleOf('operations_manager')]);
+  assert.deepEqual(findConflicts(union), []);
+  const r = resolveEffectivePermissions({
+    assignments: [
+      { roleId: 'owner', active: true, permissions: [...bundleOf('owner')] },
+      { roleId: 'operations_manager', active: true, permissions: [...bundleOf('operations_manager')] },
+    ],
+    licences: [],
+    now: new Date('2026-12-21T10:00:00Z'),
+  });
+  assert.deepEqual(r.conflicts, []);
+  assert.equal(r.permissions.size, union.size);
+});
+
+test('owner + accountant and owner + operations_manager pass the assignment write path as well', () => {
+  const now = new Date('2026-12-21T10:00:00Z');
+  const ownerG = grant('o1', 'owner', [...bundleOf('owner')]);
+  for (const other of ['accountant', 'operations_manager']) {
+    const cand = grant(`x-${other}`, other, [...bundleOf(other)]);
+    assert.equal(checkCandidateAssignment({ existing: [ownerG], candidate: cand, licences: [], now }).ok, true, other);
+  }
+});
+
+test('owner + cashier is refused on the complete union, not only by the merge helper', () => {
+  const union = new Set([...bundleOf('owner'), ...bundleOf('cashier')]);
+  assert.equal(findConflicts(union).length > 0, true);
+  const ownerG = grant('o1', 'owner', [...bundleOf('owner')]);
+  const cashierG = grant('c1', 'cashier', [...bundleOf('cashier')]);
+  assert.equal(checkCandidateAssignment({ existing: [ownerG], candidate: cashierG, licences: [], now: new Date('2026-12-21T10:00:00Z') }).ok, false);
 });
