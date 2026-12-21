@@ -1389,6 +1389,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         });
     }
   }, [shifts, shiftVariance, session?.token]);
+  // The server refuses variance to users without till.variance_view; they should not see the columns at all.
+  const varianceHidden = shifts.slice(0, 15).some((sh) => shiftVariance[sh.id]?.status === 'restricted');
   const posAuditBufferRef = useRef<Partial<PosAuditEvent>[]>([]);
 
   // Summary state
@@ -17610,9 +17612,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <th className="px-3 py-2">Seq #</th>
                                   <th className="px-3 py-2">Register</th>
                                   <th className="px-3 py-2">Opened / Closed By</th>
-                                  <th className="px-3 py-2 text-right">Expected Cash</th>
+                                  {!varianceHidden && <th className="px-3 py-2 text-right">Expected Cash</th>}
                                   <th className="px-3 py-2 text-right">Declared Cash</th>
-                                  <th className="px-3 py-2 text-right">Variance</th>
+                                  {!varianceHidden && <th className="px-3 py-2 text-right">Variance</th>}
                                   <th className="px-3 py-2 text-right">Action</th>
                                 </tr>
                               </thead>
@@ -17633,6 +17635,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       {sh.opened_by_name}
                                       {sh.closed_by_name ? ` → ${sh.closed_by_name}` : ' (OPEN)'}
                                     </td>
+                                    {!varianceHidden && (
                                     <td className="px-3 py-2 text-right font-mono tabular-nums">
                                       {!isClosed
                                         ? 'Live'
@@ -17642,11 +17645,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             ? '…'
                                             : dash}
                                     </td>
+                                    )}
                                     <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
                                       {sh.declared_cash_kes != null
                                         ? formatMoney(sh.declared_cash_kes)
                                         : 'Pending'}
                                     </td>
+                                    {!varianceHidden && (
                                     <td
                                       className={`px-3 py-2 text-right font-mono tabular-nums font-bold ${
                                         !isClosed || vs?.status !== 'ok' || vs.variance == null
@@ -17666,6 +17671,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             ? '…'
                                             : dash}
                                     </td>
+                                    )}
                                     <td className="px-3 py-2 text-right">
                                       <button
                                         type="button"
