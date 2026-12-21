@@ -43,6 +43,8 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/business/rbac/assignments": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/business/order-codes": {"kind":"business","permission":"sales.create","branchScope":"none"},
   "GET /api/v2/business/order-codes": {"kind":"business","permission":"sales.read","branchScope":"none"},
+  "POST /api/v2/business/order-codes/redeem": {"kind":"business","permission":"sales.create","branchScope":"none"},
+  "GET /api/v2/business/order-codes/archive": {"kind":"business","permission":"sales.read","branchScope":"none"},
   "GET /api/v2/business/order-codes/lookup": {"kind":"business","permission":"sales.read","branchScope":"none"},
   "GET /api/v2/business/group/consolidation": {"kind":"business","permission":"group.consolidation_manage","branchScope":"none"},
   "POST /api/v2/business/group/consolidation": {"kind":"business","permission":"group.consolidation_manage","branchScope":"none"},
