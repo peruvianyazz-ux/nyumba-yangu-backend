@@ -1157,18 +1157,27 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   };
 }
 
-// Business type is permanent once set. A different type is refused; an omitted type keeps the stored one.
-// Legacy business routes were gated only by "is a vendor account". This adds the permission check for the acting
-// staff member (or the owner), using the same resolver as the v2 routes.
+// Legacy business routes were gated only by "is a vendor account". When a staff identity is presented (a till locked
+// to a staff member), that member's permission is now required. A request with no staff identity is the business
+// account holder itself, who resolves to the owner anyway, so it passes as before. Staff identity is still
+// header-asserted until REQUIRE_STAFF_TOKEN is on (see docs/maze/UI_ACCESS_AUDIT.md).
 async function requireLegacyPermission(
   request: Request,
   env: Env,
   key: Parameters<typeof requirePermission>[1]
 ): Promise<void> {
+  const presentsStaff = Boolean(
+    request.headers.get('x-staff-id') || request.headers.get('x-staff-role') || request.headers.get('x-staff-token')
+  );
+  if (!presentsStaff) return;
   const ctx = await requireBusiness(request, env);
+  if (!ctx.staff_id) {
+    throw new GuardError(403, 'FORBIDDEN', 'Staff identity could not be verified for this action.');
+  }
   requirePermission(ctx, key);
 }
 
+// Business type is permanent once set. A different type is refused; an omitted type keeps the stored one.
 function lockBusinessType(existing: VendorProfile | null, next: VendorProfile | null): VendorProfile | null {
   const current = existing?.business_type ? normalizeBusinessVerticalId(existing.business_type) : '';
   if (!current) return next;

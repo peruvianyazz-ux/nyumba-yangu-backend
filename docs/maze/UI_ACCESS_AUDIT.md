@@ -46,6 +46,6 @@ POS, inventory, purchases and sales are driven by synced local state, not `api.*
 
 ## Progress
 - Step 1 done: `GET /api/v2/business/me/permissions` returns the caller's effective permission keys (optionally for one branch). The UI does not use it yet.
-- Step 3 done for six legacy routes (nine handlers): staff save needs `staff.manage`; M-Pesa, card and eTIMS config and the POS key need `settings.api_credentials`; subscription checkout needs `settings.subscription`. Migration `0102` grants the owner role these keys plus `till.variance_view` and `group.consolidation_manage`, which closes the earlier owner-sync gap once applied.
+- Step 3 done for six legacy routes (nine handlers), applied whenever a staff identity is presented; a request with no staff identity is the business account holder and passes as before: staff save needs `staff.manage`; M-Pesa, card and eTIMS config and the POS key need `settings.api_credentials`; subscription checkout needs `settings.subscription`. Migration `0102` grants the owner role these keys plus `till.variance_view` and `group.consolidation_manage`, which closes the earlier owner-sync gap once applied.
 - Still open: steps 2, 4 and 5; other legacy routes not yet gated (for example `staff/lock-to`, eTIMS device and queue routes, M-Pesa STK and simulate routes, ads and dispatches).
 - Note: staff identity on a shared till is still asserted by headers until `REQUIRE_STAFF_TOKEN` is on, so a user holding the business session can name any staff member.
