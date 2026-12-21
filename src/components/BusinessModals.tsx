@@ -1,3 +1,4 @@
+import type { BlindCloseReceipt } from '../shared/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
@@ -4494,7 +4495,7 @@ export interface ShiftControlModalProps {
   mode: 'open' | 'movement' | 'close';
   activeShift: RegisterShift | null;
   shiftMovements: ShiftCashMovement[];
-  closedZReport: ElaborateZReportSummary | null;
+  closedReceipt: BlindCloseReceipt | null;
   shopName: string;
   kraPin?: string;
   dvcSrlNo?: string;
@@ -4526,7 +4527,7 @@ export const ShiftControlModal: React.FC<ShiftControlModalProps> = ({
   mode,
   activeShift,
   shiftMovements,
-  closedZReport,
+  closedReceipt,
   shopName,
   kraPin,
   dvcSrlNo,
@@ -4593,13 +4594,6 @@ export const ShiftControlModal: React.FC<ShiftControlModalProps> = ({
     [activeShift, shiftMovements]
   );
 
-  const zDigest = useMemo(
-    () =>
-      closedZReport
-        ? formatZReportWhatsAppDigest(shopName, closedZReport, { hideProfit })
-        : '',
-    [closedZReport, hideProfit, shopName]
-  );
 
   if (!open) return null;
 
@@ -4673,14 +4667,14 @@ export const ShiftControlModal: React.FC<ShiftControlModalProps> = ({
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              {closedZReport
-                ? `Shift Closed — ${closedZReport.z_report_seq}`
+              {closedReceipt
+                ? `Shift Closed — ${closedReceipt.z_report_seq}`
                 : activeShift
                   ? `${activeShift.z_report_seq} · ${activeShift.register_name}`
                   : 'Open Register Shift'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              {closedZReport
+              {closedReceipt
                 ? 'Blind close completed and expected vs declared variance computed.'
                 : activeShift
                   ? `Opened ${formatDisplayDate(activeShift.opened_at.slice(0, 10))} by ${activeShift.opened_by_name} · Float ${formatMoney(activeShift.opening_float_kes)}`
@@ -4697,107 +4691,23 @@ export const ShiftControlModal: React.FC<ShiftControlModalProps> = ({
           </button>
         </div>
 
-        {closedZReport ? (
+        {closedReceipt ? (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <p className="text-slate-500 font-semibold">Expected Drawer Cash</p>
-                <p className="text-base font-bold text-slate-900 mt-1 tabular-nums font-mono">
-                  {formatMoney(closedZReport.cash_drawer.expected_cash_in_drawer)}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <p className="text-slate-500 font-semibold">Counted Declared Cash</p>
-                <p className="text-base font-bold text-slate-900 mt-1 tabular-nums font-mono">
-                  {formatMoney(closedZReport.cash_drawer.declared_cash ?? 0)}
-                </p>
-              </div>
-              <div
-                className={`rounded-xl border p-3 ${
-                  closedZReport.cash_drawer.variance_status === 'BALANCED'
-                    ? 'border-[#BCE6C6] bg-[#ECF9F0]'
-                    : closedZReport.cash_drawer.variance_status === 'OVER'
-                      ? 'border-amber-200 bg-amber-50'
-                      : 'border-red-200 bg-red-50'
-                }`}
-              >
-                <p className="font-semibold text-slate-700">
-                  Variance ({closedZReport.cash_drawer.variance_status})
-                </p>
-                <p className="text-base font-bold mt-1 tabular-nums font-mono text-slate-900">
-                  {closedZReport.cash_drawer.cash_variance && closedZReport.cash_drawer.cash_variance > 0
-                    ? '+'
-                    : ''}
-                  {formatMoney(closedZReport.cash_drawer.cash_variance ?? 0)}
-                </p>
-              </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+              <p className="font-semibold">Shift {closedReceipt.z_report_seq} is closed and locked.</p>
+              <p className="mt-1">Your counted cash is recorded. Expected cash and variance are not shown at the till.</p>
             </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-slate-600">Net Sales (Incl. VAT)</span>
-                <strong className="tabular-nums font-mono">
-                  {formatMoney(closedZReport.waterfall.net_sales_incl_vat)}
-                </strong>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-slate-500 font-semibold">Counted Cash</p>
+                <p className="text-base font-bold text-slate-900 mt-1 tabular-nums font-mono">
+                  {formatMoney(closedReceipt.declared_cash_kes ?? 0)}
+                </p>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Expected Collections (incl. Debt In)</span>
-                <strong className="tabular-nums font-mono">
-                  {formatMoney(closedZReport.waterfall.expected_total_collections)}
-                </strong>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-slate-500 font-semibold">Closed By</p>
+                <p className="text-base font-bold text-slate-900 mt-1">{closedReceipt.closed_by_name ?? '—'}</p>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">M-Pesa Auto / Manual*</span>
-                <span className="tabular-nums font-mono">
-                  {formatMoney(closedZReport.digital_audit.mpesa_daraja_auto)} /{' '}
-                  {formatMoney(closedZReport.digital_audit.mpesa_manual_til)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Manual Entries to Verify (*)</span>
-                <strong className="tabular-nums font-mono text-[#B45309]">
-                  {closedZReport.manual_audit_entries.length}
-                </strong>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(zDigest);
-                  onNotify('Z-Report WhatsApp digest copied to clipboard');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                Copy Owner Digest
-              </button>
-              <a
-                href={`https://wa.me/?text=${encodeURIComponent(zDigest)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#BCE6C6] bg-[#ECF9F0] text-xs font-bold text-[#248F3B] hover:bg-emerald-100"
-              >
-                Share to WhatsApp
-              </a>
-              <button
-                type="button"
-                onClick={() =>
-                  printZReportThermal(
-                    shopName,
-                    kraPin,
-                    closedZReport,
-                    closedZReport.range_label,
-                    80,
-                    { hideProfit, dvcSrlNo, bhfId, location }
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-bold"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Print 80mm Z-Report
-              </button>
             </div>
           </div>
         ) : (

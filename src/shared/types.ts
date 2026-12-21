@@ -1077,6 +1077,19 @@ export interface RegisterShift {
   net_revenue_kes?: number;
 }
 
+/** What a cashier receives after closing: their own counted cash, locked. No expected cash, variance or Z figures. */
+export interface BlindCloseReceipt {
+  shift_id: string;
+  z_report_seq: string;
+  register_name: string;
+  status: 'CLOSED';
+  locked: true;
+  opened_at: string;
+  closed_at: string | null;
+  closed_by_name: string | null;
+  declared_cash_kes: number | null;
+}
+
 export interface ManualAuditEntryRow {
   sale_id: string;
   receipt_no: string;
