@@ -722,7 +722,9 @@ async function resolveBusinessContext(
          FROM role_assignments ra
          LEFT JOIN role_permissions rp ON rp.role_id = ra.role_id
          WHERE ra.business_id = ? AND (ra.subject_uid = ? OR (? != '' AND ra.staff_id = ?))
-         LIMIT 200`
+         -- LIMIT applies to joined rows (one per assignment per permission). 200 truncated an owner's
+         -- ~50-permission bundle across a few assignments and silently dropped the later keys.
+         LIMIT 5000`
       )
         .bind(user.uid, subjectUid, staffIdHdr, staffIdHdr)
         .all<AssignmentJoinedRow>()
