@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { addSavedOrderCodes, loadSavedOrderCodes, type SavedOrderCode } from '../lib/savedOrderCodes';
 import { stockLevel, type StockLevel } from './storefront/stockLevel.ts';
 import {
   ArrowLeft,
@@ -435,6 +436,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [placedOrders, setPlacedOrders] = useState<MarketplaceOrder[] | null>(null);
+  const [savedCodes, setSavedCodes] = useState<SavedOrderCode[]>(() => loadSavedOrderCodes());
 
   // Loyalty & Vouchers + Full-Screen Product Detail Page (PDP)
   const [savedVouchers, setSavedVouchers] = useState<SavedLoyaltyVoucher[]>(() =>
@@ -850,6 +852,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       const orderItemLines = bagGroups.reduce((sum, g) => sum + g.items.length, 0);
       const earnedOrderPts = Math.max(0, orderItemLines * 10);
       setPlacedOrders(res.orders || []);
+      setSavedCodes(
+        addSavedOrderCodes(
+          (res.orders || []).map((o) => ({ code: o.order_code, shop: o.shop_name, createdAt: new Date().toISOString() }))
+        )
+      );
       clearMarketplaceCart();
       setCart([]);
       if (earnedOrderPts > 0) {
@@ -2212,6 +2219,29 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {!placedOrders && savedCodes.length > 0 && (
+                <section aria-label="Order codes" className="rounded-[20px] bg-[var(--maze-surface)] p-5 space-y-3">
+                  <h3 className="text-sm font-bold text-[var(--maze-text)]">Order codes</h3>
+                  <p className="text-xs text-[var(--maze-text-muted)]">Show a code at the shop to claim your order.</p>
+                  <ul className="space-y-2">
+                    {savedCodes.map((c) => (
+                      <li key={c.code} className="flex items-center justify-between gap-3">
+                        <span className="min-w-0">
+                          <span className="block font-mono text-sm font-bold text-[var(--maze-text)]">{c.code}</span>
+                          <span className="block truncate text-xs text-[var(--maze-text-muted)]">{c.shop}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(c.code, 'Order code')}
+                          className="shrink-0 rounded-full bg-[var(--maze-surface-muted)] px-3 py-1.5 text-xs font-semibold text-[var(--maze-text)]"
+                        >
+                          {copiedCode === c.code ? 'Copied' : 'Copy'}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               {placedOrders ? (
                 <div className="space-y-4">
                   <div className="rounded-[20px] bg-[var(--maze-surface)] border border-[#22C55E]/30 p-5 space-y-1">

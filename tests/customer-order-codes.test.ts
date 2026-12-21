@@ -249,3 +249,45 @@ test('order codes: create, list, lookup, and refuse wrong order or other busines
   const noCustomer = await reqJson(env, { method: 'POST', path: OC_PATH, token: OC_TOKEN, body: {} });
   assert.equal(noCustomer.status, 400);
 });
+
+import { packRetiredCodes, unpackRetiredCodes } from '../worker/modules/orderCodes/archive.ts';
+
+test('retired codes round-trip through compression and a batch is far smaller than the raw text', async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    code: `ABCD${String(1000 + i)}`,
+    customer_id: 'cust_a',
+    order_id: `so_${i}`,
+    created_at: '2026-12-21T08:00:00.000Z',
+    used_at: '2026-12-21T09:00:00.000Z',
+  }));
+  const packed = await packRetiredCodes(rows);
+  assert.deepEqual(await unpackRetiredCodes(packed), rows);
+  const raw = rows.map((r) => Object.values(r).join('|')).join('\n').length;
+  assert.ok(packed.length < raw / 2, `packed ${packed.length} should be under half of raw ${raw}`);
+});
+
+test('redeem retires a code once, then batches retired codes into one archive row', async () => {
+  const { sqlite, env } = createTestEnv();
+  seedBusiness(sqlite, { uid: OC_UID, username: 'ordercodes', token: OC_TOKEN, branches: ['br_1'] });
+  const codes: string[] = [];
+  for (let i = 0; i < 100; i += 1) {
+    const r = await reqJson(env, { method: 'POST', path: OC_PATH, token: OC_TOKEN, body: { customer_id: 'cust_a' } });
+    codes.push(r.json.code as string);
+  }
+  const first = await reqJson(env, { method: 'POST', path: `${OC_PATH}/redeem`, token: OC_TOKEN, body: { code: codes[0] } });
+  assert.equal(first.status, 200, JSON.stringify(first.json));
+  const again = await reqJson(env, { method: 'POST', path: `${OC_PATH}/redeem`, token: OC_TOKEN, body: { code: codes[0] } });
+  assert.equal(again.status, 409);
+  const missing = await reqJson(env, { method: 'POST', path: `${OC_PATH}/redeem`, token: OC_TOKEN, body: { code: 'ZZZZZZZZ' } });
+  assert.equal(missing.status, 404);
+  for (const c of codes.slice(1)) await reqJson(env, { method: 'POST', path: `${OC_PATH}/redeem`, token: OC_TOKEN, body: { code: c } });
+  const live = sqlite.prepare("SELECT COUNT(*) AS n FROM customer_order_codes WHERE business_id = ?").get(OC_UID) as { n: number };
+  const arch = sqlite.prepare('SELECT COUNT(*) AS n, SUM(code_count) AS c FROM customer_order_code_archives WHERE business_id = ?').get(OC_UID) as { n: number; c: number };
+  assert.equal(live.n, 0, 'retired rows leave the live table once batched');
+  assert.equal(arch.n, 1);
+  assert.equal(arch.c, 100);
+  const period = new Date().toISOString().slice(0, 7);
+  const read = await reqJson(env, { method: 'GET', path: `${OC_PATH}/archive?period=${period}`, token: OC_TOKEN });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+  assert.equal((read.json.codes as unknown[]).length, 100);
+});

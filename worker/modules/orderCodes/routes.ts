@@ -1,4 +1,5 @@
 import { appendAuditEventD1 } from '../governance/enforce.ts';
+import { archiveUsedCodes, unpackRetiredCodes, ARCHIVE_BATCH_SIZE } from './archive.ts';
 import type { WorkerModule } from '../registry.ts';
 import {
   GuardError,
@@ -104,6 +105,56 @@ export const orderCodesModule: WorkerModule = {
         .bind(ctx.business_id, customerId)
         .all();
       return jsonResponse({ codes: rows.results || [] });
+    });
+
+    // Redeeming retires the code: it can never be used again, and is later packed into a compressed batch.
+    router.post('/api/v2/business/order-codes/redeem', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.create');
+      const body = await readBody(request);
+      const code = cleanText(body.code, 32).toUpperCase();
+      if (!code) throw new GuardError(400, 'MISSING_FIELDS', 'code is required.');
+      const stamp = new Date().toISOString();
+      const res = await env.DB.prepare(
+        `UPDATE customer_order_codes SET status = 'USED', last_used_at = ?
+         WHERE business_id = ? AND code = ? AND status = 'ACTIVE'`
+      )
+        .bind(stamp, ctx.business_id, code)
+        .run();
+      if (!res.meta?.changes) {
+        const exists = await env.DB.prepare('SELECT status FROM customer_order_codes WHERE business_id = ? AND code = ? LIMIT 1')
+          .bind(ctx.business_id, code)
+          .first<{ status: string }>();
+        if (!exists) throw new GuardError(404, 'CODE_NOT_FOUND', 'No order code matches that value for this business.');
+        throw new GuardError(409, 'CODE_RETIRED', 'This order code has already been used or voided.');
+      }
+      await appendAuditEventD1(env.DB, {
+        businessId: ctx.business_id,
+        eventType: 'CUSTOMER_ORDER_CODE_REDEEMED',
+        entityType: 'customer_order_code',
+        entityId: code,
+        actorUid: ctx.uid,
+        actorRole: ctx.role,
+        payload: {},
+        createdAt: stamp,
+      });
+      const archived = await archiveUsedCodes(env.DB, ctx.business_id, stamp, ARCHIVE_BATCH_SIZE);
+      return jsonResponse({ code, status: 'USED', used_at: stamp, archived_batch: archived });
+    });
+
+    router.get('/api/v2/business/order-codes/archive', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      requirePermission(ctx, 'sales.read');
+      const period = cleanText(url.searchParams.get('period'), 7);
+      if (!/^\d{4}-\d{2}$/.test(period)) throw new GuardError(400, 'INVALID_PERIOD', 'period must be YYYY-MM.');
+      const rows = await env.DB.prepare(
+        'SELECT payload_gz_b64 FROM customer_order_code_archives WHERE business_id = ? AND period = ? ORDER BY created_at LIMIT 50'
+      )
+        .bind(ctx.business_id, period)
+        .all<{ payload_gz_b64: string }>();
+      const codes = [];
+      for (const r of rows.results || []) codes.push(...(await unpackRetiredCodes(r.payload_gz_b64)));
+      return jsonResponse({ period, codes });
     });
 
     router.get('/api/v2/business/order-codes/lookup', async ({ request, env, url }) => {
