@@ -1028,7 +1028,7 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
               <button
                 type="button"
                 onClick={() => setMobilePane('list')}
-                aria-label="Back to chats list"
+                aria-label="Back to conversations"
                 className="md:hidden p-2 -ml-1 rounded-full text-[var(--maze-text)] hover:bg-[#F0F0F2] dark:hover:bg-[#1C1C1E] min-h-[38px] min-w-[38px] flex items-center justify-center"
               >
                 <ArrowLeft className="w-5 h-5" />
