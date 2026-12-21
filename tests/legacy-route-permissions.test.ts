@@ -240,7 +240,7 @@ test('effective permissions: owner holds the enforced keys, cashier does not', a
   }
 });
 
-const SENSITIVE: Array<[string, string, Record<string, unknown> | undefined]> = [
+const SENSITIVE: Array<['GET' | 'POST', string, Record<string, unknown> | undefined]> = [
   ['GET', '/api/business/mpesa/config', undefined],
   ['GET', '/api/business/card/config', undefined],
   ['GET', '/api/business/etims/config', undefined],
