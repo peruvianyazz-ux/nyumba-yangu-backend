@@ -1356,6 +1356,38 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [selectedReportShiftId, setSelectedReportShiftId] = useState<string>('live');
   const [shiftModalMode, setShiftModalMode] = useState<'open' | 'movement' | 'close' | null>(null);
   const [justClosedReceipt, setJustClosedReceipt] = useState<BlindCloseReceipt | null>(null);
+  // Expected cash and variance are fetched per closed shift, and only succeed for users with till.variance_view.
+  const [shiftVariance, setShiftVariance] = useState<
+    Record<string, { status: 'loading' } | { status: 'restricted' } | { status: 'unavailable' } | { status: 'ok'; expected: number | null; variance: number | null }>
+  >({});
+  useEffect(() => {
+    const token = session?.token;
+    if (!token) return;
+    const pending = shifts.slice(0, 15).filter((sh) => sh.status === 'CLOSED' && !(sh.id in shiftVariance));
+    if (pending.length === 0) return;
+    setShiftVariance((prev) => {
+      const next = { ...prev };
+      for (const sh of pending) next[sh.id] = { status: 'loading' };
+      return next;
+    });
+    for (const sh of pending) {
+      api
+        .getShiftVariance(token, sh.id)
+        .then((res) =>
+          setShiftVariance((prev) => ({
+            ...prev,
+            [sh.id]: { status: 'ok', expected: res.expected_cash_kes, variance: res.cash_variance_kes },
+          }))
+        )
+        .catch((err: unknown) => {
+          const status = (err as { status?: number })?.status;
+          setShiftVariance((prev) => ({
+            ...prev,
+            [sh.id]: { status: status === 403 ? 'restricted' : 'unavailable' },
+          }));
+        });
+    }
+  }, [shifts, shiftVariance, session?.token]);
   const posAuditBufferRef = useRef<Partial<PosAuditEvent>[]>([]);
 
   // Summary state
@@ -17585,7 +17617,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
-                                {shifts.slice(0, 15).map((sh) => (
+                                {shifts.slice(0, 15).map((sh) => {
+                                  const vs = shiftVariance[sh.id];
+                                  const isClosed = sh.status === 'CLOSED';
+                                  const dash = (
+                                    <span title="Visible only to users with till variance access">—</span>
+                                  );
+                                  return (
                                   <tr key={sh.id}>
                                     <td className="px-3 py-2 font-mono font-bold text-slate-900">
                                       {sh.z_report_seq}
@@ -17596,9 +17634,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       {sh.closed_by_name ? ` → ${sh.closed_by_name}` : ' (OPEN)'}
                                     </td>
                                     <td className="px-3 py-2 text-right font-mono tabular-nums">
-                                      {sh.expected_cash_kes != null
-                                        ? formatMoney(sh.expected_cash_kes)
-                                        : 'Live'}
+                                      {!isClosed
+                                        ? 'Live'
+                                        : vs?.status === 'ok' && vs.expected != null
+                                          ? formatMoney(vs.expected)
+                                          : vs?.status === 'loading' || !vs
+                                            ? '…'
+                                            : dash}
                                     </td>
                                     <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
                                       {sh.declared_cash_kes != null
@@ -17607,18 +17649,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     </td>
                                     <td
                                       className={`px-3 py-2 text-right font-mono tabular-nums font-bold ${
-                                        sh.cash_variance_kes == null
+                                        !isClosed || vs?.status !== 'ok' || vs.variance == null
                                           ? 'text-slate-500'
-                                          : Math.abs(sh.cash_variance_kes) < 0.01
+                                          : Math.abs(vs.variance) < 0.01
                                             ? 'text-[#248F3B]'
-                                            : sh.cash_variance_kes > 0
+                                            : vs.variance > 0
                                               ? 'text-[#B45309]'
                                               : 'text-[#D92B2B]'
                                       }`}
                                     >
-                                      {sh.cash_variance_kes != null
-                                        ? `${sh.cash_variance_kes > 0 ? '+' : ''}${formatMoney(sh.cash_variance_kes)}`
-                                        : 'OPEN'}
+                                      {!isClosed
+                                        ? 'OPEN'
+                                        : vs?.status === 'ok' && vs.variance != null
+                                          ? `${vs.variance > 0 ? '+' : ''}${formatMoney(vs.variance)}`
+                                          : vs?.status === 'loading' || !vs
+                                            ? '…'
+                                            : dash}
                                     </td>
                                     <td className="px-3 py-2 text-right">
                                       <button
@@ -17630,7 +17676,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       </button>
                                     </td>
                                   </tr>
-                                ))}
+                                  );
+                                })}
                               </tbody>
                             </table>
                           </div>

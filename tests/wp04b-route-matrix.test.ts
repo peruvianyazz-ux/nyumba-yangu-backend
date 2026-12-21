@@ -236,6 +236,8 @@ function mk(method: string, pattern: string, query: string, headers: Record<stri
 
 async function setup() {
   const { sqlite, env } = createTestEnv();
+  // The approved owner bundle includes group.consolidation_manage; the test database owner role must carry it too.
+  sqlite.prepare("INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at) VALUES ('owner', 'group.consolidation_manage', '2026-06-15T10:00:00.000Z')").run();
   seedAccount(sqlite, { uid: 'biz_mx_a', username: 'mx_a', token: 'tok_mx_a' });
   seedAccount(sqlite, { uid: 'biz_mx_b', username: 'mx_b', token: 'tok_mx_b' });
   seedAccount(sqlite, { uid: 'usr_mx_consumer', username: 'mx_c', token: 'tok_mx_c', role: 'consumer' });
