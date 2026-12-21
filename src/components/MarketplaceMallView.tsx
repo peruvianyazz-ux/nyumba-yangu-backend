@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { validateShopperIdentity } from '../shared/shopperIdentity';
 import { addSavedOrderCodes, loadSavedOrderCodes, type SavedOrderCode } from '../lib/savedOrderCodes';
 import { stockLevel, type StockLevel } from './storefront/stockLevel.ts';
 import {
@@ -817,11 +818,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       setCheckoutError('Your bag is empty.');
       return;
     }
-    const cleanPhone = shopperPhone.trim();
-    if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 9) {
-      setCheckoutError('Enter a valid mobile number for order updates or M-Pesa STK.');
+    const identity = validateShopperIdentity(shopperName, shopperPhone);
+    if (!identity.ok) {
+      setCheckoutError(identity.error ?? 'Enter your name and mobile number.');
       return;
     }
+    const cleanPhone = identity.phone;
     if (fulfillmentMode === 'LOCAL_DELIVERY' && !canOfferLocalDelivery) {
       setCheckoutError(
         'Local delivery is only available when all selected businesses support local delivery. Use Click & Collect.'
@@ -835,7 +837,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     setCheckoutBusy(true);
     try {
       const res = await api.createMarketplaceOrders({
-        shopper_name: shopperName.trim() || 'Shopper',
+        shopper_name: identity.name,
         shopper_phone: cleanPhone,
         fulfillment_mode: canOfferLocalDelivery ? fulfillmentMode : 'CLICK_COLLECT',
         payment_method: paymentMethod,
@@ -2448,10 +2450,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-medium text-[var(--maze-text-muted)] mb-1">
-                          Your Name
+                          Your Name *
                         </label>
                         <input
                           type="text"
+                          required
+                          autoComplete="name"
                           value={shopperName}
                           onChange={(e) => setShopperName(e.target.value)}
                           placeholder="e.g. Wanjiku Kamau"

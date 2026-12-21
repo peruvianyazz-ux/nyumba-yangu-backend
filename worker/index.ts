@@ -1,4 +1,5 @@
 import { firstWithSessionScope } from './modules/_shared/sessionScope.ts';
+import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
 import { deflate, inflate } from 'pako';
 import {
@@ -17280,9 +17281,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/marketplace/orders' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
-        const shopperName = String(body.shopper_name || 'Walk-in Shopper').trim().slice(0, 60);
-        const shopperPhone = String(body.shopper_phone || '').trim().slice(0, 24);
-        if (!shopperPhone) return json({ error: 'Shopper phone number is required for pickup/delivery notifications.' }, 400);
+        const identity = validateShopperIdentity(body.shopper_name, body.shopper_phone);
+        if (!identity.ok) return json({ error: identity.error }, 400);
+        const shopperName = identity.name;
+        const shopperPhone = identity.phone;
         const fulfillmentMode: MarketplaceFulfillmentMode =
           body.fulfillment_mode === 'LOCAL_DELIVERY' ? 'LOCAL_DELIVERY' : 'CLICK_COLLECT';
         const paymentMethod: MarketplaceOrderPaymentMethod =
