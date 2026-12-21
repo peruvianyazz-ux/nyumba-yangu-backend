@@ -262,6 +262,7 @@ import type {
   CompactBatchPayload,
   DarajaEnv,
   DarajaShortcodeType,
+  BlindCloseReceipt,
   ElaborateZReportSummary,
   ErpConnectorType,
   EtimsQueueItem,
@@ -1354,7 +1355,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [posAuditEvents, setPosAuditEvents] = useState<PosAuditEvent[]>([]);
   const [selectedReportShiftId, setSelectedReportShiftId] = useState<string>('live');
   const [shiftModalMode, setShiftModalMode] = useState<'open' | 'movement' | 'close' | null>(null);
-  const [justClosedZReport, setJustClosedZReport] = useState<ElaborateZReportSummary | null>(null);
+  const [justClosedReceipt, setJustClosedReceipt] = useState<BlindCloseReceipt | null>(null);
   const posAuditBufferRef = useRef<Partial<PosAuditEvent>[]>([]);
 
   // Summary state
@@ -6465,7 +6466,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setActiveShift(res.shift);
       setShifts(res.shifts || []);
       setShiftMovements(res.shift_movements || []);
-      setJustClosedZReport(null);
+      setJustClosedReceipt(null);
       setShiftModalMode(null);
       onNotify(`Shift ${res.shift.z_report_seq} (${res.shift.register_name}) opened`);
     } finally {
@@ -6527,10 +6528,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setShifts(res.shifts || []);
       setShiftMovements(res.shift_movements || []);
       setPosAuditEvents(res.pos_audit_events || []);
-      setJustClosedZReport(res.z_report);
+      setJustClosedReceipt(res.receipt);
       setSelectedReportShiftId(res.closed_shift.id);
       onNotify(
-        `Shift ${res.closed_shift.z_report_seq} closed — Cash ${res.z_report.cash_drawer.variance_status}`
+        `Shift ${res.closed_shift.z_report_seq} closed and locked`
       );
     } finally {
       setSaving(false);
@@ -12863,7 +12864,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setJustClosedZReport(null);
+                            setJustClosedReceipt(null);
                             setShiftModalMode('open');
                           }}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white font-semibold"
@@ -12876,7 +12877,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setJustClosedZReport(null);
+                              setJustClosedReceipt(null);
                               setShiftModalMode('movement');
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
@@ -12919,7 +12920,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setJustClosedZReport(null);
+                              setJustClosedReceipt(null);
                               setShiftModalMode('close');
                             }}
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold"
@@ -16930,7 +16931,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setJustClosedZReport(null);
+                              setJustClosedReceipt(null);
                               setShiftModalMode(activeShift ? 'close' : 'open');
                             }}
                             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold min-h-[36px] ${
@@ -20494,7 +20495,7 @@ Body:
         mode={shiftModalMode || 'open'}
         activeShift={activeShift}
         shiftMovements={shiftMovements}
-        closedZReport={justClosedZReport}
+        closedReceipt={justClosedReceipt}
         shopName={profile.shop_name || session.username}
         kraPin={etimsConfig.tin || profile.kra_pin || undefined}
         dvcSrlNo={etimsConfig.dvc_srl_no}
@@ -20508,7 +20509,7 @@ Body:
         onChangeMode={(m) => setShiftModalMode(m)}
         onClose={() => {
           setShiftModalMode(null);
-          setJustClosedZReport(null);
+          setJustClosedReceipt(null);
         }}
         onOpenShift={handleOpenRegisterShift}
         onRecordMovement={handleRecordShiftMovement}

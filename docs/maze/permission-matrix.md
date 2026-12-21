@@ -35,7 +35,7 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 | till.open_close | sell | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | till.blind_close | sell | planned |  |  |  |  |  |  |  |  | x |  |  |  |
 | till.cash_drop | sell | planned | x |  |  |  |  |  |  |  | x |  |  |  |
-| till.variance_view | finance | planned | x |  | x |  |  |  |  |  |  |  |  |  |
+| till.variance_view | finance | yes | x |  | x |  |  |  |  |  |  |  |  |  |
 | stock.receive_goods | stock | planned |  |  |  |  | x |  |  |  |  |  |  |  |
 | stock.count_blind | stock | planned |  |  |  |  | x |  |  |  |  |  |  |  |
 | stock.transfer | stock | planned | x |  |  |  | x |  |  |  |  |  |  |  |

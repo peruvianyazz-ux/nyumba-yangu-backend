@@ -47,7 +47,7 @@ export const PERMISSION_REGISTRY: readonly PermissionDef[] = [
   P('till.open_close', 'sell', 'Open and close the store day and assign floats'),
   P('till.blind_close', 'sell', 'Submit a blind shift close'),
   P('till.cash_drop', 'sell', 'Perform a mid-shift cash drop'),
-  P('till.variance_view', 'finance', 'See expected totals and variance only after a blind close is submitted and the shift is locked'),
+  E('till.variance_view', 'finance', 'See expected totals and variance only after a blind close is submitted and the shift is locked'),
   P('stock.receive_goods', 'stock', 'Receive goods and issue goods-received notes'),
   P('stock.count_blind', 'stock', 'Run blind cycle counts'),
   P('stock.transfer', 'stock', 'Pick, pack and dispatch transfers'),

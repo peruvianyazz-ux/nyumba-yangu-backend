@@ -298,6 +298,7 @@ import { JournalPostingError, type JournalEntryKind } from '../src/shared/accoun
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
 import { GuardError, requireBusiness, requirePermission, resolveStaffActorForBusiness } from './modules/_shared/guards.ts';
+import { blindCloseReceipt, blindShiftView } from './modules/_shared/blindClose.ts';
 import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from './modules/_shared/staffToken.ts';
 import {
   afterCorrectPassword,
@@ -1879,7 +1880,7 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
       card_ecr_config: doc.card_ecr_config || null,
       card_secrets_enc: doc.card_secrets_enc || null,
       pos_card_attempts: Array.isArray(doc.pos_card_attempts) ? doc.pos_card_attempts : [],
-      shifts: Array.isArray(doc.shifts) ? doc.shifts : [],
+      shifts: Array.isArray(doc.shifts) ? doc.shifts.map((sh) => blindShiftView(sh)) : [],
       shift_seq_counter: Number(doc.shift_seq_counter || 0) || 0,
       shift_movements: Array.isArray(doc.shift_movements) ? doc.shift_movements : [],
       pos_audit_events: Array.isArray(doc.pos_audit_events) ? doc.pos_audit_events : [],
@@ -1913,7 +1914,7 @@ function trimVendorStateDoc(doc: VendorStateDoc): VendorStateDoc {
     pos_stk_attempts: (doc.pos_stk_attempts || []).slice(0, 100),
     mpesa_c2b_pool: (doc.mpesa_c2b_pool || []).slice(0, 100),
     pos_card_attempts: (doc.pos_card_attempts || []).slice(0, 100),
-    shifts: (doc.shifts || []).slice(0, 60),
+    shifts: (doc.shifts || []).slice(0, 60).map((sh) => blindShiftView(sh)),
     shift_movements: (doc.shift_movements || []).slice(0, 300),
     pos_audit_events: (doc.pos_audit_events || []).slice(0, 400),
   };
@@ -7004,8 +7005,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           mpesa_c2b_pool: (state.mpesa_c2b_pool || []).slice(0, 40),
           card_ecr_config,
           pos_card_attempts: (state.pos_card_attempts || []).slice(0, 30).map(omitCallbackTokenHash),
-          active_shift: (state.shifts || []).find((s) => s.status === 'OPEN') || null,
-          shifts: (state.shifts || []).slice(0, 30),
+          active_shift: (state.shifts || []).map((sh) => blindShiftView(sh)).find((sh) => sh.status === 'OPEN') || null,
+          shifts: (state.shifts || []).slice(0, 30).map((sh) => blindShiftView(sh)),
           shift_movements: (state.shift_movements || []).slice(0, 120),
           pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
           offline_license: offlineLicense,
@@ -9775,7 +9776,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .catch(() => undefined);
         return json({
           active_shift: result,
-          shifts: (state.shifts || []).slice(0, 30),
+          shifts: (state.shifts || []).slice(0, 30).map((sh) => blindShiftView(sh)),
           state_version: version,
         });
       }
@@ -9941,7 +9942,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             sale_count: preReport.shift_summary.saleCount,
             net_revenue_kes: preReport.waterfall.net_sales_incl_vat,
           };
-          s.shifts[openIdx] = finalizedShift;
+          s.shifts[openIdx] = blindShiftView(finalizedShift);
           const finalReport = summarizeElaborateZReport({
             skus: s.skus,
             restocks: s.restocks,
@@ -10019,12 +10020,73 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         return json({
-          closed_shift: result.finalizedShift,
+          closed_shift: blindShiftView(result.finalizedShift),
           active_shift: null,
-          shifts: (state.shifts || []).slice(0, 30),
+          shifts: (state.shifts || []).slice(0, 30).map((sh) => blindShiftView(sh)),
           pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
-          z_report: result.finalReport,
+          receipt: blindCloseReceipt(result.finalizedShift),
           state_version: version,
+        });
+      }
+
+      if (pathname === '/api/business/shifts/variance' && request.method === 'GET') {
+        // Expected cash and variance for one shift. Requires till.variance_view; every read and every denial is audited.
+        const ctx = await requireBusiness(request, env);
+        const shiftId = String(url.searchParams.get('shift_id') || '').trim().slice(0, 64);
+        const auditAccess = async (eventType: string) => {
+          await env.DB.prepare(
+            'INSERT INTO pos_audit_events (id, tenant_id, shift_id, event_type, reason, staff_id, staff_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          )
+            .bind(
+              `pae_${crypto.randomUUID()}`,
+              ctx.uid,
+              shiftId || null,
+              eventType,
+              'till.variance_view',
+              ctx.staff_id,
+              ctx.username,
+              nowUtcIso()
+            )
+            .run();
+        };
+        try {
+          requirePermission(ctx, 'till.variance_view');
+        } catch (err) {
+          await auditAccess('till_variance_denied');
+          throw err;
+        }
+        if (!shiftId) return json({ error: 'shift_id is required' }, 400);
+        const row = await env.DB.prepare(
+          'SELECT id, z_report_seq, register_name, status, opened_at, closed_at, closed_by_name, declared_cash_kes, expected_cash_kes, cash_variance_kes FROM register_shifts WHERE id = ? AND tenant_id = ?'
+        )
+          .bind(shiftId, ctx.uid)
+          .first<{
+            id: string;
+            z_report_seq: string;
+            register_name: string;
+            status: string;
+            opened_at: string;
+            closed_at: string | null;
+            closed_by_name: string | null;
+            declared_cash_kes: number | null;
+            expected_cash_kes: number | null;
+            cash_variance_kes: number | null;
+          }>();
+        if (!row) return json({ error: 'Shift not found' }, 404);
+        await auditAccess('till_variance_viewed');
+        return json({
+          shift: {
+            id: row.id,
+            z_report_seq: row.z_report_seq,
+            register_name: row.register_name,
+            status: row.status,
+            opened_at: row.opened_at,
+            closed_at: row.closed_at,
+            closed_by_name: row.closed_by_name,
+          },
+          declared_cash_kes: row.declared_cash_kes,
+          expected_cash_kes: row.expected_cash_kes,
+          cash_variance_kes: row.cash_variance_kes,
         });
       }
 

@@ -26,7 +26,7 @@ import type {
   ConsumerLocationPreference,
   DarajaEnv,
   DarajaShortcodeType,
-  ElaborateZReportSummary,
+  BlindCloseReceipt,
   EncryptedFileMeta,
   ErpConnectorType,
   EtimsIntegrationMode,
@@ -1609,7 +1609,7 @@ export const api = {
     requestJson<{
       ok: boolean;
       closed_shift: RegisterShift;
-      z_report: ElaborateZReportSummary;
+      receipt: BlindCloseReceipt;
       shifts: RegisterShift[];
       shift_movements: ShiftCashMovement[];
       pos_audit_events: PosAuditEvent[];
