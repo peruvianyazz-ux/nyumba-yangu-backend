@@ -39,6 +39,7 @@ function perms(grants: ScopedRoleGrant[], now = NOW): string[] {
   return [...resolveScopedPermissions({ grants, licences: [], scope: BR1, businessId: BIZ1, now }).permissions].sort();
 }
 
+const BIZ = { scopeType: 'business' as const, scopeId: 'biz_1' };
 const ownerPerms: string[] = [...(CORE_ROLES.find((r) => r.id === 'owner')?.permissions ?? [])];
 
 // 1. Existing assignments keep working
@@ -116,17 +117,19 @@ test('a conflicting combination is rejected for a non-owner', () => {
 });
 
 test('a conflicting combination involving the Owner is rejected', () => {
-  const existing = [grant('a1', 'procurement', ['purchase.po_create'])];
-  const candidate = grant('a2', 'owner', ownerPerms);
-  const check = checkCandidateAssignment({ existing, candidate, licences: [], now: NOW });
+  // The owner keeps finance.reconcile, so a cashier who can take payments conflicts with the owner.
+  const existing = [grant('a1', 'owner', ownerPerms, { scope: BIZ })];
+  const cashierLike = grant('a2', 'cashier', ['sell.take_payment', 'till.blind_close'], { scope: BIZ });
+  const check = checkCandidateAssignment({ existing, candidate: cashierLike, licences: [], now: NOW });
   assert.equal(check.ok, false);
+  // The owner keeps stock.cost_view, so a counter holding stock.count_blind conflicts with the owner.
+  const counter = grant('a3', 'stock_controller', ['stock.count_blind'], { scope: BIZ });
+  assert.equal(checkCandidateAssignment({ existing, candidate: counter, licences: [], now: NOW }).ok, false);
 });
 
-test('the Owner bundle as approved is refused on its own while it carries duty conflicts', () => {
-  // Recorded blocker: the approved owner bundle contains duty-conflict pairs by itself, so the owner cannot be
-  // assigned until the bundle is changed by the owner. No exemption is added to make it pass.
+test('the Owner bundle, as revised on 21 Dec, is accepted on its own with no duty conflicts', () => {
   const check = checkCandidateAssignment({ existing: [], candidate: grant('a1', 'owner', ownerPerms), licences: [], now: NOW });
-  assert.equal(check.ok, false);
+  assert.equal(check.ok, true);
 });
 
 test('a future-dated conflicting assignment is refused before it starts', () => {
@@ -161,12 +164,10 @@ test('every size template merge pair passes the same refusal rule', () => {
   }
 });
 
-test('the Owner merges are refused, and the template offers none', () => {
-  assert.equal(mergeIsAllowed('owner', 'accountant').allowed, false);
-  assert.equal(mergeIsAllowed('owner', 'operations_manager').allowed, false);
-  for (const t of SIZE_TEMPLATES) {
-    assert.equal(t.mergeable.some(([a, b]) => a === 'owner' || b === 'owner'), false, t.id);
-  }
+test('owner merges pass only where the rule passes: a cashier merge with the owner is refused', () => {
+  assert.equal(mergeIsAllowed('owner', 'accountant').allowed, true);
+  assert.equal(mergeIsAllowed('owner', 'operations_manager').allowed, true);
+  assert.equal(mergeIsAllowed('owner', 'cashier').allowed, false);
 });
 
 test('merge decisions depend only on the two roles, never on the business size', () => {

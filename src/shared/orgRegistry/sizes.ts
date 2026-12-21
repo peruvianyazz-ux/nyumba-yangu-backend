@@ -13,8 +13,7 @@ export interface SizeTemplate {
 
 export const SIZE_TEMPLATES: readonly SizeTemplate[] = [
   { id: 'essential', title: 'Essential (one owner, one or two staff)', roles: ['owner', 'cashier'],
-    // owner merges were removed: the owner bundle already carries 9 duty conflicts, so every owner merge is refused.
-    mergeable: [['cashier', 'sales_attendant']] },
+    mergeable: [['owner', 'accountant'], ['owner', 'operations_manager'], ['cashier', 'sales_attendant']] },
   { id: 'professional', title: 'Professional (a shop or small chain)', roles: ['owner', 'accountant', 'branch_manager', 'supervisor', 'cashier', 'sales_attendant', 'stock_controller'],
     mergeable: [['branch_manager', 'supervisor'], ['supervisor', 'sales_attendant'], ['procurement', 'operations_manager'], ['customer_service', 'sales_attendant']] },
   { id: 'enterprise', title: 'Enterprise (multi-branch)', roles: CORE_ROLES.map((r) => r.id),
