@@ -30,21 +30,21 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 | sell.no_sale | sell | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | sell.hold_cart | sell | planned | x |  |  |  |  |  |  |  | x | x |  |  |
 | sell.build_quote | sell | planned | x |  |  |  |  |  |  |  |  | x |  |  |
-| sell.take_payment | sell | planned | x |  |  |  |  |  |  |  | x |  |  |  |
+| sell.take_payment | sell | planned |  |  |  |  |  |  |  |  | x |  |  |  |
 | pharmacy.dispense | sell | planned |  |  |  |  |  |  |  |  |  |  |  |  |
 | till.open_close | sell | planned | x |  |  |  |  |  |  |  |  |  |  |  |
-| till.blind_close | sell | planned | x |  |  |  |  |  |  |  | x |  |  |  |
+| till.blind_close | sell | planned |  |  |  |  |  |  |  |  | x |  |  |  |
 | till.cash_drop | sell | planned | x |  |  |  |  |  |  |  | x |  |  |  |
 | till.variance_view | finance | yes | x |  | x |  |  |  |  |  |  |  |  |  |
-| stock.receive_goods | stock | planned | x |  |  |  | x |  |  |  |  |  |  |  |
-| stock.count_blind | stock | planned | x |  |  |  | x |  |  |  |  |  |  |  |
+| stock.receive_goods | stock | planned |  |  |  |  | x |  |  |  |  |  |  |  |
+| stock.count_blind | stock | planned |  |  |  |  | x |  |  |  |  |  |  |  |
 | stock.transfer | stock | planned | x |  |  |  | x |  |  |  |  |  |  |  |
-| stock.writeoff_request | stock | planned | x |  |  |  | x |  |  |  |  |  |  |  |
+| stock.writeoff_request | stock | planned |  |  |  |  | x |  |  |  |  |  |  |  |
 | stock.writeoff_approve | approvals | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | stock.cost_view | stock | planned | x |  |  |  |  |  |  |  |  |  |  |  |
-| purchase.po_create | purchase | planned | x |  |  | x |  |  |  |  |  |  |  |  |
+| purchase.po_create | purchase | planned |  |  |  | x |  |  |  |  |  |  |  |  |
 | purchase.supplier_pay | purchase | planned |  |  |  |  |  |  |  |  |  |  |  |  |
-| purchase.invoice_match | purchase | planned | x |  |  |  |  |  |  |  |  |  |  |  |
+| purchase.invoice_match | purchase | planned |  |  |  |  |  |  |  |  |  |  |  |  |
 | finance.margin_view | finance | planned | x |  | x |  |  |  |  |  |  |  |  |  |
 | finance.journal_write | finance | planned | x |  | x |  |  |  |  |  |  |  |  |  |
 | finance.reconcile | finance | planned | x |  | x |  |  |  |  |  |  |  |  |  |
@@ -52,7 +52,7 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 | finance.period_close | finance | planned | x |  | x |  |  |  |  |  |  |  |  |  |
 | finance.capex_approve | approvals | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | people.roster | people | planned | x |  |  |  |  |  |  |  |  |  |  |  |
-| people.credential_reset | people | planned | x | x |  |  |  |  |  |  |  |  |  |  |
+| people.credential_reset | people | planned |  | x |  |  |  |  |  |  |  |  |  |  |
 | devices.terminal_register | devices | planned | x | x |  |  |  |  |  |  |  |  |  |  |
 | devices.pin_reset | devices | planned |  |  |  |  |  |  |  |  |  |  |  |  |
 | settings.api_credentials | settings | planned | x |  |  |  |  |  |  |  |  |  |  |  |
@@ -115,7 +115,7 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 
 | Size | Default roles | Allowed merges |
 |---|---|---|
-| essential | owner, cashier | cashier+sales_attendant |
+| essential | owner, cashier | owner+accountant, owner+operations_manager, cashier+sales_attendant |
 | professional | owner, accountant, branch_manager, supervisor, cashier, sales_attendant, stock_controller | branch_manager+supervisor, supervisor+sales_attendant, procurement+operations_manager, customer_service+sales_attendant |
 | enterprise | owner, it_admin, accountant, procurement, stock_controller, operations_manager, branch_manager, supervisor, cashier, sales_attendant, auditor, customer_service | customer_service+sales_attendant |
 
