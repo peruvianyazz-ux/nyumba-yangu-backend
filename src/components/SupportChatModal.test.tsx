@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SupportChatModal } from './SupportChatModal.tsx';
-import { pickFriendlyLine } from '../lib/friendlyChatLines.ts';
+import { FRIENDLY_CHAT_LINES, pickFriendlyLine } from '../lib/friendlyChatLines.ts';
 import type { ChatThreadSummary } from '../shared/types.ts';
 
 const noop = () => undefined;
@@ -34,10 +34,11 @@ test('pickFriendlyLine is stable for a user and covers all eight fixed lines', (
   const userId = 'consumer-stable-100';
   assert.equal(pickFriendlyLine(userId), pickFriendlyLine(userId));
 
+  assert.equal(FRIENDLY_CHAT_LINES.length, 8);
   const selected = new Set(
     Array.from({ length: 256 }, (_, index) => pickFriendlyLine(`synthetic-user-${index}`))
   );
-  assert.equal(selected.size, 8);
+  assert.deepEqual(selected, new Set(FRIENDLY_CHAT_LINES));
 });
 
 test('empty business conversation displays the supplied business subtitle', () => {
