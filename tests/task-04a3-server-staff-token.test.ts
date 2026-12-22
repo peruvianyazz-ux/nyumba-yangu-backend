@@ -844,10 +844,10 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     // Valid x-staff-token still works when REQUIRE_STAFF_TOKEN=true
     const strictValid = await both({
       method: 'POST',
-      path: '/api/business/restocks/manage',
+      path: '/api/business/sales/manage',
       token: 'tok_a',
       headers: { 'x-staff-token': nodeCashierToken },
-      body: { id: 'missing_restock' },
+      body: { id: 'missing_sale' },
     });
     assert.equal(strictValid.worker.status, 404);
     assert.equal(strictValid.node.status, strictValid.worker.status);
