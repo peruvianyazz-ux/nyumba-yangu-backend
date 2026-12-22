@@ -363,7 +363,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     clearFeedback();
     setLoading(true);
     try {
-      const session = await api.verifyEmail(username.trim(), password, code.trim(), remember);
+      const session = await api.verifyEmail(username.trim(), password, code.trim(), remember, isBusiness);
       let dek = pendingVaultDek;
       if (!dek && session.vault_envelope?.wrapped_dek_pw && session.vault_envelope.vault_salt) {
         dek = await unwrapDekWithPassword(
@@ -413,6 +413,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       role: desiredRole,
       accepted_terms: true,
       vendor_profile: vendorPayload,
+      dashboard_only: isBusiness,
     });
 
     syncFirebaseUserDoc({
