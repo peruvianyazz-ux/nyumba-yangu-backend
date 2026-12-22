@@ -1175,21 +1175,9 @@ async function requireLegacyPermission(
   if (!ctx.staff_id) {
     throw new GuardError(403, 'FORBIDDEN', 'Staff identity could not be verified for this action.');
   }
-  if (branchId) {
-    requirePermission(ctx, key, branchId);
-    return;
-  }
-  // Branchless list/navigation operations are allowed when the member has the key on at least
-  // one accessible branch. Mutations must pass their concrete branch_id.
-  for (const target of [undefined, ...ctx.branch_ids]) {
-    try {
-      requirePermission(ctx, key, target);
-      return;
-    } catch (error) {
-      if (!(error instanceof GuardError) || error.code !== 'FORBIDDEN') throw error;
-    }
-  }
-  throw new GuardError(403, 'FORBIDDEN', `Role '${ctx.role}' lacks permission '${key}' on accessible branches.`);
+  // Mutations and sensitive data reads must supply their concrete branch_id when the
+  // permission is branch-scoped. A branchless request only matches business/entity/org grants.
+  requirePermission(ctx, key, branchId);
 }
 
 // Business type is permanent once set. A different type is refused; an omitted type keeps the stored one.
