@@ -12,12 +12,14 @@ test('unknown or empty permissions fail closed', () => {
   assert.deepEqual(visible([]), []);
 });
 
-test('each role sees only its mapped surfaces', () => {
+test('each role sees only its mapped primary workspaces and controls', () => {
   assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.owner), ALL);
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.manager), ['market', 'roles', 'staff', 'summary']);
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.cashier), []);
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.accountant), ['summary']);
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.auditor), ['summary']);
+  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.manager), [
+    'b2bInbox', 'erp', 'inventory', 'market', 'purchases', 'roles', 'sales', 'staff', 'summary',
+  ]);
+  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.cashier), ['sales']);
+  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.accountant), ['erp', 'purchases', 'sales', 'summary']);
+  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.auditor), ['erp', 'sales', 'summary']);
 });
 
 test('permission keys must match exactly', () => {
