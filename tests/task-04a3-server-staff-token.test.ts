@@ -622,22 +622,22 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(cashierCanOpenShift.worker.status, 200, JSON.stringify(cashierCanOpenShift.worker.json));
     assert.equal(cashierCanOpenShift.node.status, 200, JSON.stringify(cashierCanOpenShift.node.json));
 
-    // Changing the manager PIN invalidates the previous signed staff token on both runtimes.
-    const managerPinChanged = await both({
+    // Changing the manager's assigned role invalidates the previous signed staff token on both runtimes.
+    const managerRoleChanged = await both({
       method: 'POST',
       path: '/api/business/staff/save',
       token: 'tok_a',
-      body: { id: 'stf_mgr_a', name: 'Manager A', role: 'manager', active: true, pin: '5555' },
+      body: { id: 'stf_mgr_a', name: 'Manager A', role: 'accountant', active: true },
     });
-    assert.equal(managerPinChanged.worker.status, 200);
-    assert.equal(managerPinChanged.node.status, 200);
+    assert.equal(managerRoleChanged.worker.status, 200);
+    assert.equal(managerRoleChanged.node.status, 200);
 
     const revokedManagerToken = await both({
       method: 'POST',
       path: '/api/business/staff/save',
       token: 'tok_a',
       headers: { 'x-staff-token': nodeManagerToken },
-      body: { id: 'stf_new_cash_3', name: 'Stale Token Cashier', role: 'cashier', pin: '3335' },
+      body: { id: 'stf_new_cash_3', name: 'Stale Token Cashier', role: 'cashier', active: false },
     });
     assert.equal(revokedManagerToken.worker.status, 401);
     assert.equal(revokedManagerToken.node.status, 401);
