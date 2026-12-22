@@ -1616,12 +1616,13 @@ export const api = {
       state_version?: string | null;
     }>('POST', '/api/business/shifts/close', payload, token),
 
-  getMyPermissions: (token: string | null, branchId?: string) =>
+  getMyPermissions: (token: string | null, branchId?: string, staffToken?: string | null) =>
     requestJson<{ business_id: string; branch_id: string | null; role: string; permissions: string[] }>(
       'GET',
       `/api/v2/business/me/permissions${branchId ? `?branch_id=${encodeURIComponent(branchId)}` : ''}`,
       undefined,
-      token
+      token,
+      staffToken ? { 'x-staff-token': staffToken } : undefined
     ),
 
   getShiftVariance: (token: string | null, shiftId: string) =>
