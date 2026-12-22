@@ -1510,7 +1510,10 @@ app.post(
   '/api/business/staff/save',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    await assertNodePermission(req, store, user, 'staff.manage');
+    const actingRole = await assertNodePermission(req, store, user, 'staff.manage');
+    if (body.role === 'owner' && actingRole && actingRole !== 'owner') {
+      throw new ApiError(403, 'Only Owners can assign the owner role.', 'PERMISSION_DENIED');
+    }
     res.json({ staff: await store.saveStaffMember(user, body) });
   })
 );
@@ -2460,13 +2463,14 @@ async function assertNodePermission(
   store: HouseholdStore,
   user: StoredUserRecord,
   permissionKey: string
-): Promise<void> {
+): Promise<string | null> {
   const actingRole = await assertNotReadOnlyStaffNode(req, store, user);
   const role = actingRole || 'owner';
   const granted = CANONICAL_ROLE_PERMISSIONS[role as keyof typeof CANONICAL_ROLE_PERMISSIONS] || [];
   if (!granted.includes(permissionKey)) {
     throw new ApiError(403, 'You do not have permission to perform this action.', 'PERMISSION_DENIED');
   }
+  return actingRole;
 }
 
 async function assertNodeOwnerOnly(
