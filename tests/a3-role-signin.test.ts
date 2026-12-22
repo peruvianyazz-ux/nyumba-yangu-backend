@@ -208,6 +208,39 @@ function setup() {
   return { sqlite, env, signIn };
 }
 
+test('household accounts cannot enumerate or authenticate Business staff', async () => {
+  const { sqlite, env, signIn } = setup();
+  sqlite.prepare("UPDATE users SET role = 'consumer', vendor_profile = NULL WHERE uid = 'biz_a3'").run();
+
+  const options = await workerReq(env, {
+    method: 'GET',
+    path: '/api/business/staff/signin-options',
+    token: OWNER_TOKEN,
+  });
+  assert.equal(options.status, 403);
+  assert.equal(options.json.code, 'BUSINESS_ACCOUNT_REQUIRED');
+
+  const companyLogin = await workerReq(env, {
+    method: 'POST',
+    path: '/api/business/staff/company-login',
+    token: OWNER_TOKEN,
+    body: { company_id: 'CASHIER01', password: 'Correct#Horse2026' },
+  });
+  assert.equal(companyLogin.status, 403);
+  assert.equal(companyLogin.json.code, 'BUSINESS_ACCOUNT_REQUIRED');
+
+  const pinLogin = await signIn({ staff_id: 'st_cash', pin: CASHIER_PIN, requested_role: 'cashier' });
+  assert.equal(pinLogin.status, 403);
+  assert.equal(pinLogin.json.code, 'BUSINESS_ACCOUNT_REQUIRED');
+
+  const ownerSetup = await workerReq(env, {
+    method: 'GET',
+    path: '/api/business/owner-setup',
+    token: OWNER_TOKEN,
+  });
+  assert.equal(ownerSetup.status, 403);
+});
+
 test('named sign-in with the right PIN issues a token with role and cv', async () => {
   const { signIn } = setup();
   const res = await signIn({ staff_id: 'st_cash', pin: CASHIER_PIN, requested_role: 'cashier' });
