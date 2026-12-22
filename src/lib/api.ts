@@ -511,12 +511,13 @@ export const api = {
       password,
     }),
 
-  verifyEmail: async (username: string, password: string, code: string, remember: boolean) => {
+  verifyEmail: async (username: string, password: string, code: string, remember: boolean, dashboardOnly = false) => {
     const res = await requestJson<SessionInfo>('POST', '/api/verify-email', {
       username,
       password,
       code,
       remember,
+      ...(dashboardOnly ? { dashboard_only: true } : {}),
       web_cookie: !isNativeShell(),
     });
     if (res.token) setStoredToken(res.token);
@@ -529,6 +530,7 @@ export const api = {
     role?: 'consumer' | 'vendor';
     accepted_terms?: boolean;
     vendor_profile?: VendorProfile | null;
+    dashboard_only?: boolean;
   }) => {
     const res = await requestJson<SessionInfo>('POST', '/api/auth/firebase', {
       ...payload,
