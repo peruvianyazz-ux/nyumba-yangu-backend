@@ -1069,6 +1069,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const can = useCan(session.token, staffToken, Boolean(activeCashier || staffToken));
   const canSummary = can(UI_PERMISSIONS.summary);
   const canMarket = can(UI_PERMISSIONS.market);
+  const TAB_PERMISSION: Partial<Record<BizTab, keyof typeof UI_PERMISSIONS>> = {
+    sales: 'sales',
+    purchases: 'purchases',
+    inventory: 'inventory',
+    market: 'market',
+    b2b_inbox: 'b2bInbox',
+    summary: 'summary',
+    erp: 'erp',
+  };
+  const isTabPermissionAllowed = (id: BizTab) => {
+    const permission = TAB_PERMISSION[id];
+    return !permission || can(UI_PERMISSIONS[permission]);
+  };
 
   useEffect(() => {
     onBusinessSearchAccessChange?.(
@@ -1084,7 +1097,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       !isReadOnlyFinanceRole ||
       requestedSearchTab.tab === 'erp' ||
       requestedSearchTab.tab === 'summary';
-    if (allowedForCashier && allowedForFinance) {
+    const allowedByPermission = isTabPermissionAllowed(requestedSearchTab.tab);
+    if (allowedForCashier && allowedForFinance && allowedByPermission) {
       selectTab(requestedSearchTab.tab);
       if (requestedSearchTab.tab === 'erp' && requestedSearchTab.erpTab) {
         const targetErpTab = requestedSearchTab.erpTab as VerticalErpModuleId;
@@ -1101,6 +1115,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     selectTab,
     isCashierLocked,
     isReadOnlyFinanceRole,
+    isTabPermissionAllowed,
     onBusinessSearchTabHandled,
   ]);
 
@@ -7722,7 +7737,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
 
-  const isNavAllowed = (id: BizTab) => (id !== 'summary' || canSummary) && (id !== 'market' || canMarket);
+  const isNavAllowed = (id: BizTab) => isTabPermissionAllowed(id);
   const DESKTOP_NAV_ITEMS = ALL_DESKTOP_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
   const MOBILE_NAV_ITEMS = ALL_MOBILE_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
 
