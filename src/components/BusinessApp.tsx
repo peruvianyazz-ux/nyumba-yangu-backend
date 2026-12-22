@@ -1065,7 +1065,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
   );
   // Keyed on the staff token: managers and other roles sign in without becoming the "active cashier".
-  const can = useCan(session.token, loadStaffToken(session.uid));
+  const staffToken = loadStaffToken(session.uid);
+  const can = useCan(session.token, staffToken, Boolean(activeCashier || staffToken));
   const canSummary = can(UI_PERMISSIONS.summary);
   const canMarket = can(UI_PERMISSIONS.market);
 
