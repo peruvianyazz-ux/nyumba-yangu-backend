@@ -2439,6 +2439,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
 
   const handleSaveSingleSku = async (rowId: string) => {
+    if (!can('inventory.adjust')) {
+      onNotify('You do not have permission to adjust inventory.', 'err');
+      return;
+    }
     if (!locationComplete) {
       setEditingLocation(true);
       onNotify('Set your Kenyan County, Town, and Exact Location before saving SKUs.', 'err');
@@ -2498,6 +2502,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleSaveBulkSkus = async () => {
+    if (!can('inventory.adjust')) {
+      onNotify('You do not have permission to adjust inventory.', 'err');
+      return;
+    }
     if (!locationComplete) {
       setEditingLocation(true);
       onNotify('Set your Kenyan County, Town, and Exact Location before saving SKUs.', 'err');
@@ -3444,6 +3452,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleSaveRestockEdit = async (payload: {
+    // Permission is checked here as well as hiding the UI action.
+  const handleSaveRestockEdit = async (payload: {
     action: 'update';
     id: string;
     qty: number;
@@ -3454,6 +3464,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     payment_status: 'paid' | 'credit';
     paid: boolean;
   }) => {
+    if (!can('purchases.create')) {
+      onNotify('You do not have permission to create or edit purchases.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const res = await businessStore.manageVendorRestock(session.token, payload);
@@ -3472,6 +3486,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleDeleteRestock = async (id: string) => {
+    if (!can('purchases.create')) {
+      onNotify('You do not have permission to create or edit purchases.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const res = await businessStore.manageVendorRestock(session.token, { action: 'delete', id });
@@ -6354,6 +6372,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleSaveSaleEdit = async (payload: {
+    // Permission is checked here as well as hiding the UI action.
+  const handleSaveSaleEdit = async (payload: {
     action: 'update';
     id: string;
     qty: number;
@@ -6376,6 +6396,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     customer_kra_pin?: string;
     paid: boolean;
   }) => {
+    if (!can('sales.create')) {
+      onNotify('You do not have permission to edit sales.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const res = await businessStore.manageVendorSale(session.token, payload);
@@ -6395,6 +6419,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleConfirmBankClearance = async (sale: VendorSale) => {
+    if (!can('sales.create')) {
+      onNotify('You do not have permission to confirm sales settlements.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const res = await businessStore.manageVendorSale(session.token, {
@@ -6437,6 +6465,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleSubmitCreditRepayment = async (e: React.FormEvent) => {
+    if (!can('sales.create')) {
+      onNotify('You do not have permission to record customer repayments.', 'err');
+      return;
+    }
     e.preventDefault();
     if (!repaySaleTarget) return;
     const amt = Math.max(0, Number(repayAmount || 0));
@@ -6476,6 +6508,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleDeleteSale = async (id: string) => {
+    if (!can('sales.void')) {
+      onNotify('You do not have permission to void sales.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const operatorName = activeCashier ? activeCashier.name : session.username;
@@ -10677,14 +10713,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <strong className="text-slate-900">{formatMoney(r.total_cost)}</strong>
                                 </div>
                                 <div className="inline-flex items-center gap-1.5">
-                                  <button
+                                  {can('purchases.create') && (
+<button
                                     type="button"
                                     onClick={() => setEditingRestock(r)}
                                     className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                                   >
                                     Edit
                                   </button>
-                                  <button
+)}
+                                  {can('purchases.create') && (
+<button
                                     type="button"
                                     onClick={() => handleDeleteRestock(r.id)}
                                     disabled={saving}
@@ -10693,6 +10732,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
+)}
                                 </div>
                               </div>
                             </div>
@@ -10788,14 +10828,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </td>
                                   <td className="py-2 text-right">
                                     <div className="inline-flex items-center gap-1.5">
-                                      <button
+                                      {can('purchases.create') && (
+<button
                                         type="button"
                                         onClick={() => setEditingRestock(r)}
                                         className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                                       >
                                         Edit
                                       </button>
-                                      <button
+)}
+                                      {can('purchases.create') && (
+<button
                                         type="button"
                                         onClick={() => handleDeleteRestock(r.id)}
                                         disabled={saving}
@@ -10804,6 +10847,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
+)}
                                     </div>
                                   </td>
                                 </tr>
@@ -15322,14 +15366,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   )}
                                   {!isCashierLocked && !isFiscalLocked && (
                                     <>
-                                      <button
+                                      {can('sales.create') && (
+<button
                                         type="button"
                                         onClick={() => setEditingSale(s)}
                                         className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                                       >
                                         Edit
                                       </button>
-                                      <button
+)}
+                                      {can('sales.void') && (
+<button
                                         type="button"
                                         onClick={() => handleDeleteSale(s.id)}
                                         disabled={saving}
@@ -15338,6 +15385,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
+)}
                                     </>
                                   )}
                                 </div>
@@ -15553,14 +15601,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       )}
                                       {!isCashierLocked && !isFiscalLocked && (
                                         <>
-                                          <button
+                                          {can('sales.create') && (
+<button
                                             type="button"
                                             onClick={() => setEditingSale(s)}
                                             className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                                           >
                                             Edit
                                           </button>
-                                          <button
+)}
+                                          {can('sales.void') && (
+<button
                                             type="button"
                                             onClick={() => handleDeleteSale(s.id)}
                                             disabled={saving}
@@ -15569,6 +15620,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           >
                                             <Trash2 className="w-3.5 h-3.5" />
                                           </button>
+)}
                                         </>
                                       )}
                                       {!isCashierLocked && isFiscalLocked && (
