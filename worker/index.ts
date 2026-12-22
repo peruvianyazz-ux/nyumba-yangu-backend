@@ -4774,7 +4774,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (mailerConfigured(env) && !user.email_verified) {
           throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
         }
-        const signinOnly = body.dashboard_only === true;
+        // Every vendor login must complete the company ID + password step, regardless of portal entry point.
+        const signinOnly = user.role === 'vendor' || body.dashboard_only === true;
         // Business accounts (vendor role) get the device session length set by the IT admin and the
         // 30-minute high-risk idle limit. Consumer accounts keep the defaults.
         const isBusinessAccount = user.role === 'vendor';
@@ -4851,11 +4852,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const refreshed =
             (await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(existing.uid).first<DbUserRow>()) ||
             existing;
-          const token = await createSession(request, env.DB, refreshed.uid);
+          const signinOnly = refreshed.role === 'vendor' && !refreshed.admin;
+          const token = await createSession(request, env.DB, refreshed.uid, signinOnly ? 'signin' : 'full');
           const headers: Record<string, string> = {};
           if (body.web_cookie !== false) {
             headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
           }
+          if (signinOnly) return json({ ...formatSessionReply(refreshed, token, null), signin_only: true }, 200, headers);
           const vaultEnv = await fetchVaultEnvelope(env.DB, refreshed.uid);
           return json(formatSessionReply(refreshed, token, vaultEnv), 200, headers);
         }
@@ -4953,12 +4956,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const created = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(uid)
           .first<DbUserRow>();
-        const token = await createSession(request, env.DB, uid);
+        const signinOnly = created?.role === 'vendor' && !created.admin;
+        const token = await createSession(request, env.DB, uid, signinOnly ? 'signin' : 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
-        return json(formatSessionReply(created!, token, null), 200, headers);
+        return json(signinOnly ? { ...formatSessionReply(created!, token, null), signin_only: true } : formatSessionReply(created!, token, null), 200, headers);
       }
 
       if (pathname === '/api/signup' && request.method === 'POST') {
@@ -5149,13 +5153,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             () => undefined
           );
         }
-        const token = await createSession(request, env.DB, user.uid);
+        const finalUser = refreshed || user;
+        const signinOnly = finalUser.role === 'vendor' && !finalUser.admin;
+        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
+        if (signinOnly) return json({ ...formatSessionReply(finalUser, token, null), signin_only: true }, 200, headers);
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
-        return json(formatSessionReply(refreshed || user, token, vaultEnv), 200, headers);
+        return json(formatSessionReply(finalUser, token, vaultEnv), 200, headers);
       }
 
       if (pathname === '/api/forgot-password/start' && request.method === 'POST') {
@@ -5356,6 +5363,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let nextRole = user.role || (user.admin ? 'admin' : 'consumer');
         let nextProfile = parseVendorProfile(user.vendor_profile);
 
+        if (body.enable_vendor === true && nextRole === 'consumer' && !user.admin) {
+          return json({ error: 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
         if (typeof body.msg_visible === 'boolean') nextVisible = body.msg_visible;
         if (body.enable_vendor && nextRole === 'consumer' && !user.admin) {
           nextRole = 'vendor';
@@ -10465,6 +10475,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       // A wrong ID, an unknown person and a wrong password return the same 401.
       if (pathname === '/api/business/staff/company-login' && request.method === 'POST') {
         const { user, token } = await requireSession(request, env, body, { allowSignin: true });
+        if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
+          return json({ error: 'A Business account is required for company sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
         const companyId = normaliseCompanyId(body.company_id);
         const password = typeof body.password === 'string' ? body.password : '';
         const nowSec = Math.floor(Date.now() / 1000);
@@ -10688,6 +10701,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         // Allowed in a sign-in-only session. Returns only what the role picker needs:
         // id, name and roles. Never PIN material, contact details or other businesses.
         const { user } = await requireSession(request, env, undefined, { allowSignin: true });
+        if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
+          return json({ error: 'A Business account is required for company sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
         const staffRes = await env.DB.prepare(
           'SELECT id, name, role FROM shop_staff WHERE shop_uid = ? AND active = 1 ORDER BY name ASC LIMIT 100'
         )
@@ -10715,6 +10731,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
       if (pathname === '/api/business/staff/verify-pin' && request.method === 'POST') {
         const { user, token } = await requireSession(request, env, body, { allowSignin: true });
+        if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
+          return json({ error: 'A Business account is required for company sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
         const upgradeSession = async () => {
           await env.DB.prepare("UPDATE sessions SET scope = 'full', expires = MAX(expires, ?) WHERE digest = ? AND scope = 'signin'")
             .bind(Math.floor(Date.now() / 1000) + 12 * 3600, await sha256Hex(token))
