@@ -7057,6 +7057,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'inventory.adjust');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const deleteIds = new Set<string>(
@@ -7312,6 +7313,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/restocks' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'purchases.create');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const itemsRaw = body.items;
@@ -7532,6 +7534,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'purchases.create');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const id = String(body.id || '').trim();
@@ -8397,6 +8400,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/sales' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'sales.create');
         const { user } = await requireSession(request, env, body);
         const saleStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const itemsRaw = body.items;
@@ -9415,6 +9419,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               : body.action === 'record_credit_payment'
                 ? 'record_credit_payment'
                 : 'update';
+        await requireLegacyPermission(request, env, action === 'delete' ? 'sales.void' : 'sales.create');
         if (!id) return json({ error: 'Missing sale id' }, 400);
         const stamp = nowUtcIso();
         const voidBranchId =
@@ -9758,6 +9763,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/open' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'shifts.manage');
         const { user } = await requireSession(request, env, body);
         const registerName = String(body.register_name || 'Counter 1').trim().slice(0, 60) || 'Counter 1';
         const openingFloat = Math.max(0, roundHalfUp2(Number(body.opening_float_kes ?? 0) || 0));
@@ -9818,6 +9824,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/movement' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'shifts.manage');
         const { user } = await requireSession(request, env, body);
         const rawType = String(body.type || '').trim();
         const mType: ShiftCashMovementType =
@@ -9896,6 +9903,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/close' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'shifts.manage');
         const { user } = await requireSession(request, env, body);
         const denominations = sanitizeDenominations(body.denominations);
         const hasDenom = Boolean(
@@ -12895,6 +12903,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/sales/batch' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'sales.create');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
