@@ -1278,6 +1278,7 @@ app.post(
   '/api/business/skus/bulk',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'inventory.adjust');
     res.json(await store.bulkSaveVendorSkus(user, body.upserts, body.delete_ids));
   })
 );
@@ -1286,6 +1287,7 @@ app.post(
   '/api/business/restocks',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'purchases.create');
     res.json(
       await store.recordVendorRestocks(
         user,
@@ -1300,7 +1302,7 @@ app.post(
   '/api/business/restocks/manage',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    await assertNotReadOnlyStaffNode(req, store, user);
+    await assertNodePermission(req, store, user, 'purchases.create');
     res.json(await store.manageVendorRestock(user, body));
   })
 );
@@ -1362,6 +1364,7 @@ app.post(
   '/api/business/sales',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'sales.create');
     res.json(
       await store.recordVendorSales(
         user,
@@ -1379,6 +1382,7 @@ app.post(
   '/api/business/sales/batch',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'sales.create');
     res.json(await store.recordCompactSalesBatch(user, body));
   })
 );
@@ -1437,6 +1441,7 @@ app.post(
   '/api/business/sales/manage',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, body.action === 'delete' ? 'sales.void' : 'sales.create');
     res.json(await store.manageVendorSale(user, body));
   })
 );
@@ -1445,6 +1450,7 @@ app.post(
   '/api/business/shifts/open',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'shifts.manage');
     res.json(await store.openRegisterShift(user, body));
   })
 );
@@ -1453,6 +1459,7 @@ app.post(
   '/api/business/shifts/movement',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'shifts.manage');
     res.json(await store.recordShiftMovement(user, body));
   })
 );
@@ -1461,6 +1468,7 @@ app.post(
   '/api/business/shifts/close',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'shifts.manage');
     res.json(await store.closeRegisterShift(user, body));
   })
 );
