@@ -849,7 +849,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       headers: { 'x-staff-token': nodeCashierToken },
       body: { id: 'missing_sale' },
     });
-    assert.equal(strictValid.worker.status, 404);
+    assert.equal(strictValid.worker.status, 404, JSON.stringify(strictValid.worker.json));
     assert.equal(strictValid.node.status, strictValid.worker.status);
     assert.deepEqual(strictValid.node.json, strictValid.worker.json);
 
