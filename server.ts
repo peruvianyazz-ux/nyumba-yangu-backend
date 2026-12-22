@@ -557,7 +557,7 @@ app.post(
     const store = getStore();
     const { userKey, ipKey } = await gateRateLimit(req, store, username);
     try {
-      const result = await store.signIn(username, password, deviceLabelFromReq(req));
+      const result = await store.signIn(username, password, deviceLabelFromReq(req), body.dashboard_only === true);
       await store.clearFailure(userKey);
       if (body.web_cookie !== false) {
         setSessionCookie(req, res, result.token, body.remember !== false);
@@ -584,6 +584,7 @@ app.post(
         id_token: idToken,
         role,
         vendor_profile: 'vendor_profile' in body ? body.vendor_profile : undefined,
+        dashboard_only: body.dashboard_only === true,
       },
       deviceLabelFromReq(req)
     );
@@ -658,7 +659,7 @@ app.post(
     const store = getStore();
     const user = await checkedUser(req, store, body);
     const code = requireText(body, 'code', 20);
-    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req));
+    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req), body.dashboard_only === true);
     if (body.web_cookie !== false) {
       setSessionCookie(req, res, result.token, body.remember !== false);
     }
