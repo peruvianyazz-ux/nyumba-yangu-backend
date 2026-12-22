@@ -2368,7 +2368,7 @@ export class HouseholdStore {
     };
   }
 
-  async signIn(username: string, password: string, deviceLabel = 'Web Browser') {
+  async signIn(username: string, password: string, deviceLabel = 'Web Browser', dashboardOnly = false) {
     const { user, error } = await this.verifyCredentials(username, password, false);
     if (!user) {
       if (error === UNVERIFIED_MSG) {
@@ -2379,7 +2379,7 @@ export class HouseholdStore {
     if (this.needsEmail(user)) {
       throw new ApiError(403, 'Add and verify your email to continue.', 'email_required');
     }
-    const signinOnly = user.role === 'vendor' && !user.admin;
+    const signinOnly = !user.admin && (user.role === 'vendor' || dashboardOnly);
     const token = await this.createToken(user.username, deviceLabel, user.uid, signinOnly ? 'signin' : 'full');
     return this.sessionReply(user, token, signinOnly);
   }
@@ -2389,6 +2389,7 @@ export class HouseholdStore {
       id_token: string;
       role?: 'consumer' | 'vendor';
       vendor_profile?: unknown;
+      dashboard_only?: boolean;
     },
     deviceLabel = 'Web Browser'
   ) {
@@ -2473,7 +2474,7 @@ export class HouseholdStore {
         }
         return { changed, result: { ...target } };
       });
-      const signinOnly = updatedUser.role === 'vendor' && !updatedUser.admin;
+      const signinOnly = !updatedUser.admin && (updatedUser.role === 'vendor' || payload.dashboard_only === true);
       const token = await this.createToken(updatedUser.username, deviceLabel, updatedUser.uid, signinOnly ? 'signin' : 'full');
       return this.sessionReply(updatedUser, token, signinOnly);
     }
@@ -2563,7 +2564,7 @@ export class HouseholdStore {
     };
     await this.saveNewUser(newUser);
 
-    const signinOnly = newUser.role === 'vendor' && !newUser.admin;
+    const signinOnly = !newUser.admin && (newUser.role === 'vendor' || payload.dashboard_only === true);
     const token = await this.createToken(newUser.username, deviceLabel, newUser.uid, signinOnly ? 'signin' : 'full');
     return this.sessionReply(newUser, token, signinOnly);
   }
@@ -2785,7 +2786,7 @@ export class HouseholdStore {
     return { pending: true, email: maskEmail(fresh.pending_email), cooldown: RESEND_COOLDOWN };
   }
 
-  async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser') {
+  async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser', dashboardOnly = false) {
     assertTestAccountEnabledForAuth(user?.uid);
     const fresh = await this.userByUid(user.uid);
     const email = fresh?.pending_email;
@@ -2816,7 +2817,7 @@ export class HouseholdStore {
       }
       return { changed: true, result: { ...target } };
     });
-    const signinOnly = confirmed.role === 'vendor' && !confirmed.admin;
+    const signinOnly = !confirmed.admin && (confirmed.role === 'vendor' || dashboardOnly);
     const token = await this.createToken(confirmed.username, deviceLabel, confirmed.uid, signinOnly ? 'signin' : 'full');
     return this.sessionReply(confirmed, token, signinOnly);
   }
