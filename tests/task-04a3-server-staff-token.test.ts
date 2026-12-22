@@ -654,10 +654,10 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     ] as const) {
       const validCashier = await both({
         method: 'POST',
-        path: '/api/business/restocks/manage',
+        path: '/api/business/sales/manage',
         token: 'tok_a',
         headers: { 'x-staff-token': tokenLabel[1] },
-        body: { id: 'missing_restock' },
+        body: { id: 'missing_sale' },
       });
       assert.equal(validCashier.worker.status, 404, `${tokenLabel[0]} passes staff guard on worker`);
       assert.equal(validCashier.node.status, validCashier.worker.status, `${tokenLabel[0]} status parity`);
@@ -666,10 +666,10 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       // Spoofed x-staff-role header must be ignored when x-staff-token is present.
       const spoofedRole = await both({
         method: 'POST',
-        path: '/api/business/restocks/manage',
+        path: '/api/business/sales/manage',
         token: 'tok_a',
         headers: { 'x-staff-token': tokenLabel[1], 'x-staff-role': 'accountant' },
-        body: { id: 'missing_restock' },
+        body: { id: 'missing_sale' },
       });
       assert.equal(spoofedRole.worker.status, 404);
       assert.equal(spoofedRole.node.status, spoofedRole.worker.status);
