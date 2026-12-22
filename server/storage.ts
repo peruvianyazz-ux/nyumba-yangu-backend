@@ -266,6 +266,7 @@ import {
   type VendorSale,
   type VendorSku,
   type VendorStaffMember,
+  type VendorStaffRole,
   type VendorSubscriptionOverride,
   type VendorTrialPlan,
   type VendorTrialTier,
