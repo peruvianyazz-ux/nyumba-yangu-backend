@@ -3399,9 +3399,9 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
   }));
   const dev1Saved = await store.bulkSaveVendorSkus(dev1, dev1Many, []);
   assert.equal(dev1Saved.skus.length, 40);
-  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr One', role: 'manager', pin: '1111' });
-  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr Two', role: 'manager', pin: '2222' });
-  const dev1Staff = await store.saveStaffMember(dev1, { action: 'save', name: 'Cashier Dev', role: 'cashier', pin: '3333' });
+  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr One', role: 'manager' });
+  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr Two', role: 'manager' });
+  const dev1Staff = await store.saveStaffMember(dev1, { action: 'save', name: 'Cashier Dev', role: 'cashier' });
   assert.equal(dev1Staff.length, 3);
 
   // ISP on Free tier is dynamically capped at 15 SKUs, and Free single-user blocks adding a cashier (402)
