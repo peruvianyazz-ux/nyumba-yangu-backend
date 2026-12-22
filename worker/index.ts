@@ -1164,7 +1164,8 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
 async function requireLegacyPermission(
   request: Request,
   env: Env,
-  key: Parameters<typeof requirePermission>[1]
+  key: Parameters<typeof requirePermission>[1],
+  branchId?: string
 ): Promise<void> {
   const presentsStaff = Boolean(
     request.headers.get('x-staff-id') || request.headers.get('x-staff-role') || request.headers.get('x-staff-token')
@@ -1174,7 +1175,21 @@ async function requireLegacyPermission(
   if (!ctx.staff_id) {
     throw new GuardError(403, 'FORBIDDEN', 'Staff identity could not be verified for this action.');
   }
-  requirePermission(ctx, key);
+  if (branchId) {
+    requirePermission(ctx, key, branchId);
+    return;
+  }
+  // Branchless list/navigation operations are allowed when the member has the key on at least
+  // one accessible branch. Mutations must pass their concrete branch_id.
+  for (const target of [undefined, ...ctx.branch_ids]) {
+    try {
+      requirePermission(ctx, key, target);
+      return;
+    } catch (error) {
+      if (!(error instanceof GuardError) || error.code !== 'FORBIDDEN') throw error;
+    }
+  }
+  throw new GuardError(403, 'FORBIDDEN', `Role '${ctx.role}' lacks permission '${key}' on accessible branches.`);
 }
 
 // Business type is permanent once set. A different type is refused; an omitted type keeps the stored one.
@@ -7057,7 +7072,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'inventory.adjust');
+        await requireLegacyPermission(request, env, 'inventory.adjust', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const deleteIds = new Set<string>(
@@ -7313,7 +7328,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/restocks' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'purchases.create');
+        await requireLegacyPermission(request, env, 'purchases.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const itemsRaw = body.items;
@@ -7534,7 +7549,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'purchases.create');
+        await requireLegacyPermission(request, env, 'purchases.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const id = String(body.id || '').trim();
@@ -8400,7 +8415,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/sales' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'sales.create');
+        await requireLegacyPermission(request, env, 'sales.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         const saleStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const itemsRaw = body.items;
@@ -9419,7 +9434,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               : body.action === 'record_credit_payment'
                 ? 'record_credit_payment'
                 : 'update';
-        await requireLegacyPermission(request, env, action === 'delete' ? 'sales.void' : 'sales.create');
+        await requireLegacyPermission(request, env, action === 'delete' ? 'sales.void' : 'sales.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         if (!id) return json({ error: 'Missing sale id' }, 400);
         const stamp = nowUtcIso();
         const voidBranchId =
@@ -9763,7 +9778,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/open' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'shifts.manage');
+        await requireLegacyPermission(request, env, 'shifts.manage', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         const registerName = String(body.register_name || 'Counter 1').trim().slice(0, 60) || 'Counter 1';
         const openingFloat = Math.max(0, roundHalfUp2(Number(body.opening_float_kes ?? 0) || 0));
@@ -9824,7 +9839,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/movement' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'shifts.manage');
+        await requireLegacyPermission(request, env, 'shifts.manage', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         const rawType = String(body.type || '').trim();
         const mType: ShiftCashMovementType =
@@ -9903,7 +9918,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/close' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'shifts.manage');
+        await requireLegacyPermission(request, env, 'shifts.manage', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         const denominations = sanitizeDenominations(body.denominations);
         const hasDenom = Boolean(
@@ -10283,13 +10298,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/staff' && request.method === 'GET') {
-        await requireLegacyPermission(request, env, 'staff.manage');
+        await requireLegacyPermission(request, env, 'staff.manage', new URL(request.url).searchParams.get('branch_id') || undefined);
         const { user } = await requireSession(request, env);
         return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
       }
 
       if (pathname === '/api/business/staff/save' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'staff.manage');
+        await requireLegacyPermission(request, env, 'staff.manage', typeof body.branch_id === 'string' ? body.branch_id : undefined);
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Business account required' }, 403);
@@ -12903,7 +12918,6 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/sales/batch' && request.method === 'POST') {
-        await requireLegacyPermission(request, env, 'sales.create');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
@@ -12917,6 +12931,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const batchId = String(batch.batch_id || '').trim() || `bat_${randomHex(5)}`;
         const branchId = String(batch.branch_id || 'main').trim().slice(0, 48) || 'main';
+        await requireLegacyPermission(request, env, 'sales.create', branchId);
         const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(String(batch.business_date || ''))
           ? String(batch.business_date)
           : todayIso(env);
