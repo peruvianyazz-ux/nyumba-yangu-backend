@@ -12,10 +12,7 @@ export const UI_PERMISSIONS = {
 
 export type UiSurface = keyof typeof UI_PERMISSIONS;
 
-/**
- * null means unknown (owner, loading, offline, older backend); an empty list is what a branch-scoped member gets
- * from a business-wide lookup. Both keep the existing role-flag behaviour instead of hiding everything.
- */
+/** Unknown or empty permission data never grants a staff member access. Owners bypass this helper in useCan. */
 export function canUse(permissions: readonly string[] | null, key: string): boolean {
-  return !permissions || permissions.length === 0 || permissions.includes(key);
+  return Array.isArray(permissions) && permissions.includes(key);
 }
