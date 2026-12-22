@@ -6461,11 +6461,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleSubmitCreditRepayment = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!can('sales.create')) {
       onNotify('You do not have permission to record customer repayments.', 'err');
       return;
     }
-    e.preventDefault();
     if (!repaySaleTarget) return;
     const amt = Math.max(0, Number(repayAmount || 0));
     if (amt <= 0) {
@@ -15183,13 +15183,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             {!isCashierLocked &&
                               cust.outstandingBalance > 0.01 &&
                               cust.targetSale && (
-                                <button
+                                {can('sales.create') && (
+<button
                                   type="button"
                                   onClick={() => handleOpenRepayModal(cust.targetSale!)}
                                   className="px-2.5 py-1 rounded-lg bg-[#2EAB48] text-white text-[11px] font-bold hover:bg-[#248F3B]"
                                 >
                                   Record Payment
                                 </button>
+)}
                               )}
                           </div>
                         </div>
@@ -15325,7 +15327,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                                 <div className="inline-flex flex-wrap items-center gap-1">
                                   {!isCashierLocked && isPendingBank && (
-                                    <button
+                                    {can('sales.create') && (
+<button
                                       type="button"
                                       disabled={saving}
                                       onClick={() => void handleConfirmBankClearance(s)}
@@ -15333,9 +15336,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     >
                                       Verify Credit
                                     </button>
+)}
                                   )}
                                   {!isCashierLocked && unpaidCredit && (
-                                    <button
+                                    {can('sales.create') && (
+<button
                                       type="button"
                                       disabled={saving}
                                       onClick={() => handleOpenRepayModal(s)}
@@ -15343,6 +15348,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     >
                                       Record Pay
                                     </button>
+)}
                                   )}
                                   <button
                                     type="button"
@@ -15560,7 +15566,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <td className="py-2 text-right">
                                     <div className="inline-flex items-center gap-1">
                                       {!isCashierLocked && isPendingBank && (
-                                        <button
+                                        {can('sales.create') && (
+<button
                                           type="button"
                                           disabled={saving}
                                           onClick={() => void handleConfirmBankClearance(s)}
@@ -15568,9 +15575,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         >
                                           Verify Credit
                                         </button>
+)}
                                       )}
                                       {!isCashierLocked && unpaidCredit && (
-                                        <button
+                                        {can('sales.create') && (
+<button
                                           type="button"
                                           disabled={saving}
                                           onClick={() => handleOpenRepayModal(s)}
@@ -15578,6 +15587,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         >
                                           Record Pay
                                         </button>
+)}
                                       )}
                                       <button
                                         type="button"
@@ -19546,7 +19556,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onSave={handleSaveSaleEdit}
       />
 
-      {repaySaleTarget && (
+      {repaySaleTarget && can('sales.create') && (
         <div
           className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
           role="dialog"
