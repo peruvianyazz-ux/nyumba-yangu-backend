@@ -247,6 +247,9 @@ const SENSITIVE: Array<['GET' | 'POST', string, Record<string, unknown> | undefi
   ['POST', '/api/business/pos/key', {}],
   ['POST', '/api/business/staff/save', { name: 'X', role: 'cashier' }],
   ['POST', '/api/business/subscription/checkout', { plan_id: 'growth' }],
+  ['POST', '/api/business/etims/init-device', {}],
+  ['POST', '/api/business/etims/test-connection', {}],
+  ['POST', '/api/business/billing/etims-addon', {}],
 ];
 
 test('a cashier is refused the sensitive legacy routes', async () => {
