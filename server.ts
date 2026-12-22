@@ -1302,7 +1302,7 @@ app.post(
   '/api/business/restocks/manage',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    await assertNodePermission(req, store, user, 'purchases.create');
+    await assertNodePermission(req, store, user, 'purchases.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
     res.json(await store.manageVendorRestock(user, body));
   })
 );
@@ -2391,7 +2391,8 @@ const ALLOWED_TENANT_STAFF_ROLES_NODE = new Set([
 async function assertNotReadOnlyStaffNode(
   req: express.Request,
   store: HouseholdStore,
-  user: StoredUserRecord
+  user: StoredUserRecord,
+  options: { blockReadOnly?: boolean } = {}
 ): Promise<string | null> {
   const headerStaffRole = String(req.header('x-staff-role') || '').trim().toLowerCase();
   const headerStaffId = String(req.header('x-staff-id') || '').trim().slice(0, 96);
@@ -2446,13 +2447,13 @@ async function assertNotReadOnlyStaffNode(
       throw new ApiError(401, 'Staff credentials changed. Enter your PIN again.', 'STAFF_TOKEN_REVOKED');
     }
 
-    if (dbRole === 'accountant' || dbRole === 'auditor') {
+    if (options.blockReadOnly !== false && (dbRole === 'accountant' || dbRole === 'auditor')) {
       throw new ApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
     }
     return dbRole;
   }
 
-  if (roleHdr === 'accountant' || roleHdr === 'auditor') {
+  if (options.blockReadOnly !== false && (roleHdr === 'accountant' || roleHdr === 'auditor')) {
     throw new ApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
   }
   return null;
@@ -2462,13 +2463,16 @@ async function assertNodePermission(
   req: express.Request,
   store: HouseholdStore,
   user: StoredUserRecord,
-  permissionKey: string
+  permissionKey: string,
+  branchId = 'main'
 ): Promise<string | null> {
-  const actingRole = await assertNotReadOnlyStaffNode(req, store, user);
+  // Validate the signed staff identity and current membership, then let the specific
+  // permission decide what an accountant/auditor may do instead of blanket-denying writes.
+  const actingRole = await assertNotReadOnlyStaffNode(req, store, user, { blockReadOnly: false });
   const role = actingRole || 'owner';
   const granted = CANONICAL_ROLE_PERMISSIONS[role as keyof typeof CANONICAL_ROLE_PERMISSIONS] || [];
   if (!granted.includes(permissionKey)) {
-    throw new ApiError(403, 'You do not have permission to perform this action.', 'PERMISSION_DENIED');
+    throw new ApiError(403, `Role '${role}' lacks permission '${permissionKey}' on branch '${branchId}'`, 'FORBIDDEN');
   }
   return actingRole;
 }
