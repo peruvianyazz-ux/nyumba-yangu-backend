@@ -1543,7 +1543,6 @@ export default function App() {
     desktopMoreOpen || activeTab === 'prices' || activeTab === 'summary' || activeTab === 'more';
   const businessAccountGateActive =
     portal === 'vendor' &&
-    IS_BUSINESS_FLAVOR &&
     Boolean(session) &&
     session.role !== 'vendor' &&
     !session.admin;
@@ -1576,14 +1575,9 @@ export default function App() {
             </div>
           }
         >
-          {IS_BUSINESS_FLAVOR && session.role !== 'vendor' && !session.admin ? (
+          {businessAccountGateActive ? (
             <BusinessAccountGate
               session={session}
-              onUpgraded={(nextRole, nextProfile) =>
-                setSession((cur) =>
-                  cur ? { ...cur, role: nextRole, vendor_profile: nextProfile, msg_visible: true } : cur
-                )
-              }
               onSignOut={async () => {
                 const uid = session.uid;
                 await api.signOut(session.token).catch(() => null);
@@ -1594,7 +1588,6 @@ export default function App() {
                 setSession(null);
                 setAccountModal({ open: false, tab: 'account' });
               }}
-              onNotify={notify}
             />
           ) : session.signin_only ? (
             <StaffDeviceGate
