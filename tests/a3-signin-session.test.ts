@@ -277,7 +277,7 @@ test('a role sign-in upgrades the session; a wrong PIN does not', async () => {
   assert.equal(ok.status, 200);
   assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'full');
   const probe = await req('POST', '/api/business/restocks/manage', token, { id: 'missing' }, { 'x-staff-token': String(ok.json.staff_token) });
-  assert.equal(probe.status, 404); // past the guards
+  assert.equal(probe.status, 403); // valid token; cashier lacks purchases.create
 });
 
 test('the owner password also upgrades; a wrong password does not', async () => {
