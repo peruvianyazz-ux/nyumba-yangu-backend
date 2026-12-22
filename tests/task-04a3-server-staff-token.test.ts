@@ -415,6 +415,13 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       { id: 'stf_cash_b', name: 'Cashier B', role: 'cashier', pin: '1111', active: true },
     ]);
 
+    await seedBothAccounts('biz_c', 'household_c', 'tok_c');
+    sqlite.prepare("UPDATE users SET role = 'consumer', vendor_profile = NULL WHERE uid = 'biz_c'").run();
+    const householdRecord = JSON.parse((await store.kv.get(USER_RECORD_PREFIX + 'biz_c')) || '{}') as Record<string, unknown>;
+    householdRecord.role = 'consumer';
+    householdRecord.vendor_profile = null;
+    await store.kv.set(USER_RECORD_PREFIX + 'biz_c', JSON.stringify(householdRecord));
+
     const both = async (opts: {
       method: 'GET' | 'POST';
       path: string;
@@ -428,6 +435,29 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       ]);
       return { worker, node };
     };
+
+    const householdPromotion = await both({
+      method: 'POST',
+      path: '/api/profile/settings',
+      token: 'tok_c',
+      body: {
+        enable_vendor: true,
+        vendor_profile: {
+          shop_name: 'Unauthorised Shop',
+          county: 'Nairobi',
+          town: 'Westlands',
+          exact_location: 'Test location',
+          business_type: 'Retail & Wholesale',
+        },
+      },
+    });
+    assert.equal(householdPromotion.worker.status, 403);
+    assert.equal(householdPromotion.node.status, 403);
+    assert.deepEqual(householdPromotion.node.json, householdPromotion.worker.json);
+    assert.equal((sqlite.prepare("SELECT role FROM users WHERE uid = 'biz_c'").get() as { role: string }).role, 'consumer');
+    const householdAfter = JSON.parse((await store.kv.get(USER_RECORD_PREFIX + 'biz_c')) || '{}') as Record<string, unknown>;
+    assert.equal(householdAfter.role, 'consumer');
+    assert.equal(householdAfter.vendor_profile, null);
 
     // 1. PIN verification parity (bad format, wrong PIN, owner password, valid PIN)
     const badPin = await both({
