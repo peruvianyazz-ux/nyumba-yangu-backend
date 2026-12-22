@@ -289,7 +289,7 @@ test('a token from named sign-in is revoked when credentials_version changes', a
   const { sqlite, env, signIn } = setup();
   const res = await signIn({ staff_id: 'st_cash', pin: CASHIER_PIN });
   const probe = () => workerReq(env, { method: 'POST', path: '/api/business/restocks/manage', token: OWNER_TOKEN, headers: { 'x-staff-token': String(res.json.staff_token) }, body: { id: 'missing' } });
-  assert.equal((await probe()).status, 404);
+  assert.equal((await probe()).status, 403); // valid token; cashier lacks purchases.create
   sqlite.prepare("UPDATE shop_staff SET credentials_version = 2 WHERE id = 'st_cash'").run();
   assert.equal((await probe()).status, 401);
 });
