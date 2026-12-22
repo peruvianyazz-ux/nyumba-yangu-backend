@@ -394,6 +394,10 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
           sales: [],
           pos_events: [],
           staff: nodeStaff,
+          // This parity test exercises staff-token revocation, not free-tier staff limits.
+          subscription_tier: 'enterprise',
+          subscription_billing: 'monthly',
+          subscription_paid_until: new Date(Date.now() + 90 * 86_400_000).toISOString(),
         })
       );
     };
