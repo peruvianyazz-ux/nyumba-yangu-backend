@@ -2425,8 +2425,10 @@ async function assertNotReadOnlyStaffNode(
   if (staffIdHdr) {
     const staffList = await store.listStaff(user);
     const member = staffList.find((s) => s.id === staffIdHdr);
+    if (!member) {
+      throw new ApiError(403, 'Staff membership no longer exists.', 'MEMBERSHIP_REVOKED');
+    }
     if (
-      !member ||
       member.active === false ||
       (member.status && String(member.status).toLowerCase() !== 'active')
     ) {
