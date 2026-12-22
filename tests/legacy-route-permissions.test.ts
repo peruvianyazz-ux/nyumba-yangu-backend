@@ -266,3 +266,26 @@ test('the owner is not refused the sensitive legacy routes by the permission gat
     assert.equal(isPermissionRefusal, false, `${method} ${path} refused the owner: ${JSON.stringify(res.json)}`);
   }
 });
+
+test('branch-scoped role permissions are returned for accessible UI workspaces', async () => {
+  const { env, sqlite } = setup();
+  seedScopedStaff(sqlite, {
+    businessId: LP_UID,
+    staffId: 'stf_lp_branch_manager',
+    name: 'Branch Manager',
+    role: 'manager',
+    scopeType: 'branch',
+    scopeId: 'br_1',
+  });
+  const result = await reqJson(env, {
+    method: 'GET',
+    path: '/api/v2/business/me/permissions',
+    token: LP_TOKEN,
+    staffId: 'stf_lp_branch_manager',
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  const keys = result.json.permissions as string[];
+  assert.ok(keys.includes('reports.view'), 'branch-scoped manager should see reporting workspace');
+  assert.ok(keys.includes('purchases.create'), 'branch-scoped manager should see purchasing workspace');
+  assert.ok(keys.includes('staff.manage'), 'branch-scoped manager should see staff workspace');
+});
