@@ -224,13 +224,43 @@ test('dashboard_only login opens a sign-in-only session with no vault envelope',
   assert.equal(row.scope, 'signin');
 });
 
-test('a normal login is unchanged (full scope)', async () => {
+test('vendor password login always requires company sign-in, even without dashboard_only', async () => {
   const { sqlite, req } = await setup();
+  const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, web_cookie: false });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.signin_only, true);
+  assert.equal(res.json.vault_envelope, null);
+  const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c'").all() as Array<{ scope: string }>;
+  assert.ok(rows.every((r) => r.scope === 'signin'));
+});
+
+test('consumer password login remains full scope', async () => {
+  const { sqlite, req } = await setup();
+  sqlite.prepare("UPDATE users SET role = 'consumer', vendor_profile = NULL WHERE uid = 'biz_c'").run();
   const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, web_cookie: false });
   assert.equal(res.status, 200);
   assert.notEqual(res.json.signin_only, true);
   const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c'").all() as Array<{ scope: string }>;
   assert.ok(rows.every((r) => r.scope === 'full'));
+});
+
+test('household profile settings cannot promote the account to Business', async () => {
+  const { sqlite, req } = await setup();
+  sqlite.prepare("UPDATE users SET role = 'consumer', vendor_profile = NULL WHERE uid = 'biz_c'").run();
+  const res = await req('POST', '/api/profile/settings', FULL, {
+    enable_vendor: true,
+    vendor_profile: {
+      shop_name: 'Unauthorised Shop',
+      county: 'Nairobi',
+      town: 'Westlands',
+      exact_location: 'Test location',
+      business_type: 'Retail & Wholesale',
+    },
+  });
+  assert.equal(res.status, 403);
+  assert.equal(res.json.code, 'BUSINESS_ACCOUNT_REQUIRED');
+  const row = sqlite.prepare("SELECT role FROM users WHERE uid = 'biz_c'").get() as { role: string };
+  assert.equal(row.role, 'consumer');
 });
 
 test('a sign-in-only session is refused on every authenticated route policy and legacy data routes', async () => {
