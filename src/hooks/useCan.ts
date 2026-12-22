@@ -2,31 +2,50 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { canUse } from '../shared/orgRbac/uiAccess.ts';
 
+type LoadedPermissions = {
+  actorKey: string;
+  permissions: string[];
+};
+
 /**
- * can(key) for the staff member acting on this device (keyed by their signed token). With none, the business account
- * (owner) is acting and nothing is hidden.
+ * Resolve the acting staff member's effective permissions.
+ * Owners bypass UI hiding. Staff fail closed while loading, offline, on an invalid token,
+ * or when the server returns no permissions.
  */
-export function useCan(token: string | null, staffKey: string | null): (key: string) => boolean {
-  const [loaded, setLoaded] = useState<{ staffKey: string; permissions: string[] } | null>(null);
+export function useCan(
+  token: string | null,
+  staffToken: string | null,
+  isStaffActor = Boolean(staffToken)
+): (key: string) => boolean {
+  const actorKey = `${token || ''}: ${staffToken || ''}`;
+  const [loaded, setLoaded] = useState<LoadedPermissions | null>(null);
 
   useEffect(() => {
     setLoaded(null);
-    if (!token || !staffKey) return;
+    if (!isStaffActor || !token || !staffToken) return;
+
     let cancelled = false;
     api
-      .getMyPermissions(token)
+      .getMyPermissions(token, undefined, staffToken)
       .then((res) => {
-        if (!cancelled) setLoaded({ staffKey, permissions: res.permissions });
+        if (!cancelled && Array.isArray(res.permissions)) {
+          setLoaded({ actorKey, permissions: res.permissions });
+        }
       })
       .catch(() => {
-        // Unknown: keep the existing behaviour. The server still refuses what is not allowed.
+        // Deliberately remain closed for staff. The server remains the enforcement boundary.
       });
+
     return () => {
       cancelled = true;
     };
-  }, [token, staffKey]);
+  }, [actorKey, isStaffActor, staffToken, token]);
 
-  // Never apply one member's permissions to the next one on a shared till.
-  const permissions = loaded && loaded.staffKey === staffKey ? loaded.permissions : null;
-  return useCallback((key: string) => canUse(permissions, key), [permissions]);
+  const permissions =
+    isStaffActor && loaded?.actorKey === actorKey ? loaded.permissions : null;
+
+  return useCallback(
+    (key: string) => (isStaffActor ? canUse(permissions, key) : true),
+    [isStaffActor, permissions]
+  );
 }
