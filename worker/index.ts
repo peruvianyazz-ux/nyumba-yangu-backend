@@ -13178,6 +13178,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/subscription/payments' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.subscription');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env);
         if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);
@@ -13196,6 +13197,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname.startsWith('/api/business/subscription/payment-status/') && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.subscription');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env);
         const payId = decodeURIComponent(pathname.slice('/api/business/subscription/payment-status/'.length));
