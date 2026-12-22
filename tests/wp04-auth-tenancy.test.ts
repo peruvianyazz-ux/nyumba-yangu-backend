@@ -1317,17 +1317,18 @@ test('WP04: a vendor created after the RBAC backfill gets its business hierarchy
 
   // Simulate a vendor registered after migration 0023 had already completed.
   // Remove the migration-time hierarchy while retaining the verified user and vendor state.
-  for (const table of [
-    'terminals',
-    'departments',
-    'warehouses',
-    'branches',
-    'role_assignments',
-    'businesses',
-    'legal_entities',
-    'organisations',
-  ]) {
-    sqlite.prepare(`DELETE FROM ${table} WHERE ${table === 'organisations' ? 'id' : table === 'legal_entities' ? 'id' : table === 'role_assignments' ? 'business_id' : 'business_id'} = ?`).run(uid);
+  const deleteTargets: Array<[string, string, string]> = [
+    ['terminals', 'business_id', uid],
+    ['departments', 'business_id', uid],
+    ['warehouses', 'business_id', uid],
+    ['branches', 'business_id', uid],
+    ['role_assignments', 'business_id', uid],
+    ['businesses', 'id', uid],
+    ['legal_entities', 'id', `ent_${uid}`],
+    ['organisations', 'id', `org_${uid}`],
+  ];
+  for (const [table, column, value] of deleteTargets) {
+    sqlite.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(value);
   }
 
   const response = await apiReq(env, {
