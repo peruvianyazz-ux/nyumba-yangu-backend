@@ -1493,6 +1493,7 @@ app.get(
   '/api/business/staff',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'staff.manage');
     res.json({ staff: await store.listStaff(user) });
   })
 );
