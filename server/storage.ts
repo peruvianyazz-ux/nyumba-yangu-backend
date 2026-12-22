@@ -7545,20 +7545,28 @@ export class HouseholdStore {
 
       const pinRaw = typeof payload.pin === 'string' ? payload.pin.trim() : '';
       const existing = doc.staff.find((s) => s.id === id);
-      if (!existing && !/^\d{4}$/.test(pinRaw)) {
-        throw new ApiError(400, 'Enter a 4-digit numeric Till PIN');
+      // Match the Worker contract: staff credentials are issued separately as company ID + password.
+      // Keep legacy PIN hashes only for existing staff during the till migration; never create or rotate one.
+      if (pinRaw) {
+        throw new ApiError(
+          400,
+          'Till PINs are no longer set. Save the staff member, then issue their company ID and password.'
+        );
       }
-      if (pinRaw && !/^\d{4}$/.test(pinRaw)) {
-        throw new ApiError(400, 'PIN must be exactly 4 digits');
-      }
-      const pinSalt = pinRaw ? crypto.randomBytes(8).toString('hex') : existing!.pin_salt;
-      const pinHash = pinRaw ? hashStaffPin(pinRaw, pinSalt) : existing!.pin_hash;
+      const pinSalt = existing?.pin_salt || crypto.randomBytes(8).toString('hex');
+      const pinHash =
+        existing?.pin_hash || hashStaffPin(crypto.randomBytes(16).toString('hex'), pinSalt);
       const credentialsChanged =
-        !existing ||
-        Boolean(pinRaw) ||
-        existing.role !== role ||
-        existing.active !== active ||
-        (existing.status || 'active') !== (active ? 'active' : 'paused_by_downgrade');
+        Boolean(existing) &&
+        (existing!.role !== role ||
+          existing!.active !== active ||
+          (existing!.status || 'active') !== (active ? 'active' : 'paused_by_downgrade'));
+      const existingVersion = Math.max(1, Number(existing?.credentials_version || 1));
+      const nextVersion = existing
+        ? credentialsChanged
+          ? existingVersion + 1
+          : existingVersion
+        : Math.max(2, Math.floor(Date.now() / 1000));
       const rec: StoredStaffRecord = {
         id,
         shop_uid: user.uid,
@@ -7567,7 +7575,7 @@ export class HouseholdStore {
         active,
         status: active ? 'active' : 'paused_by_downgrade',
         created: existing?.created || stamp,
-        credentials_version: Math.max(1, Number(existing?.credentials_version || 1) + (credentialsChanged && existing ? 1 : 0)),
+        credentials_version: nextVersion,
         pin_salt: pinSalt,
         pin_hash: pinHash,
       };
