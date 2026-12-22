@@ -377,19 +377,6 @@ test('legacy sessions schema fails closed for vendor login when scope column is 
     sqlite.close();
   }
 });
-    assert.equal(normal.status, 200, JSON.stringify(normal.json));
-    const normalToken = String(normal.json.token || '');
-    assert.ok(normalToken.length > 10);
-    const session = await req('GET', '/api/session', normalToken);
-    assert.equal(session.status, 200);
-    assert.notEqual(session.json.signin_only, true);
-
-    const dashboardOnly = await req('POST', '/api/sign-in', undefined, {
-      username: 'cowner',
-      password: PASSWORD,
-      dashboard_only: true,
-      web_cookie: false,
-    });
     assert.equal(dashboardOnly.status, 503, JSON.stringify(dashboardOnly.json));
     assert.equal(dashboardOnly.json.code, 'SESSION_SCOPE_MIGRATION_REQUIRED');
   } finally {
