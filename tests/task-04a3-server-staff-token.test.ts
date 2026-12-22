@@ -568,6 +568,24 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(managerCanManageStaff.worker.status, 200, JSON.stringify(managerCanManageStaff.worker.json));
     assert.equal(managerCanManageStaff.node.status, 200, JSON.stringify(managerCanManageStaff.node.json));
 
+    const managerCanCreateAuditor = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+      body: { id: 'stf_new_auditor', name: 'New Auditor', role: 'auditor', active: false },
+    });
+    assert.equal(managerCanCreateAuditor.worker.status, 200);
+    assert.equal(managerCanCreateAuditor.node.status, 200);
+    assert.equal(
+      managerCanCreateAuditor.worker.json.staff.find((member: { id: string }) => member.id === 'stf_new_auditor')?.role,
+      'auditor'
+    );
+    assert.equal(
+      managerCanCreateAuditor.node.json.staff.find((member: { id: string }) => member.id === 'stf_new_auditor')?.role,
+      'auditor'
+    );
+
     const cashierCannotManageStaff = await both({
       method: 'POST',
       path: '/api/business/staff/save',
