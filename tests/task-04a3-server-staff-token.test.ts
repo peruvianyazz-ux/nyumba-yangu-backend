@@ -548,6 +548,16 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(managerSettingsDenied.worker.status, 403);
     assert.equal(managerSettingsDenied.node.status, 403);
 
+    const managerCannotAssignOwner = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+      body: { name: 'Forbidden Owner', role: 'owner', active: false },
+    });
+    assert.equal(managerCannotAssignOwner.worker.status, 403);
+    assert.equal(managerCannotAssignOwner.node.status, 403);
+
     const managerCanManageStaff = await both({
       method: 'POST',
       path: '/api/business/staff/save',
