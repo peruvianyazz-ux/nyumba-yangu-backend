@@ -15380,7 +15380,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   )}
                                   {!isCashierLocked && !isFiscalLocked && (
                                     <>
-                                      can('sales.create') && (
+                                      {can('sales.create') && (
 <button
                                         type="button"
                                         onClick={() => setEditingSale(s)}
@@ -15388,8 +15388,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         Edit
                                       </button>
-)
-                                      can('sales.void') && (
+)}
+                                      {can('sales.void') && (
 <button
                                         type="button"
                                         onClick={() => handleDeleteSale(s.id)}
@@ -15399,7 +15399,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
-)
+)}
                                     </>
                                   )}
                                 </div>
@@ -15619,7 +15619,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       )}
                                       {!isCashierLocked && !isFiscalLocked && (
                                         <>
-                                          can('sales.create') && (
+                                          {can('sales.create') && (
 <button
                                             type="button"
                                             onClick={() => setEditingSale(s)}
@@ -15627,8 +15627,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           >
                                             Edit
                                           </button>
-)
-                                          can('sales.void') && (
+)}
+                                          {can('sales.void') && (
 <button
                                             type="button"
                                             onClick={() => handleDeleteSale(s.id)}
@@ -15638,7 +15638,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           >
                                             <Trash2 className="w-3.5 h-3.5" />
                                           </button>
-)
+)}
                                         </>
                                       )}
                                       {!isCashierLocked && isFiscalLocked && (
