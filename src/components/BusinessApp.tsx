@@ -2640,6 +2640,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleImportInventoryCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!can('inventory.adjust')) {
+      onNotify('You do not have permission to import inventory.', 'err');
+      return;
+    }
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -2721,6 +2725,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleApplyBulkTax = async (mode: 'override' | 'inherit', band?: KraTaxTypeCode) => {
+    if (!can('inventory.adjust')) {
+      onNotify('You do not have permission to change inventory tax settings.', 'err');
+      return;
+    }
     if (selectedSkuIds.length === 0) return;
     const selectedSet = new Set(selectedSkuIds);
     const nextDrafts = skuDrafts.map((d) => {
@@ -5562,6 +5570,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     cardAttemptId?: string;
     cardApproved?: boolean;
   }) => {
+    if (!can('sales.create')) {
+      onNotify('You do not have permission to create sales.', 'err');
+      return;
+    }
     const validRows = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
     if (validRows.length === 0) {
       onNotify('Select or scan at least one SKU and quantity > 0 to record a sale.', 'err');
