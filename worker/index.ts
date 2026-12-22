@@ -12760,6 +12760,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/etims/init-device' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         const ent = await computeVendorEntitlementsEdge(env.DB, user);
         if (!ent.feature_gates.kra_etims) {
@@ -12841,6 +12842,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/etims/test-connection' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         const ent = await computeVendorEntitlementsEdge(env.DB, user);
         if (!ent.feature_gates.kra_etims) {
@@ -13430,6 +13432,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/billing/etims-addon' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.subscription');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);
