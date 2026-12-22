@@ -4565,6 +4565,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     targetTier: SubscriptionTierId,
     billing: 'monthly' | 'annual'
   ) => {
+    if (!can(UI_PERMISSIONS.subscription)) return;
     if (isStoreApp) {
       setSubCheckoutNotice({
         tone: 'warn',
@@ -4644,6 +4645,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleCheckoutEtimsAddon = async () => {
+    if (!can(UI_PERMISSIONS.subscription)) return;
     if (isStoreApp) {
       setSubCheckoutNotice({
         tone: 'warn',
@@ -18592,7 +18594,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
 
                         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
-                          {(!effectiveEntitlements.exempt || Boolean(session.admin)) && (
+                          {can(UI_PERMISSIONS.subscription) && (!effectiveEntitlements.exempt || Boolean(session.admin)) && (
                             <button
                               type="button"
                               onClick={() => setPlansExpanded((v) => !v)}
@@ -18647,7 +18649,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       )}
 
-                      {plansExpanded && (!effectiveEntitlements.exempt || Boolean(session.admin)) && (
+                      {can(UI_PERMISSIONS.subscription) && plansExpanded && (!effectiveEntitlements.exempt || Boolean(session.admin)) && (
                         <EntitlementsConsole
                           token={session.token}
                           businessId={session.uid}
