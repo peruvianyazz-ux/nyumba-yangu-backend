@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import workerApp from '../worker/index.ts';
 import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from '../worker/modules/_shared/staffToken.ts';
 import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
@@ -214,6 +215,19 @@ async function setup() {
   };
   return { sqlite, env, req, dashboardLogin };
 }
+
+test('vendor-session migration downgrades existing full sessions to sign-in-only', async () => {
+  const { sqlite } = await setup();
+  sqlite.prepare("UPDATE sessions SET scope = 'full' WHERE uid = 'biz_c'").run();
+  const migration = readFileSync(
+    new URL('../migrations/0103_vendor_sessions_require_company_login.sql', import.meta.url),
+    'utf8'
+  );
+  sqlite.exec(migration);
+  const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c'").all() as Array<{ scope: string }>;
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every((row) => row.scope === 'signin'));
+});
 
 test('dashboard_only login opens a sign-in-only session with no vault envelope', async () => {
   const { sqlite, dashboardLogin } = await setup();
