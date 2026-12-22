@@ -7553,6 +7553,12 @@ export class HouseholdStore {
       }
       const pinSalt = pinRaw ? crypto.randomBytes(8).toString('hex') : existing!.pin_salt;
       const pinHash = pinRaw ? hashStaffPin(pinRaw, pinSalt) : existing!.pin_hash;
+      const credentialsChanged =
+        !existing ||
+        Boolean(pinRaw) ||
+        existing.role !== role ||
+        existing.active !== active ||
+        (existing.status || 'active') !== (active ? 'active' : 'paused_by_downgrade');
       const rec: StoredStaffRecord = {
         id,
         shop_uid: user.uid,
@@ -7561,6 +7567,7 @@ export class HouseholdStore {
         active,
         status: active ? 'active' : 'paused_by_downgrade',
         created: existing?.created || stamp,
+        credentials_version: Math.max(1, Number(existing?.credentials_version || 1) + (credentialsChanged && existing ? 1 : 0)),
         pin_salt: pinSalt,
         pin_hash: pinHash,
       };
