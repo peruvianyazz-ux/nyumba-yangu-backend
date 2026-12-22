@@ -3006,6 +3006,9 @@ export class HouseholdStore {
       enable_vendor?: boolean;
     }
   ) {
+    if ((payload.enable_vendor === true || payload.vendor_profile !== undefined) && user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', 'BUSINESS_ACCOUNT_REQUIRED');
+    }
     let nextProfile: VendorProfile | null | undefined;
     if (payload.vendor_profile !== undefined) {
       nextProfile = normalizeVendorProfile(
@@ -3020,14 +3023,9 @@ export class HouseholdStore {
         target.msg_visible = payload.msg_visible;
         changed = true;
       }
-      if ((payload.enable_vendor || nextProfile) && target.role === 'consumer' && !target.admin) {
-        target.role = 'vendor';
-        if (payload.msg_visible === undefined) target.msg_visible = true;
-        changed = true;
-      }
       if (nextProfile !== undefined) {
         target.vendor_profile =
-          target.role === 'vendor' || payload.enable_vendor
+          target.role === 'vendor' || target.admin
             ? attachGrowthTrialDates(nextProfile, target.vendor_profile)
             : nextProfile;
         if (payload.msg_visible === undefined && target.msg_visible !== false) {
