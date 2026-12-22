@@ -309,29 +309,16 @@ test('the sign-in-only session can still read /api/session (flagged) and sign ou
   assert.equal((await req('GET', '/api/session', token)).status, 401);
 });
 
-test('a role sign-in upgrades the session; a wrong PIN does not', async () => {
+test('sign-in-only sessions cannot use the legacy PIN route to bypass company login', async () => {
   const { sqlite, req, dashboardLogin } = await setup();
   const token = String((await dashboardLogin()).json.token);
-  const bad = await req('POST', '/api/business/staff/verify-pin', token, { staff_id: 'st_c', pin: '0000' });
-  assert.equal(bad.status, 401);
-  assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'signin');
-  assert.equal((await req('GET', '/api/session', token)).json.signin_only, true);
-
-  const ok = await req('POST', '/api/business/staff/verify-pin', token, { staff_id: 'st_c', pin: CASHIER_PIN, requested_role: 'cashier' });
-  assert.equal(ok.status, 200);
-  assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'full');
-  const probe = await req('POST', '/api/business/restocks/manage', token, { id: 'missing' }, { 'x-staff-token': String(ok.json.staff_token) });
-  assert.equal(probe.status, 403); // valid token; cashier lacks purchases.create
+  const bypass = await req('POST', '/api/business/staff/verify-pin', token, { staff_id: 'st_c', pin: CASHIER_PIN });
+  assert.equal(bypass.status, 403);
+  assert.equal(bypass.json.code, 'SIGNIN_REQUIRED');
+  const row = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string };
+  assert.equal(row.scope, 'signin');
 });
 
-test('the owner password also upgrades; a wrong password does not', async () => {
-  const { sqlite, req, dashboardLogin } = await setup();
-  const token = String((await dashboardLogin()).json.token);
-  assert.equal((await req('POST', '/api/business/staff/verify-pin', token, { password: 'wrong' })).status, 401);
-  assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'signin');
-  assert.equal((await req('POST', '/api/business/staff/verify-pin', token, { password: PASSWORD })).status, 200);
-  assert.equal((sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string }).scope, 'full');
-});
 
 test('the sign-in-only session expires within 12 hours', async () => {
   const { sqlite, dashboardLogin } = await setup();
