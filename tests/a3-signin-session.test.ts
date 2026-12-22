@@ -377,10 +377,4 @@ test('legacy sessions schema fails closed for vendor login when scope column is 
     sqlite.close();
   }
 });
-    assert.equal(dashboardOnly.status, 503, JSON.stringify(dashboardOnly.json));
-    assert.equal(dashboardOnly.json.code, 'SESSION_SCOPE_MIGRATION_REQUIRED');
-  } finally {
-    sqlite.close();
-  }
-});
 
