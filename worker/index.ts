@@ -4775,7 +4775,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
         }
         // Every vendor login must complete the company ID + password step, regardless of portal entry point.
-        const signinOnly = (user.role === 'vendor' && !user.admin) || body.dashboard_only === true;
+        const signinOnly = !user.admin && (user.role === 'vendor' || body.dashboard_only === true);
         // Business accounts (vendor role) get the device session length set by the IT admin and the
         // 30-minute high-risk idle limit. Consumer accounts keep the defaults.
         const isBusinessAccount = user.role === 'vendor';
@@ -4852,7 +4852,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const refreshed =
             (await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(existing.uid).first<DbUserRow>()) ||
             existing;
-          const signinOnly = refreshed.role === 'vendor' && !refreshed.admin;
+          const signinOnly = !refreshed.admin && (refreshed.role === 'vendor' || body.dashboard_only === true);
           const token = await createSession(request, env.DB, refreshed.uid, signinOnly ? 'signin' : 'full');
           const headers: Record<string, string> = {};
           if (body.web_cookie !== false) {
@@ -4956,7 +4956,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const created = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(uid)
           .first<DbUserRow>();
-        const signinOnly = created?.role === 'vendor' && !created.admin;
+        const signinOnly = Boolean(created && !created.admin && (created.role === 'vendor' || body.dashboard_only === true));
         const token = await createSession(request, env.DB, uid, signinOnly ? 'signin' : 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
@@ -5154,7 +5154,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
         const finalUser = refreshed || user;
-        const signinOnly = finalUser.role === 'vendor' && !finalUser.admin;
+        const signinOnly = !finalUser.admin && (finalUser.role === 'vendor' || body.dashboard_only === true);
         const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
