@@ -248,8 +248,20 @@ export const orgRbacModule: WorkerModule = {
       const rawBranch = url.searchParams.get('branch_id');
       const branchId = rawBranch ? resolveTenantBranchId(ctx, rawBranch) : undefined;
       const keys = new Set<string>([...CANONICAL_PERMISSION_KEYS, ...PERMISSION_REGISTRY.map((p) => p.key)]);
-      const allowed = [...keys].filter((k) => evaluatePermission(ctx, k, branchId).allowed).sort();
-      return jsonResponse({ business_id: ctx.business_id, branch_id: branchId ?? null, role: ctx.role, permissions: allowed });
+      // A branchless UI lookup is a navigation hint: include permissions granted on any active
+      // branch the member can access. Every data/action route still checks its concrete branch.
+      const targetBranches: Array<string | undefined> = branchId
+        ? [branchId]
+        : [undefined, ...ctx.branch_ids];
+      const allowed = [...keys]
+        .filter((key) => targetBranches.some((target) => evaluatePermission(ctx, key, target).allowed))
+        .sort();
+      return jsonResponse({
+        business_id: ctx.business_id,
+        branch_id: branchId ?? null,
+        role: ctx.role,
+        permissions: allowed,
+      });
     });
 
     router.get('/api/v2/business/group/consolidation', async ({ request, env, url }) => {
