@@ -238,6 +238,30 @@ test('dashboard_only login opens a sign-in-only session with no vault envelope',
   assert.equal(row.scope, 'signin');
 });
 
+test('vendor email verification also returns a sign-in-only session', async () => {
+  const { sqlite, req } = await setup();
+  const email = 'cowner.pending@example.com';
+  const code = '123456';
+  sqlite.prepare("UPDATE users SET email = NULL, email_verified = 0, pending = 1, pending_email = ? WHERE uid = 'biz_c'").run(email);
+  const codeHash = sha256Hex(`biz_c:${email}:${code}`);
+  sqlite.prepare('INSERT INTO kv_store (k, v, expires_at) VALUES (?, ?, ?)').run(
+    'otp:biz_c:code',
+    codeHash,
+    Math.floor(Date.now() / 1000) + 600
+  );
+  const res = await req('POST', '/api/verify-email', undefined, {
+    username: 'cowner',
+    password: PASSWORD,
+    code,
+    web_cookie: false,
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.signin_only, true);
+  assert.equal(res.json.vault_envelope, null);
+  const row = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string };
+  assert.equal(row.scope, 'signin');
+});
+
 test('vendor password login always requires company sign-in, even without dashboard_only', async () => {
   const { sqlite, req } = await setup();
   const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, web_cookie: false });
