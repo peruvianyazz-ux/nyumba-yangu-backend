@@ -747,6 +747,7 @@ class LocalKvClient implements KvClient {
 
 export interface StoredTokenRecord {
   id: string;
+  scope?: 'full' | 'signin';
   uid?: string;
   user: string;
   expires: number;
@@ -2130,7 +2131,7 @@ export class HouseholdStore {
     return { user, error: null };
   }
 
-  async createToken(username: string, deviceLabel = 'Web Browser', knownUid?: string): Promise<string> {
+  async createToken(username: string, deviceLabel = 'Web Browser', knownUid?: string, scope: 'full' | 'signin' = 'full'): Promise<string> {
     await this.ensureShardedAuth();
     const token = crypto.randomBytes(32).toString('base64url');
     const nowSec = Math.floor(Date.now() / 1000);
@@ -2149,6 +2150,7 @@ export class HouseholdStore {
       device_label: cleanDevice,
       created: stamp,
       last_seen: stamp,
+      scope,
     };
     await this.kv.setEx(TOKEN_KEY_PREFIX + digest, JSON.stringify(rec), ttlSeconds);
 
@@ -2185,6 +2187,33 @@ export class HouseholdStore {
       }
     }
     return token;
+  }
+
+  async tokenScope(token: string | null | undefined, role?: StoredUserRecord['role']): Promise<'full' | 'signin'> {
+    if (!token) return 'signin';
+    await this.ensureShardedAuth();
+    const raw = await this.kv.get(TOKEN_KEY_PREFIX + tokenDigest(token));
+    if (!raw) return 'signin';
+    try {
+      const rec = JSON.parse(raw) as StoredTokenRecord;
+      if (rec.scope === 'signin' || rec.scope === 'full') return rec.scope;
+    } catch {
+      return 'signin';
+    }
+    // Legacy vendor sessions had no scope marker. Fail closed and require company sign-in.
+    return role === 'vendor' ? 'signin' : 'full';
+  }
+
+  async setTokenScope(token: string, scope: 'full' | 'signin'): Promise<void> {
+    await this.ensureShardedAuth();
+    const digest = tokenDigest(token);
+    const key = TOKEN_KEY_PREFIX + digest;
+    const raw = await this.kv.get(key);
+    if (!raw) throw new ApiError(401, 'Please sign in again');
+    const rec = JSON.parse(raw) as StoredTokenRecord;
+    const ttl = Math.max(1, Number(rec.expires || 0) - Math.floor(Date.now() / 1000));
+    rec.scope = scope;
+    await this.kv.setEx(key, JSON.stringify(rec), ttl);
   }
 
   async userForToken(token: string | null | undefined): Promise<StoredUserRecord | null> {
@@ -2320,8 +2349,8 @@ export class HouseholdStore {
     };
   }
 
-  async sessionReply(user: StoredUserRecord, token: string) {
-    const vault_envelope = await this.vaultEnvelopeForUid(user.uid);
+  async sessionReply(user: StoredUserRecord, token: string, signinOnly = false) {
+    const vault_envelope = signinOnly ? null : await this.vaultEnvelopeForUid(user.uid);
     return {
       token,
       username: user.username,
@@ -2335,6 +2364,7 @@ export class HouseholdStore {
       msg_visible: Boolean(user.msg_visible),
       vendor_profile: user.vendor_profile || null,
       vault_envelope,
+      ...(signinOnly ? { signin_only: true } : {}),
     };
   }
 
@@ -2349,8 +2379,9 @@ export class HouseholdStore {
     if (this.needsEmail(user)) {
       throw new ApiError(403, 'Add and verify your email to continue.', 'email_required');
     }
-    const token = await this.createToken(user.username, deviceLabel, user.uid);
-    return this.sessionReply(user, token);
+    const signinOnly = user.role === 'vendor' && !user.admin;
+    const token = await this.createToken(user.username, deviceLabel, user.uid, signinOnly ? 'signin' : 'full');
+    return this.sessionReply(user, token, signinOnly);
   }
 
   async authenticateOrCreateFirebaseUser(
@@ -2442,8 +2473,9 @@ export class HouseholdStore {
         }
         return { changed, result: { ...target } };
       });
-      const token = await this.createToken(updatedUser.username, deviceLabel, updatedUser.uid);
-      return this.sessionReply(updatedUser, token);
+      const signinOnly = updatedUser.role === 'vendor' && !updatedUser.admin;
+      const token = await this.createToken(updatedUser.username, deviceLabel, updatedUser.uid, signinOnly ? 'signin' : 'full');
+      return this.sessionReply(updatedUser, token, signinOnly);
     }
 
     if (requestedRole === 'vendor' && !payload.vendor_profile) {
@@ -2531,8 +2563,9 @@ export class HouseholdStore {
     };
     await this.saveNewUser(newUser);
 
-    const token = await this.createToken(newUser.username, deviceLabel, newUser.uid);
-    return this.sessionReply(newUser, token);
+    const signinOnly = newUser.role === 'vendor' && !newUser.admin;
+    const token = await this.createToken(newUser.username, deviceLabel, newUser.uid, signinOnly ? 'signin' : 'full');
+    return this.sessionReply(newUser, token, signinOnly);
   }
 
   private async issueCode(
@@ -2783,8 +2816,9 @@ export class HouseholdStore {
       }
       return { changed: true, result: { ...target } };
     });
-    const token = await this.createToken(confirmed.username, deviceLabel, confirmed.uid);
-    return this.sessionReply(confirmed, token);
+    const signinOnly = confirmed.role === 'vendor' && !confirmed.admin;
+    const token = await this.createToken(confirmed.username, deviceLabel, confirmed.uid, signinOnly ? 'signin' : 'full');
+    return this.sessionReply(confirmed, token, signinOnly);
   }
 
   // ---------- Forgot Password / Account Recovery ----------
