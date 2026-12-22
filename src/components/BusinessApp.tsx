@@ -3452,8 +3452,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleSaveRestockEdit = async (payload: {
-    // Permission is checked here as well as hiding the UI action.
-  const handleSaveRestockEdit = async (payload: {
     action: 'update';
     id: string;
     qty: number;
@@ -6371,8 +6369,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   };
 
-  const handleSaveSaleEdit = async (payload: {
-    // Permission is checked here as well as hiding the UI action.
   const handleSaveSaleEdit = async (payload: {
     action: 'update';
     id: string;
