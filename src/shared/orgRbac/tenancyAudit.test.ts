@@ -78,6 +78,11 @@ function queryHasTenantFilter(sql: string): boolean {
   if (/\bfrom\s+businesses\b/.test(lower)) {
     return /\bid\s*=\s*\?|\bb\.id\s*=\s*\?/.test(lower);
   }
+  // Owner hierarchy bootstrap is tenant-bound through the authenticated users.uid = ?.
+  // It creates only that owner's organisation/business rows, not arbitrary tenant data.
+  if (/\\binto\\s+(?:organisations|legal_entities|businesses)\\b/.test(lower) && /\\bfrom\\s+users\\b/.test(lower)) {
+    return /\\bu\\.uid\\s*=\\s*\\?/.test(lower);
+  }
   // organisations joined through businesses where b.id = ?
   if (/\bfrom\s+organisations\b/.test(lower)) {
     return /\bjoin\s+businesses\b[\s\S]*\bb\.id\s*=\s*\?|\bowner_uid\s*=/.test(lower);
