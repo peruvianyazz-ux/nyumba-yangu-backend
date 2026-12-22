@@ -853,7 +853,7 @@ export default function App() {
           setCache(loaded);
           setConsumerLocation(loadConsumerLocation(sess.uid));
           setSession(sess);
-          if (IS_BUSINESS_FLAVOR) {
+          if (IS_BUSINESS_FLAVOR || sess.role === 'vendor') {
             setPortal('vendor');
           } else if (IS_CONSUMER_FLAVOR) {
             setPortal('consumer');
@@ -953,12 +953,10 @@ export default function App() {
     } else if (sess.vault_envelope) {
       setShowVaultUnlock(true);
     }
-    if (IS_BUSINESS_FLAVOR) {
+    if (IS_BUSINESS_FLAVOR || sess.role === 'vendor') {
       setPortal('vendor');
     } else if (IS_CONSUMER_FLAVOR) {
       setPortal('consumer');
-    } else if (sess.role === 'vendor' && isBusinessPath(window.location.pathname)) {
-      setPortal('vendor');
     }
   }, []);
 
