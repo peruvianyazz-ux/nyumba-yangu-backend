@@ -13,6 +13,7 @@ export const UI_PERMISSIONS = {
   mpesa: 'settings.api_credentials',
   card: 'settings.api_credentials',
   pos: 'settings.api_credentials',
+  subscription: 'settings.subscription',
 } as const;
 
 export type UiSurface = keyof typeof UI_PERMISSIONS;
