@@ -577,14 +577,10 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     });
     assert.equal(managerCanCreateAuditor.worker.status, 200);
     assert.equal(managerCanCreateAuditor.node.status, 200);
-    assert.equal(
-      managerCanCreateAuditor.worker.json.staff.find((member: { id: string }) => member.id === 'stf_new_auditor')?.role,
-      'auditor'
-    );
-    assert.equal(
-      managerCanCreateAuditor.node.json.staff.find((member: { id: string }) => member.id === 'stf_new_auditor')?.role,
-      'auditor'
-    );
+    const workerAuditorStaff = managerCanCreateAuditor.worker.json.staff as Array<{ id: string; role: string }>;
+    const nodeAuditorStaff = managerCanCreateAuditor.node.json.staff as Array<{ id: string; role: string }>;
+    assert.equal(workerAuditorStaff.find((member) => member.id === 'stf_new_auditor')?.role, 'auditor');
+    assert.equal(nodeAuditorStaff.find((member) => member.id === 'stf_new_auditor')?.role, 'auditor');
 
     const cashierCannotManageStaff = await both({
       method: 'POST',
