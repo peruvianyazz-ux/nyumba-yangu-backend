@@ -2,6 +2,11 @@
 export const UI_PERMISSIONS = {
   summary: 'reports.view',
   market: 'purchases.create',
+  sales: 'sales.read',
+  purchases: 'purchases.approve',
+  inventory: 'inventory.adjust',
+  erp: 'reports.view',
+  b2bInbox: 'purchases.create',
   staff: 'staff.manage',
   roles: 'staff.manage',
   etims: 'settings.api_credentials',
