@@ -553,7 +553,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       path: '/api/business/staff/save',
       token: 'tok_a',
       headers: { 'x-staff-token': nodeManagerToken },
-      body: { id: 'stf_new_cash', name: 'New Cashier', role: 'cashier', active: false },
+      body: { id: 'stf_new_cash', name: 'New Cashier', role: 'cashier', pin: '3333', active: false },
     });
     assert.equal(managerCanManageStaff.worker.status, 200, JSON.stringify(managerCanManageStaff.worker.json));
     assert.equal(managerCanManageStaff.node.status, 200, JSON.stringify(managerCanManageStaff.node.json));
