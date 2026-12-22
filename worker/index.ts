@@ -4775,7 +4775,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
         }
         // Every vendor login must complete the company ID + password step, regardless of portal entry point.
-        const signinOnly = user.role === 'vendor' || body.dashboard_only === true;
+        const signinOnly = (user.role === 'vendor' && !user.admin) || body.dashboard_only === true;
         // Business accounts (vendor role) get the device session length set by the IT admin and the
         // 30-minute high-risk idle limit. Consumer accounts keep the defaults.
         const isBusinessAccount = user.role === 'vendor';
@@ -5363,14 +5363,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let nextRole = user.role || (user.admin ? 'admin' : 'consumer');
         let nextProfile = parseVendorProfile(user.vendor_profile);
 
-        if (body.enable_vendor === true && nextRole === 'consumer' && !user.admin) {
+        if ((body.enable_vendor === true || 'vendor_profile' in body) && nextRole !== 'vendor' && !user.admin) {
           return json({ error: 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
         }
         if (typeof body.msg_visible === 'boolean') nextVisible = body.msg_visible;
-        if (body.enable_vendor && nextRole === 'consumer' && !user.admin) {
-          nextRole = 'vendor';
-          if (body.msg_visible === undefined) nextVisible = true;
-        }
         const existingProf = parseVendorProfile(user.vendor_profile);
         if ('vendor_profile' in body) {
           const normalized = normalizeVendorProfile(
