@@ -388,7 +388,9 @@ import type { ApprovalRecord } from '../shared/governance/approvals.ts';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import type { MazeBusinessTab } from '../lib/globalSearch.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
-import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT } from '../lib/staffSession.ts';
+import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT, loadStaffToken } from '../lib/staffSession.ts';
+import { useCan } from '../hooks/useCan.ts';
+import { UI_PERMISSIONS } from '../shared/orgRbac/uiAccess.ts';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more';
 
@@ -1062,6 +1064,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const isReadOnlyFinanceRole = Boolean(
     activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
   );
+  // Keyed on the staff token: managers and other roles sign in without becoming the "active cashier".
+  const can = useCan(session.token, loadStaffToken(session.uid));
+  const canSummary = can(UI_PERMISSIONS.summary);
+  const canMarket = can(UI_PERMISSIONS.market);
 
   useEffect(() => {
     onBusinessSearchAccessChange?.(
@@ -1312,8 +1318,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setTab('sales');
     } else if (isReadOnlyFinanceRole && tab !== 'erp' && tab !== 'summary') {
       setTab('erp');
+    } else if ((tab === 'summary' && !canSummary) || (tab === 'market' && !canMarket)) {
+      setTab('inventory');
     }
-  }, [isCashierLocked, isReadOnlyFinanceRole, tab]);
+  }, [isCashierLocked, isReadOnlyFinanceRole, tab, canSummary, canMarket]);
 
   const [vendorAds, setVendorAds] = useState<SponsoredAd[]>([]);
   const [pos, setPos] = useState<PosConnectorStatus>({
@@ -7670,7 +7678,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   }, [vertical.id]);
 
-  const DESKTOP_NAV_ITEMS: Array<{
+  const ALL_DESKTOP_NAV_ITEMS: Array<{
     id: BizTab;
     label: string;
     icon: React.ReactNode;
@@ -7700,7 +7708,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
 
-  const MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isReadOnlyFinanceRole
+  const ALL_MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isReadOnlyFinanceRole
     ? [
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
@@ -7712,6 +7720,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
+
+  const isNavAllowed = (id: BizTab) => (id !== 'summary' || canSummary) && (id !== 'market' || canMarket);
+  const DESKTOP_NAV_ITEMS = ALL_DESKTOP_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
+  const MOBILE_NAV_ITEMS = ALL_MOBILE_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
 
   const cashChangeDue =
     salePaymentMethod === 'cash' &&
@@ -7880,17 +7892,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <span className="hidden xl:inline">Till Lock</span>
                 </ActionButton>
 
-                <ActionButton
-                  type="button"
-                  hint="Sync POS inventory and CSV data."
-                  onClick={() => setPosModalOpen(true)}
-                  aria-label="POS Sync"
-                  title="POS & CSV Sync"
-                  className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#141414] font-medium text-[#0F172A] dark:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
-                >
-                  <Database className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
-                  <span className="hidden 2xl:inline">POS Sync</span>
-                </ActionButton>
+                {can(UI_PERMISSIONS.pos) && (
+                  <ActionButton
+                    type="button"
+                    hint="Sync POS inventory and CSV data."
+                    onClick={() => setPosModalOpen(true)}
+                    aria-label="POS Sync"
+                    title="POS & CSV Sync"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#141414] font-medium text-[#0F172A] dark:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
+                  >
+                    <Database className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+                    <span className="hidden 2xl:inline">POS Sync</span>
+                  </ActionButton>
+                )}
 
                 <ActionButton
                   type="button"
@@ -8571,14 +8585,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                     )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => selectTab('market')}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] min-h-[40px] min-w-0 transition-colors"
-                  >
-                    <Store className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
-                    <span className="truncate">{navLabels.market}</span>
-                  </button>
+                  {canMarket && (
+                    <button
+                      type="button"
+                      onClick={() => selectTab('market')}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] min-h-[40px] min-w-0 transition-colors"
+                    >
+                      <Store className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
+                      <span className="truncate">{navLabels.market}</span>
+                    </button>
+                  )}
                   {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
                     <button
                       type="button"
@@ -18047,16 +18063,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => selectTab('market')}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
-                    >
-                      <Store className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
-                      <span className="text-xs font-semibold text-[#0F172A] leading-tight">
-                        {isStoreApp ? 'Store Offers' : 'Suppliers & Ads'}
-                      </span>
-                    </button>
+                    {canMarket && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('market')}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
+                      >
+                        <Store className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+                        <span className="text-xs font-semibold text-[#0F172A] leading-tight">
+                          {isStoreApp ? 'Store Offers' : 'Suppliers & Ads'}
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -18150,31 +18168,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       }}
                     />
 
-                    <button
-                      type="button"
-                      onClick={() => selectTab('summary')}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {canSummary && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('summary')}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <BarChart3 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        P&amp;L &amp; Shifts
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setStaffModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2 text-left transition-colors"
-                    >
-                      <div className="flex items-center justify-between w-full">
                         <div
                           className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
                           style={{
@@ -18182,35 +18181,60 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             borderColor: vertical.theme.tintBorderCss,
                           }}
                         >
-                          <Users className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                          <BarChart3 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
                         </div>
-                        <span className="text-[11px] font-mono font-semibold text-[#64748B] tabular-nums">
-                          {staff.length}
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          P&amp;L &amp; Shifts
                         </span>
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        Staff &amp; Till PINs
-                      </span>
-                    </button>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setOrgRbacModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.staff) && (
+                      <button
+                        type="button"
+                        onClick={() => setStaffModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2 text-left transition-colors"
                       >
-                        <Building2 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        Branches &amp; Roles
-                      </span>
-                    </button>
+                        <div className="flex items-center justify-between w-full">
+                          <div
+                            className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                            style={{
+                              background: vertical.theme.tintBgCss,
+                              borderColor: vertical.theme.tintBorderCss,
+                            }}
+                          >
+                            <Users className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                          </div>
+                          <span className="text-[11px] font-mono font-semibold text-[#64748B] tabular-nums">
+                            {staff.length}
+                          </span>
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          Staff &amp; Till PINs
+                        </span>
+                      </button>
+                    )}
+
+                    {can(UI_PERMISSIONS.roles) && (
+                      <button
+                        type="button"
+                        onClick={() => setOrgRbacModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                      >
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <Building2 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          Branches &amp; Roles
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -18239,24 +18263,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowEtimsModal(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.etims) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowEtimsModal(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <QrCode className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        KRA eTIMS Setup
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <QrCode className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          KRA eTIMS Setup
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -18280,62 +18306,68 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setDarajaModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.mpesa) && (
+                      <button
+                        type="button"
+                        onClick={() => setDarajaModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <Smartphone className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        M-Pesa &amp; QR Setup
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <Smartphone className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          M-Pesa &amp; QR Setup
+                        </span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setCardEcrModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.card) && (
+                      <button
+                        type="button"
+                        onClick={() => setCardEcrModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <CreditCard className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        Card &amp; PDQ Setup
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <CreditCard className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          Card &amp; PDQ Setup
+                        </span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setPosModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.pos) && (
+                      <button
+                        type="button"
+                        onClick={() => setPosModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <Database className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        POS &amp; CSV Sync
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <Database className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          POS &amp; CSV Sync
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

@@ -934,3 +934,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - CRM layaway completion applies up to 50 held deposits in order. It reuses one COA snapshot but retains separate sequential journals, idempotency keys, and deposit updates. Any future batching must prove identical partial-failure, retry, period-lock and account-balance semantics.
 - Partner image sync prefetches canonical media once; per-image external fetch/R2 writes and status updates remain sequential to isolate failures and maintain ownership/collision handling.
 - Reviewed these paths alongside analytics, business sync, fulfilment, School Bookshop, fleet, commerce, inventory, warehouse, payroll, procurement, tax, governance and events. One low-frequency maintenance candidate remains: legacy pitch cleanup reads an owner row for each changed vendor before rebuilding that vendor's listings. It is bounded/gated and not a normal request hot path; leave it unchanged until partial-cleanup and listing-order regression coverage is available.
+
+## UI permissions, first slice (22 Dec 2026, stacked on PR #298)
+- Done: `useCan` hook (keyed on the staff token) and `uiAccess.ts` surface map; gates Summary and Market navigation, More hub entries, and the POS Sync and B2B Market header shortcuts. Owner and unknown permissions keep existing behaviour.
+- Validation: tsc PASS; npm test 1175 pass, 0 fail. Browser (Chromium, 390/820/1440, synthetic account, mocked permissions response, owner and manager): payment settings hidden for manager, no horizontal overflow. Not committed as tests.
+- Open: other payment/eTIMS buttons, Sales/Purchases/Inventory actions, subscription screens; cashier/accountant/auditor browser runs.
+- Open (backend): a vendor registered after migration 0023 has no `businesses` row and gets 403 BUSINESS_INACTIVE from `requireBusiness` (reproduced in a test env with production settings).
