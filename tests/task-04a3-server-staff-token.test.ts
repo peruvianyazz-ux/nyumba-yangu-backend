@@ -509,7 +509,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(okManager.worker.status, 200);
     assert.equal(okManager.node.status, 200);
     const nodeManagerToken = String(okManager.node.json.staff_token || '');
-    assert.match(nodeManagerToken, /^stf1\\./);
+    assert.match(nodeManagerToken, /^stf1\./);
 
     const managerCanReadStaff = await both({
       method: 'GET',
