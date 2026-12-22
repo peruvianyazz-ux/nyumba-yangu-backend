@@ -10726,7 +10726,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
       }
       if (pathname === '/api/business/staff/verify-pin' && request.method === 'POST') {
-        const { user, token } = await requireSession(request, env, body, { allowSignin: true });
+        // Legacy PIN/owner-password unlock is only for an already-authenticated business session.
+        // Initial business access must use company-login, never this alternate path.
+        const { user, token } = await requireSession(request, env, body);
         if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
           return json({ error: 'A Business account is required for company sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
         }
