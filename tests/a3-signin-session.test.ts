@@ -341,7 +341,7 @@ test('the sign-in-only session expires within 12 hours', async () => {
 });
 
 
-test('legacy sessions schema preserves full login but fails closed for sign-in-only sessions', async () => {
+test('legacy sessions schema fails closed for vendor login when scope column is missing', async () => {
   const { sqlite, req } = await setup();
   try {
     sqlite.exec('ALTER TABLE sessions DROP COLUMN scope');
@@ -351,6 +351,21 @@ test('legacy sessions schema preserves full login but fails closed for sign-in-o
       password: PASSWORD,
       web_cookie: false,
     });
+    assert.equal(normal.status, 503, JSON.stringify(normal.json));
+    assert.equal(normal.json.code, 'SESSION_SCOPE_MIGRATION_REQUIRED');
+
+    const dashboardOnly = await req('POST', '/api/sign-in', undefined, {
+      username: 'cowner',
+      password: PASSWORD,
+      dashboard_only: true,
+      web_cookie: false,
+    });
+    assert.equal(dashboardOnly.status, 503, JSON.stringify(dashboardOnly.json));
+    assert.equal(dashboardOnly.json.code, 'SESSION_SCOPE_MIGRATION_REQUIRED');
+  } finally {
+    sqlite.close();
+  }
+});
     assert.equal(normal.status, 200, JSON.stringify(normal.json));
     const normalToken = String(normal.json.token || '');
     assert.ok(normalToken.length > 10);
