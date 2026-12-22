@@ -511,6 +511,33 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     const nodeManagerToken = String(okManager.node.json.staff_token || '');
     assert.match(nodeManagerToken, /^stf1\\./);
 
+    const managerCanReadStaff = await both({
+      method: 'GET',
+      path: '/api/business/staff',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+    });
+    assert.equal(managerCanReadStaff.worker.status, 200);
+    assert.equal(managerCanReadStaff.node.status, 200);
+
+    const cashierCannotReadStaff = await both({
+      method: 'GET',
+      path: '/api/business/staff',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+    });
+    assert.equal(cashierCannotReadStaff.worker.status, 403);
+    assert.equal(cashierCannotReadStaff.node.status, 403);
+
+    const managerSubscriptionDenied = await both({
+      method: 'GET',
+      path: '/api/business/subscription/payments',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+    });
+    assert.equal(managerSubscriptionDenied.worker.status, 403);
+    assert.equal(managerSubscriptionDenied.node.status, 403);
+
     // Sensitive settings are owner-only; staff management is manager/owner only.
     const managerSettingsDenied = await both({
       method: 'GET',
