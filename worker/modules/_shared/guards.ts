@@ -16,6 +16,7 @@ import {
   type RoutePolicy,
 } from './routePolicies.ts';
 import { verifyStaffToken } from './staffToken.ts';
+import { ensureBusinessHierarchyForOwner } from './businessHierarchy.ts';
 import { LICENCE_GATE_ENABLED, applyLicenceGate } from '../../../src/shared/orgRegistry/licenceGate.ts';
 
 const SESSION_COOKIE = 'maze_session';
@@ -697,7 +698,7 @@ async function resolveBusinessContext(
 
   try {
     const subjectUid = staffIdHdr || user.uid;
-    const [bizRow, branchRes, assignRes, shopStaffRow] = await Promise.all([
+    const loadBusinessRow = () =>
       env.DB.prepare(
         'SELECT id, organisation_id, legal_entity_id, status FROM businesses WHERE id = ? LIMIT 1'
       )
@@ -706,7 +707,20 @@ async function resolveBusinessContext(
         .catch((err) => {
           if (isMissingTableError(err)) return null;
           throw err;
-        }),
+        });
+
+    let bizRow = await loadBusinessRow();
+    if (!bizRow) {
+      // Migration 0023 backfilled only businesses that existed when it ran. Repair a newly
+      // registered vendor once, on its first business request, rather than writing on every request.
+      await ensureBusinessHierarchyForOwner(env.DB, user.uid);
+      bizRow = await loadBusinessRow();
+    }
+    if (!bizRow) {
+      throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account could not be verified.');
+    }
+
+    const [branchRes, assignRes, shopStaffRow] = await Promise.all([
       env.DB.prepare(
         'SELECT id, legal_entity_id, active FROM branches WHERE business_id = ? ORDER BY is_default DESC, id ASC LIMIT 50'
       )
@@ -722,8 +736,6 @@ async function resolveBusinessContext(
          FROM role_assignments ra
          LEFT JOIN role_permissions rp ON rp.role_id = ra.role_id
          WHERE ra.business_id = ? AND (ra.subject_uid = ? OR (? != '' AND ra.staff_id = ?))
-         -- LIMIT applies to joined rows (one per assignment per permission). 200 truncated an owner's
-         -- ~50-permission bundle across a few assignments and silently dropped the later keys.
          LIMIT 5000`
       )
         .bind(user.uid, subjectUid, staffIdHdr, staffIdHdr)
@@ -740,9 +752,6 @@ async function resolveBusinessContext(
         : Promise.resolve(null),
     ]);
 
-    if (!bizRow) {
-      throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account could not be verified.');
-    }
     const bizStatus = String(bizRow.status || 'ACTIVE').trim().toUpperCase();
     if (bizStatus !== 'ACTIVE') {
       throw new GuardError(403, 'BUSINESS_INACTIVE', 'Business account is not active.');
