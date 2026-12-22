@@ -344,6 +344,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
             id: `sess_${uid}_${tok}`,
             uid,
             user: username,
+            scope: 'full',
             expires: Math.floor(Date.now() / 1000) + 86_400,
             device_label: '04a3-test',
             created: nowIso,
