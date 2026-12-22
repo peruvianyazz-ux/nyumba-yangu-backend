@@ -2117,7 +2117,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         business_type: activeVerticalId,
       };
       const res = await api.updateProfileSettings(session.token, {
-        enable_vendor: true,
         vendor_profile: cleanProfile,
       });
       setProfile(res.vendor_profile || cleanProfile);
@@ -2171,7 +2170,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.updateProfileSettings(session.token, {
-        enable_vendor: true,
         vendor_profile: nextProfile,
       });
       const persisted = res.vendor_profile || nextProfile;
@@ -2233,7 +2231,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.updateProfileSettings(session.token, {
-        enable_vendor: true,
         vendor_profile: nextProfile,
       });
       const persisted = res.vendor_profile || nextProfile;
@@ -2271,7 +2268,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.updateProfileSettings(session.token, {
-        enable_vendor: true,
         vendor_profile: nextProfile,
       });
       setProfile(res.vendor_profile || nextProfile);
