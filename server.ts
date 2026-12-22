@@ -768,7 +768,7 @@ app.post(
   '/api/profile/settings',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    if (body.enable_vendor === true && user.role === 'consumer' && !user.admin) {
+    if ((body.enable_vendor === true || 'vendor_profile' in body) && user.role !== 'vendor' && !user.admin) {
       throw new ApiError(403, 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', 'BUSINESS_ACCOUNT_REQUIRED');
     }
     res.json(
