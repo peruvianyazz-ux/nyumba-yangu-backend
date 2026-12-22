@@ -568,6 +568,36 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(cashierCannotManageStaff.worker.status, 403);
     assert.equal(cashierCannotManageStaff.node.status, 403);
 
+    const cashierCannotCreateRestock = await both({
+      method: 'POST',
+      path: '/api/business/restocks/manage',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { id: 'missing_restock' },
+    });
+    assert.equal(cashierCannotCreateRestock.worker.status, 403);
+    assert.equal(cashierCannotCreateRestock.node.status, 403);
+
+    const cashierCannotAdjustInventory = await both({
+      method: 'POST',
+      path: '/api/business/skus/bulk',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { upserts: [], delete_ids: [] },
+    });
+    assert.equal(cashierCannotAdjustInventory.worker.status, 403);
+    assert.equal(cashierCannotAdjustInventory.node.status, 403);
+
+    const cashierCanOpenShift = await both({
+      method: 'POST',
+      path: '/api/business/shifts/open',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { register_name: 'Cashier Till', opening_float_kes: 0, opened_by_id: 'stf_cash_a' },
+    });
+    assert.equal(cashierCanOpenShift.worker.status, 200, JSON.stringify(cashierCanOpenShift.worker.json));
+    assert.equal(cashierCanOpenShift.node.status, 200, JSON.stringify(cashierCanOpenShift.node.json));
+
     // Changing the manager PIN invalidates the previous signed staff token on both runtimes.
     const managerPinChanged = await both({
       method: 'POST',
