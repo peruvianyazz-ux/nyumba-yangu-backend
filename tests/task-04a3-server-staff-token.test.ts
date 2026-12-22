@@ -627,7 +627,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       method: 'POST',
       path: '/api/business/staff/save',
       token: 'tok_a',
-      body: { id: 'stf_mgr_a', name: 'Manager A', role: 'accountant', active: false },
+      body: { id: 'stf_mgr_a', name: 'Manager A', role: 'accountant', active: true },
     });
     assert.equal(managerRoleChanged.worker.status, 200);
     assert.equal(managerRoleChanged.node.status, 200);
