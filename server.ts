@@ -1413,6 +1413,7 @@ app.get(
   '/api/business/subscription/payments',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.listBusinessSubscriptionPayments(user));
   })
 );
@@ -1421,6 +1422,7 @@ app.get(
   '/api/business/subscription/payment-status/:id',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(
       await store.getBusinessSubscriptionPaymentStatus(
         user,
