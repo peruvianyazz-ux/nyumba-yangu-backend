@@ -741,7 +741,6 @@ export const api = {
     payload: {
       msg_visible?: boolean;
       vendor_profile?: VendorProfile | null;
-      enable_vendor?: boolean;
     }
   ) =>
     requestJson<{
