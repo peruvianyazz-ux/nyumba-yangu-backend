@@ -338,6 +338,9 @@ async function requireSession(
   if (!user || user.pending || user.approved === false) {
     throw new ApiError(401, 'Please sign in again');
   }
+  if ((await store.tokenScope(token, user.role)) === 'signin') {
+    throw new ApiError(403, 'Sign in with your company ID and password to continue.', 'SIGNIN_REQUIRED');
+  }
   const body =
     req.body && typeof req.body === 'object' && !Array.isArray(req.body)
       ? (req.body as Record<string, unknown>)
@@ -526,6 +529,7 @@ app.get(
       res.status(401).json({ error: 'Please sign in again' });
       return;
     }
+    const signinOnly = (await store.tokenScope(token, user.role)) === 'signin';
     res.json({
       token,
       username: user.username,
@@ -538,7 +542,8 @@ app.get(
       has_local_password: user.has_local_password !== false,
       msg_visible: Boolean(user.msg_visible),
       vendor_profile: user.vendor_profile || null,
-      vault_envelope: await store.vaultEnvelopeForUid(user.uid),
+      vault_envelope: signinOnly ? null : await store.vaultEnvelopeForUid(user.uid),
+      ...(signinOnly ? { signin_only: true } : {}),
     });
   })
 );
@@ -763,6 +768,9 @@ app.post(
   '/api/profile/settings',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    if (body.enable_vendor === true && user.role === 'consumer' && !user.admin) {
+      throw new ApiError(403, 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', 'BUSINESS_ACCOUNT_REQUIRED');
+    }
     res.json(
       await store.updateProfileSettings(user, {
         msg_visible: typeof body.msg_visible === 'boolean' ? body.msg_visible : undefined,
