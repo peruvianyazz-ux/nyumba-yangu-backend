@@ -402,6 +402,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     await seedBothAccounts('biz_b', 'owner_b', 'tok_b');
     await seedBothVendorStaff('biz_a', [
       { id: 'stf_cash_a', name: 'Cashier A', role: 'cashier', pin: CASHIER_PIN, active: true },
+      { id: 'stf_mgr_a', name: 'Manager A', role: 'manager', pin: '2222', active: true },
       { id: 'stf_acct_a', name: 'Accountant A', role: 'accountant', pin: ACCOUNTANT_PIN, active: true },
       { id: 'stf_dead_a', name: 'Inactive A', role: 'cashier', pin: '7777', active: false },
     ]);
@@ -498,6 +499,68 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(okAccountant.node.status, 200);
     const workerAcctToken = String(okAccountant.worker.json.staff_token || '');
     const nodeAcctToken = String(okAccountant.node.json.staff_token || '');
+
+    const okManager = await both({
+      method: 'POST',
+      path: '/api/business/staff/verify-pin',
+      token: 'tok_a',
+      body: { pin: '2222' },
+    });
+    assert.equal(okManager.worker.status, 200);
+    assert.equal(okManager.node.status, 200);
+    const nodeManagerToken = String(okManager.node.json.staff_token || '');
+    assert.match(nodeManagerToken, /^stf1\\./);
+
+    // Sensitive settings are owner-only; staff management is manager/owner only.
+    const managerSettingsDenied = await both({
+      method: 'GET',
+      path: '/api/business/mpesa/config',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+    });
+    assert.equal(managerSettingsDenied.worker.status, 403);
+    assert.equal(managerSettingsDenied.node.status, 403);
+
+    const managerCanManageStaff = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+      body: { id: 'stf_new_cash', name: 'New Cashier', role: 'cashier', pin: '3333' },
+    });
+    assert.equal(managerCanManageStaff.worker.status, 200, JSON.stringify(managerCanManageStaff.worker.json));
+    assert.equal(managerCanManageStaff.node.status, 200, JSON.stringify(managerCanManageStaff.node.json));
+
+    const cashierCannotManageStaff = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { id: 'stf_new_cash_2', name: 'Forbidden Cashier', role: 'cashier', pin: '3334' },
+    });
+    assert.equal(cashierCannotManageStaff.worker.status, 403);
+    assert.equal(cashierCannotManageStaff.node.status, 403);
+
+    // Changing the manager PIN invalidates the previous signed staff token on both runtimes.
+    const managerPinChanged = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      body: { id: 'stf_mgr_a', name: 'Manager A', role: 'manager', active: true, pin: '5555' },
+    });
+    assert.equal(managerPinChanged.worker.status, 200);
+    assert.equal(managerPinChanged.node.status, 200);
+
+    const revokedManagerToken = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+      body: { id: 'stf_new_cash_3', name: 'Stale Token Cashier', role: 'cashier', pin: '3335' },
+    });
+    assert.equal(revokedManagerToken.worker.status, 401);
+    assert.equal(revokedManagerToken.node.status, 401);
+    assert.equal((revokedManagerToken.node.json as { code?: string }).code, 'STAFF_TOKEN_REVOKED');
 
     // 2. Valid tokens (including cross-issued Worker<->server.ts tokens and spoofed x-staff-role)
     for (const tokenLabel of [
