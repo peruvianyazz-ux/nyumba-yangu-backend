@@ -10275,6 +10275,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/staff' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'staff.manage');
         const { user } = await requireSession(request, env);
         return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
       }
