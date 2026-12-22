@@ -1323,8 +1323,8 @@ test('WP04: a vendor created after the RBAC backfill gets its business hierarchy
     ['warehouses', 'business_id', uid],
     ['branches', 'business_id', uid],
     ['role_assignments', 'business_id', uid],
-    ['businesses', 'id', uid],
     ['legal_entities', 'id', `ent_${uid}`],
+    ['businesses', 'id', uid],
     ['organisations', 'id', `org_${uid}`],
   ];
   for (const [table, column, value] of deleteTargets) {
