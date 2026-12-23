@@ -60,11 +60,13 @@ describe('companyLoginMessageKey', () => {
 });
 
 describe('counter lock after staff sign-in', () => {
-  it('locks cashier, accountant and auditor to the counter, and no other role', () => {
+  it('limits every role except owner and general manager to what their permissions allow', () => {
     assert.equal(shouldLockToCounter('cashier'), true);
     assert.equal(shouldLockToCounter('accountant'), true);
     assert.equal(shouldLockToCounter('auditor'), true);
-    assert.equal(shouldLockToCounter('supervisor'), false);
+    assert.equal(shouldLockToCounter('supervisor'), true);
+    assert.equal(shouldLockToCounter('hr_manager'), true);
+    assert.equal(shouldLockToCounter('owner'), false);
     assert.equal(shouldLockToCounter('manager'), false);
   });
 
@@ -78,7 +80,7 @@ describe('counter lock after staff sign-in', () => {
     try {
       storeCounterLock('owner-1', { id: 'st-1', name: 'Wanjiru', role: 'cashier' }, 'cashier');
       assert.deepEqual(JSON.parse(store.get('maze_cashier_owner-1') || 'null'), { id: 'st-1', name: 'Wanjiru', role: 'cashier' });
-      storeCounterLock('owner-1', { id: 'st-2', name: 'Otieno', role: 'supervisor' }, 'supervisor');
+      storeCounterLock('owner-1', { id: 'st-2', name: 'Otieno', role: 'manager' }, 'manager');
       assert.equal(store.has('maze_cashier_owner-1'), false);
     } finally {
       delete (globalThis as { sessionStorage?: unknown }).sessionStorage;

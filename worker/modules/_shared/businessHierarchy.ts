@@ -99,7 +99,7 @@ export async function ensureBusinessHierarchyForOwner(db: Env['DB'], uid: string
       (id, business_id, subject_uid, subject_type, staff_id, role_id, scope_type, scope_id,
        active, created_by, created_at, updated_at)
       SELECT 'ra_staff_' || s.id, s.shop_uid, s.id, 'staff', s.id,
-        CASE WHEN LOWER(s.role) IN ('owner', 'manager', 'cashier', 'accountant', 'auditor')
+        CASE WHEN LOWER(s.role) IN ('owner', 'manager', 'cashier', 'accountant', 'auditor', 'hr_manager', 'it_admin', 'procurement', 'stock_controller', 'operations_manager', 'branch_manager', 'supervisor', 'sales_attendant', 'customer_service')
           THEN LOWER(s.role) ELSE 'cashier' END,
         'business', s.shop_uid, s.active, s.shop_uid,
         COALESCE(NULLIF(s.created, ''), ?), ?

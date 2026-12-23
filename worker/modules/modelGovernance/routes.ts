@@ -62,7 +62,7 @@ const VALID_RULE_KEYS = new Set<ModelGovernanceRuleKey>(
 
 function assertCanWriteGovernance(ctx: BusinessContext, actionLabel: string): void {
   const role = (ctx.role || '').toLowerCase();
-  if (role === 'auditor' || role === 'cashier') {
+  if (!['admin', 'owner', 'manager', 'accountant'].includes(role)) {
     throw new GuardError(
       403,
       'FORBIDDEN',

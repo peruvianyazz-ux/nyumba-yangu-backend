@@ -1,3 +1,4 @@
+import { manageableRoles } from '../shared/orgRbac/assignableRoles.ts';
 import type { BlindCloseReceipt } from '../shared/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
@@ -1292,7 +1293,9 @@ export const StaffManagerModal: React.FC<{
   }) => Promise<void>;
   onLockToCashier: (member: VendorStaffMember) => void;
   onIssueCredentials?: (member: VendorStaffMember) => Promise<{ company_id: string; password: string }>;
-}> = ({ open, staff, saving, entitlements, onGoToPlans, onClose, onSaveStaff, onLockToCashier, onIssueCredentials }) => {
+  /** Role of the person using the screen; limits which roles they can give. The server enforces it. */
+  actorRole?: string;
+}> = ({ actorRole = 'owner', open, staff, saving, entitlements, onGoToPlans, onClose, onSaveStaff, onLockToCashier, onIssueCredentials }) => {
   const [editId, setEditId] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<VendorStaffRole>('cashier');
@@ -1583,10 +1586,9 @@ export const StaffManagerModal: React.FC<{
                   onChange={(e) => setRole(e.target.value as VendorStaffRole)}
                   className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
                 >
-                  <option value="cashier">Cashier (Quick POS Only)</option>
-                  <option value="manager">Manager (Full Access)</option>
-                  <option value="accountant">Accountant (Read-Only ERP &amp; Summary)</option>
-                  <option value="auditor">Auditor (Read-Only Statements &amp; Audit)</option>
+                  {manageableRoles(actorRole).map((r) => (
+                    <option key={r.id} value={r.id}>{r.title}</option>
+                  ))}
                 </select>
               </div>
             </div>

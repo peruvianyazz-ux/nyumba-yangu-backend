@@ -1,3 +1,4 @@
+import { isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import {
   AnalyticsDomainError,
   normalizeScopes,
@@ -114,7 +115,7 @@ interface AnalyticsApiKeyDbRow {
 function isAnalyticsBranchRestricted(ctx: BusinessContext): boolean {
   const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
   return (
-    ctx.role === 'cashier' ||
+    isBranchBoundRole(ctx.role) ||
     (activeAssignments.length > 0 && !activeAssignments.some((assignment) => assignment.scope_type !== 'branch'))
   );
 }
@@ -671,7 +672,7 @@ export const analyticsModule: WorkerModule = {
     router.post('/api/v2/analytics/refresh', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'reports.view');
-      if (ctx.role === 'auditor' || ctx.role === 'cashier') {
+      if (!['admin', 'owner', 'manager', 'accountant'].includes(ctx.role)) {
         throw new GuardError(403, 'FORBIDDEN', 'Read-only or cashier roles cannot run aggregate refresh.');
       }
       const analyticsScope = resolveAnalyticsBranchScope(ctx, undefined);

@@ -1,3 +1,4 @@
+import { isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import {
   aggregateMultiLocationVariantStock,
   ApparelFashionDomainError,
@@ -399,7 +400,7 @@ export const apparelFashionModule: WorkerModule = {
       const actorUid = effectiveActorUid(ctx);
       const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
       const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
-      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      const isBranchRestricted = isBranchBoundRole(ctx.role) || (activeAssignments.length > 0 && !hasBroadScope);
       if (!isBranchRestricted) await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
 
       const branchClause = branchId ? 'AND branch_id = ?' : '';
@@ -1719,7 +1720,7 @@ export const apparelFashionModule: WorkerModule = {
         const actorUid = effectiveActorUid(ctx);
         const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
         const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
-        const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+        const isBranchRestricted = isBranchBoundRole(ctx.role) || (activeAssignments.length > 0 && !hasBroadScope);
         if (!isBranchRestricted) await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
         const policyRows = (
           await env.DB.prepare(`SELECT * FROM fashion_policy_rules WHERE business_id = ? AND (branch_id = ? OR branch_id = '*') LIMIT 60`)
@@ -2233,7 +2234,7 @@ export const apparelFashionModule: WorkerModule = {
         const actorUid = effectiveActorUid(ctx);
         const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
         const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
-        const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+        const isBranchRestricted = isBranchBoundRole(ctx.role) || (activeAssignments.length > 0 && !hasBroadScope);
         if (!isBranchRestricted) await ensureApparelPolicySeeds(env.DB, businessId, actorUid);
 
         const [policyRes, specRow] = await Promise.all([

@@ -1,3 +1,4 @@
+import { isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import { makeJournalId } from '../../../src/shared/accounting/posting.ts';
 import {
   assertLeaveDecisionAllowed,
@@ -89,7 +90,7 @@ function isBranchRestrictedActor(ctx: BusinessContext): boolean {
       (a.scope_type === 'organisation' || a.scope_type === 'entity' || a.scope_type === 'business')
   );
   if (hasBroadScope) return false;
-  return ctx.assignments.some((a) => a.active && a.scope_type === 'branch') || ctx.role === 'cashier';
+  return ctx.assignments.some((a) => a.active && a.scope_type === 'branch') || isBranchBoundRole(ctx.role);
 }
 
 function resolveOptionalBranchFilter(

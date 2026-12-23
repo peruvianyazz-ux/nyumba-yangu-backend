@@ -1,3 +1,4 @@
+import { shouldLockToCounter } from './business/roleSignInModel.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SearchableSelect } from './SearchableSelect';
 import { ActionButton } from './ui/ActionButton';
@@ -589,7 +590,7 @@ function readStoredCashier(uid: string): VendorStaffMember | null {
     const parsed = JSON.parse(raw) as VendorStaffMember;
     return parsed &&
       parsed.id &&
-      (parsed.role === 'cashier' || parsed.role === 'accountant' || parsed.role === 'auditor')
+      shouldLockToCounter(parsed.role)
       ? parsed
       : null;
   } catch {
@@ -19357,6 +19358,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         }}
         onClose={() => setStaffModalOpen(false)}
         onSaveStaff={handleSaveStaff}
+        actorRole={activeCashier?.role ?? 'owner'}
         onIssueCredentials={(member) => api.issueStaffCredentials(session.token, member.id)}
         onLockToCashier={(member) => {
           setStaffModalOpen(false);

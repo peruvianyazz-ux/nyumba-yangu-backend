@@ -951,3 +951,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done (Worker): every computer's account login opens company sign-in; everyone, owner included, enters company ID and password. Owner sets up or recovers these with an emailed code (account password only if email is not configured).
 - Done: a signed-in computer requires that person's staff token (migration 0104; recovery: additive column, older Worker ignores it). 0103 restored so existing sessions return to company sign-in.
 - Open: server.ts has no company sign-in, so business accounts cannot use that backend.
+
+## Job roles and household/business separation (23 Dec 2026)
+- Done: 14 job roles (5 existing, 8 core job roles and HR Manager) assignable in the staff screen and server, limited by the assigner's level (owner/admin all; HR below owner; manager junior roles only). Manager can no longer reissue a senior person's sign-in. Migration 0105 (additive).
+- Done: business accounts no longer see the household switch; platform admin keeps it. Signed-out screen still offers both sign-in types.
+- Validation (local): npm test 1188 pass, 0 fail, 2 skipped; tsc, build, migration check, secret scan, local D1 apply PASS. Browser testing NOT RUN.
+- Open: new roles only get permissions that are enforced today, so several see little. Other vertical job titles have no permissions defined and are not in the staff list. server.ts not updated.

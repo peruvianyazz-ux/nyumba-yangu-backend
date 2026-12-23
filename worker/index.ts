@@ -1,3 +1,4 @@
+import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
@@ -2722,7 +2723,7 @@ async function assertNotReadOnlyStaffEdge(
     },
     { env }
   );
-  if (actor.actorRole === 'accountant' || actor.actorRole === 'auditor') {
+  if (!['admin', 'owner', 'manager', 'cashier'].includes(actor.actorRole)) {
     throw new EdgeApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
   }
   return actor;
@@ -10324,14 +10325,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (
           staffActor.actorRole !== 'owner' &&
           staffActor.actorRole !== 'manager' &&
+          staffActor.actorRole !== 'hr_manager' &&
           staffActor.actorRole !== 'admin'
         ) {
-          return json({ error: 'Only Business Owners or Managers can manage staff.' }, 403);
+          return json({ error: 'Only the owner, HR or a manager can manage staff.' }, 403);
         }
         const action = body.action === 'delete' ? 'delete' : 'save';
         const stamp = nowUtcIso();
         if (action === 'delete') {
           const id = String(body.id || '').trim();
+          const target = await env.DB.prepare('SELECT role FROM shop_staff WHERE id = ? AND shop_uid = ?')
+            .bind(id, user.uid)
+            .first<{ role: string }>();
+          if (target && (id === staffActor.staffId || !canManageRole(staffActor.actorRole, target.role))) {
+            return json({ error: 'You cannot remove yourself or someone at or above your own role.', code: 'ROLE_ABOVE_CLEARANCE' }, 403);
+          }
           await env.DB.prepare('DELETE FROM shop_staff WHERE id = ? AND shop_uid = ?')
             .bind(id, user.uid)
             .run();
@@ -10370,13 +10378,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const id = String(body.id || '').trim() || `st_${randomHex(5)}`;
         const name = String(body.name || '').trim().slice(0, 60);
         if (!name) return json({ error: 'Staff member name is required' }, 400);
-        const role: VendorStaffRole =
-          body.role === 'manager' ||
-          body.role === 'owner' ||
-          body.role === 'accountant' ||
-          body.role === 'auditor'
-            ? body.role
-            : 'cashier';
+        const requested = body.role === undefined || body.role === '' ? 'cashier' : body.role;
+        if (!isAssignableRole(requested)) return json({ error: 'Unknown role.', code: 'INVALID_ROLE' }, 400);
+        const role = requested as VendorStaffRole;
         if (role === 'owner' && staffActor.actorRole !== 'owner' && staffActor.actorRole !== 'admin') {
           return json({ error: 'Only Owners can assign the owner role.' }, 403);
         }
@@ -10384,6 +10388,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const existing = await env.DB.prepare('SELECT * FROM shop_staff WHERE id = ? AND shop_uid = ?')
           .bind(id, user.uid)
           .first<ShopStaffRow>();
+        // Nobody changes their own role, or touches someone at or above their own.
+        const isSelf = id === staffActor.staffId;
+        const keepsOwnRole = isSelf && existing?.role === role;
+        if (
+          !keepsOwnRole &&
+          (isSelf && staffActor.actorRole !== 'owner' ||
+            !canManageRole(staffActor.actorRole, role) ||
+            (existing && !canManageRole(staffActor.actorRole, existing.role)))
+        ) {
+          return json({ error: 'You cannot assign or change a role at or above your own.', code: 'ROLE_ABOVE_CLEARANCE' }, 403);
+        }
         // PINs are phased out: no new PIN is accepted. Staff sign in with a company ID and password,
         // issued after saving (POST /api/business/staff/credentials). Existing PIN hashes are kept only for the legacy verify-pin fallback.
         if (pinRaw) {
@@ -10570,6 +10585,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               .first<{ id: string; role: string }>()
           : null;
         if (!member) return json({ error: 'Staff member not found.' }, 404);
+        if (!canManageRole(ctx.role, member.role)) {
+          return json({ error: 'You cannot issue sign-in details for someone at or above your own role.', code: 'ROLE_ABOVE_CLEARANCE' }, 403);
+        }
         let companyId = '';
         for (let attempt = 0; attempt < 5 && !companyId; attempt += 1) {
           const candidate = generateCompanyId(roleCodeFor(member.role), secureRandomIndex);
@@ -10892,15 +10910,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/staff/lock-to' && request.method === 'POST') {
-        // Owner counter locks the till to a lower-privilege staff member without a PIN.
-        // Never issues manager/owner tokens, and refuses requests that already carry staff identity.
+        // The signed-in owner locks the till to a lower-privilege staff member.
+        // Never issues manager/owner tokens.
         const { user, token } = await requireSession(request, env, body);
         if (
-          request.headers.get('x-staff-token') ||
           request.headers.get('x-staff-id') ||
-          request.headers.get('x-staff-role')
+          request.headers.get('x-staff-role') ||
+          (await requireBusiness(request, env)).role !== 'owner'
         ) {
-          return json({ error: 'Only the owner counter can lock the till to a staff member.' }, 403);
+          return json({ error: 'Only the owner can lock the till to a staff member.' }, 403);
         }
         const lockStaffId = String(body.staff_id || '').trim().slice(0, 96);
         if (!lockStaffId) return json({ error: 'staff_id is required' }, 400);

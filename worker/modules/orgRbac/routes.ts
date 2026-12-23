@@ -1,3 +1,4 @@
+import { canManageRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import type {
   BranchRecord,
   BusinessRecord,
@@ -976,6 +977,14 @@ export const orgRbacModule: WorkerModule = {
       if (existingAssignment && existingAssignment.scope_type === 'branch') {
         const existingBr = resolveTenantBranchId(ctx, existingAssignment.scope_id);
         requirePermission(ctx, 'staff.manage', existingBr);
+      }
+
+      // Clearance: the original and core job roles follow the reporting order; vertical and custom roles are the owner's.
+      if (!canManageRole(ctx.role, roleId)) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'You cannot assign a role at or above your own.');
+      }
+      if (ctx.staff_id && String(body.subject_uid || '').trim() === ctx.staff_id && ctx.role !== 'owner') {
+        throw new GuardError(403, 'OWN_ROLE', 'You cannot change your own role.');
       }
 
       const permsRes = await env.DB.prepare(

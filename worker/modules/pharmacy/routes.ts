@@ -2283,11 +2283,11 @@ export const pharmacyModule: WorkerModule = {
       // Enforce session-role restriction strictly first (prevent cashier spoofing)
       const sessionRole = String(biz.role || '').toLowerCase();
       const effectiveRole =
-        sessionRole === 'cashier' || sessionRole === 'accountant' || sessionRole === 'auditor'
+        !['', 'admin', 'owner', 'manager'].includes(sessionRole)
           ? sessionRole
           : actorPractitioner?.role_code || sessionRole;
       const confirmRole =
-        sessionRole === 'cashier' || sessionRole === 'accountant' || sessionRole === 'auditor'
+        !['', 'admin', 'owner', 'manager'].includes(sessionRole)
           ? sessionRole
           : confirmPractitioner?.role_code || sessionRole;
 
