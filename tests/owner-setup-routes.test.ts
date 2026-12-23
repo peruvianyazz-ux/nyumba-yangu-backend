@@ -5,8 +5,12 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
+import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
 
-// Owner first-time setup: GET status, POST sets the owner's company password once, then company login works.
+// Owner company sign-in: the owner proves who they are, sets (or resets) the company password, then signs in.
+
+const ACCOUNT_PASSWORD = 'Account#Horse2026';
+const account_password = ACCOUNT_PASSWORD;
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -23,7 +27,7 @@ function createEnv() {
   return { sqlite, env };
 }
 
-function seedBusiness(sqlite: DatabaseSync, uid: string, token: string) {
+async function seedBusiness(sqlite: DatabaseSync, uid: string, token: string) {
   const nowIso = new Date().toISOString();
   const nowSec = Math.floor(Date.now() / 1000);
   const vendorProfile = JSON.stringify({
@@ -36,6 +40,7 @@ function seedBusiness(sqlite: DatabaseSync, uid: string, token: string) {
        VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`
     )
     .run(uid, uid, vendorProfile, `${uid}@example.com`, nowIso, nowSec);
+  sqlite.prepare("UPDATE users SET salt = '', iterations = 0, hash = ? WHERE uid = ?").run(await hashPasswordArgon2id(ACCOUNT_PASSWORD), uid);
   sqlite
     .prepare(`INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, 'test', ?, ?)`)
     .run(sha256Hex(token), `sess_${uid}`, uid, nowSec + 86_400, nowIso, nowIso);
@@ -68,13 +73,14 @@ function seedStaff(sqlite: DatabaseSync, businessId: string, staffId: string, ro
     .run(`ra_${businessId}_${staffId}`, businessId, staffId, staffId, role, businessId, businessId, nowIso, nowIso);
 }
 
-async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 'POST', path: string, token: string, body?: Record<string, unknown>) {
+async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 'POST', path: string, token: string, body?: Record<string, unknown>, extraHeaders: Record<string, string> = {}) {
   const req = new Request(`https://company-login.test${path}`, {
     method,
     headers: {
       Accept: 'application/json',
       'X-Requested-With': 'maze-web',
       Authorization: `Bearer ${token}`,
+      ...extraHeaders,
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -84,21 +90,21 @@ async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 
   return { status: res.status, json: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
 }
 
-test('owner first-time setup: status, weak password refused, valid setup issues OWN-ID, second setup refused, company login works', async () => {
+test('owner first-time setup: status, weak password refused, valid setup issues OWN-ID, no change without proof, company login works', async () => {
   const { sqlite, env } = createEnv();
-  seedBusiness(sqlite, 'biz_o', 'tok_o_owner');
+  await seedBusiness(sqlite, 'biz_o', 'tok_o_owner');
   const before = await call(env, 'GET', '/api/business/owner-setup', 'tok_o_owner');
   assert.equal(before.status, 200);
   assert.equal(before.json.needs_setup, true);
 
-  const weak = await call(env, 'POST', '/api/business/owner-setup', 'tok_o_owner', { password: 'short1' });
+  const weak = await call(env, 'POST', '/api/business/owner-setup', 'tok_o_owner', { password: 'short1', account_password });
   assert.equal(weak.status, 400);
   assert.equal(weak.json.code, 'PASSWORD_TOO_SHORT');
   const stillUnset = await call(env, 'GET', '/api/business/owner-setup', 'tok_o_owner');
   assert.equal(stillUnset.json.needs_setup, true);
 
   const ownerPassword = 'MazeOwner2026';
-  const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_o_owner', { password: ownerPassword });
+  const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_o_owner', { password: ownerPassword, account_password });
   assert.equal(setup.status, 200);
   const companyId = String(setup.json.company_id);
   assert.match(companyId, /^OWN-[A-Z2-9]{3}$/);
@@ -108,9 +114,9 @@ test('owner first-time setup: status, weak password refused, valid setup issues 
   assert.equal(after.json.needs_setup, false);
   assert.equal(after.json.company_id, companyId);
 
-  const again = await call(env, 'POST', '/api/business/owner-setup', 'tok_o_owner', { password: 'AnotherOwner2026' });
-  assert.equal(again.status, 409);
-  assert.equal(again.json.code, 'ALREADY_SET');
+  const noProof = await call(env, 'POST', '/api/business/owner-setup', 'tok_o_owner', { password: 'AnotherOwner2026' });
+  assert.equal(noProof.status, 401);
+  assert.equal(noProof.json.code, 'PROOF_REQUIRED');
 
   const login = await call(env, 'POST', '/api/business/staff/company-login', 'tok_o_owner', { company_id: companyId, password: ownerPassword });
   assert.equal(login.status, 200);
@@ -121,14 +127,14 @@ test('owner first-time setup: status, weak password refused, valid setup issues 
 
 test('owner can finish setup from a sign-in-only session; afterwards that session cannot change the password', async () => {
   const { sqlite, env } = createEnv();
-  seedBusiness(sqlite, 'biz_s', 'tok_s_owner');
+  await seedBusiness(sqlite, 'biz_s', 'tok_s_owner');
   sqlite.prepare("UPDATE sessions SET scope = 'signin' WHERE uid = 'biz_s'").run();
 
   const status = await call(env, 'GET', '/api/business/owner-setup', 'tok_s_owner');
   assert.equal(status.status, 200);
   assert.equal(status.json.needs_setup, true);
 
-  const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_s_owner', { password: 'MazeOwner2026' });
+  const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_s_owner', { password: 'MazeOwner2026', account_password });
   assert.equal(setup.status, 200, JSON.stringify(setup.json));
   const companyId = String(setup.json.company_id);
 
@@ -136,10 +142,62 @@ test('owner can finish setup from a sign-in-only session; afterwards that sessio
   assert.equal(afterStatus.status, 403, 'after setup a sign-in-only session gets no owner data');
 
   const again = await call(env, 'POST', '/api/business/owner-setup', 'tok_s_owner', { password: 'Hijacked2026' });
-  assert.equal(again.status, 403);
+  assert.equal(again.status, 401);
 
   const login = await call(env, 'POST', '/api/business/staff/company-login', 'tok_s_owner', { company_id: companyId, password: 'MazeOwner2026' });
   assert.equal(login.status, 200);
   const scope = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_s'").get() as { scope: string };
   assert.equal(scope.scope, 'full');
+});
+
+test('after company sign-in the computer is unusable without that person\'s staff token', async () => {
+  const { sqlite, env } = createEnv();
+  await seedBusiness(sqlite, 'biz_t', 'tok_t');
+  sqlite.prepare("UPDATE sessions SET scope = 'signin' WHERE uid = 'biz_t'").run();
+  const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_t', { password: 'MazeOwner2026', account_password });
+  const login = await call(env, 'POST', '/api/business/staff/company-login', 'tok_t', { company_id: String(setup.json.company_id), password: 'MazeOwner2026' });
+  const staff = { 'x-staff-token': String(login.json.staff_token) };
+
+  const bareSession = await call(env, 'GET', '/api/session', 'tok_t');
+  assert.equal(bareSession.json.signin_only, true);
+  const bareSettings = await call(env, 'GET', '/api/business/security-settings', 'tok_t');
+  assert.equal(bareSettings.status, 403);
+  assert.equal(bareSettings.json.code, 'SIGNIN_REQUIRED');
+
+  const session = await call(env, 'GET', '/api/session', 'tok_t', undefined, staff);
+  assert.notEqual(session.json.signin_only, true);
+  assert.equal((await call(env, 'GET', '/api/business/security-settings', 'tok_t', undefined, staff)).status, 200);
+});
+
+test('owner who lost their ID resets it with an emailed code; the ID is kept and the old password stops working', async () => {
+  const { sqlite, env } = createEnv();
+  await seedBusiness(sqlite, 'biz_r', 'tok_r');
+  const first = await call(env, 'POST', '/api/business/owner-setup', 'tok_r', { password: 'MazeOwner2026', account_password });
+  const companyId = String(first.json.company_id);
+  sqlite.prepare("UPDATE sessions SET scope = 'signin' WHERE uid = 'biz_r'").run();
+
+  const mail = { ...(env as object), RESEND_API_KEY: 'test-key' } as typeof env;
+  const realFetch = globalThis.fetch;
+  let sent = '';
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    sent = String(init?.body);
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  try {
+    const asked = await call(mail, 'POST', '/api/business/owner-setup/code', 'tok_r', {});
+    assert.equal(asked.json.method, 'email', JSON.stringify(asked.json));
+    const code = /is: (\d{6})/.exec(sent)![1];
+
+    // The account password alone is not enough once email is available.
+    const noCode = await call(mail, 'POST', '/api/business/owner-setup', 'tok_r', { password: 'NewOwner2026x', account_password });
+    assert.equal(noCode.status, 400);
+
+    const reset = await call(mail, 'POST', '/api/business/owner-setup', 'tok_r', { password: 'NewOwner2026x', code });
+    assert.equal(reset.status, 200, JSON.stringify(reset.json));
+    assert.equal(reset.json.company_id, companyId);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal((await call(env, 'POST', '/api/business/staff/company-login', 'tok_r', { company_id: companyId, password: 'MazeOwner2026' })).status, 401);
+  assert.equal((await call(env, 'POST', '/api/business/staff/company-login', 'tok_r', { company_id: companyId, password: 'NewOwner2026x' })).status, 200);
 });

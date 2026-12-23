@@ -204,7 +204,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     setLoading(true);
     try {
-      const session = await api.signIn(username.trim(), password, remember);
+      // Business accounts always land on the company sign-in first (sign-in-only session).
+      const session = await api.signIn(username.trim(), password, remember, isBusiness);
       if (session.vault_envelope?.wrapped_dek_pw && session.vault_envelope.vault_salt) {
         const dek = await unwrapDekWithPassword(
           session.vault_envelope.wrapped_dek_pw,
@@ -362,7 +363,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     clearFeedback();
     setLoading(true);
     try {
-      const session = await api.verifyEmail(username.trim(), password, code.trim(), remember);
+      const session = await api.verifyEmail(username.trim(), password, code.trim(), remember, isBusiness);
       let dek = pendingVaultDek;
       if (!dek && session.vault_envelope?.wrapped_dek_pw && session.vault_envelope.vault_salt) {
         dek = await unwrapDekWithPassword(
@@ -412,6 +413,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       role: desiredRole,
       accepted_terms: true,
       vendor_profile: vendorPayload,
+      dashboard_only: isBusiness,
     });
 
     syncFirebaseUserDoc({

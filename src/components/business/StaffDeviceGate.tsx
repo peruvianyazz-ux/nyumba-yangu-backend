@@ -28,6 +28,8 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
   const [continueError, setContinueError] = useState('');
   const [statusError, setStatusError] = useState('');
   const [statusRetry, setStatusRetry] = useState(0);
+  // Lost ID or password: the owner sets a new one from this screen.
+  const [recovering, setRecovering] = useState(false);
   const background = verticalBackgroundImage(normalizeBusinessVerticalId(session.vendor_profile?.business_type));
 
   // Owner proceeds straight into the owner interface with the password they just set.
@@ -70,9 +72,11 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
           <p className="text-sm text-[var(--maze-danger)]">{statusError}</p>
           <button type="button" onClick={() => { setStatusError(''); setSetupOpen(null); setStatusRetry((value) => value + 1); }} className="w-full min-h-[44px] rounded-full bg-[var(--maze-accent)] text-[var(--maze-accent-ink,#fff)] font-semibold">Retry company setup check</button>
         </section>
-      ) : setupOpen === null ? null : setupOpen ? (
+      ) : setupOpen === null ? null : setupOpen || recovering ? (
         <>
           <OwnerCompanySetup
+            key={recovering ? 'recover' : 'setup'}
+            recover={recovering}
             token={session.token}
             onComplete={(id, pw) => {
               justSet.current = { companyId: id, password: pw };
@@ -91,9 +95,18 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
           {continueError ? <p role="alert" className="text-sm text-[var(--maze-danger)]">{continueError}</p> : null}
         </>
       ) : (
-        <RoleSignInPanel uid={session.uid} token={session.token} onSignedIn={() => onSignedIn()} />
+        <>
+          <RoleSignInPanel uid={session.uid} token={session.token} onSignedIn={() => onSignedIn()} />
+          <button type="button" onClick={() => setRecovering(true)} className="w-full min-h-[44px] text-sm underline">
+            {t('signin.owner_recover')}
+          </button>
+        </>
       )}
-      <p className="text-center text-sm text-[var(--maze-text-muted)]">{t('signin.owner_hint')}</p>
+      {recovering && !issuedId ? (
+        <button type="button" onClick={() => setRecovering(false)} className="w-full min-h-[44px] text-sm underline">
+          {t('signin.back')}
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={onSignOut}

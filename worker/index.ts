@@ -1,4 +1,4 @@
-import { firstWithSessionScope } from './modules/_shared/sessionScope.ts';
+import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
 import { deflate, inflate } from 'pako';
@@ -1571,6 +1571,11 @@ async function requireSession(
   if (user.session_scope === 'signin' && !opts?.allowSignin) {
     throw new EdgeApiError(403, 'Sign in with your role to continue.', 'SIGNIN_REQUIRED');
   }
+  if (!opts?.allowSignin) {
+    const staffState = await staffTokenState(env.DB, req, digest, user.uid);
+    if (staffState === 'missing') throw new EdgeApiError(403, 'Sign in with your role to continue.', 'SIGNIN_REQUIRED');
+    if (staffState === 'invalid') throw new EdgeApiError(401, 'Staff session expired. Sign in again.', 'STAFF_TOKEN_INVALID');
+  }
   assertTestAccountEnabledForAuth(user.uid, env);
   if (user.pending || user.approved === 0) throw new EdgeApiError(401, 'Please sign in again');
   await touchSessionActivity(env.DB, digest, nowSec);
@@ -1629,7 +1634,7 @@ async function issueOtpCode(
   uid: string,
   username: string,
   email: string,
-  purpose: 'verify' | 'reset'
+  purpose: 'verify' | 'reset' | 'owner'
 ): Promise<void> {
   if (!mailerConfigured(env)) {
     throw new EdgeApiError(
@@ -1638,7 +1643,7 @@ async function issueOtpCode(
       'mail_off'
     );
   }
-  const prefix = purpose === 'verify' ? 'otp' : 'reset';
+  const prefix = purpose === 'verify' ? 'otp' : purpose;
   const codeKey = `${prefix}:${uid}:code`;
   const coolKey = `${prefix}:${uid}:cool`;
   const triesKey = `${prefix}:${uid}:tries`;
@@ -1657,16 +1662,19 @@ async function issueOtpCode(
   }
 
   const code = randomCode6();
-  const base = purpose === 'verify' ? `${uid}:${email}:${code}` : `reset:${uid}:${email}:${code}`;
+  const base = purpose === 'verify' ? `${uid}:${email}:${code}` : `${purpose}:${uid}:${email}:${code}`;
   await kvSet(env.DB, codeKey, await sha256Hex(base), CODE_TTL);
   await kvSet(env.DB, coolKey, '1', RESEND_COOLDOWN);
   await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(triesKey).run();
 
-  const subject = purpose === 'verify' ? 'Maze Verification Code' : 'Maze Password Reset Code';
+  const subject =
+    purpose === 'verify' ? 'Maze Verification Code' : purpose === 'owner' ? 'Maze Owner Sign-in Code' : 'Maze Password Reset Code';
   const body =
     purpose === 'verify'
       ? `Hello ${username},\n\nYour Maze 6-digit verification code is: ${code}\nIt expires in 15 minutes.`
-      : `Hello ${username},\n\nYour Maze 6-digit password reset code is: ${code}\nIt expires in 15 minutes.`;
+      : purpose === 'owner'
+        ? `Hello ${username},\n\nYour code to set up the owner company sign-in is: ${code}\nIt expires in 15 minutes. If you did not ask for it, change your account password.`
+        : `Hello ${username},\n\nYour Maze 6-digit password reset code is: ${code}\nIt expires in 15 minutes.`;
 
   try {
     await sendEmailEdge(env, email, subject, body);
@@ -1681,10 +1689,10 @@ async function verifyOtpCode(
   uid: string,
   email: string,
   codeRaw: string,
-  purpose: 'verify' | 'reset'
+  purpose: 'verify' | 'reset' | 'owner'
 ): Promise<void> {
   const code = String(codeRaw || '').replace(/\D+/g, '');
-  const prefix = purpose === 'verify' ? 'otp' : 'reset';
+  const prefix = purpose === 'verify' ? 'otp' : purpose;
   const codeKey = `${prefix}:${uid}:code`;
   const triesKey = `${prefix}:${uid}:tries`;
 
@@ -1697,7 +1705,7 @@ async function verifyOtpCode(
     throw new EdgeApiError(429, 'Too many wrong codes. Request a new one.', 'too_many');
   }
 
-  const base = purpose === 'verify' ? `${uid}:${email}:${code}` : `reset:${uid}:${email}:${code}`;
+  const base = purpose === 'verify' ? `${uid}:${email}:${code}` : `${purpose}:${uid}:${email}:${code}`;
   const candidateHash = await sha256Hex(base);
   const valid = code.length === 6 && constantTimeEqualHex(storedHash, candidateHash);
   if (!valid) {
@@ -4631,7 +4639,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         // Record activity only for a session that is actually accepted (after the test-account gate).
         await touchSessionActivity(env.DB, digest, nowSec);
-        if (user.session_scope === 'signin') {
+        if (user.session_scope === 'signin' || (await staffTokenState(env.DB, request, digest, user.uid)) !== 'ok') {
           // No vault envelope and no data until a role signs in.
           return json({ ...formatSessionReply(user, token, null), signin_only: true });
         }
@@ -4774,18 +4782,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (mailerConfigured(env) && !user.email_verified) {
           throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
         }
-        // The account holder's own credentials open a full session: an owner is never asked for a company ID.
-        // Sign-in-only sessions come from staff check-out.
+        // Every vendor login must complete the company ID + password step, regardless of portal entry point.
+        const signinOnly = !user.admin && (user.role === 'vendor' || body.dashboard_only === true);
         // Business accounts (vendor role) get the device session length set by the IT admin and the
         // 30-minute high-risk idle limit. Consumer accounts keep the defaults.
         const isBusinessAccount = user.role === 'vendor';
-        const token = await createSession(request, env.DB, user.uid, 'full', {
+        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full', {
           deviceHours: isBusinessAccount ? await deviceSessionHoursFor(env.DB, user.uid) : undefined,
           tier: isBusinessAccount ? 'high' : 'normal',
         });
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
+        }
+        if (signinOnly) {
+          return json({ ...formatSessionReply(user, token, null), signin_only: true }, 200, headers);
         }
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
         return json(formatSessionReply(user, token, vaultEnv), 200, headers);
@@ -4849,11 +4860,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const refreshed =
             (await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(existing.uid).first<DbUserRow>()) ||
             existing;
-          const token = await createSession(request, env.DB, refreshed.uid, 'full');
+          const signinOnly = !refreshed.admin && (refreshed.role === 'vendor' || body.dashboard_only === true);
+          const token = await createSession(request, env.DB, refreshed.uid, signinOnly ? 'signin' : 'full');
           const headers: Record<string, string> = {};
           if (body.web_cookie !== false) {
             headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
           }
+          if (signinOnly) return json({ ...formatSessionReply(refreshed, token, null), signin_only: true }, 200, headers);
           const vaultEnv = await fetchVaultEnvelope(env.DB, refreshed.uid);
           return json(formatSessionReply(refreshed, token, vaultEnv), 200, headers);
         }
@@ -4951,12 +4964,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const created = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(uid)
           .first<DbUserRow>();
-        const token = await createSession(request, env.DB, uid, 'full');
+        const signinOnly = Boolean(created && !created.admin && (created.role === 'vendor' || body.dashboard_only === true));
+        const token = await createSession(request, env.DB, uid, signinOnly ? 'signin' : 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
-        return json(formatSessionReply(created!, token, null), 200, headers);
+        return json(signinOnly ? { ...formatSessionReply(created!, token, null), signin_only: true } : formatSessionReply(created!, token, null), 200, headers);
       }
 
       if (pathname === '/api/signup' && request.method === 'POST') {
@@ -5148,11 +5162,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
         const finalUser = refreshed || user;
-        const token = await createSession(request, env.DB, user.uid, 'full');
+        const signinOnly = !finalUser.admin && (finalUser.role === 'vendor' || body.dashboard_only === true);
+        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
+        if (signinOnly) return json({ ...formatSessionReply(finalUser, token, null), signin_only: true }, 200, headers);
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
         return json(formatSessionReply(finalUser, token, vaultEnv), 200, headers);
       }
@@ -10505,7 +10521,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await env.DB.prepare('UPDATE sessions SET risk_tier = ? WHERE digest = ?')
           .bind(riskTierForRole(row.role), await sha256Hex(token))
           .run();
-        await env.DB.prepare("UPDATE sessions SET scope = 'full', expires = MAX(expires, ?) WHERE digest = ? AND scope = 'signin'")
+        await env.DB.prepare("UPDATE sessions SET scope = 'full', staff_required = 1, expires = MAX(expires, ?) WHERE digest = ? AND scope = 'signin'")
           .bind(nowSec + 12 * 3600, await sha256Hex(token))
           .run();
         const assigned = await env.DB.prepare(
@@ -10578,9 +10594,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ ok: true, company_id: companyId, password, shown_once: true });
       }
 
-      // Owner first-time setup: the owner chooses the company password once and receives the company ID.
-      // Before any company ID exists, the owner's business session may be sign-in only (the gate is shown
-      // first). Once set, only an owner session with a staff token may call these routes. A second setup returns 409.
+      // Owner company sign-in: first-time setup, and recovery of a lost ID or password. Every computer
+      // knows the account login, so saving needs proof only the owner has: a code sent to the account's
+      // verified email (the account password only when this server cannot send email).
+      // GET shows the company ID and, once one exists, needs an owner staff session.
       if (pathname === '/api/business/owner-setup' && request.method === 'GET') {
         const access = await ownerSetupAccess(request, env, body);
         if (!access) return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
@@ -10589,17 +10606,23 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .first<{ company_id: string | null }>();
         return json({ ok: true, needs_setup: !row?.company_id, company_id: row?.company_id ?? null });
       }
+      if (pathname === '/api/business/owner-setup/code' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body, { allowSignin: true });
+        if (user.role !== 'vendor') return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
+        if (!mailerConfigured(env) || !user.email || !user.email_verified) return json({ ok: true, method: 'password' });
+        await issueOtpCode(env, user.uid, user.username, user.email, 'owner');
+        return json({ ok: true, method: 'email', email: maskEmail(user.email) });
+      }
       if (pathname === '/api/business/owner-setup' && request.method === 'POST') {
-        const access = await ownerSetupAccess(request, env, body);
-        if (!access) return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
-        const businessId = access.businessId;
+        const { user } = await requireSession(request, env, body, { allowSignin: true });
+        if (user.role !== 'vendor') return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
+        const businessId = user.uid;
         const password = typeof body.password === 'string' ? body.password : '';
         const ownerId = ownerStaffId(businessId);
         const existing = await env.DB.prepare('SELECT company_id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
           .bind(businessId, ownerId)
           .first<{ company_id: string | null }>();
-        if (existing?.company_id) return json({ error: 'The company password is already set.', code: 'ALREADY_SET' }, 409);
-        let companyId = '';
+        let companyId = existing?.company_id || '';
         for (let attempt = 0; attempt < 5 && !companyId; attempt += 1) {
           const candidate = generateCompanyId(roleCodeFor('owner'), secureRandomIndex);
           const taken = await env.DB.prepare('SELECT 1 AS taken FROM shop_staff WHERE shop_uid = ? AND company_id = ? LIMIT 1')
@@ -10608,8 +10631,20 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (!taken) companyId = candidate;
         }
         if (!companyId) return json({ error: 'Could not issue a unique company ID. Try again.', code: 'ID_UNAVAILABLE' }, 503);
+        // Check the new password first, so a weak one does not use up the emailed code.
         const check = checkOwnerCompanyPassword(password, companyId);
         if (!check.ok) return json({ error: check.message, code: check.code }, 400);
+        if (mailerConfigured(env) && user.email && user.email_verified) {
+          await verifyOtpCode(env.DB, user.uid, user.email, String(body.code || ''), 'owner');
+        } else {
+          const { userKey, ipKey } = await gateLoginLimit(request, env.DB, user.username);
+          const accountPassword = typeof body.account_password === 'string' ? body.account_password : '';
+          if (!accountPassword || !(await verifyCredentials(env.DB, user.username, accountPassword, false, env))) {
+            await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
+            await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+            return json({ error: 'Enter the correct account password.', code: 'PROOF_REQUIRED' }, 401);
+          }
+        }
         const saltBytes = new Uint8Array(16);
         crypto.getRandomValues(saltBytes);
         const salt = [...saltBytes].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -10624,12 +10659,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .run();
         const updated = await env.DB.prepare(
           `UPDATE shop_staff SET company_id = ?, password_salt = ?, password_hash = ?, password_set_at = ?,
-             lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
-           WHERE shop_uid = ? AND id = ? AND company_id IS NULL`
+             lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0,
+             active = 1, status = 'active', credentials_version = COALESCE(credentials_version, 1) + 1
+           WHERE shop_uid = ? AND id = ?`
         )
           .bind(companyId, salt, hash, Math.floor(Date.now() / 1000), businessId, ownerId)
           .run();
-        if (!(updated.meta?.changes ?? 0)) return json({ error: 'The company password is already set.', code: 'ALREADY_SET' }, 409);
+        if (!(updated.meta?.changes ?? 0)) return json({ error: 'Could not save the company password. Try again.' }, 503);
         return json({ ok: true, company_id: companyId });
       }
 

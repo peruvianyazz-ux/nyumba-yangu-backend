@@ -945,9 +945,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: updated five stale or faulty tests to match sign-in-only sessions, the household-promotion block and staff-token revocation (401). No application code changed.
 - Files: tests/a3-signin-session, maze-workflows, task-04a3-server-staff-token, task-h4-test-accounts-guard (.test.ts).
 - Validation (local, Node 22): npm test 1183 pass, 0 fail; tsc, build, Worker dry run, D1 migration checks, secret scan, dependency audit, Python tests PASS.
-- Resolved same day: see next entry.
+- Open: server.ts refuses sign-in-only sessions but has no company-login route, so vendor password logins there cannot reach business APIs.
 
-## Owner sign-in (23 Dec 2026, PR #300)
-- Done: the account holder's own login (password, Google, email verification, signup) always opens a full session in both backends; `dashboard_only` from older clients is ignored. Staff company-ID sign-in still applies after a device is checked out.
-- Removed unreleased migration 0103, which would have downgraded existing vendor sessions. Sign-in gate now tells owners to sign out and use their account.
-- Security note: anyone holding the account password gets owner access.
+## Owner company sign-in (23 Dec 2026, supersedes "Owner sign-in" above)
+- Done (Worker): every computer's account login opens company sign-in; everyone, owner included, enters company ID and password. Owner sets up or recovers these with an emailed code (account password only if email is not configured).
+- Done: a signed-in computer requires that person's staff token (migration 0104; recovery: additive column, older Worker ignores it). 0103 restored so existing sessions return to company sign-in.
+- Open: server.ts has no company sign-in, so business accounts cannot use that backend.

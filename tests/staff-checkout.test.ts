@@ -5,6 +5,7 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
+import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
 
 // Check out: the device session drops to sign-in only; business data is refused until company sign-in again.
 
@@ -68,13 +69,14 @@ function seedStaff(sqlite: DatabaseSync, businessId: string, staffId: string, ro
     .run(`ra_${businessId}_${staffId}`, businessId, staffId, staffId, role, businessId, businessId, nowIso, nowIso);
 }
 
-async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 'POST', path: string, token: string, body?: Record<string, unknown>) {
+async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 'POST', path: string, token: string, body?: Record<string, unknown>, extraHeaders: Record<string, string> = {}) {
   const req = new Request(`https://company-login.test${path}`, {
     method,
     headers: {
       Accept: 'application/json',
       'X-Requested-With': 'maze-web',
       Authorization: `Bearer ${token}`,
+      ...extraHeaders,
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -87,7 +89,9 @@ async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 
 test('check out drops the device to sign-in only; company sign-in restores access', async () => {
   const { sqlite, env } = createEnv();
   seedBusiness(sqlite, 'biz_c', 'tok_c_owner');
-  const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_c_owner', { password: 'MazeOwner2026' });
+  const account_password = 'Account#Horse2026';
+  sqlite.prepare("UPDATE users SET salt = '', iterations = 0, hash = ? WHERE uid = 'biz_c'").run(await hashPasswordArgon2id(account_password));
+  const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_c_owner', { password: 'MazeOwner2026', account_password });
   assert.equal(setup.status, 200);
   const companyId = String(setup.json.company_id);
 
@@ -104,6 +108,6 @@ test('check out drops the device to sign-in only; company sign-in restores acces
 
   const login = await call(env, 'POST', '/api/business/staff/company-login', 'tok_c_owner', { company_id: companyId, password: 'MazeOwner2026' });
   assert.equal(login.status, 200);
-  const restored = await call(env, 'GET', '/api/business/security-settings', 'tok_c_owner');
+  const restored = await call(env, 'GET', '/api/business/security-settings', 'tok_c_owner', undefined, { 'x-staff-token': String(login.json.staff_token) });
   assert.equal(restored.status, 200);
 });

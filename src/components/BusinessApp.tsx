@@ -6824,7 +6824,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       ? await api.companyLogin(session.token, { company_id: payload.company_id, password: payload.password })
       : await api.verifyStaffPin(session.token, { password: payload.password });
     if (res.unlocked_owner || res.staff?.role === 'manager') {
-      clearStaffToken(session.uid);
+      if (res.staff_token) setStaffToken(session.uid, res.staff_token);
+      else clearStaffToken(session.uid);
       setActiveCashier(null);
       onNotify(
         res.staff ? `Unlocked by Manager (${res.staff.name})` : 'Owner access restored'

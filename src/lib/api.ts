@@ -461,12 +461,14 @@ export const api = {
 
   restoreSession: () => requestJson<SessionInfo>('GET', '/api/session'),
 
-  signIn: async (username: string, password: string, remember: boolean) => {
+  signIn: async (username: string, password: string, remember: boolean, dashboardOnly = false) => {
     const res = await requestJson<SessionInfo>('POST', '/api/sign-in', {
       username,
       password,
       remember,
       web_cookie: !isNativeShell(),
+      // Staff sign-in on this device: a sign-in-only session until a staff member signs in with company ID and password.
+      ...(dashboardOnly ? { dashboard_only: true } : {}),
     });
     if (res.token) setStoredToken(res.token);
     return res;
@@ -509,12 +511,13 @@ export const api = {
       password,
     }),
 
-  verifyEmail: async (username: string, password: string, code: string, remember: boolean) => {
+  verifyEmail: async (username: string, password: string, code: string, remember: boolean, dashboardOnly = false) => {
     const res = await requestJson<SessionInfo>('POST', '/api/verify-email', {
       username,
       password,
       code,
       remember,
+      ...(dashboardOnly ? { dashboard_only: true } : {}),
       web_cookie: !isNativeShell(),
     });
     if (res.token) setStoredToken(res.token);
@@ -527,6 +530,7 @@ export const api = {
     role?: 'consumer' | 'vendor';
     accepted_terms?: boolean;
     vendor_profile?: VendorProfile | null;
+    dashboard_only?: boolean;
   }) => {
     const res = await requestJson<SessionInfo>('POST', '/api/auth/firebase', {
       ...payload,
@@ -1860,8 +1864,11 @@ export const api = {
   ownerSetupStatus: (token: string | null) =>
     requestJson<{ ok: boolean; needs_setup: boolean; company_id: string | null }>('GET', '/api/business/owner-setup', undefined, token),
 
-  setOwnerCompanyPassword: (token: string | null, password: string) =>
-    requestJson<{ ok: boolean; company_id: string }>('POST', '/api/business/owner-setup', { password }, token),
+  requestOwnerCode: (token: string | null) =>
+    requestJson<{ ok: boolean; method: 'email' | 'password'; email?: string }>('POST', '/api/business/owner-setup/code', {}, token),
+
+  setOwnerCompanyPassword: (token: string | null, password: string, proof: { code?: string; account_password?: string }) =>
+    requestJson<{ ok: boolean; company_id: string }>('POST', '/api/business/owner-setup', { password, ...proof }, token),
 
   staffCheckout: (token: string | null) =>
     requestJson<{ ok: boolean; signed_out: boolean }>('POST', '/api/business/staff/checkout', {}, token),

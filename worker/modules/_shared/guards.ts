@@ -1,6 +1,6 @@
 import { liveReason } from '../../../src/shared/orgRegistry/multiRole.ts';
 import { SESSION_IDLE_CLAUSE, touchSessionActivity } from './sessionPolicy.ts';
-import { firstWithSessionScope } from './sessionScope.ts';
+import { firstWithSessionScope, staffTokenState } from './sessionScope.ts';
 import {
   CANONICAL_ROLE_PERMISSIONS,
   evaluatePermission,
@@ -421,6 +421,13 @@ export async function requireSessionIdentity(
   }
   if (user.session_scope === 'signin') {
     throw new GuardError(403, 'SIGNIN_REQUIRED', 'Sign in with your role to continue.');
+  }
+  const staffState = await staffTokenState(env.DB, request, digest, user.uid);
+  if (staffState === 'missing') {
+    throw new GuardError(403, 'SIGNIN_REQUIRED', 'Sign in with your role to continue.');
+  }
+  if (staffState === 'invalid') {
+    throw new GuardError(401, 'STAFF_TOKEN_INVALID', 'Staff session expired. Sign in again.');
   }
   assertTestAccountEnabledForAuth(user.uid, env);
   await touchSessionActivity(env.DB, digest, nowSec);
