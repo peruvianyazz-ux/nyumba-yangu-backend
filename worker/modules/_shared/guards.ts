@@ -1,6 +1,7 @@
 import { liveReason } from '../../../src/shared/orgRegistry/multiRole.ts';
 import { SESSION_IDLE_CLAUSE, touchSessionActivity } from './sessionPolicy.ts';
 import { firstWithSessionScope, staffTokenState } from './sessionScope.ts';
+import { ASSIGNABLE_ROLES, isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import {
   CANONICAL_ROLE_PERMISSIONS,
   evaluatePermission,
@@ -26,20 +27,11 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
 };
 
-const ALLOWED_STAFF_ROLES = new Set<BusinessRole>([
-  'manager',
-  'cashier',
-  'accountant',
-  'auditor',
-]);
+const ALLOWED_STAFF_ROLES = new Set<BusinessRole>(
+  ASSIGNABLE_ROLES.map((r) => r.id as BusinessRole).filter((id) => id !== 'owner')
+);
 
-const ALLOWED_TENANT_ROLES = new Set<BusinessRole>([
-  'owner',
-  'manager',
-  'cashier',
-  'accountant',
-  'auditor',
-]);
+const ALLOWED_TENANT_ROLES = new Set<BusinessRole>(ASSIGNABLE_ROLES.map((r) => r.id as BusinessRole));
 
 export type BusinessRole =
   | 'admin'
@@ -47,7 +39,9 @@ export type BusinessRole =
   | 'manager'
   | 'cashier'
   | 'accountant'
-  | 'auditor';
+  | 'auditor'
+  // The other core job roles (see assignableRoles.ts). Checks that name a role never match these.
+  | (string & {});
 
 export interface SessionIdentity {
   uid: string;
@@ -1069,7 +1063,7 @@ export function resolveConsolidatedOrBranchScope(
   const activeAssigns = ctx.assignments.filter((a) => a.active);
   const hasBroadScope = activeAssigns.some((a) => a.scope_type !== 'branch');
   const branchRestricted =
-    ctx.role === 'cashier' || (activeAssigns.length > 0 && !hasBroadScope);
+    isBranchBoundRole(ctx.role) || (activeAssigns.length > 0 && !hasBroadScope);
 
   // An omitted branch defaults to the actor's assigned branch; only an explicit
   // consolidated or wildcard request is denied for branch-restricted actors.
@@ -1135,7 +1129,7 @@ export class TenantRepository {
     }
     const active = (this.ctx.assignments || []).filter((a) => a.active);
     const hasBroad = active.some((a) => a.scope_type !== 'branch');
-    if (this.ctx.role === 'cashier' || (active.length > 0 && !hasBroad)) {
+    if (isBranchBoundRole(this.ctx.role) || (active.length > 0 && !hasBroad)) {
       return this.resolveBranch();
     }
     return undefined;

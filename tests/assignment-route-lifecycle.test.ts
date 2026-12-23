@@ -269,6 +269,12 @@ function assign(
   return reqJson(env, { method: 'POST', path: ASSIGN_PATH, token, staffId, body });
 }
 
+// These cases are about lifecycle and duty conflicts, so the owner (who may assign any role) performs them.
+// Clearance limits are covered in role-clearance.test.ts.
+function assignAsOwner(env: Parameters<typeof workerApp.fetch>[1], body: Record<string, unknown>) {
+  return assign(env, body, 'tok_life_a', '');
+}
+
 test('existing assignments keep working: legacy rows default to active with no window', () => {
   const { sqlite } = setupTenant();
   const row = sqlite
@@ -282,7 +288,7 @@ test('existing assignments keep working: legacy rows default to active with no w
 
 test('a future-dated assignment is saved with its start, and the creation is audited for this business', async () => {
   const { sqlite, env } = setupTenant();
-  const res = await assign(env, {
+  const res = await assignAsOwner(env, {
     subject_uid: 'usr_future', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west', starts_at: FUTURE,
   });
   assert.equal(res.status, 200);
@@ -304,8 +310,8 @@ test('a future-dated assignment is saved with its start, and the creation is aud
 test('suspending an assignment stops it, and each transition is audited', async () => {
   const { sqlite, env } = setupTenant();
   const base = { subject_uid: 'usr_susp', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' };
-  assert.equal((await assign(env, base)).status, 200);
-  assert.equal((await assign(env, { ...base, status: 'suspended' })).status, 200);
+  assert.equal((await assignAsOwner(env, base)).status, 200);
+  assert.equal((await assignAsOwner(env, { ...base, status: 'suspended' })).status, 200);
   const row = sqlite.prepare("SELECT active, status FROM role_assignments WHERE subject_uid = 'usr_susp'").get() as { active: number; status: string };
   assert.equal(row.active, 0);
   assert.equal(row.status, 'suspended');
@@ -325,7 +331,7 @@ test('invalid lifecycle input is rejected before anything is written', async () 
     [{ ...base, active: false, status: 'active' }, 'CONFLICTING_STATUS'],
   ];
   for (const [body, code] of cases) {
-    const res = await assign(env, body);
+    const res = await assignAsOwner(env, body);
     assert.equal(res.status, 400, code);
   }
   const count = sqlite.prepare("SELECT COUNT(*) AS n FROM role_assignments WHERE subject_uid = 'usr_bad'").get() as { n: number };
@@ -335,15 +341,15 @@ test('invalid lifecycle input is rejected before anything is written', async () 
 test('a duty conflict is refused for a non-owner in the same scope', async () => {
   const { env } = setupTenant();
   const base = { subject_uid: 'usr_conf', subject_type: 'user', scope_type: 'branch', scope_id: 'br_west' };
-  assert.equal((await assign(env, { ...base, role_id: 'test_po' })).status, 200);
-  assert.equal((await assign(env, { ...base, role_id: 'test_recv' })).status, 409);
+  assert.equal((await assignAsOwner(env, { ...base, role_id: 'test_po' })).status, 200);
+  assert.equal((await assignAsOwner(env, { ...base, role_id: 'test_recv' })).status, 409);
 });
 
 test('a duty conflict involving the owner is refused', async () => {
   const { env } = setupTenant();
   const base = { subject_uid: 'usr_owner_conf', subject_type: 'user', scope_type: 'business', scope_id: 'biz_life_a' };
-  assert.equal((await assign(env, { ...base, role_id: 'test_po' })).status, 200);
-  const res = await assign(env, { ...base, role_id: 'owner' });
+  assert.equal((await assignAsOwner(env, { ...base, role_id: 'test_po' })).status, 200);
+  const res = await assignAsOwner(env, { ...base, role_id: 'owner' });
   assert.equal(res.status, 409);
 });
 
@@ -351,9 +357,9 @@ test('a conflict in another business does not refuse this business', async () =>
   const { env } = setupTenant();
   const b = await assign(env, {
     subject_uid: 'usr_shared', subject_type: 'user', role_id: 'test_po', scope_type: 'business', scope_id: 'biz_life_b',
-  }, 'tok_life_b', 'stf_life_b_mgr');
+  }, 'tok_life_b', '');
   assert.equal(b.status, 200);
-  const a = await assign(env, {
+  const a = await assignAsOwner(env, {
     subject_uid: 'usr_shared', subject_type: 'user', role_id: 'test_recv', scope_type: 'business', scope_id: 'biz_life_a',
   });
   assert.equal(a.status, 200);
@@ -362,8 +368,8 @@ test('a conflict in another business does not refuse this business', async () =>
 test('an expired assignment does not count against a new one', async () => {
   const { env } = setupTenant();
   const base = { subject_uid: 'usr_exp', subject_type: 'user', scope_type: 'branch', scope_id: 'br_west' };
-  assert.equal((await assign(env, { ...base, role_id: 'test_po', expires_at: '2020-01-01T00:00:00.000Z' })).status, 200);
-  assert.equal((await assign(env, { ...base, role_id: 'test_recv' })).status, 200);
+  assert.equal((await assignAsOwner(env, { ...base, role_id: 'test_po', expires_at: '2020-01-01T00:00:00.000Z' })).status, 200);
+  assert.equal((await assignAsOwner(env, { ...base, role_id: 'test_recv' })).status, 200);
 });
 
 test('an expired staff role stops working on the next request, with no cleanup job', async () => {

@@ -35,9 +35,10 @@ export function companyLoginMessageKey(status: number): I18nKey {
 }
 
 /** Roles that the till lock understands (BusinessApp restores these from sessionStorage). */
-const LOCKABLE_ROLES = new Set(['cashier', 'accountant', 'auditor']);
+// Everyone but the owner and general manager gets only what their permissions allow.
+const FULL_VIEW_ROLES = new Set(['owner', 'manager', 'admin']);
 
 /** True when the staff member should be locked to a counter view after sign-in. */
 export function shouldLockToCounter(role: string): boolean {
-  return LOCKABLE_ROLES.has(role);
+  return Boolean(role) && !FULL_VIEW_ROLES.has(role);
 }

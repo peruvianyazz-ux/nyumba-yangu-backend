@@ -2698,7 +2698,7 @@ export const crmSalesModule: WorkerModule = {
           const coa = await ensureCrmCoaAccounts(env.DB, businessId);
           const receivableCode = resolveCrmReceivableAccount(coa, null);
           const requestedCreditLimit =
-            ctx.role === 'cashier' ? 0 : Math.max(0, cleanIntMinor(body.credit_limit_minor));
+            !['admin', 'owner', 'manager', 'accountant'].includes(ctx.role) ? 0 : Math.max(0, cleanIntMinor(body.credit_limit_minor));
           const customerId = nextId('arcust');
           customer = {
             id: customerId,

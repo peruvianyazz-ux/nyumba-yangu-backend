@@ -1,3 +1,4 @@
+import { isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import type { TaxRateRuleRow } from '../../../src/shared/migration/normalizeVendorState.ts';
 import {
   addIsoDays,
@@ -76,7 +77,7 @@ const RULE_UNIT_MAP: Record<InventoryScienceRuleKey, InventoryScienceRuleUnit> =
 function isInventoryScienceBranchRestricted(ctx: Parameters<typeof resolveConsolidatedOrBranchScope>[0]): boolean {
   const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
   return (
-    ctx.role === 'cashier' ||
+    isBranchBoundRole(ctx.role) ||
     (activeAssignments.length > 0 && !activeAssignments.some((assignment) => assignment.scope_type !== 'branch'))
   );
 }

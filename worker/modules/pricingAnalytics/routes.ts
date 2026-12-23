@@ -1592,7 +1592,7 @@ export const pricingAnalyticsModule: WorkerModule = {
       await ensurePricingAnalyticsSchema(env.DB, env);
       const ctx = await requireBusiness(request, env);
 
-      if (ctx.role === 'auditor' || ctx.role === 'cashier') {
+      if (!['admin', 'owner', 'manager', 'accountant'].includes(ctx.role)) {
         throw new GuardError(
           403,
           'FORBIDDEN',

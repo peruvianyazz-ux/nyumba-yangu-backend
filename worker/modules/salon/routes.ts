@@ -1,3 +1,4 @@
+import { isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import {
   addDaysIsoDate,
   buildSalonAppointmentSaleJournalInput,
@@ -421,7 +422,7 @@ export const salonModule: WorkerModule = {
 
       const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
       const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
-      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      const isBranchRestricted = isBranchBoundRole(ctx.role) || (activeAssignments.length > 0 && !hasBroadScope);
       if (!isBranchRestricted) {
         await ensureSalonDefaultsSeeded(env.DB, businessId, actorUid);
       }
@@ -1364,7 +1365,7 @@ export const salonModule: WorkerModule = {
       const actor = effectiveActorUid(ctx);
       const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
       const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
-      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      const isBranchRestricted = isBranchBoundRole(ctx.role) || (activeAssignments.length > 0 && !hasBroadScope);
       if (!isBranchRestricted) await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
       const pricingCtx = await loadSalonPricingContext(env.DB, businessId, branchId, saleDate, pkgRow.tax_code);
 
@@ -1582,7 +1583,7 @@ export const salonModule: WorkerModule = {
       await ensureSalonCoaAccounts(env.DB, businessId);
       const activeAssignments = ctx.assignments.filter((assignment) => assignment.active);
       const hasBroadScope = activeAssignments.some((assignment) => assignment.scope_type !== 'branch');
-      const isBranchRestricted = ctx.role === 'cashier' || (activeAssignments.length > 0 && !hasBroadScope);
+      const isBranchRestricted = isBranchBoundRole(ctx.role) || (activeAssignments.length > 0 && !hasBroadScope);
       if (!isBranchRestricted) await ensureSalonDefaultsSeeded(env.DB, businessId, actor);
 
       const [staffRow, stationRow, servicesRes, consumablesRes, pricingCtx] = await Promise.all([

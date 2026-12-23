@@ -373,6 +373,10 @@ export default function App() {
     }
   }, [portal, showDownloads]);
 
+  useEffect(() => {
+    if (session?.role === 'vendor' && !session.admin && portal !== 'vendor') setPortal('vendor');
+  }, [session?.role, session?.admin, portal]);
+
   const navigatePortal = useCallback((next: PortalKind) => {
     const resolved: PortalKind = IS_BUSINESS_FLAVOR
       ? 'vendor'
@@ -1539,6 +1543,8 @@ export default function App() {
 
   const moreDropdownActive =
     desktopMoreOpen || activeTab === 'prices' || activeTab === 'summary' || activeTab === 'more';
+  // A business account is not a household account: only the platform admin can move between the two.
+  const canSwitchPortals = IS_UNIFIED_FLAVOR && Boolean(session?.admin);
   const businessAccountGateActive =
     portal === 'vendor' &&
     Boolean(session) &&
@@ -1548,8 +1554,8 @@ export default function App() {
     portal === 'vendor'
       ? businessAccountGateActive
         ? ['shared']
-        : [businessSearchAccess, 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])]
-      : ['consumer', 'shared', ...(IS_UNIFIED_FLAVOR ? ['cross-portal' as const] : [])];
+        : [businessSearchAccess, 'shared', ...(canSwitchPortals ? ['cross-portal' as const] : [])]
+      : ['consumer', 'shared', ...(canSwitchPortals ? ['cross-portal' as const] : [])];
 
   // Public business page (/b/<slug>): no sign-in needed, shows only what the business publishes.
   const publicSlug = typeof window !== 'undefined' ? parsePublicBusinessSlug(window.location.pathname) : null;
@@ -1619,7 +1625,7 @@ export default function App() {
               unreadChat={hasUnreadChat}
               isOnline={isOnline}
               mediaStorageMode={policies.storage_mode || 'd1_inline_webp'}
-              onSwitchToHousehold={IS_UNIFIED_FLAVOR ? () => navigatePortal('consumer') : undefined}
+              onSwitchToHousehold={canSwitchPortals ? () => navigatePortal('consumer') : undefined}
               onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
               requestedSearchTab={requestedBusinessSearchTab}
               onBusinessSearchTabHandled={(nonce) =>
@@ -1722,7 +1728,7 @@ export default function App() {
                   </ActionButton>
                 )}
 
-                {IS_UNIFIED_FLAVOR && (
+                {canSwitchPortals && (
                   <ActionButton
                     type="button"
                     hint="Switch to the Maze Business merchant portal."
@@ -2180,7 +2186,7 @@ export default function App() {
                         {session.admin
                           ? 'Administrator'
                           : session.role === 'vendor'
-                            ? 'Household & Business'
+                            ? 'Business'
                             : 'Household'}
                         {session.email ? ` · ${session.email}` : ''}
                       </p>
@@ -2202,7 +2208,7 @@ export default function App() {
                     Shortcuts
                   </h3>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-                    {IS_UNIFIED_FLAVOR && (
+                    {canSwitchPortals && (
                       <button
                         type="button"
                         onClick={() => navigatePortal('vendor')}

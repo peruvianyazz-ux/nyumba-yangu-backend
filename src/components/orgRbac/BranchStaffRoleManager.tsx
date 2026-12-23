@@ -165,7 +165,7 @@ function buildPreviewRoles(businessId: string, staff: VendorStaffMember[]): Rbac
       scope_type: 'branch' as const,
       scope_id: 'main',
       active: Boolean(m.active),
-      permissions: [...(CANONICAL_ROLE_PERMISSIONS[m.role] || [])],
+      permissions: [...(CANONICAL_ROLE_PERMISSIONS[m.role as keyof typeof CANONICAL_ROLE_PERMISSIONS] || [])],
     })),
   ];
 

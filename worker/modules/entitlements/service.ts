@@ -1,3 +1,4 @@
+import { isAssignableRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import { normalizeBusinessVerticalId } from '../../../src/shared/businessVerticals.ts';
 import { resolveSecretWithKvFallback } from '../../../src/shared/runtimeEnv.ts';
 import {
@@ -517,7 +518,7 @@ export async function evaluateBusinessEntitlementsFromWorker(
   const mappedStaff: Array<Pick<VendorStaffMember, 'id' | 'role' | 'active' | 'status'>> =
     (opts?.staffRows || (staffRes.results || [])).map((s) => ({
       id: s.id,
-      role: (s.role === 'manager' || s.role === 'owner' || s.role === 'accountant' || s.role === 'auditor'
+      role: (isAssignableRole(s.role)
         ? s.role
         : 'cashier') as VendorStaffMember['role'],
       active: Boolean(typeof s.active === 'boolean' ? s.active : Number(s.active) !== 0),
@@ -710,7 +711,7 @@ async function syncDowngradeAndLegacySnapshots(
     staffRes.results || []
   ).map((s) => ({
     id: s.id,
-    role: (s.role === 'manager' || s.role === 'owner' || s.role === 'accountant' || s.role === 'auditor'
+    role: (isAssignableRole(s.role)
       ? s.role
       : 'cashier') as VendorStaffMember['role'],
     active: Number(s.active) !== 0,

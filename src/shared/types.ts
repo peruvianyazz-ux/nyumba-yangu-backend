@@ -415,7 +415,10 @@ export interface VendorSku {
   updated: string;
 }
 
-export type VendorStaffRole = 'owner' | 'manager' | 'cashier' | 'accountant' | 'auditor';
+export type VendorStaffRole =
+  | 'owner' | 'manager' | 'cashier' | 'accountant' | 'auditor'
+  // Other core job roles: see src/shared/orgRbac/assignableRoles.ts.
+  | (string & {});
 
 export interface VendorStaffMember {
   id: string;
