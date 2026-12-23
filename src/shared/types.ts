@@ -425,6 +425,8 @@ export interface VendorStaffMember {
   active: boolean;
   status?: 'active' | 'paused_by_downgrade';
   created: string;
+  /** Incremented whenever the PIN, role or active state changes; invalidates old staff tokens. */
+  credentials_version?: number;
 }
 
 export type SalePaymentMethod =

@@ -344,6 +344,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
             id: `sess_${uid}_${tok}`,
             uid,
             user: username,
+            scope: 'full',
             expires: Math.floor(Date.now() / 1000) + 86_400,
             device_label: '04a3-test',
             created: nowIso,
@@ -394,6 +395,10 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
           sales: [],
           pos_events: [],
           staff: nodeStaff,
+          // This parity test exercises staff-token revocation, not free-tier staff limits.
+          subscription_tier: 'enterprise',
+          subscription_billing: 'monthly',
+          subscription_paid_until: new Date(Date.now() + 90 * 86_400_000).toISOString(),
         })
       );
     };
@@ -402,12 +407,20 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     await seedBothAccounts('biz_b', 'owner_b', 'tok_b');
     await seedBothVendorStaff('biz_a', [
       { id: 'stf_cash_a', name: 'Cashier A', role: 'cashier', pin: CASHIER_PIN, active: true },
+      { id: 'stf_mgr_a', name: 'Manager A', role: 'manager', pin: '2222', active: true },
       { id: 'stf_acct_a', name: 'Accountant A', role: 'accountant', pin: ACCOUNTANT_PIN, active: true },
       { id: 'stf_dead_a', name: 'Inactive A', role: 'cashier', pin: '7777', active: false },
     ]);
     await seedBothVendorStaff('biz_b', [
       { id: 'stf_cash_b', name: 'Cashier B', role: 'cashier', pin: '1111', active: true },
     ]);
+
+    await seedBothAccounts('biz_c', 'household_c', 'tok_c');
+    sqlite.prepare("UPDATE users SET role = 'consumer', vendor_profile = NULL WHERE uid = 'biz_c'").run();
+    const householdRecord = JSON.parse((await store.kv.get(USER_RECORD_PREFIX + 'biz_c')) || '{}') as Record<string, unknown>;
+    householdRecord.role = 'consumer';
+    householdRecord.vendor_profile = null;
+    await store.kv.set(USER_RECORD_PREFIX + 'biz_c', JSON.stringify(householdRecord));
 
     const both = async (opts: {
       method: 'GET' | 'POST';
@@ -422,6 +435,29 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       ]);
       return { worker, node };
     };
+
+    const householdPromotion = await both({
+      method: 'POST',
+      path: '/api/profile/settings',
+      token: 'tok_c',
+      body: {
+        enable_vendor: true,
+        vendor_profile: {
+          shop_name: 'Unauthorised Shop',
+          county: 'Nairobi',
+          town: 'Westlands',
+          exact_location: 'Test location',
+          business_type: 'Retail & Wholesale',
+        },
+      },
+    });
+    assert.equal(householdPromotion.worker.status, 403);
+    assert.equal(householdPromotion.node.status, 403);
+    assert.deepEqual(householdPromotion.node.json, householdPromotion.worker.json);
+    assert.equal((sqlite.prepare("SELECT role FROM users WHERE uid = 'biz_c'").get() as { role: string }).role, 'consumer');
+    const householdAfter = JSON.parse((await store.kv.get(USER_RECORD_PREFIX + 'biz_c')) || '{}') as Record<string, unknown>;
+    assert.equal(householdAfter.role, 'consumer');
+    assert.equal(householdAfter.vendor_profile, null);
 
     // 1. PIN verification parity (bad format, wrong PIN, owner password, valid PIN)
     const badPin = await both({
@@ -499,6 +535,151 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     const workerAcctToken = String(okAccountant.worker.json.staff_token || '');
     const nodeAcctToken = String(okAccountant.node.json.staff_token || '');
 
+    const okManager = await both({
+      method: 'POST',
+      path: '/api/business/staff/verify-pin',
+      token: 'tok_a',
+      body: { pin: '2222' },
+    });
+    assert.equal(okManager.worker.status, 200);
+    assert.equal(okManager.node.status, 200);
+    const nodeManagerToken = String(okManager.node.json.staff_token || '');
+    assert.match(nodeManagerToken, /^stf1\./);
+
+    const managerCanReadStaff = await both({
+      method: 'GET',
+      path: '/api/business/staff',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+    });
+    assert.equal(managerCanReadStaff.worker.status, 200);
+    assert.equal(managerCanReadStaff.node.status, 200);
+
+    const cashierCannotReadStaff = await both({
+      method: 'GET',
+      path: '/api/business/staff',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+    });
+    assert.equal(cashierCannotReadStaff.worker.status, 403);
+    assert.equal(cashierCannotReadStaff.node.status, 403);
+
+    const managerSubscriptionDenied = await both({
+      method: 'GET',
+      path: '/api/business/subscription/payments',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+    });
+    assert.equal(managerSubscriptionDenied.worker.status, 403);
+    assert.equal(managerSubscriptionDenied.node.status, 403);
+
+    // Sensitive settings are owner-only; staff management is manager/owner only.
+    const managerSettingsDenied = await both({
+      method: 'GET',
+      path: '/api/business/mpesa/config',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+    });
+    assert.equal(managerSettingsDenied.worker.status, 403);
+    assert.equal(managerSettingsDenied.node.status, 403);
+
+    const managerCannotAssignOwner = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+      body: { name: 'Forbidden Owner', role: 'owner', active: false },
+    });
+    assert.equal(managerCannotAssignOwner.worker.status, 403);
+    assert.equal(managerCannotAssignOwner.node.status, 403);
+
+    const managerCanManageStaff = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+      body: { id: 'stf_new_cash', name: 'New Cashier', role: 'cashier', active: false },
+    });
+    assert.equal(managerCanManageStaff.worker.status, 200, JSON.stringify(managerCanManageStaff.worker.json));
+    assert.equal(managerCanManageStaff.node.status, 200, JSON.stringify(managerCanManageStaff.node.json));
+
+    const managerCanCreateAuditor = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+      body: { id: 'stf_new_auditor', name: 'New Auditor', role: 'auditor', active: false },
+    });
+    assert.equal(managerCanCreateAuditor.worker.status, 200);
+    assert.equal(managerCanCreateAuditor.node.status, 200);
+    const workerAuditorStaff = managerCanCreateAuditor.worker.json.staff as Array<{ id: string; role: string }>;
+    const nodeAuditorStaff = managerCanCreateAuditor.node.json.staff as Array<{ id: string; role: string }>;
+    assert.equal(workerAuditorStaff.find((member) => member.id === 'stf_new_auditor')?.role, 'auditor');
+    assert.equal(nodeAuditorStaff.find((member) => member.id === 'stf_new_auditor')?.role, 'auditor');
+
+    const cashierCannotManageStaff = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { id: 'stf_new_cash_2', name: 'Forbidden Cashier', role: 'cashier', pin: '3334' },
+    });
+    assert.equal(cashierCannotManageStaff.worker.status, 403);
+    assert.equal(cashierCannotManageStaff.node.status, 403);
+
+    const cashierCannotCreateRestock = await both({
+      method: 'POST',
+      path: '/api/business/restocks/manage',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { id: 'missing_restock' },
+    });
+    assert.equal(cashierCannotCreateRestock.worker.status, 403);
+    assert.equal(cashierCannotCreateRestock.node.status, 403);
+
+    const cashierCannotAdjustInventory = await both({
+      method: 'POST',
+      path: '/api/business/skus/bulk',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { upserts: [], delete_ids: [] },
+    });
+    assert.equal(cashierCannotAdjustInventory.worker.status, 403);
+    assert.equal(cashierCannotAdjustInventory.node.status, 403);
+
+    const cashierCanOpenShift = await both({
+      method: 'POST',
+      path: '/api/business/shifts/open',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeCashierToken },
+      body: { register_name: 'Cashier Till', opening_float_kes: 0, opened_by_id: 'stf_cash_a' },
+    });
+    assert.equal(cashierCanOpenShift.worker.status, 200, JSON.stringify(cashierCanOpenShift.worker.json));
+    assert.equal(cashierCanOpenShift.node.status, 200, JSON.stringify(cashierCanOpenShift.node.json));
+
+    // Changing the manager's assigned role invalidates the previous signed staff token on both runtimes.
+    const managerRoleChanged = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      body: { id: 'stf_mgr_a', name: 'Manager A', role: 'accountant', active: true },
+    });
+    assert.equal(managerRoleChanged.worker.status, 200);
+    assert.equal(managerRoleChanged.node.status, 200);
+
+    const revokedManagerToken = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': nodeManagerToken },
+      body: { id: 'stf_new_cash_3', name: 'Stale Token Cashier', role: 'cashier', active: false },
+    });
+    // The stale token is rejected as revoked, identically on both runtimes.
+    assert.equal(revokedManagerToken.worker.status, 401);
+    assert.equal(revokedManagerToken.node.status, 401);
+    assert.deepEqual(revokedManagerToken.node.json, revokedManagerToken.worker.json);
+    assert.equal((revokedManagerToken.node.json as { code?: string }).code, 'STAFF_TOKEN_REVOKED');
+
     // 2. Valid tokens (including cross-issued Worker<->server.ts tokens and spoofed x-staff-role)
     for (const tokenLabel of [
       ['worker-minted cashier', workerCashierToken],
@@ -506,10 +687,10 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     ] as const) {
       const validCashier = await both({
         method: 'POST',
-        path: '/api/business/restocks/manage',
+        path: '/api/business/sales/manage',
         token: 'tok_a',
         headers: { 'x-staff-token': tokenLabel[1] },
-        body: { id: 'missing_restock' },
+        body: { id: 'missing_sale' },
       });
       assert.equal(validCashier.worker.status, 404, `${tokenLabel[0]} passes staff guard on worker`);
       assert.equal(validCashier.node.status, validCashier.worker.status, `${tokenLabel[0]} status parity`);
@@ -518,10 +699,10 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       // Spoofed x-staff-role header must be ignored when x-staff-token is present.
       const spoofedRole = await both({
         method: 'POST',
-        path: '/api/business/restocks/manage',
+        path: '/api/business/sales/manage',
         token: 'tok_a',
         headers: { 'x-staff-token': tokenLabel[1], 'x-staff-role': 'accountant' },
-        body: { id: 'missing_restock' },
+        body: { id: 'missing_sale' },
       });
       assert.equal(spoofedRole.worker.status, 404);
       assert.equal(spoofedRole.node.status, spoofedRole.worker.status);
@@ -696,12 +877,12 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     // Valid x-staff-token still works when REQUIRE_STAFF_TOKEN=true
     const strictValid = await both({
       method: 'POST',
-      path: '/api/business/restocks/manage',
+      path: '/api/business/sales/manage',
       token: 'tok_a',
       headers: { 'x-staff-token': nodeCashierToken },
-      body: { id: 'missing_restock' },
+      body: { id: 'missing_sale' },
     });
-    assert.equal(strictValid.worker.status, 404);
+    assert.equal(strictValid.worker.status, 404, JSON.stringify(strictValid.worker.json));
     assert.equal(strictValid.node.status, strictValid.worker.status);
     assert.deepEqual(strictValid.node.json, strictValid.worker.json);
 

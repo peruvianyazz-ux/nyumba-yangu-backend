@@ -1157,6 +1157,29 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
   };
 }
 
+// Legacy business routes were gated only by "is a vendor account". When a staff identity is presented (a till locked
+// to a staff member), that member's permission is now required. A request with no staff identity is the business
+// account holder itself, who resolves to the owner anyway, so it passes as before. Staff identity is still
+// header-asserted until REQUIRE_STAFF_TOKEN is on (see docs/maze/UI_ACCESS_AUDIT.md).
+async function requireLegacyPermission(
+  request: Request,
+  env: Env,
+  key: Parameters<typeof requirePermission>[1],
+  branchId?: string
+): Promise<void> {
+  const presentsStaff = Boolean(
+    request.headers.get('x-staff-id') || request.headers.get('x-staff-role') || request.headers.get('x-staff-token')
+  );
+  if (!presentsStaff) return;
+  const ctx = await requireBusiness(request, env);
+  if (!ctx.staff_id) {
+    throw new GuardError(403, 'FORBIDDEN', 'Staff identity could not be verified for this action.');
+  }
+  // Mutations and sensitive data reads must supply their concrete branch_id when the
+  // permission is branch-scoped. A branchless request only matches business/entity/org grants.
+  requirePermission(ctx, key, branchId);
+}
+
 // Business type is permanent once set. A different type is refused; an omitted type keeps the stored one.
 function lockBusinessType(existing: VendorProfile | null, next: VendorProfile | null): VendorProfile | null {
   const current = existing?.business_type ? normalizeBusinessVerticalId(existing.business_type) : '';
@@ -4751,20 +4774,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (mailerConfigured(env) && !user.email_verified) {
           throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
         }
-        const signinOnly = body.dashboard_only === true;
+        // The account holder's own credentials open a full session: an owner is never asked for a company ID.
+        // Sign-in-only sessions come from staff check-out.
         // Business accounts (vendor role) get the device session length set by the IT admin and the
         // 30-minute high-risk idle limit. Consumer accounts keep the defaults.
         const isBusinessAccount = user.role === 'vendor';
-        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full', {
+        const token = await createSession(request, env.DB, user.uid, 'full', {
           deviceHours: isBusinessAccount ? await deviceSessionHoursFor(env.DB, user.uid) : undefined,
           tier: isBusinessAccount ? 'high' : 'normal',
         });
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
-        }
-        if (signinOnly) {
-          return json({ ...formatSessionReply(user, token, null), signin_only: true }, 200, headers);
         }
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
         return json(formatSessionReply(user, token, vaultEnv), 200, headers);
@@ -4828,7 +4849,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const refreshed =
             (await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(existing.uid).first<DbUserRow>()) ||
             existing;
-          const token = await createSession(request, env.DB, refreshed.uid);
+          const token = await createSession(request, env.DB, refreshed.uid, 'full');
           const headers: Record<string, string> = {};
           if (body.web_cookie !== false) {
             headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
@@ -4930,7 +4951,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const created = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(uid)
           .first<DbUserRow>();
-        const token = await createSession(request, env.DB, uid);
+        const token = await createSession(request, env.DB, uid, 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
@@ -5126,13 +5147,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             () => undefined
           );
         }
-        const token = await createSession(request, env.DB, user.uid);
+        const finalUser = refreshed || user;
+        const token = await createSession(request, env.DB, user.uid, 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
-        return json(formatSessionReply(refreshed || user, token, vaultEnv), 200, headers);
+        return json(formatSessionReply(finalUser, token, vaultEnv), 200, headers);
       }
 
       if (pathname === '/api/forgot-password/start' && request.method === 'POST') {
@@ -5333,11 +5355,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let nextRole = user.role || (user.admin ? 'admin' : 'consumer');
         let nextProfile = parseVendorProfile(user.vendor_profile);
 
-        if (typeof body.msg_visible === 'boolean') nextVisible = body.msg_visible;
-        if (body.enable_vendor && nextRole === 'consumer' && !user.admin) {
-          nextRole = 'vendor';
-          if (body.msg_visible === undefined) nextVisible = true;
+        if ((body.enable_vendor === true || 'vendor_profile' in body) && nextRole !== 'vendor' && !user.admin) {
+          return json({ error: 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
         }
+        if (typeof body.msg_visible === 'boolean') nextVisible = body.msg_visible;
         const existingProf = parseVendorProfile(user.vendor_profile);
         if ('vendor_profile' in body) {
           const normalized = normalizeVendorProfile(
@@ -7037,6 +7058,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'inventory.adjust', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const deleteIds = new Set<string>(
@@ -7292,6 +7314,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/restocks' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'purchases.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const itemsRaw = body.items;
@@ -7512,6 +7535,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'purchases.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const id = String(body.id || '').trim();
@@ -8377,6 +8401,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/sales' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'sales.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         const saleStaffActor = await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const itemsRaw = body.items;
@@ -9395,6 +9420,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               : body.action === 'record_credit_payment'
                 ? 'record_credit_payment'
                 : 'update';
+        await requireLegacyPermission(request, env, action === 'delete' ? 'sales.void' : 'sales.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         if (!id) return json({ error: 'Missing sale id' }, 400);
         const stamp = nowUtcIso();
         const voidBranchId =
@@ -9738,6 +9764,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/open' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'shifts.manage', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         const registerName = String(body.register_name || 'Counter 1').trim().slice(0, 60) || 'Counter 1';
         const openingFloat = Math.max(0, roundHalfUp2(Number(body.opening_float_kes ?? 0) || 0));
@@ -9798,6 +9825,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/movement' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'shifts.manage', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         const rawType = String(body.type || '').trim();
         const mType: ShiftCashMovementType =
@@ -9876,6 +9904,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/shifts/close' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'shifts.manage', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         const { user } = await requireSession(request, env, body);
         const denominations = sanitizeDenominations(body.denominations);
         const hasDenom = Boolean(
@@ -10255,11 +10284,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/staff' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'staff.manage', new URL(request.url).searchParams.get('branch_id') || undefined);
         const { user } = await requireSession(request, env);
         return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
       }
 
       if (pathname === '/api/business/staff/save' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'staff.manage', typeof body.branch_id === 'string' ? body.branch_id : undefined);
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Business account required' }, 403);
@@ -10432,6 +10463,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       // A wrong ID, an unknown person and a wrong password return the same 401.
       if (pathname === '/api/business/staff/company-login' && request.method === 'POST') {
         const { user, token } = await requireSession(request, env, body, { allowSignin: true });
+        if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
+          return json({ error: 'A Business account is required for company sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
         const companyId = normaliseCompanyId(body.company_id);
         const password = typeof body.password === 'string' ? body.password : '';
         const nowSec = Math.floor(Date.now() / 1000);
@@ -10655,6 +10689,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         // Allowed in a sign-in-only session. Returns only what the role picker needs:
         // id, name and roles. Never PIN material, contact details or other businesses.
         const { user } = await requireSession(request, env, undefined, { allowSignin: true });
+        if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
+          return json({ error: 'A Business account is required for company sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
         const staffRes = await env.DB.prepare(
           'SELECT id, name, role FROM shop_staff WHERE shop_uid = ? AND active = 1 ORDER BY name ASC LIMIT 100'
         )
@@ -10681,7 +10718,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
       }
       if (pathname === '/api/business/staff/verify-pin' && request.method === 'POST') {
-        const { user, token } = await requireSession(request, env, body, { allowSignin: true });
+        // Legacy PIN/owner-password unlock is only for an already-authenticated business session.
+        // Initial business access must use company-login, never this alternate path.
+        const { user, token } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
+          return json({ error: 'A Business account is required for company sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
         const upgradeSession = async () => {
           await env.DB.prepare("UPDATE sessions SET scope = 'full', expires = MAX(expires, ?) WHERE digest = ? AND scope = 'signin'")
             .bind(Math.floor(Date.now() / 1000) + 12 * 3600, await sha256Hex(token))
@@ -11238,6 +11280,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/mpesa/config' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
@@ -11260,6 +11303,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/mpesa/config' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
@@ -11942,6 +11986,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       // ---------- Multi-Tenant Kenyan Card & PDQ ECR Routes ----------
       if (pathname === '/api/business/card/config' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
@@ -11960,6 +12005,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/card/config' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) {
           return json({ error: 'Vendor account required' }, 403);
@@ -12351,6 +12397,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/pos/key' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         const rawKey = `maze_pos_${randomHex(18)}`;
         const keyHash = await sha256Hex(rawKey);
@@ -12606,6 +12653,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/etims/config' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env);
         const state = await loadVendorState(env.DB, user.uid);
         return json({
@@ -12619,6 +12667,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/etims/config' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         const mode = body.mode === 'oscu' || body.mode === 'vscu' ? body.mode : 'disabled';
         if (mode !== 'disabled') {
@@ -12732,6 +12781,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/etims/init-device' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         const ent = await computeVendorEntitlementsEdge(env.DB, user);
         if (!ent.feature_gates.kra_etims) {
@@ -12813,6 +12863,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/etims/test-connection' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
         const { user } = await requireSession(request, env, body);
         const ent = await computeVendorEntitlementsEdge(env.DB, user);
         if (!ent.feature_gates.kra_etims) {
@@ -12877,6 +12928,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const batchId = String(batch.batch_id || '').trim() || `bat_${randomHex(5)}`;
         const branchId = String(batch.branch_id || 'main').trim().slice(0, 48) || 'main';
+        await requireLegacyPermission(request, env, 'sales.create', branchId);
         const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(String(batch.business_date || ''))
           ? String(batch.business_date)
           : todayIso(env);
@@ -13148,6 +13200,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/subscription/payments' && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.subscription');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env);
         if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);
@@ -13166,6 +13219,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname.startsWith('/api/business/subscription/payment-status/') && request.method === 'GET') {
+        await requireLegacyPermission(request, env, 'settings.subscription');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env);
         const payId = decodeURIComponent(pathname.slice('/api/business/subscription/payment-status/'.length));
@@ -13224,6 +13278,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/subscription/checkout' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.subscription');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);
@@ -13401,6 +13456,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/billing/etims-addon' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.subscription');
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
         if (user.role !== 'vendor' && !user.admin) return json({ error: 'Vendor account required' }, 403);

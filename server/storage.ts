@@ -266,6 +266,7 @@ import {
   type VendorSale,
   type VendorSku,
   type VendorStaffMember,
+  type VendorStaffRole,
   type VendorSubscriptionOverride,
   type VendorTrialPlan,
   type VendorTrialTier,
@@ -746,6 +747,7 @@ class LocalKvClient implements KvClient {
 
 export interface StoredTokenRecord {
   id: string;
+  scope?: 'full' | 'signin';
   uid?: string;
   user: string;
   expires: number;
@@ -2129,7 +2131,7 @@ export class HouseholdStore {
     return { user, error: null };
   }
 
-  async createToken(username: string, deviceLabel = 'Web Browser', knownUid?: string): Promise<string> {
+  async createToken(username: string, deviceLabel = 'Web Browser', knownUid?: string, scope: 'full' | 'signin' = 'full'): Promise<string> {
     await this.ensureShardedAuth();
     const token = crypto.randomBytes(32).toString('base64url');
     const nowSec = Math.floor(Date.now() / 1000);
@@ -2148,6 +2150,7 @@ export class HouseholdStore {
       device_label: cleanDevice,
       created: stamp,
       last_seen: stamp,
+      scope,
     };
     await this.kv.setEx(TOKEN_KEY_PREFIX + digest, JSON.stringify(rec), ttlSeconds);
 
@@ -2184,6 +2187,33 @@ export class HouseholdStore {
       }
     }
     return token;
+  }
+
+  async tokenScope(token: string | null | undefined): Promise<'full' | 'signin'> {
+    if (!token) return 'signin';
+    await this.ensureShardedAuth();
+    const raw = await this.kv.get(TOKEN_KEY_PREFIX + tokenDigest(token));
+    if (!raw) return 'signin';
+    try {
+      const rec = JSON.parse(raw) as StoredTokenRecord;
+      if (rec.scope === 'signin' || rec.scope === 'full') return rec.scope;
+    } catch {
+      return 'signin';
+    }
+    // Sessions created before scopes existed belong to the account holder.
+    return 'full';
+  }
+
+  async setTokenScope(token: string, scope: 'full' | 'signin'): Promise<void> {
+    await this.ensureShardedAuth();
+    const digest = tokenDigest(token);
+    const key = TOKEN_KEY_PREFIX + digest;
+    const raw = await this.kv.get(key);
+    if (!raw) throw new ApiError(401, 'Please sign in again');
+    const rec = JSON.parse(raw) as StoredTokenRecord;
+    const ttl = Math.max(1, Number(rec.expires || 0) - Math.floor(Date.now() / 1000));
+    rec.scope = scope;
+    await this.kv.setEx(key, JSON.stringify(rec), ttl);
   }
 
   async userForToken(token: string | null | undefined): Promise<StoredUserRecord | null> {
@@ -2319,8 +2349,8 @@ export class HouseholdStore {
     };
   }
 
-  async sessionReply(user: StoredUserRecord, token: string) {
-    const vault_envelope = await this.vaultEnvelopeForUid(user.uid);
+  async sessionReply(user: StoredUserRecord, token: string, signinOnly = false) {
+    const vault_envelope = signinOnly ? null : await this.vaultEnvelopeForUid(user.uid);
     return {
       token,
       username: user.username,
@@ -2334,6 +2364,7 @@ export class HouseholdStore {
       msg_visible: Boolean(user.msg_visible),
       vendor_profile: user.vendor_profile || null,
       vault_envelope,
+      ...(signinOnly ? { signin_only: true } : {}),
     };
   }
 
@@ -2971,6 +3002,9 @@ export class HouseholdStore {
       enable_vendor?: boolean;
     }
   ) {
+    if ((payload.enable_vendor === true || payload.vendor_profile !== undefined) && user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', 'BUSINESS_ACCOUNT_REQUIRED');
+    }
     let nextProfile: VendorProfile | null | undefined;
     if (payload.vendor_profile !== undefined) {
       nextProfile = normalizeVendorProfile(
@@ -2985,14 +3019,9 @@ export class HouseholdStore {
         target.msg_visible = payload.msg_visible;
         changed = true;
       }
-      if ((payload.enable_vendor || nextProfile) && target.role === 'consumer' && !target.admin) {
-        target.role = 'vendor';
-        if (payload.msg_visible === undefined) target.msg_visible = true;
-        changed = true;
-      }
       if (nextProfile !== undefined) {
         target.vendor_profile =
-          target.role === 'vendor' || payload.enable_vendor
+          target.role === 'vendor' || target.admin
             ? attachGrowthTrialDates(nextProfile, target.vendor_profile)
             : nextProfile;
         if (payload.msg_visible === undefined && target.msg_visible !== false) {
@@ -7508,7 +7537,10 @@ export class HouseholdStore {
       const id = String(payload.id || '').trim() || `st_${crypto.randomBytes(5).toString('hex')}`;
       const name = String(payload.name || '').trim().slice(0, 60);
       if (!name) throw new ApiError(400, 'Staff member name is required');
-      const role = payload.role === 'manager' || payload.role === 'owner' ? payload.role : 'cashier';
+      const role: VendorStaffRole =
+        payload.role === 'manager' || payload.role === 'owner' || payload.role === 'accountant' || payload.role === 'auditor'
+          ? payload.role
+          : 'cashier';
       const active = payload.active === undefined ? true : Boolean(payload.active);
 
       const entitlements = resolveEffectiveBusinessEntitlements({
@@ -7545,14 +7577,28 @@ export class HouseholdStore {
 
       const pinRaw = typeof payload.pin === 'string' ? payload.pin.trim() : '';
       const existing = doc.staff.find((s) => s.id === id);
-      if (!existing && !/^\d{4}$/.test(pinRaw)) {
-        throw new ApiError(400, 'Enter a 4-digit numeric Till PIN');
+      // Match the Worker contract: staff credentials are issued separately as company ID + password.
+      // Keep legacy PIN hashes only for existing staff during the till migration; never create or rotate one.
+      if (pinRaw) {
+        throw new ApiError(
+          400,
+          'Till PINs are no longer set. Save the staff member, then issue their company ID and password.'
+        );
       }
-      if (pinRaw && !/^\d{4}$/.test(pinRaw)) {
-        throw new ApiError(400, 'PIN must be exactly 4 digits');
-      }
-      const pinSalt = pinRaw ? crypto.randomBytes(8).toString('hex') : existing!.pin_salt;
-      const pinHash = pinRaw ? hashStaffPin(pinRaw, pinSalt) : existing!.pin_hash;
+      const pinSalt = existing?.pin_salt || crypto.randomBytes(8).toString('hex');
+      const pinHash =
+        existing?.pin_hash || hashStaffPin(crypto.randomBytes(16).toString('hex'), pinSalt);
+      const credentialsChanged =
+        Boolean(existing) &&
+        (existing!.role !== role ||
+          existing!.active !== active ||
+          (existing!.status || 'active') !== (active ? 'active' : 'paused_by_downgrade'));
+      const existingVersion = Math.max(1, Number(existing?.credentials_version || 1));
+      const nextVersion = existing
+        ? credentialsChanged
+          ? existingVersion + 1
+          : existingVersion
+        : Math.max(2, Math.floor(Date.now() / 1000));
       const rec: StoredStaffRecord = {
         id,
         shop_uid: user.uid,
@@ -7561,6 +7607,7 @@ export class HouseholdStore {
         active,
         status: active ? 'active' : 'paused_by_downgrade',
         created: existing?.created || stamp,
+        credentials_version: nextVersion,
         pin_salt: pinSalt,
         pin_hash: pinHash,
       };

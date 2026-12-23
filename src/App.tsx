@@ -853,7 +853,7 @@ export default function App() {
           setCache(loaded);
           setConsumerLocation(loadConsumerLocation(sess.uid));
           setSession(sess);
-          if (IS_BUSINESS_FLAVOR) {
+          if (IS_BUSINESS_FLAVOR || sess.role === 'vendor') {
             setPortal('vendor');
           } else if (IS_CONSUMER_FLAVOR) {
             setPortal('consumer');
@@ -953,12 +953,10 @@ export default function App() {
     } else if (sess.vault_envelope) {
       setShowVaultUnlock(true);
     }
-    if (IS_BUSINESS_FLAVOR) {
+    if (IS_BUSINESS_FLAVOR || sess.role === 'vendor') {
       setPortal('vendor');
     } else if (IS_CONSUMER_FLAVOR) {
       setPortal('consumer');
-    } else if (sess.role === 'vendor' && isBusinessPath(window.location.pathname)) {
-      setPortal('vendor');
     }
   }, []);
 
@@ -1543,7 +1541,6 @@ export default function App() {
     desktopMoreOpen || activeTab === 'prices' || activeTab === 'summary' || activeTab === 'more';
   const businessAccountGateActive =
     portal === 'vendor' &&
-    IS_BUSINESS_FLAVOR &&
     Boolean(session) &&
     session.role !== 'vendor' &&
     !session.admin;
@@ -1576,14 +1573,9 @@ export default function App() {
             </div>
           }
         >
-          {IS_BUSINESS_FLAVOR && session.role !== 'vendor' && !session.admin ? (
+          {businessAccountGateActive ? (
             <BusinessAccountGate
               session={session}
-              onUpgraded={(nextRole, nextProfile) =>
-                setSession((cur) =>
-                  cur ? { ...cur, role: nextRole, vendor_profile: nextProfile, msg_visible: true } : cur
-                )
-              }
               onSignOut={async () => {
                 const uid = session.uid;
                 await api.signOut(session.token).catch(() => null);
@@ -1594,7 +1586,6 @@ export default function App() {
                 setSession(null);
                 setAccountModal({ open: false, tab: 'account' });
               }}
-              onNotify={notify}
             />
           ) : session.signin_only ? (
             <StaffDeviceGate

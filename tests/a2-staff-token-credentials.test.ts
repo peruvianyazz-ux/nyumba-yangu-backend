@@ -240,7 +240,7 @@ test('verify-pin issues a token carrying the staff credentials version and it is
   const { probe, login } = await setup();
   const token = await login();
   assert.equal(cvOf(token), 1);
-  assert.equal((await probe(token)).status, 404); // passes the staff guard
+  assert.equal((await probe(token)).status, 403); // token is valid; cashier lacks purchases.create
 });
 
 test('bumping credentials_version revokes previously issued tokens', async () => {
@@ -255,7 +255,7 @@ test('bumping credentials_version revokes previously issued tokens', async () =>
 test('legacy tokens without cv work only while the row is still at version 1', async () => {
   const { sqlite, probe, mint } = await setup();
   const legacy = await mint();
-  assert.equal((await probe(legacy)).status, 404);
+  assert.equal((await probe(legacy)).status, 403);
   sqlite.prepare("UPDATE shop_staff SET credentials_version = 2 WHERE id = 'st_cash'").run();
   assert.equal((await probe(legacy)).status, 401);
 });
@@ -263,7 +263,7 @@ test('legacy tokens without cv work only while the row is still at version 1', a
 test('a token must match the row version exactly (older and newer both rejected)', async () => {
   const { sqlite, probe, mint } = await setup();
   sqlite.prepare("UPDATE shop_staff SET credentials_version = 3 WHERE id = 'st_cash'").run();
-  assert.equal((await probe(await mint(3))).status, 404);
+  assert.equal((await probe(await mint(3))).status, 403);
   assert.equal((await probe(await mint(2))).status, 401);
   assert.equal((await probe(await mint(9))).status, 401);
 });
@@ -276,12 +276,12 @@ test('changing a staff PIN or role through the save endpoint revokes the old tok
 
   const same = await save({ id: 'st_cash', name: 'Cash', role: 'cashier' });
   assert.equal(same.status, 200);
-  assert.equal((await probe(token)).status, 404, 'no credential change keeps the token');
+  assert.equal((await probe(token)).status, 403, 'no credential change keeps the token valid');
 
   // PINs are phased out: a save that sets a PIN is refused and changes nothing, so the token survives.
   const pin = await save({ id: 'st_cash', name: 'Cash', role: 'cashier', pin: '7391' });
   assert.equal(pin.status, 400);
-  assert.equal((await probe(token)).status, 404, 'a refused save keeps the token');
+  assert.equal((await probe(token)).status, 403, 'a refused save keeps the token valid');
 
   // A role change still revokes the token.
   const role = await save({ id: 'st_cash', name: 'Cash', role: 'auditor' });

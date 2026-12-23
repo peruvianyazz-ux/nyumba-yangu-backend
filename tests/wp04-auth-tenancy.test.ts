@@ -1305,3 +1305,97 @@ test('04B: tenant repository scopes list, insert, update, delete and branch read
     (err: unknown) => err instanceof Error && /not registered for tenant-scoped access/i.test(err.message)
   );
 });
+
+test('WP04: a vendor created after the RBAC backfill gets its business hierarchy on first access', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  const uid = 'biz_registered_after_0023';
+  seedAccount(sqlite, {
+    uid,
+    username: 'new_vendor',
+    token: 'tok_new_vendor',
+  });
+
+  // Simulate a vendor registered after migration 0023 had already completed.
+  // Remove the migration-time hierarchy while retaining the verified user and vendor state.
+  const deleteTargets: Array<[string, string, string]> = [
+    ['terminals', 'business_id', uid],
+    ['departments', 'business_id', uid],
+    ['warehouses', 'business_id', uid],
+    ['branches', 'business_id', uid],
+    ['role_assignments', 'business_id', uid],
+    ['legal_entities', 'id', `ent_${uid}`],
+    ['businesses', 'id', uid],
+    ['organisations', 'id', `org_${uid}`],
+  ];
+  for (const [table, column, value] of deleteTargets) {
+    sqlite.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(value);
+  }
+
+  const response = await apiReq(env, {
+    method: 'GET',
+    path: '/api/v2/business/me/permissions',
+    token: 'tok_new_vendor',
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.json));
+
+  const business = sqlite.prepare('SELECT id, organisation_id, legal_entity_id FROM businesses WHERE id = ?').get(uid) as
+    | { id: string; organisation_id: string; legal_entity_id: string }
+    | undefined;
+  assert.ok(business, 'business row should be repaired');
+  assert.equal(business.organisation_id, `org_${uid}`);
+  assert.equal(business.legal_entity_id, `ent_${uid}`);
+
+  const ownerAssignment = sqlite.prepare(
+    "SELECT id FROM role_assignments WHERE business_id = ? AND subject_uid = ? AND role_id = 'owner'"
+  ).get(uid, uid);
+  assert.ok(ownerAssignment, 'owner assignment should be repaired');
+
+  const branch = sqlite.prepare("SELECT id FROM branches WHERE business_id = ? AND id = 'main'").get(uid);
+  assert.ok(branch, 'default branch should be repaired');
+});
+
+test('WP04: legacy action permissions are enforced against the requested branch', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedAccount(sqlite, {
+    uid: 'biz_branch_action',
+    username: 'branch_action',
+    token: 'tok_branch_action',
+    branches: ['main', 'br_west'],
+  });
+  seedStaff(sqlite, {
+    businessId: 'biz_branch_action',
+    staffId: 'stf_branch_manager',
+    name: 'West Branch Manager',
+    role: 'manager',
+    scopeType: 'branch',
+    scopeId: 'br_west',
+  });
+
+  const allowed = await apiReq(env, {
+    method: 'POST',
+    path: '/api/business/shifts/open',
+    token: 'tok_branch_action',
+    headers: { 'x-staff-id': 'stf_branch_manager' },
+    body: {
+      branch_id: 'br_west',
+      register_name: 'West Till',
+      opening_float_kes: 0,
+      opened_by_id: 'stf_branch_manager',
+    },
+  });
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.json));
+
+  const denied = await apiReq(env, {
+    method: 'POST',
+    path: '/api/business/shifts/open',
+    token: 'tok_branch_action',
+    headers: { 'x-staff-id': 'stf_branch_manager' },
+    body: {
+      branch_id: 'main',
+      register_name: 'Main Till',
+      opening_float_kes: 0,
+      opened_by_id: 'stf_branch_manager',
+    },
+  });
+  assert.equal(denied.status, 403, JSON.stringify(denied.json));
+});

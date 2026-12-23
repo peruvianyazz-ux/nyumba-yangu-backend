@@ -35,7 +35,7 @@ export const CORE_ROLES: readonly CoreRole[] = [
       'inventory.adjust', 'ledger.post', 'reports.view', 'staff.manage', 'branches.manage', 'sync.read', 'sync.write',
       'people.add_employee', 'people.add_contractor', 'people.assign_roles', 'people.terminate', 'contracts.manage', 'payables.settle',
       'approvals.authorize', 'scope.manage', 'people.roster', 'devices.terminal_register',
-      'settings.api_credentials', 'settings.price_master', 'settings.promotions', 'settings.backup_export', 'settings.role_assign',
+      'settings.subscription', 'settings.api_credentials', 'settings.price_master', 'settings.promotions', 'settings.backup_export', 'settings.role_assign',
       'sell.price_override', 'sell.return', 'sell.no_sale', 'sell.hold_cart', 'sell.build_quote',
       'till.open_close', 'till.cash_drop', 'till.variance_view',
       'stock.transfer', 'stock.writeoff_approve', 'stock.cost_view', 'group.consolidation_manage',

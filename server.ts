@@ -38,6 +38,7 @@ import {
   STAFF_TOKEN_TTL_SECONDS,
   verifyStaffToken,
 } from './worker/modules/_shared/staffToken.ts';
+import { CANONICAL_ROLE_PERMISSIONS } from './src/shared/orgRbac/permissions.ts';
 
 const MAX_USERNAME_LEN = 64;
 const MAX_PASSWORD_LEN = 200;
@@ -337,6 +338,9 @@ async function requireSession(
   if (!user || user.pending || user.approved === false) {
     throw new ApiError(401, 'Please sign in again');
   }
+  if ((await store.tokenScope(token)) === 'signin') {
+    throw new ApiError(403, 'Sign in with your company ID and password to continue.', 'SIGNIN_REQUIRED');
+  }
   const body =
     req.body && typeof req.body === 'object' && !Array.isArray(req.body)
       ? (req.body as Record<string, unknown>)
@@ -525,6 +529,7 @@ app.get(
       res.status(401).json({ error: 'Please sign in again' });
       return;
     }
+    const signinOnly = (await store.tokenScope(token)) === 'signin';
     res.json({
       token,
       username: user.username,
@@ -537,7 +542,8 @@ app.get(
       has_local_password: user.has_local_password !== false,
       msg_visible: Boolean(user.msg_visible),
       vendor_profile: user.vendor_profile || null,
-      vault_envelope: await store.vaultEnvelopeForUid(user.uid),
+      vault_envelope: signinOnly ? null : await store.vaultEnvelopeForUid(user.uid),
+      ...(signinOnly ? { signin_only: true } : {}),
     });
   })
 );
@@ -762,6 +768,9 @@ app.post(
   '/api/profile/settings',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    if ((body.enable_vendor === true || 'vendor_profile' in body) && user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', 'BUSINESS_ACCOUNT_REQUIRED');
+    }
     res.json(
       await store.updateProfileSettings(user, {
         msg_visible: typeof body.msg_visible === 'boolean' ? body.msg_visible : undefined,
@@ -1277,6 +1286,7 @@ app.post(
   '/api/business/skus/bulk',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'inventory.adjust');
     res.json(await store.bulkSaveVendorSkus(user, body.upserts, body.delete_ids));
   })
 );
@@ -1285,6 +1295,7 @@ app.post(
   '/api/business/restocks',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'purchases.create');
     res.json(
       await store.recordVendorRestocks(
         user,
@@ -1299,7 +1310,7 @@ app.post(
   '/api/business/restocks/manage',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
-    await assertNotReadOnlyStaffNode(req, store, user);
+    await assertNodePermission(req, store, user, 'purchases.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
     res.json(await store.manageVendorRestock(user, body));
   })
 );
@@ -1361,6 +1372,7 @@ app.post(
   '/api/business/sales',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'sales.create');
     res.json(
       await store.recordVendorSales(
         user,
@@ -1378,6 +1390,7 @@ app.post(
   '/api/business/sales/batch',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'sales.create');
     res.json(await store.recordCompactSalesBatch(user, body));
   })
 );
@@ -1394,6 +1407,7 @@ app.post(
   '/api/business/subscription/checkout',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.checkoutBusinessSubscription(user, body, resolveRequestBaseUrl(req)));
   })
 );
@@ -1402,6 +1416,7 @@ app.post(
   '/api/business/billing/etims-addon',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.checkoutEtimsAddon(user, body, resolveRequestBaseUrl(req)));
   })
 );
@@ -1410,6 +1425,7 @@ app.get(
   '/api/business/subscription/payments',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.listBusinessSubscriptionPayments(user));
   })
 );
@@ -1418,6 +1434,7 @@ app.get(
   '/api/business/subscription/payment-status/:id',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(
       await store.getBusinessSubscriptionPaymentStatus(
         user,
@@ -1432,6 +1449,7 @@ app.post(
   '/api/business/sales/manage',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, body.action === 'delete' ? 'sales.void' : 'sales.create');
     res.json(await store.manageVendorSale(user, body));
   })
 );
@@ -1440,6 +1458,7 @@ app.post(
   '/api/business/shifts/open',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'shifts.manage');
     res.json(await store.openRegisterShift(user, body));
   })
 );
@@ -1448,6 +1467,7 @@ app.post(
   '/api/business/shifts/movement',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'shifts.manage');
     res.json(await store.recordShiftMovement(user, body));
   })
 );
@@ -1456,6 +1476,7 @@ app.post(
   '/api/business/shifts/close',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'shifts.manage');
     res.json(await store.closeRegisterShift(user, body));
   })
 );
@@ -1488,6 +1509,7 @@ app.get(
   '/api/business/staff',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodePermission(req, store, user, 'staff.manage');
     res.json({ staff: await store.listStaff(user) });
   })
 );
@@ -1496,6 +1518,10 @@ app.post(
   '/api/business/staff/save',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    const actingRole = await assertNodePermission(req, store, user, 'staff.manage');
+    if (body.role === 'owner' && actingRole && actingRole !== 'owner') {
+      throw new ApiError(403, 'Only Owners can assign the owner role.', 'PERMISSION_DENIED');
+    }
     res.json({ staff: await store.saveStaffMember(user, body) });
   })
 );
@@ -1530,6 +1556,7 @@ app.post(
         sid: verified.staff!.id,
         uid: user.uid,
         exp: staffTokenExp,
+        cv: Math.max(1, Number(verified.staff!.credentials_version || 1)),
       });
       res.json({
         ...verified,
@@ -1618,6 +1645,7 @@ app.get(
   '/api/business/mpesa/config',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json({ config: await store.getMerchantDarajaConfig(user, resolveRequestBaseUrl(req)) });
   })
 );
@@ -1626,6 +1654,7 @@ app.post(
   '/api/business/mpesa/config',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json({
       ok: true,
       config: await store.saveMerchantDarajaConfig(user, body, resolveRequestBaseUrl(req)),
@@ -1721,6 +1750,7 @@ app.get(
   '/api/business/card/config',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json({ config: await store.getMerchantCardEcrConfig(user, resolveRequestBaseUrl(req)) });
   })
 );
@@ -1729,6 +1759,7 @@ app.post(
   '/api/business/card/config',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json({
       ok: true,
       config: await store.saveMerchantCardEcrConfig(user, body, resolveRequestBaseUrl(req)),
@@ -1782,6 +1813,7 @@ app.post(
   '/api/business/pos/key',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.generatePosKey(user));
   })
 );
@@ -1814,6 +1846,7 @@ app.get(
   '/api/business/etims/config',
   wrap(async (req, res) => {
     const { store, user } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.getEtimsState(user));
   })
 );
@@ -1822,6 +1855,7 @@ app.post(
   '/api/business/etims/config',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.saveEtimsConfig(user, body));
   })
 );
@@ -1830,6 +1864,7 @@ app.post(
   '/api/business/etims/init-device',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.initEtimsDevice(user, body));
   })
 );
@@ -1838,6 +1873,7 @@ app.post(
   '/api/business/etims/test-connection',
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
     res.json(await store.testEtimsConnection(user, body));
   })
 );
@@ -2363,14 +2399,16 @@ const ALLOWED_TENANT_STAFF_ROLES_NODE = new Set([
 async function assertNotReadOnlyStaffNode(
   req: express.Request,
   store: HouseholdStore,
-  user: StoredUserRecord
-): Promise<void> {
+  user: StoredUserRecord,
+  options: { blockReadOnly?: boolean } = {}
+): Promise<string | null> {
   const headerStaffRole = String(req.header('x-staff-role') || '').trim().toLowerCase();
   const headerStaffId = String(req.header('x-staff-id') || '').trim().slice(0, 96);
   const staffToken = String(req.header('x-staff-token') || '').trim();
 
   let staffIdHdr = headerStaffId;
   let roleHdr = headerStaffRole;
+  let tokenCv: number | null = null;
 
   if (staffToken) {
     const { token } = extractToken(req);
@@ -2383,8 +2421,8 @@ async function assertNotReadOnlyStaffNode(
     }
     staffIdHdr = claims.sid;
     roleHdr = '';
+    tokenCv = claims.cv ?? null;
   } else if (headerStaffId || headerStaffRole) {
-    // Client-supplied staff identity or role is never trusted without a signed staff token.
     throw new ApiError(401, 'Staff session required. Enter your PIN again.', 'STAFF_TOKEN_REQUIRED');
   }
 
@@ -2395,45 +2433,68 @@ async function assertNotReadOnlyStaffNode(
   if (staffIdHdr) {
     const staffList = await store.listStaff(user);
     const member = staffList.find((s) => s.id === staffIdHdr);
+    if (!member) {
+      throw new ApiError(403, 'Staff membership no longer exists.', 'MEMBERSHIP_REVOKED');
+    }
     if (
-      member &&
-      (member.active === false ||
-        (member.status && String(member.status).toLowerCase() !== 'active'))
+      member.active === false ||
+      (member.status && String(member.status).toLowerCase() !== 'active')
     ) {
       throw new ApiError(403, 'Staff membership is inactive or revoked.', 'MEMBERSHIP_REVOKED');
     }
-    if (!member) {
-      throw new ApiError(
-        403,
-        'Staff member is not active or does not belong to this business.',
-        'STAFF_NOT_FOUND'
-      );
-    }
+
     const dbRole = String(member.role || '').trim().toLowerCase();
     if (!ALLOWED_TENANT_STAFF_ROLES_NODE.has(dbRole)) {
       throw new ApiError(403, 'Staff role configuration is invalid.', 'FORBIDDEN');
     }
     if (roleHdr && roleHdr !== dbRole) {
-      throw new ApiError(
-        403,
-        'Client staff role header does not match verified server staff role.',
-        'ROLE_ESCALATION_DENIED'
-      );
+      throw new ApiError(403, 'Client staff role header does not match verified server staff role.', 'ROLE_ESCALATION_DENIED');
     }
-    if (dbRole === 'accountant' || dbRole === 'auditor') {
-      throw new ApiError(
-        403,
-        'Read-only Accountant/Auditor session cannot modify POS or ledger records.'
-      );
+
+    const currentVersion = Math.max(1, Number(member.credentials_version || 1));
+    const versionMatches = tokenCv === null ? currentVersion === 1 : tokenCv === currentVersion;
+    if (!versionMatches) {
+      throw new ApiError(401, 'Staff credentials changed. Enter your PIN again.', 'STAFF_TOKEN_REVOKED');
     }
-    return;
+
+    if (options.blockReadOnly !== false && (dbRole === 'accountant' || dbRole === 'auditor')) {
+      throw new ApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
+    }
+    return dbRole;
   }
 
-  if (roleHdr === 'accountant' || roleHdr === 'auditor') {
-    throw new ApiError(
-      403,
-      'Read-only Accountant/Auditor session cannot modify POS or ledger records.'
-    );
+  if (options.blockReadOnly !== false && (roleHdr === 'accountant' || roleHdr === 'auditor')) {
+    throw new ApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
+  }
+  return null;
+}
+
+async function assertNodePermission(
+  req: express.Request,
+  store: HouseholdStore,
+  user: StoredUserRecord,
+  permissionKey: string,
+  branchId = 'main'
+): Promise<string | null> {
+  // Validate the signed staff identity and current membership, then let the specific
+  // permission decide what an accountant/auditor may do instead of blanket-denying writes.
+  const actingRole = await assertNotReadOnlyStaffNode(req, store, user, { blockReadOnly: false });
+  const role = actingRole || 'owner';
+  const granted = CANONICAL_ROLE_PERMISSIONS[role as keyof typeof CANONICAL_ROLE_PERMISSIONS] || [];
+  if (!granted.includes(permissionKey)) {
+    throw new ApiError(403, `Role '${role}' lacks permission '${permissionKey}' on branch '${branchId}'`, 'FORBIDDEN');
+  }
+  return actingRole;
+}
+
+async function assertNodeOwnerOnly(
+  req: express.Request,
+  store: HouseholdStore,
+  user: StoredUserRecord
+): Promise<void> {
+  const actingRole = await assertNotReadOnlyStaffNode(req, store, user);
+  if (actingRole) {
+    throw new ApiError(403, 'Only the business owner can manage integration credentials or billing.', 'OWNER_ONLY');
   }
 }
 

@@ -388,7 +388,9 @@ import type { ApprovalRecord } from '../shared/governance/approvals.ts';
 import { summarizeWholesaleExposure } from '../shared/wholesaleDesk.ts';
 import type { MazeBusinessTab } from '../lib/globalSearch.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
-import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT } from '../lib/staffSession.ts';
+import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT, loadStaffToken } from '../lib/staffSession.ts';
+import { useCan } from '../hooks/useCan.ts';
+import { UI_PERMISSIONS } from '../shared/orgRbac/uiAccess.ts';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more';
 
@@ -1062,6 +1064,24 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const isReadOnlyFinanceRole = Boolean(
     activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
   );
+  // Keyed on the staff token: managers and other roles sign in without becoming the "active cashier".
+  const staffToken = loadStaffToken(session.uid);
+  const can = useCan(session.token, staffToken, Boolean(activeCashier || staffToken));
+  const canSummary = can(UI_PERMISSIONS.summary);
+  const canMarket = can(UI_PERMISSIONS.market);
+  const TAB_PERMISSION: Partial<Record<BizTab, keyof typeof UI_PERMISSIONS>> = {
+    sales: 'sales',
+    purchases: 'purchases',
+    inventory: 'inventory',
+    market: 'market',
+    b2b_inbox: 'b2bInbox',
+    summary: 'summary',
+    erp: 'erp',
+  };
+  const isTabPermissionAllowed = (id: BizTab) => {
+    const permission = TAB_PERMISSION[id];
+    return !permission || can(UI_PERMISSIONS[permission]);
+  };
 
   useEffect(() => {
     onBusinessSearchAccessChange?.(
@@ -1077,7 +1097,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       !isReadOnlyFinanceRole ||
       requestedSearchTab.tab === 'erp' ||
       requestedSearchTab.tab === 'summary';
-    if (allowedForCashier && allowedForFinance) {
+    const allowedByPermission = isTabPermissionAllowed(requestedSearchTab.tab);
+    if (allowedForCashier && allowedForFinance && allowedByPermission) {
       selectTab(requestedSearchTab.tab);
       if (requestedSearchTab.tab === 'erp' && requestedSearchTab.erpTab) {
         const targetErpTab = requestedSearchTab.erpTab as VerticalErpModuleId;
@@ -1094,6 +1115,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     selectTab,
     isCashierLocked,
     isReadOnlyFinanceRole,
+    isTabPermissionAllowed,
     onBusinessSearchTabHandled,
   ]);
 
@@ -1312,8 +1334,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setTab('sales');
     } else if (isReadOnlyFinanceRole && tab !== 'erp' && tab !== 'summary') {
       setTab('erp');
+    } else if ((tab === 'summary' && !canSummary) || (tab === 'market' && !canMarket)) {
+      setTab('inventory');
     }
-  }, [isCashierLocked, isReadOnlyFinanceRole, tab]);
+  }, [isCashierLocked, isReadOnlyFinanceRole, tab, canSummary, canMarket]);
 
   const [vendorAds, setVendorAds] = useState<SponsoredAd[]>([]);
   const [pos, setPos] = useState<PosConnectorStatus>({
@@ -2093,7 +2117,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         business_type: activeVerticalId,
       };
       const res = await api.updateProfileSettings(session.token, {
-        enable_vendor: true,
         vendor_profile: cleanProfile,
       });
       setProfile(res.vendor_profile || cleanProfile);
@@ -2147,7 +2170,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.updateProfileSettings(session.token, {
-        enable_vendor: true,
         vendor_profile: nextProfile,
       });
       const persisted = res.vendor_profile || nextProfile;
@@ -2209,7 +2231,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.updateProfileSettings(session.token, {
-        enable_vendor: true,
         vendor_profile: nextProfile,
       });
       const persisted = res.vendor_profile || nextProfile;
@@ -2247,7 +2268,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.updateProfileSettings(session.token, {
-        enable_vendor: true,
         vendor_profile: nextProfile,
       });
       setProfile(res.vendor_profile || nextProfile);
@@ -2415,6 +2435,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
 
   const handleSaveSingleSku = async (rowId: string) => {
+    if (!can('inventory.adjust')) {
+      onNotify('You do not have permission to adjust inventory.', 'err');
+      return;
+    }
     if (!locationComplete) {
       setEditingLocation(true);
       onNotify('Set your Kenyan County, Town, and Exact Location before saving SKUs.', 'err');
@@ -2474,6 +2498,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleSaveBulkSkus = async () => {
+    if (!can('inventory.adjust')) {
+      onNotify('You do not have permission to adjust inventory.', 'err');
+      return;
+    }
     if (!locationComplete) {
       setEditingLocation(true);
       onNotify('Set your Kenyan County, Town, and Exact Location before saving SKUs.', 'err');
@@ -2608,6 +2636,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleImportInventoryCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!can('inventory.adjust')) {
+      onNotify('You do not have permission to import inventory.', 'err');
+      return;
+    }
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -2689,6 +2721,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleApplyBulkTax = async (mode: 'override' | 'inherit', band?: KraTaxTypeCode) => {
+    if (!can('inventory.adjust')) {
+      onNotify('You do not have permission to change inventory tax settings.', 'err');
+      return;
+    }
     if (selectedSkuIds.length === 0) return;
     const selectedSet = new Set(selectedSkuIds);
     const nextDrafts = skuDrafts.map((d) => {
@@ -3430,6 +3466,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     payment_status: 'paid' | 'credit';
     paid: boolean;
   }) => {
+    if (!can('purchases.create')) {
+      onNotify('You do not have permission to create or edit purchases.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const res = await businessStore.manageVendorRestock(session.token, payload);
@@ -3448,6 +3488,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleDeleteRestock = async (id: string) => {
+    if (!can('purchases.create')) {
+      onNotify('You do not have permission to create or edit purchases.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const res = await businessStore.manageVendorRestock(session.token, { action: 'delete', id });
@@ -4541,6 +4585,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     targetTier: SubscriptionTierId,
     billing: 'monthly' | 'annual'
   ) => {
+    if (!can(UI_PERMISSIONS.subscription)) return;
     if (isStoreApp) {
       setSubCheckoutNotice({
         tone: 'warn',
@@ -4620,6 +4665,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleCheckoutEtimsAddon = async () => {
+    if (!can(UI_PERMISSIONS.subscription)) return;
     if (isStoreApp) {
       setSubCheckoutNotice({
         tone: 'warn',
@@ -5520,6 +5566,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     cardAttemptId?: string;
     cardApproved?: boolean;
   }) => {
+    if (!can('sales.create')) {
+      onNotify('You do not have permission to create sales.', 'err');
+      return;
+    }
     const validRows = saleRows.filter((r) => r.sku_id && Number(r.qty) > 0);
     if (validRows.length === 0) {
       onNotify('Select or scan at least one SKU and quantity > 0 to record a sale.', 'err');
@@ -6350,6 +6400,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     customer_kra_pin?: string;
     paid: boolean;
   }) => {
+    if (!can('sales.create')) {
+      onNotify('You do not have permission to edit sales.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const res = await businessStore.manageVendorSale(session.token, payload);
@@ -6369,6 +6423,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleConfirmBankClearance = async (sale: VendorSale) => {
+    if (!can('sales.create')) {
+      onNotify('You do not have permission to confirm sales settlements.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const res = await businessStore.manageVendorSale(session.token, {
@@ -6412,6 +6470,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const handleSubmitCreditRepayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!can('sales.create')) {
+      onNotify('You do not have permission to record customer repayments.', 'err');
+      return;
+    }
     if (!repaySaleTarget) return;
     const amt = Math.max(0, Number(repayAmount || 0));
     if (amt <= 0) {
@@ -6450,6 +6512,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   const handleDeleteSale = async (id: string) => {
+    if (!can('sales.void')) {
+      onNotify('You do not have permission to void sales.', 'err');
+      return;
+    }
     setSaving(true);
     try {
       const operatorName = activeCashier ? activeCashier.name : session.username;
@@ -7670,7 +7736,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     }
   }, [vertical.id]);
 
-  const DESKTOP_NAV_ITEMS: Array<{
+  const ALL_DESKTOP_NAV_ITEMS: Array<{
     id: BizTab;
     label: string;
     icon: React.ReactNode;
@@ -7700,7 +7766,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
 
-  const MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isReadOnlyFinanceRole
+  const ALL_MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isReadOnlyFinanceRole
     ? [
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
@@ -7712,6 +7778,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
+
+  const isNavAllowed = (id: BizTab) => isTabPermissionAllowed(id);
+  const DESKTOP_NAV_ITEMS = ALL_DESKTOP_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
+  const MOBILE_NAV_ITEMS = ALL_MOBILE_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
 
   const cashChangeDue =
     salePaymentMethod === 'cash' &&
@@ -7880,17 +7950,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <span className="hidden xl:inline">Till Lock</span>
                 </ActionButton>
 
-                <ActionButton
-                  type="button"
-                  hint="Sync POS inventory and CSV data."
-                  onClick={() => setPosModalOpen(true)}
-                  aria-label="POS Sync"
-                  title="POS & CSV Sync"
-                  className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#141414] font-medium text-[#0F172A] dark:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
-                >
-                  <Database className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
-                  <span className="hidden 2xl:inline">POS Sync</span>
-                </ActionButton>
+                {can(UI_PERMISSIONS.pos) && (
+                  <ActionButton
+                    type="button"
+                    hint="Sync POS inventory and CSV data."
+                    onClick={() => setPosModalOpen(true)}
+                    aria-label="POS Sync"
+                    title="POS & CSV Sync"
+                    className="hidden sm:inline-flex maze-action-pill items-center rounded-[6px] border border-[#E2E8F0] dark:border-[#2C2C2E] bg-[#FFFFFF] dark:bg-[#141414] font-medium text-[#0F172A] dark:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#1C1C1E] min-h-[36px] transition-colors"
+                  >
+                    <Database className="w-3.5 h-3.5 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+                    <span className="hidden 2xl:inline">POS Sync</span>
+                  </ActionButton>
+                )}
 
                 <ActionButton
                   type="button"
@@ -8571,14 +8643,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                     )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => selectTab('market')}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] min-h-[40px] min-w-0 transition-colors"
-                  >
-                    <Store className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
-                    <span className="truncate">{navLabels.market}</span>
-                  </button>
+                  {canMarket && (
+                    <button
+                      type="button"
+                      onClick={() => selectTab('market')}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] min-h-[40px] min-w-0 transition-colors"
+                    >
+                      <Store className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
+                      <span className="truncate">{navLabels.market}</span>
+                    </button>
+                  )}
                   {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
                     <button
                       type="button"
@@ -10643,14 +10717,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <strong className="text-slate-900">{formatMoney(r.total_cost)}</strong>
                                 </div>
                                 <div className="inline-flex items-center gap-1.5">
-                                  <button
+                                  {can('purchases.create') && (
+<button
                                     type="button"
                                     onClick={() => setEditingRestock(r)}
                                     className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                                   >
                                     Edit
                                   </button>
-                                  <button
+)}
+                                  {can('purchases.create') && (
+<button
                                     type="button"
                                     onClick={() => handleDeleteRestock(r.id)}
                                     disabled={saving}
@@ -10659,6 +10736,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
+)}
                                 </div>
                               </div>
                             </div>
@@ -10754,14 +10832,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   </td>
                                   <td className="py-2 text-right">
                                     <div className="inline-flex items-center gap-1.5">
-                                      <button
+                                      {can('purchases.create') && (
+<button
                                         type="button"
                                         onClick={() => setEditingRestock(r)}
                                         className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                                       >
                                         Edit
                                       </button>
-                                      <button
+)}
+                                      {can('purchases.create') && (
+<button
                                         type="button"
                                         onClick={() => handleDeleteRestock(r.id)}
                                         disabled={saving}
@@ -10770,6 +10851,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
+)}
                                     </div>
                                   </td>
                                 </tr>
@@ -15109,13 +15191,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             {!isCashierLocked &&
                               cust.outstandingBalance > 0.01 &&
                               cust.targetSale && (
-                                <button
+                                can('sales.create') && (
+<button
                                   type="button"
                                   onClick={() => handleOpenRepayModal(cust.targetSale!)}
                                   className="px-2.5 py-1 rounded-lg bg-[#2EAB48] text-white text-[11px] font-bold hover:bg-[#248F3B]"
                                 >
                                   Record Payment
                                 </button>
+)
                               )}
                           </div>
                         </div>
@@ -15251,7 +15335,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 </div>
                                 <div className="inline-flex flex-wrap items-center gap-1">
                                   {!isCashierLocked && isPendingBank && (
-                                    <button
+                                    can('sales.create') && (
+<button
                                       type="button"
                                       disabled={saving}
                                       onClick={() => void handleConfirmBankClearance(s)}
@@ -15259,9 +15344,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     >
                                       Verify Credit
                                     </button>
+)
                                   )}
                                   {!isCashierLocked && unpaidCredit && (
-                                    <button
+                                    can('sales.create') && (
+<button
                                       type="button"
                                       disabled={saving}
                                       onClick={() => handleOpenRepayModal(s)}
@@ -15269,6 +15356,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     >
                                       Record Pay
                                     </button>
+)
                                   )}
                                   <button
                                     type="button"
@@ -15288,14 +15376,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   )}
                                   {!isCashierLocked && !isFiscalLocked && (
                                     <>
-                                      <button
+                                      {can('sales.create') && (
+<button
                                         type="button"
                                         onClick={() => setEditingSale(s)}
                                         className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
                                       >
                                         Edit
                                       </button>
-                                      <button
+)}
+                                      {can('sales.void') && (
+<button
                                         type="button"
                                         onClick={() => handleDeleteSale(s.id)}
                                         disabled={saving}
@@ -15304,6 +15395,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
+)}
                                     </>
                                   )}
                                 </div>
@@ -15482,7 +15574,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <td className="py-2 text-right">
                                     <div className="inline-flex items-center gap-1">
                                       {!isCashierLocked && isPendingBank && (
-                                        <button
+                                        can('sales.create') && (
+<button
                                           type="button"
                                           disabled={saving}
                                           onClick={() => void handleConfirmBankClearance(s)}
@@ -15490,9 +15583,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         >
                                           Verify Credit
                                         </button>
+)
                                       )}
                                       {!isCashierLocked && unpaidCredit && (
-                                        <button
+                                        can('sales.create') && (
+<button
                                           type="button"
                                           disabled={saving}
                                           onClick={() => handleOpenRepayModal(s)}
@@ -15500,6 +15595,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         >
                                           Record Pay
                                         </button>
+)
                                       )}
                                       <button
                                         type="button"
@@ -15519,14 +15615,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       )}
                                       {!isCashierLocked && !isFiscalLocked && (
                                         <>
-                                          <button
+                                          {can('sales.create') && (
+<button
                                             type="button"
                                             onClick={() => setEditingSale(s)}
                                             className="px-2 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                                           >
                                             Edit
                                           </button>
-                                          <button
+)}
+                                          {can('sales.void') && (
+<button
                                             type="button"
                                             onClick={() => handleDeleteSale(s.id)}
                                             disabled={saving}
@@ -15535,6 +15634,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           >
                                             <Trash2 className="w-3.5 h-3.5" />
                                           </button>
+)}
                                         </>
                                       )}
                                       {!isCashierLocked && isFiscalLocked && (
@@ -18047,16 +18147,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => selectTab('market')}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
-                    >
-                      <Store className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
-                      <span className="text-xs font-semibold text-[#0F172A] leading-tight">
-                        {isStoreApp ? 'Store Offers' : 'Suppliers & Ads'}
-                      </span>
-                    </button>
+                    {canMarket && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('market')}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
+                      >
+                        <Store className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+                        <span className="text-xs font-semibold text-[#0F172A] leading-tight">
+                          {isStoreApp ? 'Store Offers' : 'Suppliers & Ads'}
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -18150,31 +18252,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       }}
                     />
 
-                    <button
-                      type="button"
-                      onClick={() => selectTab('summary')}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {canSummary && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('summary')}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <BarChart3 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        P&amp;L &amp; Shifts
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setStaffModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2 text-left transition-colors"
-                    >
-                      <div className="flex items-center justify-between w-full">
                         <div
                           className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
                           style={{
@@ -18182,35 +18265,60 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             borderColor: vertical.theme.tintBorderCss,
                           }}
                         >
-                          <Users className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                          <BarChart3 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
                         </div>
-                        <span className="text-[11px] font-mono font-semibold text-[#64748B] tabular-nums">
-                          {staff.length}
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          P&amp;L &amp; Shifts
                         </span>
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        Staff &amp; Till PINs
-                      </span>
-                    </button>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setOrgRbacModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.staff) && (
+                      <button
+                        type="button"
+                        onClick={() => setStaffModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2 text-left transition-colors"
                       >
-                        <Building2 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        Branches &amp; Roles
-                      </span>
-                    </button>
+                        <div className="flex items-center justify-between w-full">
+                          <div
+                            className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                            style={{
+                              background: vertical.theme.tintBgCss,
+                              borderColor: vertical.theme.tintBorderCss,
+                            }}
+                          >
+                            <Users className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                          </div>
+                          <span className="text-[11px] font-mono font-semibold text-[#64748B] tabular-nums">
+                            {staff.length}
+                          </span>
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          Staff &amp; Till PINs
+                        </span>
+                      </button>
+                    )}
+
+                    {can(UI_PERMISSIONS.roles) && (
+                      <button
+                        type="button"
+                        onClick={() => setOrgRbacModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
+                      >
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <Building2 className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          Branches &amp; Roles
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -18239,24 +18347,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowEtimsModal(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.etims) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowEtimsModal(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <QrCode className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        KRA eTIMS Setup
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <QrCode className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          KRA eTIMS Setup
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -18280,62 +18390,68 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setDarajaModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.mpesa) && (
+                      <button
+                        type="button"
+                        onClick={() => setDarajaModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <Smartphone className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        M-Pesa &amp; QR Setup
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <Smartphone className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          M-Pesa &amp; QR Setup
+                        </span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setCardEcrModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.card) && (
+                      <button
+                        type="button"
+                        onClick={() => setCardEcrModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <CreditCard className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        Card &amp; PDQ Setup
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <CreditCard className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          Card &amp; PDQ Setup
+                        </span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => setPosModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {can(UI_PERMISSIONS.pos) && (
+                      <button
+                        type="button"
+                        onClick={() => setPosModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <Database className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        POS &amp; CSV Sync
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <Database className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          POS &amp; CSV Sync
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -18544,7 +18660,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
 
                         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
-                          {(!effectiveEntitlements.exempt || Boolean(session.admin)) && (
+                          {can(UI_PERMISSIONS.subscription) && (!effectiveEntitlements.exempt || Boolean(session.admin)) && (
                             <button
                               type="button"
                               onClick={() => setPlansExpanded((v) => !v)}
@@ -18599,7 +18715,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       )}
 
-                      {plansExpanded && (!effectiveEntitlements.exempt || Boolean(session.admin)) && (
+                      {can(UI_PERMISSIONS.subscription) && plansExpanded && (!effectiveEntitlements.exempt || Boolean(session.admin)) && (
                         <EntitlementsConsole
                           token={session.token}
                           businessId={session.uid}
@@ -19448,7 +19564,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onSave={handleSaveSaleEdit}
       />
 
-      {repaySaleTarget && (
+      {repaySaleTarget && can('sales.create') && (
         <div
           className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
           role="dialog"

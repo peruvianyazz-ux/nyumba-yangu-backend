@@ -461,14 +461,12 @@ export const api = {
 
   restoreSession: () => requestJson<SessionInfo>('GET', '/api/session'),
 
-  signIn: async (username: string, password: string, remember: boolean, dashboardOnly = false) => {
+  signIn: async (username: string, password: string, remember: boolean) => {
     const res = await requestJson<SessionInfo>('POST', '/api/sign-in', {
       username,
       password,
       remember,
       web_cookie: !isNativeShell(),
-      // Staff sign-in on this device: a sign-in-only session until a staff member signs in with company ID and password.
-      ...(dashboardOnly ? { dashboard_only: true } : {}),
     });
     if (res.token) setStoredToken(res.token);
     return res;
@@ -739,7 +737,6 @@ export const api = {
     payload: {
       msg_visible?: boolean;
       vendor_profile?: VendorProfile | null;
-      enable_vendor?: boolean;
     }
   ) =>
     requestJson<{
@@ -1615,6 +1612,15 @@ export const api = {
       pos_audit_events: PosAuditEvent[];
       state_version?: string | null;
     }>('POST', '/api/business/shifts/close', payload, token),
+
+  getMyPermissions: (token: string | null, branchId?: string, staffToken?: string | null) =>
+    requestJson<{ business_id: string; branch_id: string | null; role: string; permissions: string[] }>(
+      'GET',
+      `/api/v2/business/me/permissions${branchId ? `?branch_id=${encodeURIComponent(branchId)}` : ''}`,
+      undefined,
+      token,
+      staffToken ? { 'x-staff-token': staffToken } : undefined
+    ),
 
   getShiftVariance: (token: string | null, shiftId: string) =>
     requestJson<{

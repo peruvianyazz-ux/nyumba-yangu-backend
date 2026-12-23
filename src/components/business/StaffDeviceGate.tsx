@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { SessionInfo } from '../../shared/types.ts';
 import { normalizeBusinessVerticalId, verticalBackgroundImage } from '../../shared/businessVerticals.ts';
-import { api } from '../../lib/api.ts';
+import { api, ApiHttpError } from '../../lib/api.ts';
 import { setStaffToken } from '../../lib/staffSession.ts';
 import { t } from '../../lib/i18n.ts';
 import { OwnerCompanySetup } from './OwnerCompanySetup.tsx';
@@ -26,6 +26,8 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
   // The password just set is kept only in memory until the owner continues; it is never stored or shown.
   const justSet = useRef<{ companyId: string; password: string } | null>(null);
   const [continueError, setContinueError] = useState('');
+  const [statusError, setStatusError] = useState('');
+  const [statusRetry, setStatusRetry] = useState(0);
   const background = verticalBackgroundImage(normalizeBusinessVerticalId(session.vendor_profile?.business_type));
 
   // Owner proceeds straight into the owner interface with the password they just set.
@@ -47,16 +49,28 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
     let cancelled = false;
     api.ownerSetupStatus(session.token)
       .then((res) => { if (!cancelled) setSetupOpen(res.needs_setup); })
-      .catch(() => { if (!cancelled) setSetupOpen(false); });
+      .catch((err) => {
+        if (cancelled) return;
+        // Only a deliberate 403 (non-owner or already-completed owner setup) should
+        // fall through to ordinary staff sign-in. Network/5xx failures must never
+        // send a first-time owner to a company-ID form they cannot complete.
+        if (err instanceof ApiHttpError && err.status === 403) setSetupOpen(false);
+        else setStatusError('We could not check your company setup. Please retry; your company ID has not been issued yet.');
+      });
     return () => { cancelled = true; };
-  }, [session.token]);
+  }, [session.token, statusRetry]);
   return (
   <main
     className="min-h-screen flex items-center justify-center bg-[var(--maze-canvas)] p-4"
     style={background ? { backgroundImage: `url(${background})`, backgroundSize: 'cover', backgroundPosition: 'center' } : undefined}
   >
     <div className="w-full max-w-sm space-y-6 rounded-[20px] bg-[var(--maze-surface)] p-6 border border-[var(--maze-border)]">
-      {setupOpen === null ? null : setupOpen ? (
+      {statusError ? (
+        <section role="alert" className="space-y-3">
+          <p className="text-sm text-[var(--maze-danger)]">{statusError}</p>
+          <button type="button" onClick={() => { setStatusError(''); setSetupOpen(null); setStatusRetry((value) => value + 1); }} className="w-full min-h-[44px] rounded-full bg-[var(--maze-accent)] text-[var(--maze-accent-ink,#fff)] font-semibold">Retry company setup check</button>
+        </section>
+      ) : setupOpen === null ? null : setupOpen ? (
         <>
           <OwnerCompanySetup
             token={session.token}
@@ -79,6 +93,7 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
       ) : (
         <RoleSignInPanel uid={session.uid} token={session.token} onSignedIn={() => onSignedIn()} />
       )}
+      <p className="text-center text-sm text-[var(--maze-text-muted)]">{t('signin.owner_hint')}</p>
       <button
         type="button"
         onClick={onSignOut}

@@ -3399,9 +3399,9 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
   }));
   const dev1Saved = await store.bulkSaveVendorSkus(dev1, dev1Many, []);
   assert.equal(dev1Saved.skus.length, 40);
-  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr One', role: 'manager', pin: '1111' });
-  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr Two', role: 'manager', pin: '2222' });
-  const dev1Staff = await store.saveStaffMember(dev1, { action: 'save', name: 'Cashier Dev', role: 'cashier', pin: '3333' });
+  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr One', role: 'manager' });
+  await store.saveStaffMember(dev1, { action: 'save', name: 'Mgr Two', role: 'manager' });
+  const dev1Staff = await store.saveStaffMember(dev1, { action: 'save', name: 'Cashier Dev', role: 'cashier' });
   assert.equal(dev1Staff.length, 3);
 
   // ISP on Free tier is dynamically capped at 15 SKUs, and Free single-user blocks adding a cashier (402)
@@ -3428,7 +3428,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
   );
 
   await assert.rejects(
-    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'Extra Cashier', role: 'cashier', pin: '1234' }),
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'Extra Cashier', role: 'cashier' }),
     (err: unknown) => (err as { status?: number; code?: string })?.status === 402
   );
 
@@ -3475,14 +3475,14 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     reason: 'Paid starter in person',
   });
   for (let i = 1; i <= 5; i += 1) {
-    await store.saveStaffMember(ispVendor, { action: 'save', name: `C${i}`, role: 'cashier', pin: `100${i}` });
+    await store.saveStaffMember(ispVendor, { action: 'save', name: `C${i}`, role: 'cashier' });
   }
   await assert.rejects(
-    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'C6', role: 'cashier', pin: '1006' }),
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'C6', role: 'cashier' }),
     (err: unknown) => (err as { status?: number })?.status === 402
   );
   await assert.rejects(
-    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'M1', role: 'manager', pin: '9001' }),
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'M1', role: 'manager' }),
     (err: unknown) => (err as { status?: number })?.status === 402
   );
 
@@ -3496,9 +3496,9 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     reference: 'CASH-GRW-01',
     reason: 'Upgraded ISP to Growth',
   });
-  await store.saveStaffMember(ispVendor, { action: 'save', name: 'M1', role: 'manager', pin: '9001' });
+  await store.saveStaffMember(ispVendor, { action: 'save', name: 'M1', role: 'manager' });
   await assert.rejects(
-    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'M2', role: 'manager', pin: '9002' }),
+    () => store.saveStaffMember(ispVendor, { action: 'save', name: 'M2', role: 'manager' }),
     (err: unknown) => (err as { status?: number })?.status === 402
   );
   const growthBatch = Array.from({ length: 600 }, (_, i) => ({
@@ -3536,8 +3536,8 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     reference: 'EFT-BIZ-01',
     reason: 'Business annual wire confirmed',
   });
-  await store.saveStaffMember(retailVendor, { action: 'save', name: 'BM1', role: 'manager', pin: '8001' });
-  await store.saveStaffMember(retailVendor, { action: 'save', name: 'BM2', role: 'manager', pin: '8002' });
+  await store.saveStaffMember(retailVendor, { action: 'save', name: 'BM1', role: 'manager' });
+  await store.saveStaffMember(retailVendor, { action: 'save', name: 'BM2', role: 'manager' });
   const bizBatch = Array.from({ length: 5200 }, (_, i) => ({
     sku_code: `BIZ-${i + 1}`,
     name: `Wholesale Pack ${i + 1}`,
@@ -4118,7 +4118,7 @@ test('30-day Growth Trial, 3-stage non-destructive downgrade, staff auto-pause/r
   const freshUser = makeTestUser({
     uid: 'ven_trial_fresh',
     username: 'kibera_duka',
-    role: 'consumer',
+    role: 'vendor',
   });
   await kv.saveIfUnchanged(USERS_KEY, fingerprint(null), encodePayload({ users: [admin, freshUser] }, false));
   await kv.set(USER_RECORD_PREFIX + freshUser.uid, JSON.stringify(freshUser));
@@ -4160,9 +4160,9 @@ test('30-day Growth Trial, 3-stage non-destructive downgrade, staff auto-pause/r
   }));
   const savedSkus = await store.bulkSaveVendorSkus(trialUser, trialSkus, []);
   assert.equal(savedSkus.skus.length, 160);
-  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Cashier 1', role: 'cashier', pin: '1111' });
-  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Cashier 2', role: 'cashier', pin: '2222' });
-  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Manager 1', role: 'manager', pin: '3333' });
+  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Cashier 1', role: 'cashier' });
+  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Cashier 2', role: 'cashier' });
+  await store.saveStaffMember(trialUser, { action: 'save', name: 'Trial Manager 1', role: 'manager' });
 
   const deniSaleRes = await store.recordVendorSales(trialUser, [
     {
