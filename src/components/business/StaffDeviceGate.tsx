@@ -93,6 +93,7 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
       ) : (
         <RoleSignInPanel uid={session.uid} token={session.token} onSignedIn={() => onSignedIn()} />
       )}
+      <p className="text-center text-sm text-[var(--maze-text-muted)]">{t('signin.owner_hint')}</p>
       <button
         type="button"
         onClick={onSignOut}

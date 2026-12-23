@@ -682,10 +682,6 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
     assert.equal(devLogin.status, 200);
     const devToken = String(devLogin.json.token);
 
-    // Vendor password logins are sign-in only, and server.ts has no company-login route,
-    // so elevate the session directly to exercise the POS guard.
-    await HouseholdStore.create().setTokenScope(devToken, 'full');
-
     const devPosKeyRes = await nodeHttpRequest({
       port,
       method: 'POST',

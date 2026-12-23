@@ -94,6 +94,7 @@ export const UI_VOCABULARY_EN = {
   'signin.submit': 'Sign in',
   'signin.submitting': 'Checking...',
   'signin.sign_out': 'Sign out of this device',
+  'signin.owner_hint': 'Business owner? Sign out, then sign in with your account. You do not need a company ID.',
   'signin.device_option': 'Staff sign-in on this device',
   'signin.device_hint': 'Opens the staff sign-in page. Staff then use their company ID and password.',
   'signin.error.company_id': 'Enter your company ID as XXX-XXX.',

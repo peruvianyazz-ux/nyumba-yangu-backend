@@ -4774,21 +4774,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (mailerConfigured(env) && !user.email_verified) {
           throw new EdgeApiError(403, 'Add and verify your email to continue.', 'email_required');
         }
-        // Every vendor login must complete the company ID + password step, regardless of portal entry point.
-        const signinOnly = !user.admin && (user.role === 'vendor' || body.dashboard_only === true);
+        // The account holder's own credentials open a full session: an owner is never asked for a company ID.
+        // Sign-in-only sessions come from staff check-out.
         // Business accounts (vendor role) get the device session length set by the IT admin and the
         // 30-minute high-risk idle limit. Consumer accounts keep the defaults.
         const isBusinessAccount = user.role === 'vendor';
-        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full', {
+        const token = await createSession(request, env.DB, user.uid, 'full', {
           deviceHours: isBusinessAccount ? await deviceSessionHoursFor(env.DB, user.uid) : undefined,
           tier: isBusinessAccount ? 'high' : 'normal',
         });
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
-        }
-        if (signinOnly) {
-          return json({ ...formatSessionReply(user, token, null), signin_only: true }, 200, headers);
         }
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
         return json(formatSessionReply(user, token, vaultEnv), 200, headers);
@@ -4852,13 +4849,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const refreshed =
             (await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(existing.uid).first<DbUserRow>()) ||
             existing;
-          const signinOnly = !refreshed.admin && (refreshed.role === 'vendor' || body.dashboard_only === true);
-          const token = await createSession(request, env.DB, refreshed.uid, signinOnly ? 'signin' : 'full');
+          const token = await createSession(request, env.DB, refreshed.uid, 'full');
           const headers: Record<string, string> = {};
           if (body.web_cookie !== false) {
             headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
           }
-          if (signinOnly) return json({ ...formatSessionReply(refreshed, token, null), signin_only: true }, 200, headers);
           const vaultEnv = await fetchVaultEnvelope(env.DB, refreshed.uid);
           return json(formatSessionReply(refreshed, token, vaultEnv), 200, headers);
         }
@@ -4956,13 +4951,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const created = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(uid)
           .first<DbUserRow>();
-        const signinOnly = Boolean(created && !created.admin && (created.role === 'vendor' || body.dashboard_only === true));
-        const token = await createSession(request, env.DB, uid, signinOnly ? 'signin' : 'full');
+        const token = await createSession(request, env.DB, uid, 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
-        return json(signinOnly ? { ...formatSessionReply(created!, token, null), signin_only: true } : formatSessionReply(created!, token, null), 200, headers);
+        return json(formatSessionReply(created!, token, null), 200, headers);
       }
 
       if (pathname === '/api/signup' && request.method === 'POST') {
@@ -5154,13 +5148,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
         const finalUser = refreshed || user;
-        const signinOnly = !finalUser.admin && (finalUser.role === 'vendor' || body.dashboard_only === true);
-        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full');
+        const token = await createSession(request, env.DB, user.uid, 'full');
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
         }
-        if (signinOnly) return json({ ...formatSessionReply(finalUser, token, null), signin_only: true }, 200, headers);
         const vaultEnv = await fetchVaultEnvelope(env.DB, user.uid);
         return json(formatSessionReply(finalUser, token, vaultEnv), 200, headers);
       }

@@ -461,14 +461,12 @@ export const api = {
 
   restoreSession: () => requestJson<SessionInfo>('GET', '/api/session'),
 
-  signIn: async (username: string, password: string, remember: boolean, dashboardOnly = false) => {
+  signIn: async (username: string, password: string, remember: boolean) => {
     const res = await requestJson<SessionInfo>('POST', '/api/sign-in', {
       username,
       password,
       remember,
       web_cookie: !isNativeShell(),
-      // Staff sign-in on this device: a sign-in-only session until a staff member signs in with company ID and password.
-      ...(dashboardOnly ? { dashboard_only: true } : {}),
     });
     if (res.token) setStoredToken(res.token);
     return res;
@@ -511,13 +509,12 @@ export const api = {
       password,
     }),
 
-  verifyEmail: async (username: string, password: string, code: string, remember: boolean, dashboardOnly = false) => {
+  verifyEmail: async (username: string, password: string, code: string, remember: boolean) => {
     const res = await requestJson<SessionInfo>('POST', '/api/verify-email', {
       username,
       password,
       code,
       remember,
-      ...(dashboardOnly ? { dashboard_only: true } : {}),
       web_cookie: !isNativeShell(),
     });
     if (res.token) setStoredToken(res.token);
@@ -530,7 +527,6 @@ export const api = {
     role?: 'consumer' | 'vendor';
     accepted_terms?: boolean;
     vendor_profile?: VendorProfile | null;
-    dashboard_only?: boolean;
   }) => {
     const res = await requestJson<SessionInfo>('POST', '/api/auth/firebase', {
       ...payload,

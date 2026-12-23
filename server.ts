@@ -338,7 +338,7 @@ async function requireSession(
   if (!user || user.pending || user.approved === false) {
     throw new ApiError(401, 'Please sign in again');
   }
-  if ((await store.tokenScope(token, user.role)) === 'signin') {
+  if ((await store.tokenScope(token)) === 'signin') {
     throw new ApiError(403, 'Sign in with your company ID and password to continue.', 'SIGNIN_REQUIRED');
   }
   const body =
@@ -529,7 +529,7 @@ app.get(
       res.status(401).json({ error: 'Please sign in again' });
       return;
     }
-    const signinOnly = (await store.tokenScope(token, user.role)) === 'signin';
+    const signinOnly = (await store.tokenScope(token)) === 'signin';
     res.json({
       token,
       username: user.username,
@@ -557,7 +557,7 @@ app.post(
     const store = getStore();
     const { userKey, ipKey } = await gateRateLimit(req, store, username);
     try {
-      const result = await store.signIn(username, password, deviceLabelFromReq(req), body.dashboard_only === true);
+      const result = await store.signIn(username, password, deviceLabelFromReq(req));
       await store.clearFailure(userKey);
       if (body.web_cookie !== false) {
         setSessionCookie(req, res, result.token, body.remember !== false);
@@ -584,7 +584,6 @@ app.post(
         id_token: idToken,
         role,
         vendor_profile: 'vendor_profile' in body ? body.vendor_profile : undefined,
-        dashboard_only: body.dashboard_only === true,
       },
       deviceLabelFromReq(req)
     );
@@ -659,7 +658,7 @@ app.post(
     const store = getStore();
     const user = await checkedUser(req, store, body);
     const code = requireText(body, 'code', 20);
-    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req), body.dashboard_only === true);
+    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req));
     if (body.web_cookie !== false) {
       setSessionCookie(req, res, result.token, body.remember !== false);
     }
